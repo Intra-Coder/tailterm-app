@@ -358,8 +358,7 @@ ONCE = frozenset({"Release", "Debug", "Prova"})
 # builds the configurations whose Swift compiler settings are compared.
 PROVA_SECONDS = {"iPhone": 2 * 60, "iPad": 6 * 60}
 
-UI.add("PreviewUITests"); MODULES["PreviewUITests"] = APP + " Preview"; TIMES["iPhone"]["PreviewUITests"] = TIMES["iPad"]["PreviewUITests"] = UNMEASURED_UI
-
+UI.add("PreviewUITests"); MODULES["PreviewUITests"] = APP + " Preview"; (TIMES["iPhone"]["PreviewUITests"], TIMES["iPad"]["PreviewUITests"]) = (75, 180)
 
 def seconds(family, name):
     ui = name in UI or name.endswith("UITests")
