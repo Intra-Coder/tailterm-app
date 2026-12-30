@@ -39,8 +39,8 @@ MODULES.update({
 # Prova runs separately on a fresh simulator, with the full app and no cached passes.
 PROVA = {"ios/AppTests/Prova/ProvaUITests.swift": APP}
 SUPPORT = {"ios/AppTests/MachineFixture.swift", "ios/AppTests/ScriptedTerminal.swift", "ios/UITests/ClipRecording.swift",
-           "ios/UITests/RenderedContrast.swift", "ios/UITests/SheetScroll.swift",
-           "ios/UITests/TestSignal.swift"}
+           "ios/UITests/RenderedContrast.swift", "ios/UITests/SheetDrag.swift",
+           "ios/UITests/SheetScroll.swift", "ios/UITests/TestSignal.swift"}
 GALLERIES = {"ConnectionGalleryTests", "FilesGalleryTests", "ListGalleryTests", "SessionGalleryTests"}
 MEDIA = (UI - {"ProtectionInterruption"}) | GALLERIES
 

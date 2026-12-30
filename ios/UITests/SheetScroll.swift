@@ -46,7 +46,10 @@ extension XCUIApplication {
             if inDecision, safe.exists { bottom = min(bottom, safe.frame.minY) }
             let viewport = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: max(0, bottom - bounds.minY))
             let controls = parts.filter { controlTypes.contains($0.elementType) }.map { $0.frame }
-            guard let drag = sheetDrag(in: viewport, avoiding: controls, down: down) else { stopped = "there is no room to drag"; break }
+            guard let drag = sheetDrag(in: viewport, avoiding: controls, down: down) else {
+                XCTFail("No point to start a drag towards \(element): only \(viewport) of the form is free.", line: line)
+                return
+            }
             let screen = coordinate(withNormalizedOffset: .zero)
             func point(_ location: CGPoint) -> XCUICoordinate {
                 screen.withOffset(CGVector(dx: location.x - window.minX, dy: location.y - window.minY))
@@ -67,19 +70,4 @@ extension XCUIApplication {
 @MainActor
 private func flattened(_ snapshot: any XCUIElementSnapshot) -> [any XCUIElementSnapshot] {
     [snapshot] + snapshot.children.flatMap { flattened($0) }
-}
-
-private func sheetDrag(in viewport: CGRect, avoiding controls: [CGRect], down: Bool) -> (start: CGPoint, end: CGPoint)? {
-    let area = viewport.insetBy(dx: 8, dy: 8)
-    guard area.height >= 80, area.width > 0 else { return nil }
-    let obstacles = controls.map { $0.insetBy(dx: -5, dy: -5) }
-    let rows: [CGFloat] = down ? [0.83, 0.70, 0.57, 0.44] : [0.17, 0.30, 0.43, 0.56]
-    let columns: [CGFloat] = [0.2, 0.5, 0.8]
-    let points = rows.flatMap { row in
-        columns.map { column in
-            CGPoint(x: area.minX + area.width * column, y: area.minY + area.height * row)
-        }
-    }
-    guard let start = points.first(where: { point in !obstacles.contains(where: { $0.contains(point) }) }) else { return nil }
-    return (start, CGPoint(x: start.x, y: down ? area.minY : area.maxY))
 }

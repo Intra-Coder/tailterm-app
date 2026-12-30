@@ -198,7 +198,8 @@ final class SessionUITests: XCTestCase {
         app.launchArguments = ["-sample-connections", "-large-sample"] + flags
         app.launch()
         let row = app.buttons["row-" + address].firstMatch
-        XCTAssertTrue(app.buttons["row-aurora"].firstMatch.waitForExistence(timeout: 10))
+        // Rows below the screen do not exist yet: on a small phone, this one is the only one there.
+        _ = row.waitForExistence(timeout: 10)
         for _ in 0..<14 where !row.exists || row.frame.midY > app.frame.height * 0.75 {
             app.collectionViews.firstMatch.swipeUp(velocity: .slow)
         }

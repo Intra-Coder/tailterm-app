@@ -4,12 +4,18 @@
 set -euo pipefail
 ios=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 work=$(mktemp -d "${TAILTERM_WORK_ROOT:-${TMPDIR:-/tmp}}/tailterm.XXXXXXXX")
+# SwiftTerm stamps its version with a build plugin, which every xcodebuild of the project has to accept.
+xcode_options=(-skipPackagePluginValidation)
 cleanup() {
-    if [[ -f "$work/simulator.name" ]]; then
-        if ! python3 "$ios/Scripts/simulator-owner.py" clean "$work"; then
-            echo "::warning::Simulator cleanup failed, preserving $work for retry" >&2
-            return 0
-        fi
+    local owner failed=false
+    # Prova keeps each of its simulators in a folder of its own, so that one that stays does not stop Debug.
+    for owner in "$work" "$work"/tailterm.*; do
+        [[ -f "$owner/simulator.name" ]] || continue
+        python3 "$ios/Scripts/simulator-owner.py" clean "$owner" || failed=true
+    done
+    if [[ $failed == true ]]; then
+        echo "::warning::Simulator cleanup failed, preserving $work for retry" >&2
+        return 0
     fi
     # Go keeps the modules it downloads read-only.
     chmod -R u+w "$work" 2>/dev/null || true
@@ -34,6 +40,6 @@ generate() {
     cd ios
     "$work/xcodegen/bin/xcodegen" generate --no-env
     plutil -lint Generated/Info.plist
-    build=(xcodebuild -project Tailterm.xcodeproj -scheme Tailterm -derivedDataPath "$work/DerivedData" -jobs 2
-           -skipPackagePluginValidation) # SwiftTerm stamps its version with a build plugin
+    build=(xcodebuild "${xcode_options[@]}" -project Tailterm.xcodeproj -scheme Tailterm
+           -derivedDataPath "$work/DerivedData" -jobs 2)
 }
