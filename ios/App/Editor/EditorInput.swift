@@ -5,14 +5,14 @@ import UIKit
 @MainActor
 final class EditorInput: NSObject, UITextViewDelegate {
     let view = EditorTextView()
-    private let editor: TextEditor
+    private let editor: Editor.TextEditor
     private var replacement: (NSRange, String)?
     var changed: ((EditorState) -> Void)?
     var save: (() -> Void)? {
         didSet { view.save = save }
     }
 
-    init(editor: TextEditor) {
+    init(editor: Editor.TextEditor) {
         self.editor = editor
         super.init()
         view.delegate = self
@@ -92,7 +92,7 @@ final class EditorInput: NSObject, UITextViewDelegate {
 
     // Undo, dictation and marked input can arrive without a matching delegate
     // proposal. Find the changed run on scalar boundaries, not Character boundaries.
-    private static func difference(from old: String, to new: String) -> (range: Range<Int>, text: String)? {
+    private nonisolated static func difference(from old: String, to new: String) -> (range: Range<Int>, text: String)? {
         let left = old.unicodeScalars
         let right = new.unicodeScalars
         var a = left.startIndex

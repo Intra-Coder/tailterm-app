@@ -156,8 +156,11 @@ struct EditorExample: View {
         case "copies": 2
         default: 1
         }
-        let pairs = (1...count).map { index in
-            (index: Data(repeating: UInt8(index * 2), count: 32), content: Data(repeating: UInt8(index * 2 + 1), count: 32))
+        let pairs: [(index: Data, content: Data)] = (1...count).map { (index: Int) -> (index: Data, content: Data) in
+            return (
+                index: Data(repeating: UInt8(index * 2), count: 32),
+                content: Data(repeating: UInt8(index * 2 + 1), count: 32)
+            )
         }
         let original = EditorExampleSource.version(of: Data("Primeira linha\nSegunda linha\n".utf8))
         for index in pairs.indices {
