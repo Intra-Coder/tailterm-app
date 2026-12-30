@@ -11,17 +11,18 @@ final class ConnectionWindow {
     enum Phase: Equatable {
         /// This build has no Access: the real state of Release.
         case unavailable
-        case connecting, open(LiveSession)
+        case connecting, open(LiveSession), filesOpen
         case ended(ConnectionEnding)
     }
 
     enum Sheet: Identifiable, Equatable {
-        case question(Question), mismatch(Mismatch), approval(Page)
+        case question(Question), mismatch(Mismatch), approval(Page), details(FilesModel.Details)
         var id: UUID {
             switch self {
             case .question(let value): value.id
             case .mismatch(let value): value.id
             case .approval(let value): value.id
+            case .details(let value): value.id
             }
         }
     }
@@ -42,6 +43,12 @@ final class ConnectionWindow {
     private(set) var elsewhere: UUID?
     private(set) var showFailed = false
     private(set) var sheet: Sheet?
+    private(set) var filesCause: AccessError?
+    /// The list has something that may or may not be this Machine, and only the owner can say.
+    var isInDoubt: Bool {
+        if case .ended(let ending) = phase { return ending.second == .machines }
+        return refusal?.second == .machines
+    }
     /// Why Reconectar did not connect. The Session that ended is still on the page, with its last output.
     private(set) var refusal: ConnectionEnding?
 
@@ -78,24 +85,23 @@ final class ConnectionWindow {
     /// one that ended, and what was on its screen.
     ///
     /// `trust` only tells whether an identity is saved. Without it, nothing says that one is not.
-    func connect(_ machine: Machine, user: String, access: (any Access)?, trust: TrustStore? = nil, again: Bool = false) {
+    func connect(_ machine: Machine, user: String, access: (any Access)?, trust: TrustStore? = nil, again: Bool = false, replacing: LiveSession? = nil) {
         leave()
         self.machine = machine
-        if let live = Sessions.shared[machine] {
-            if !(again && live.hasEnded) { return show(live) }
-            Sessions.shared.remove(live)
+        if machine.mark != nil, let live = Sessions.shared[machine], !(again && live.hasEnded) {
+            if let replacing, replacing !== live { Sessions.shared.remove(replacing) }
+            return show(live)
         }
         guard let access else {
             phase = .unavailable
             return
         }
-        guard let id = machine.id else {
+        guard let id = machine.id, let target = Target(machine, user: user) else {
             return end(.failed(.outsideTailnet, machine: machine.name))
         }
         phase = .connecting
         let attempt = UUID()
         current = attempt
-        let target = Target(machine: id, loginUser: user, reportedAddresses: machine.tailnetAddresses, mark: machine.mark)
         let (news, sink) = AsyncStream<News>.makeStream()
         let window = Window(scene: scene, news: sink)
         let watching = Task { [weak self] in
@@ -116,7 +122,7 @@ final class ConnectionWindow {
                 // A list or another window may have saved it while this one asked.
                 let unsaved = failure == .dropped ? await Self.hasNoIdentity(id, in: trust) : false
                 guard attempt == self.current else { return }
-                return self.finished(failure ?? .dropped, unsaved: unsaved)
+                return self.finished(failure ?? .dropped, unsaved: unsaved, attempt)
             }
             self.approval = nil
             self.pageFailed = false
@@ -124,11 +130,13 @@ final class ConnectionWindow {
             self.closePage()
             // Another window may have opened this Machine meanwhile.
             if let other = Sessions.shared[machine], !other.hasEnded {
+                if let replacing { Sessions.shared.remove(replacing) }
                 self.show(other)
                 await terminal.close()
                 return
             }
             let live = LiveSession(machine, terminal)
+            if let replacing { Sessions.shared.remove(replacing) }
             Sessions.shared.add(live)
             self.show(live)
         }
@@ -144,7 +152,10 @@ final class ConnectionWindow {
 
     private static func open(_ target: Target, _ access: any Access, _ ui: Window) async throws(AccessError) -> AccessPTY {
         let link = try await access.connect(target, purpose: .session, ui: ui)
-        do throws(AccessError) { return AccessPTY(try await link.openPTY(), link: link) }
+        do throws(AccessError) {
+            guard !Task.isCancelled else { throw .cancelled }
+            return AccessPTY(try await link.openPTY(), link: link)
+        }
         catch {
             await link.close()
             throw error
@@ -187,8 +198,7 @@ final class ConnectionWindow {
             guard let self, attempt == current else { return }
             switch answer {
             case .open(let now):
-                if let ended { Sessions.shared.remove(ended) }
-                connect(now, user: user(now), access: access, trust: trust, again: true)
+                connect(now, user: user(now), access: access, trust: trust, again: true, replacing: ended)
             case .choose: stay(.choose(last))
             case .removed: stay(.missing(last))
             }
@@ -203,6 +213,7 @@ final class ConnectionWindow {
     /// question: a refusal would count for every window that waits for the same key.
     func leave() {
         current = nil
+        filesCause = nil
         task?.cancel()
         task = nil
         session?.release(id)
@@ -318,8 +329,8 @@ final class ConnectionWindow {
 
     // MARK: End
 
-    private func finished(_ failure: AccessError, unsaved: Bool) {
-        guard let machine else { return }
+    private func finished(_ failure: AccessError, wasOpen: Bool = false, unsaved: Bool, _ attempt: UUID) {
+        guard attempt == current, let machine else { return }
         let approving = approval != nil
         // The question was open here, or in the window that this one waits for.
         let asking: ConnectionEnding.Asking? = (unanswered || elsewhere != nil) && unsaved ? .session : nil
@@ -329,12 +340,12 @@ final class ConnectionWindow {
         approval = nil
         pageFailed = false
         closePage()
-        end(.failed(failure, machine: machine.name, approving: approving, asking: asking))
+        fail(failure, machine, wasOpen: wasOpen, approving: approving, asking: asking)
         switch failure {
         case .hostKeyMismatch(let key):
-            sheet = .mismatch(Mismatch(machine: machine, key: key, wasOpen: false))
+            sheet = .mismatch(Mismatch(machine: machine, key: key, wasOpen: wasOpen))
         case .trust(.mismatch(let key)):
-            sheet = .mismatch(Mismatch(machine: machine, key: key, wasOpen: false))
+            sheet = .mismatch(Mismatch(machine: machine, key: key, wasOpen: wasOpen))
         default: break
         }
     }
@@ -342,6 +353,13 @@ final class ConnectionWindow {
     private func closePage() { if case .approval = sheet { sheet = nil } }
 
     private func end(_ ending: ConnectionEnding) { phase = .ended(ending) }
+
+    /// The short name does not tell two Machines of the list apart.
+    private func fail(_ cause: AccessError, _ machine: Machine, wasOpen: Bool = false, approving: Bool = false,
+                      asking: ConnectionEnding.Asking? = nil) {
+        let name = cause == .chooseMachine ? machine.magicDNSName ?? machine.name : machine.name
+        end(.failed(cause, machine: name, wasOpen: wasOpen, approving: approving, asking: asking, terminal: filesCause == nil))
+    }
 
     /// Access asks from its own tasks. Everything reaches the window on the main actor, in order.
     private struct Window: AccessUI {
@@ -362,5 +380,50 @@ final class ConnectionWindow {
         func confirmSeed(_ prompt: SeedPrompt, attempt: AttemptID) async -> Bool { false }
         func approval(_ url: ApprovalURL, attempt: AttemptID) { news.yield(.approval(url)) }
         func progress(_ stage: AccessStage, attempt: AttemptID) { news.yield(.stage(stage)) }
+    }
+}
+
+// A file visit owns its own instance, using the same questions and Approval
+// pages. FileBrowser owns the login task, the authenticated link and its end.
+extension ConnectionWindow {
+    /// One presentation slot. A new identity warning replaces metadata in this
+    /// same sheet, even before the browser has observed the end of the link.
+    func presentedSheet(files: FilesModel?) -> Sheet? {
+        sheet ?? files?.details.map(Sheet.details)
+    }
+
+    func fileLogin(_ machine: Machine, attempt: UUID, approval: @escaping @Sendable () async -> Void)
+        -> (ui: any AccessUI, finish: @MainActor () async -> Void) {
+        leave()
+        self.machine = machine
+        current = attempt
+        let (news, sink) = AsyncStream<News>.makeStream()
+        let watching = Task { [weak self] in
+            for await item in news {
+                guard let self, current == attempt else { return }
+                heed(item, attempt)
+                if case .approval = item { await approval() }
+            }
+        }
+        return (Window(scene: scene, news: sink), {
+            sink.finish()
+            await watching.value
+        })
+    }
+
+    func isCurrent(_ attempt: UUID) -> Bool { current == attempt }
+
+    func filesOpened(_ attempt: UUID) {
+        guard current == attempt else { return }
+        wait(for: nil)
+        approval = nil
+        closePage()
+        phase = .filesOpen
+    }
+
+    func filesEnded(_ cause: AccessError, attempt: UUID, wasOpen: Bool) {
+        guard current == attempt else { return }
+        filesCause = cause
+        finished(cause, wasOpen: wasOpen, unsaved: false, attempt)
     }
 }

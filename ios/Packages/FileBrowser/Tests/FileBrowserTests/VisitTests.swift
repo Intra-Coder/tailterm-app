@@ -158,12 +158,45 @@ func endDuringReadLink(reason: VisitEnd) async {
     #expect(await remote.closes == 1)
 }
 
-@Test(arguments: [VisitEnd.identityMismatch, .sftpUnavailable, .refused])
+@Test(arguments: [VisitEnd.identityMismatch, .machineRemoved, .chooseMachine, .sftpUnavailable, .refused])
 func failedOpening(reason: VisitEnd) async {
     let browser = Browser(machine: 7) { _, _ in .failure(reason) }
     await browser.send(.start)
     #expect(await browser.state.phase == .ended(reason))
     #expect(await browser.state.canReconnect == (reason == .refused))
+}
+
+/// The folder stays on the screen, and neither a tap nor Back dials again.
+@Test func choosingTheMachineKeepsTheFolderAndDialsNothing() async throws {
+    let remote = MachineDouble([folder("d")])
+    await remote.populate(path("/h/d"), [file("a")])
+    let opened = Counter()
+    let browser = Browser(machine: 7) { _, _ in await opened.next() == 1 ? .success(remote) : .failure(.chooseMachine) }
+    await browser.send(.start)
+    await browser.send(.open(folder("d"), in: path("/h")))
+    await browser.send(.editPath)
+    await remote.finish(.dropped)
+    try await eventually { await browser.state.phase == .ended(.dropped) }
+    await browser.send(.reconnect)
+    #expect(await browser.state.phase == .ended(.chooseMachine))
+    await browser.send(.open(file("a"), in: path("/h/d")))
+    await browser.send(.crumb(path("/h")))
+    await browser.send(.reconnect)
+    #expect(await opened.count == 2)
+    let state = await browser.state
+    #expect(state.folder == path("/h/d"))
+    #expect(state.entries == [file("a")])
+    #expect(state.field == nil)
+    #expect(!state.canReconnect)
+    #expect(state.backLeavesVisit)
+    await browser.send(.back)
+    #expect(await browser.state.phase == .closed)
+    #expect(await opened.count == 2)
+}
+
+private actor Counter {
+    private(set) var count = 0
+    func next() -> Int { count += 1; return count }
 }
 
 @Test func supersededAndRefresh() async throws {
@@ -474,6 +507,27 @@ func reconnectByTap(event: BrowserEvent) async throws {
     #expect(await browser.state.showHidden)
     #expect(await browser.state.listedWithHidden)
     #expect(await browser.state.entries == [file(".env")])
+}
+
+@Test func lostFilesReopenTheSameFolder() async throws {
+    let old = MachineDouble([folder("d")])
+    await old.populate(path("/h/d"), [])
+    let new = MachineDouble()
+    await new.populate(path("/h/d"), [file("novo")])
+    let attempts = Attempts()
+    let browser = Browser(machine: 7) { _, _ in await attempts.next() == 1 ? .success(old) : .success(new) }
+    await browser.send(.start)
+    await browser.send(.open(folder("d"), in: path("/h")))
+    await old.finish(.sftpLost)
+    try await eventually { await browser.state.phase == .ended(.sftpLost) }
+    #expect(await browser.state.canReconnect)
+    #expect(await browser.state.failure?.target == .folder(path("/h/d")))
+    // Back still goes to the previous folder.
+    #expect(await !browser.state.backLeavesVisit)
+    await browser.send(.reconnect)
+    #expect(await browser.state.phase == .ready)
+    #expect(await browser.state.folder == path("/h/d"))
+    #expect(await browser.state.entries == [file("novo")])
 }
 
 @Test func unavailableWithHistory() async throws {

@@ -9,8 +9,9 @@ consulta possível não há gesto de atualizar ou botão de repetição da rede.
 Tentar de novo relê uma preferência após falha local.
 
 Tocar na linha abre a página da conexão, descrita em [Conexão](#conexão). O botão ⋯
-e o menu de contexto abrem Opções. Não há consulta real, Sessão, Arquivos
-nem Tela remota. Tirar da lista manual e Remover ficam em Opções, conforme
+e o menu de contexto oferecem Opções e, com Acesso, [Arquivos](Files.md).
+Não há consulta real, Sessão ligada nem Tela remota. Tirar da lista manual e
+Remover ficam em Opções, conforme
 [Machines](../Machines/README.md#homônimas-retirar-e-remover-na-tela).
 O cache serve à apresentação da lista. Não autoriza conexão. Abrir Opções nunca muda Recentes.
 Abrir uma Sessão ainda não grava em Recentes: P-025 continua pendente, e falta só ligar `MachineList.opened`.
@@ -147,7 +148,7 @@ teste. Esses nomes só existem com `TAILTERMTEST`, e `test-code.sh` os procura n
 - A janela que espera a resposta de outra mostra "Responda na outra janela", com Mostrar e
   Cancelar. Mostrar segue `elsewhere`, a janela que pergunta agora. Nunca responde nem cria
   janela: se a outra fechou, nada abre, e se o sistema recusar, a página diz.
-- Tentar de novo não conecta a uma Máquina que saiu da lista.
+- Tentar de novo segue a regra de [reabertura](#reabrir-a-mesma-máquina).
 - Fechar a página de Aprovação não cancela o login. O painel permite reabri-la. O aviso
   atrasado de uma página não fecha a seguinte. Só a
   URL aceita por Access abre, e nunca vai a log.
@@ -175,6 +176,66 @@ A ponte com o framework é provada em `BridgeTests`, também nos dois aparelhos:
 dois sentidos, fim retido, canais recusados, aviso antes da recusa, espera por
 Aprovação e 100 ciclos de abrir e cancelar.
 
+## Reabrir a mesma Máquina
+
+Reconectar em Arquivos e na Sessão e Tentar de novo na conexão perguntam a uma só regra,
+`MachineList.reopening`, em `Reopening.swift`. A janela guarda a Máquina da
+última resposta, que nunca sabe menos que a anterior, a não ser a marca.
+
+| O que a lista tem agora | Resposta |
+| --- | --- |
+| A mesma identidade (`MachineID`), ou uma única Máquina descoberta no endereço com que a aberta foi adicionada | Abre como está na lista, com o usuário das Opções atuais e a marca do cadastro atual. Sem marca na linha, o login é recusado. |
+| Uma parecida com outro nome completo, ou duas Máquinas no mesmo endereço da entrada manual | Pede para escolher. |
+| A mesma, mas repetida na consulta e por isso sem identidade | Pede para escolher. |
+| Só uma linha adicionada, sem nome completo, com toda a lista legível | Pede para escolher. |
+| Nada dela, e alguma fonte não respondeu, está bloqueada ou danificada | Abre com o último estado conhecido. O Acesso ainda confere a confiança. |
+| Nada dela, com toda a lista legível | Removida. É a única resposta definitiva. |
+
+A lista é legível quando a última consulta respondeu e as Máquinas adicionadas,
+o cadastro e a confiança puderam ser lidos. Uma Máquina adicionada pelo nome
+curto e depois descoberta também pede escolha, porque a tailnet dela nunca foi
+vista. Opções ilegíveis conservam o último usuário.
+
+Limite conhecido: a Máquina reaberta é a certa, mas o usuário de login pode estar errado. O usuário salvo sob o endereço
+de uma entrada manual pode se perder da segunda reabertura em diante, quando ela já
+foi descoberta. As Opções por `MachineID` tiraram o alcance dos outros casos: uma
+homônima não empresta mais as dela, e o nome completo é a mesma chave antes e depois
+da descoberta. Para contornar, volte à lista, confira o usuário em Opções e abra pela
+linha.
+
+“Pede para escolher” tem causa própria, `AccessError.chooseMachine`, que só o app
+produz. Em Arquivos e na conexão o aviso é o mesmo: “Escolha a máquina na lista”
+e “O Tailterm não conseguiu confirmar qual delas é {máquina} e não se conectou.”,
+com o nome completo na tailnet ou, sem ele, o nome curto ou endereço. A única ação
+é Ver máquinas, que leva à lista e abre a lateral recolhida do iPad. Se Arquivos
+veio de uma Sessão, ela continua aberta: ao lado da lista no iPad e fora da vista
+na pilha, onde a lista é outra página. Nada conecta antes de a pessoa tocar numa
+Máquina. Se o aviso de proteção ocupa o lugar da lista, Ver máquinas leva a ele. Enquanto o
+aviso de escolha está na janela, nenhuma linha da lista aparece como atual. Ver máquinas fecha
+a busca, que poderia esconder uma homônima, e pede o foco do VoiceOver para o título da lista ou
+do aviso de proteção, nunca para uma linha: qual delas é a certa só a pessoa sabe. O
+VoiceOver lê título e texto de uma vez. `trust(.refreshRequired)` continua com o
+texto e as ações dele.
+
+Sem consulta real não há prova de remoção. Quem fizer Remover precisa encerrar
+as janelas daquela Máquina na hora, em vez de esperar esta regra. O login disca o
+nome completo, e as telas mostram o curto. Quando há homônimas, o completo aparece na lista,
+em Opções e nas folhas de identidade, e não no título de Arquivos nem da conexão.
+
+A resposta leva a marca do cadastro (`IdentityMark`). Se a Máquina mudou de dono ou a
+confiança foi redefinida e ela já não está na lista, a marca antiga não vale e o login
+recusa, sem herdar Opções. Atualize a lista e abra pela linha.
+
+O aviso de proteção e uma visita aberta não se atrapalham: a pasta fica, a confiança
+danificada recusa a reconexão, e depois de redefini-la o login pergunta a identidade.
+Ver `theProtectionNoticeAndAnOpenFolderLeaveEachOtherAlone` e, com os dois na tela do iPad,
+`testProtectionNoticeBesideAnOpenFolder`.
+
+`AppTests/ReopeningTests.swift` percorre 81 estados das quatro fontes com cinco
+tipos de linha, em Arquivos e na conexão. `ReopeningTests` de Machines cobre
+nomes, endereços, consultas sem resposta e Opções. `testNoRowIsTheCurrentOneWhileInDoubt`, em
+Arquivos e na conexão, monta no iPad a lista com as duas homônimas ao lado do aviso.
+
 ## Sessão
 
 A página da Máquina mostra o terminal enquanto há Sessão, no lugar da página de conexão. O código está em
@@ -190,8 +251,8 @@ A página da Máquina mostra o terminal enquanto há Sessão, no lugar da págin
 
 Regras:
 
-- A Sessão guarda a identidade da Máquina com que abriu e nunca a troca. Só `Machine.isSame`, em `SameMachine.swift`, diz
-  qual linha é a dela, com a regra e a interface de `MachineList.reopening`, do PR, que a substitui na junção. O nome
+- A Sessão guarda a identidade da Máquina com que abriu. Máquinas, Arquivos e Sessão usam o mesmo `MachineID`.
+  `ConnectionIdentity` acompanha a primeira associação inequívoca na lista, e `MachineList.reopening` decide se cabe outro login. O nome
   completo é a identidade. Um nome curto só vale para uma linha que também não tem nome completo. Uma Sessão aberta por
   IP fica com o primeiro nome completo que veio com ele: o endereço pode passar a outra Máquina com a conexão viva
   (`testAnAddressKeepsTheFirstNameThatCameWithIt`). O usuário e as opções vêm sempre da própria linha
@@ -203,6 +264,9 @@ Regras:
   seção, e antes de a lista chegar ela não existe
   (`testAShortNameNeverBecomesOneOfTwoMachines`, `testARowWithAProblemHidesNoSession`, `testASessionOutsideTheListStaysWithinReachUntilItCloses`,
   `testTwoSessionsOfOneRowAreBothWithinReach`, `testNothingIsOutsideAListThatHasNotCome`).
+- Sessão e Arquivos usam enlaces distintos. Alternar entre eles na mesma janela mantém a visita e a Sessão da mesma Máquina.
+  Remover encerra os enlaces daquela identidade. Para uma Sessão aberta por endereço e depois associada a um nome completo,
+  Remover conta e encerra a Sessão também pelo primeiro nome completo associado.
 - Reconectar só tira a Sessão encerrada quando outra a substitui. Se a Máquina saiu da lista ou há homônimas, a última saída
   continua à vista, com o motivo e Ver máquinas (`testReconnectingToARemovedMachineOpensNothing`).
 - O que a pessoa digita chega na ordem, uma vez, só à Máquina e pela janela em que ela digitou, e só depois de a conexão
@@ -383,7 +447,9 @@ GitHub-hosted macOS 26 runs Xcode 26.5 in parallel for iPhone and iPad.
 
 The check builds Release for generic iOS with signing disabled. It creates
 one disposable simulator of each family and runs the hosted unit tests and
-UI tests in Debug. The unit tests measure the bundled font at 12 pt. For
+UI tests in Debug. Drafts select changed UI test classes when possible.
+[Files](Files.md) describes the fallback and the full run on ready and main.
+The unit tests measure the bundled font at 12 pt. For
 each family, inspect Machines, Session and Files in portrait and landscape,
 light and dark. On iPad the UI test also lays out 320, 375, 500, 744, 834,
 1133, 1194 and 1366 pt in each appearance. These are fixed-width views
@@ -395,9 +461,10 @@ The log and exported attachments stay in the local results directory or
 the seven-day CI artifact. Check for clipping, correct Back destinations
 and the three simultaneous areas at 1366 pt.
 
-Before creating each simulator, the check reserves an unused name in its
-private work directory. It records the UUID there directly from simctl.
-The EXIT trap and an independent `always()` step use the same cleanup.
+Before creating each simulator, the check reserves an unused name and
+records the UUID directly from simctl. Local reservations live in the work
+directory. The EXIT trap and an independent
+`always()` step use the same cleanup.
 Only a unique match for the reserved name and, when available, the recorded
 UUID can be deleted. Pre-existing Tailterm names are listed for diagnosis
 because an owner may be running a local check. The build step has a 70-minute
@@ -420,13 +487,15 @@ iPad test runner marks the beginning and end of the interaction in its own
 temporary directory. The Mac records this interval on the disposable simulator,
 then compresses it with `avconvert`. No physical device or desktop is recorded.
 
-The log holds 14 JPEG sheets (180 KiB each at most), individual PNGs
-(320 KiB each at most) and twelve MP4 recordings (3.9 MB each at most) in
+A full run logs 14 JPEG sheets (180 KiB each at most), individual PNGs
+(320 KiB each at most) and sixteen MP4 recordings (3.9 MB each at most) in
 collapsed groups. The recordings cover the sidebar, adding a Machine,
 saving Seeds, moving a key, connecting and using a Session on each device, two windows at the same question,
 leaving the manual list, removing a Machine, and a removal in the window beside an edit.
-A draft that runs only some classes prints only what those left. The allowlist in `extract-sheets.py`
-enumerates the expected names.
+The iPhone also records the reset of the trust.
+On both devices, Files records navigation and recovery in separate clips. A partial run
+includes only the selected classes. The allowlist in `extract-sheets.py`
+enumerates the expected names by class.
 Each file uses 4096-character base64 chunks and its own SHA-256 digest. To extract them, use the numeric job IDs for both simulator jobs and a new directory.
 
 ```sh

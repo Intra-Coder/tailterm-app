@@ -86,12 +86,12 @@ final class LiveSession: Identifiable {
     @ObservationIgnored private var owed: Loss?
     /// How many times something was lost.
     @ObservationIgnored private var losses = 0
-    /// The first Machine with a full name that stood for a Session opened by its address.
-    @ObservationIgnored private var bound: Machine?
+    private var location: ConnectionIdentity
 
     init(_ machine: Machine, _ terminal: any LoginTerminal, checkLimit: Duration = .seconds(10), comingLimit: Duration = .seconds(10),
          reading: (any Session)? = nil) {
         self.machine = machine
+        location = ConnectionIdentity(machine)
         self.terminal = terminal
         self.checkLimit = checkLimit
         self.comingLimit = comingLimit
@@ -108,19 +108,12 @@ final class LiveSession: Identifiable {
 
     var hasEnded: Bool { if case .ended = state { true } else { isClosed } }
 
-    /// Whether this row stands for it. An address may pass to another Machine while the connection lives, so
-    /// the first full name that comes with it stays.
-    func isOf(_ row: Machine) -> Bool {
-        guard let bound, row.magicDNSName != nil else {
-            let same = machine.isSame(row)
-            if same, row.magicDNSName != nil { bound = row }
-            return same
-        }
-        return bound.isSame(row)
-    }
+    func isOf(_ row: Machine) -> Bool { location.matches(row) }
+
+    func follow(_ rows: [Machine]) { location.follow(rows) }
 
     /// What Reconectar looks for.
-    var identity: Machine { bound ?? machine }
+    var identity: Machine { location.machine }
 
     // MARK: Reading
 
@@ -144,7 +137,7 @@ final class LiveSession: Identifiable {
         if value != status { status = value }
     }
 
-    private func finish(_ reason: EndReason) {
+    private func finish(_ reason: EndReason, cause: AccessError? = nil) {
         guard !hasEnded else { return }
         showsCheck = false
         stopBringing()
@@ -155,10 +148,10 @@ final class LiveSession: Identifiable {
         case .remoteExit(0): isClosed = true
         case .closedByOwner where !gaveUp: isClosed = true
         default:
-            state = .ended(.of(gaveUp ? .dropped : reason, cause: gaveUp ? nil : terminal.cause, machine: machine.name, away: away,
+            state = .ended(.of(gaveUp ? .dropped : reason, cause: cause ?? (gaveUp ? nil : terminal.cause), machine: machine.name, away: away,
                                unsent: unsent))
         }
-        if isClosed || terminal.cause == .machineRemoved { forgetCopy() }
+        if isClosed || cause == .machineRemoved || terminal.cause == .machineRemoved { forgetCopy() }
         // Nothing to come back to. A window that shows it still has it.
         if isClosed { Sessions.shared.remove(self) }
         canvas?.settleFocus()
@@ -167,6 +160,14 @@ final class LiveSession: Identifiable {
     func disconnect() {
         let session = owner.session
         Task { await session.close() }
+    }
+
+    /// Access watches the name it actually dialled. Only the app knows the full name first seen later.
+    func removedByFullName(_ id: MachineID) {
+        guard identity.id == id, machine.id != id else { return }
+        forgetCopy()
+        finish(.dropped, cause: .machineRemoved)
+        disconnect()
     }
 
     // MARK: Windows
@@ -532,7 +533,7 @@ extension LiveSession: Equatable {
 }
 
 /// Every open terminal of the app, one for each Machine until tabs exist. Which Machine is which is only
-/// for `Machine.isSame` to say, and a Session keeps the one that it opened with.
+/// for `ConnectionIdentity` to say, and a Session keeps the one that it opened with.
 @Observable @MainActor
 final class Sessions {
     static let shared = Sessions()
@@ -540,6 +541,7 @@ final class Sessions {
     @ObservationIgnored private var observers: [any NSObjectProtocol] = []
     /// A login may end while the app is out, and its Session needs the check of the return too.
     @ObservationIgnored private var away = false
+    @ObservationIgnored private var removalObserver: TrustObservation?
 
     private init() {
         for (name, back) in [(UIApplication.didEnterBackgroundNotification, false),
@@ -557,6 +559,10 @@ final class Sessions {
         })
     }
 
+    func follow(_ rows: [Machine]) {
+        for live in all { live.follow(rows) }
+    }
+
     /// nil when there is none, or it closed with nothing to show.
     subscript(_ machine: Machine) -> LiveSession? {
         all.first { $0.isOf(machine) && !$0.isClosed }
@@ -565,8 +571,8 @@ final class Sessions {
     /// The Sessions, open or ended, that no row goes back to: the Machine left the list, it was opened by a short
     /// name that the tailnet has since given to others, or its row already goes to another Session.
     func outside(_ rows: [Machine]) -> [LiveSession] {
-        // A row with a problem has no button.
-        let shown = rows.filter { $0.problem == nil }.compactMap { self[$0] }
+        // A row without a mark cannot lead back to a Session. Its own entry remains available.
+        let shown = rows.filter { $0.mark != nil }.compactMap { self[$0] }
         return all.filter { live in !live.isClosed && !shown.contains { $0 === live } }
     }
 
@@ -583,8 +589,18 @@ final class Sessions {
     /// With an open Session, also those that already left the list.
     var machines: [MachineID] { all.filter { !$0.hasEnded }.compactMap(\.machine.id) }
 
+    func observeRemoval(in trust: TrustStore) {
+        removalObserver?.cancel()
+        removalObserver = trust.observe { [weak self] event in
+            guard case .removed(let id) = event else { return }
+            Task { @MainActor in
+                for live in self?.all ?? [] { live.removedByFullName(id) }
+            }
+        }
+    }
+
     /// Open on this Machine now, in sight or not. Removing the Machine ends them.
-    func open(on id: MachineID) -> Int { all.count { $0.machine.id == id && !$0.hasEnded } }
+    func open(on id: MachineID) -> Int { all.count { ($0.identity.id == id || $0.machine.id == id) && !$0.hasEnded } }
 
     /// Whether there is still something to go back to.
     func has(_ live: LiveSession) -> Bool { !live.isClosed && all.contains { $0 === live } }

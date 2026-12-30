@@ -120,6 +120,11 @@ jobs:
           if [[ -n ${failed:-} ]]; then tail -n 200 "$RUNNER_TEMP/tests.log"; exit 1; fi
           if grep -- '--- SKIP' "$RUNNER_TEMP/tests.log"; then echo '::error::No test may be skipped here'; exit 1; fi
           "${run[@]}" go test -race -count=1 -v -timeout 2m -tags tailtermtest -run '^TestTestServer$' .
+          # The server that the tests of the app use.
+          "${run[@]}" go test -race -count=1 -v -timeout 2m ./testserver | tee "$RUNNER_TEMP/server.log"
+          for name in $(sed -n 's/^func \(Test[A-Za-z]*\)(.*/\1/p' testserver/*_test.go); do
+            grep -q "^--- PASS: $name " "$RUNNER_TEMP/server.log" || { echo "::error::$name did not run"; exit 1; }
+          done
           "${run[@]}" python3 mutations.py
 
       - name: State what this check does not cover

@@ -27,6 +27,7 @@ struct MachineServices: Sendable {
         await DeviceEvents.shared.start()
         let services = await compose(composition, trust: composition.trust())
         await DeviceEvents.shared.attach(services.list)
+        await Sessions.shared.observeRemoval(in: services.trust)
         return services
     }
 
@@ -109,15 +110,14 @@ struct MachineServices: Sendable {
         return machine?.defaultLoginUser ?? "alex"
     }
 
+    /// What a window that had this Machine open may do now. Files and the connection page both ask here.
+    func reopening(_ machine: Machine) async -> Reopening {
+        let problem = await trust.recoveryStatus().problem
+        return await list.reopening(machine, trusted: problem == nil)
+    }
+
     func user(_ machine: Machine) -> String {
         machine.loginUser == machine.defaultLoginUser ? defaultUser(machine) : machine.loginUser
-    }
-}
-
-extension MachineServices {
-    /// What a window that had this Machine open may do now.
-    func reopening(_ last: Machine) async -> Reopening {
-        last.reopening(in: await list.state)
     }
 }
 

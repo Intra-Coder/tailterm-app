@@ -28,6 +28,8 @@ final class MachinesWindow {
     let reset = TrustReset()
     var seedDamage = false
     var position: String?
+    /// The Machine whose Files closed. Its row takes the focus, without moving the list.
+    var returningFromFiles: String?
     /// The row that takes the focus when the open sheet has gone.
     private var landing: String?
     /// A Machine that may leave the list while its Options are open, and the row below it.
@@ -37,6 +39,21 @@ final class MachinesWindow {
     /// With a space, like the others here that are not rows: no name of a Machine has one.
     static let title = "list title", source = "list source"
     fileprivate(set) var focus: String?
+    private var choosing = false
+
+    /// The owner comes to pick a Machine. The one that was open may be any of the rows, so none takes
+    /// the focus, and no search hides one of them.
+    func choose() {
+        returningFromFiles = nil
+        browser.closeSearch()
+        choosing = true
+    }
+
+    /// The page that led here is gone. Before that, VoiceOver would follow the end of its transition.
+    func arrive() {
+        if choosing { focus = Self.title }
+        choosing = false
+    }
 
     /// Leaves the sheet for a row of the list.
     func show(_ id: MachineID) {
@@ -112,8 +129,11 @@ struct MachinesView: View {
     let connected: Machine?
     /// The Session on the page of this window.
     let shown: LiveSession?
+    /// Which row is the open Machine is what the owner still has to say, so none is the current one.
+    let inDoubt: Bool
     let open: (Page) -> Void
     let connect: (Machine) -> Void
+    let files: (Machine) -> Void
     let goBack: (LiveSession) -> Void
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var size
@@ -241,7 +261,8 @@ struct MachinesView: View {
             .foregroundStyle(palette.color(.onSurface))
             .scrollDismissesKeyboard(.interactively)
             .scrollPosition(id: $window.position)
-            .onChange(of: window.focus) { _, row in
+            // Also what was asked before this list was on the screen, as when the sidebar opens for it.
+            .onChange(of: window.focus, initial: true) { _, row in
                 guard let row else { return }
                 window.focus = nil
                 // The position above does not move a List. The title scrolls away like any row.
@@ -269,7 +290,10 @@ struct MachinesView: View {
         case .idle:
             if let notice {
                 band {
+                    // It takes the place of the list, and of its title.
                     Text(notice.title).font(.headline).accessibilityAddTraits(.isHeader)
+                        .accessibilityFocused($focused, equals: MachinesWindow.title)
+                        .id(MachinesWindow.title)
                     Text(notice.text)
                     retryStorage
                     if notice.resets {
@@ -532,9 +556,10 @@ struct MachinesView: View {
             let user = machine.knowsOptions ? window.services?.user(machine) ?? machine.loginUser : nil
             let manual = machine.status == .unknown
             let status = manual ? "adicionada manualmente" : machine.status == .online ? "online" : "offline"
-            let live = Sessions.shared[machine]
+            let live = machine.mark == nil ? nil : Sessions.shared[machine]
             let session = live.map { $0.hasEnded ? "Sessão encerrada" : "Sessão aberta" }
             let action = session != nil ? "Voltar a" : demo || connects ? "Conectar a" : "Opções de"
+            let sampleID = text.isRepeated ? machine.rowID : machine.name
             let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
             layout {
                 Button {
@@ -579,14 +604,34 @@ struct MachinesView: View {
                 .accessibilityInputLabels(text.voiceNames)
                 .accessibilityAddTraits(isSelected(machine, demo: demo) ? .isSelected : [])
                 .accessibilityFocused($focused, equals: takesFocus ? machine.rowID : machine.recentID)
-                .accessibilityAction(named: "Opções") { window.sheet = .options(machine) }
-                .accessibilityIdentifier(demo ? "machine-1" : window.services?.sample == true ? "row-" + (text.isRepeated ? machine.rowID : machine.name) : "machine")
-                .accessibilityFocused($heard, equals: live?.id.uuidString ?? "machine-" + machine.rowID)
-                Button { window.sheet = .options(machine) } label: {
-                    Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                .accessibilityActions {
+                    if machine.mark != nil, window.services?.access != nil {
+                        Button("Arquivos") { files(machine) }
+                    }
                 }
-                .buttonStyle(.borderless)
-                .accessibilityLabel(text.optionsLabel)
+                .accessibilityAction(named: "Opções") { window.sheet = .options(machine) }
+                .accessibilityIdentifier(demo ? "machine-1" : window.services?.sample == true ? "row-" + sampleID : "machine")
+                .accessibilityFocused($heard, equals: live?.id.uuidString ?? "machine-" + machine.rowID)
+                if window.services?.access != nil {
+                    Menu { options(machine) } label: {
+                        Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Ações de \(text.spoken)")
+                    .accessibilityIdentifier(window.services?.sample == true ? "actions-" + sampleID : "machine-actions")
+                } else {
+                    Button { window.sheet = .options(machine) } label: {
+                        Image(systemName: "ellipsis").frame(width: 44, height: 44)
+                    }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel(text.optionsLabel)
+                }
+            }
+            .onChange(of: window.returningFromFiles, initial: true) { _, row in
+                if takesFocus, row == machine.rowID {
+                    focused = row
+                    window.returningFromFiles = nil
+                }
             }
             .contextMenu { options(machine) }
             .listRowBackground(Color("Surface"))
@@ -594,13 +639,18 @@ struct MachinesView: View {
     }
 
     private func isSelected(_ machine: Machine, demo: Bool) -> Bool {
+        guard !inDoubt else { return false }
         if demo { return selected == 1 }
+        guard machine.mark != nil else { return false }
         // An address may have gone to another Machine since. The Session is still of the one that it opened.
         if let shown { return Sessions.shared[machine] === shown }
-        return connected?.isSame(machine) == true
+        return connected?.id == machine.id
     }
 
-    private func options(_ machine: Machine) -> some View {
+    @ViewBuilder private func options(_ machine: Machine) -> some View {
+        if machine.mark != nil, window.services?.access != nil {
+            Button("Arquivos", systemImage: "folder") { files(machine) }.accessibilityIdentifier("browse-files")
+        }
         Button("Opções", systemImage: "slider.horizontal.3") { window.sheet = .options(machine) }
     }
 }

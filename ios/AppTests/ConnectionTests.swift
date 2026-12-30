@@ -8,7 +8,7 @@ final class ConnectionTests: XCTestCase {
     func testEndingsSayWhatHappenedAndWhatToDo() {
         func ending(_ error: AccessError, wasOpen: Bool = false, approving: Bool = false,
                     asking: ConnectionEnding.Asking? = nil) -> ConnectionEnding {
-            .failed(error, machine: "aurora", wasOpen: wasOpen, approving: approving, asking: asking)
+            .failed(error, machine: "aurora", wasOpen: wasOpen, approving: approving, asking: asking, terminal: true)
         }
         let general = "Não foi possível conectar a aurora"
         for error in [AccessError.vpnOff, .unreachable, .outsideTailnet, .loginRefused, .policyDenied, .unknownLoginUser, .dropped] {

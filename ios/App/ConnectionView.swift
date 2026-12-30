@@ -8,6 +8,7 @@ struct ConnectionView: View {
     let retry: () -> Void
     let back: () -> Void
     let options: () -> Void
+    let machines: () -> Void
     /// Brings the window that asks to the front.
     let show: () -> Void
     @Environment(\.colorScheme) private var scheme
@@ -50,11 +51,13 @@ struct ConnectionView: View {
                 .frame(minHeight: 44).accessibilityHidden(true)
             Text(verbatim: title)
                 .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                .accessibilityLabel(Text(verbatim: spoken ?? title))
                 .accessibilityFocused($titleFocused)
                 .accessibilityIdentifier("connection-title")
             if let text {
                 Text(verbatim: text).font(.body).foregroundStyle(palette.color(.onSurfaceVariant))
                     .accessibilityIdentifier("connection-text")
+                    .accessibilityHidden(spoken != nil)
             }
             if window.pageFailed, let address = window.approval?.text {
                 Text(verbatim: address).font(.body.monospaced()).textSelection(.enabled)
@@ -75,7 +78,7 @@ struct ConnectionView: View {
         case .connecting where window.elsewhere != nil: Image(systemName: "macwindow.on.rectangle")
         case .connecting where window.approval == nil: ProgressView().controlSize(.large)
         case .connecting: Image(systemName: "person.badge.key")
-        case .open: EmptyView()
+        case .open, .filesOpen: EmptyView()
         case .unavailable: Image(systemName: "lock")
         case .ended: Image(systemName: "xmark.circle")
         }
@@ -88,9 +91,14 @@ struct ConnectionView: View {
         case .connecting where window.pageFailed: "Não foi possível abrir a página"
         case .connecting where window.approval != nil: "\(name) pede sua aprovação"
         case .connecting: "Conectando a \(name)…"
-        case .open: name
+        case .open, .filesOpen: name
         case .ended(let ending): ending.title
         }
+    }
+
+    /// The title then says the text too, and VoiceOver reads both when it moves there.
+    private var spoken: String? {
+        if case .ended(let ending) = window.phase { ending.spoken } else { nil }
     }
 
     private var text: String? {
@@ -101,7 +109,7 @@ struct ConnectionView: View {
         case .connecting where window.pageFailed: "Abra este endereço em outro aparelho:"
         case .connecting where window.approval != nil:
             "Entre no Tailscale e aprove o acesso. A conexão continua sozinha. Pode levar até 30 minutos."
-        case .connecting, .open: nil
+        case .connecting, .open, .filesOpen: nil
         case .ended(let ending): ending.text
         }
     }
@@ -117,13 +125,14 @@ struct ConnectionView: View {
                 action(window.pageFailed ? "Tentar abrir" : "Abrir página", "approval-open", prominent: true) { window.openPage() }
                 action("Cancelar", "connection-cancel", back)
             case .connecting: action("Cancelar", "connection-cancel", back)
-            case .open: EmptyView()
+            case .open, .filesOpen: EmptyView()
             case .ended(let ending):
                 if let text = ending.retry { action(text, "connection-retry", prominent: true, retry) }
                 switch ending.second {
                 case .back: action("Voltar", "connection-back", back)
-                case .list: action("Ver máquinas", "connection-list", prominent: true, back)
+                case .list: action("Ver máquinas", "connection-list", prominent: true, machines)
                 case .options: action("Opções da máquina", "connection-options", options)
+                case .machines: action("Ver máquinas", "connection-machines", prominent: true, machines)
                 }
             }
         }

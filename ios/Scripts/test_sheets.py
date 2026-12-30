@@ -16,6 +16,7 @@ from ui_selection import ALL, RECORDINGS, clips
 mode, folder = sys.argv[1], Path(sys.argv[2])
 selections = {name: [name] for name in ALL if name in MEDIA} | {"all": ALL}
 selections["asymmetric"] = ["ConnectionGalleryTests"]
+selections["asymmetric-files"] = ["FilesGalleryTests"]
 selections["phone"] = ["ManualNoticeUITests"]
 selections["session"] = ["SessionUITests", "SessionGalleryTests", "ListGalleryTests"]
 gallery = Path(__file__).parents[1] / "AppTests/ConnectionGalleryTests.swift"
@@ -25,10 +26,10 @@ for selection, classes in selections.items():
     results = folder / selection
     if mode == "prepare":
         results.mkdir(parents=True)
-        if selection in ("asymmetric", "phone", "session"):
+        if selection in ("phone", "session") or selection.startswith("asymmetric"):
             groups = {"iPhone": ("first", classes)}
-            if selection == "asymmetric":
-                groups["iPad"] = ("rest", ["ConnectionUITests"])
+            if selection.startswith("asymmetric"):
+                groups["iPad"] = ("rest", [classes[0].replace("Gallery", "UI")])
             elif selection == "session":
                 groups["iPad"] = ("first", classes)
             for family, (phase, names) in groups.items():
@@ -36,7 +37,8 @@ for selection, classes in selections.items():
                 batch(root, family, set(names), False)
                 (root / family).mkdir()
                 (root / family / "manifest.json").write_text("[]")
-                (root / "iPad-connect.mp4").touch()
+                for clip in ("connect", "files", "files-retry"):
+                    (root / f"iPad-{clip}.mp4").touch()
                 (root / (family + "-session.mp4")).touch()
             (results / "ui-classes").write_text(";".join(f + ":" + ",".join(ns) for f, (_, ns) in groups.items()))
             continue

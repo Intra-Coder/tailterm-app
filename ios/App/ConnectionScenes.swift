@@ -10,6 +10,7 @@ final class ConnectionScenes {
     private struct Entry {
         weak var scene: UIWindowScene?
         weak var connection: ConnectionWindow?
+        weak var files: FilesModel?
     }
     private var entries: [UUID: Entry] = [:]
 
@@ -20,14 +21,15 @@ final class ConnectionScenes {
         }
     }
 
-    func keep(_ scene: UIWindowScene, for connection: ConnectionWindow) {
+    func keep(_ scene: UIWindowScene, for connection: ConnectionWindow, files: FilesModel? = nil) {
         entries = entries.filter { $0.value.connection != nil }
-        entries[connection.scene] = Entry(scene: scene, connection: connection)
+        entries[connection.scene] = Entry(scene: scene, connection: connection, files: files)
     }
 
     /// The window was closed. SwiftUI may keep its state for longer than the question may wait.
     func closed(_ id: ObjectIdentifier) {
         for (key, entry) in entries where entry.scene.map(ObjectIdentifier.init) == id {
+            entry.files?.close()
             entry.connection?.leave()
             entries[key] = nil
         }

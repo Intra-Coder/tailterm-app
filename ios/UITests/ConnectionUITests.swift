@@ -7,10 +7,10 @@ final class ConnectionUITests: XCTestCase {
     @MainActor private lazy var app = XCUIApplication()
     @MainActor private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
-    /// What was on the page when it failed goes to the log.
-    override func tearDownWithError() throws {
-        guard let testRun, testRun.totalFailureCount > 0 else { return }
-        MainActor.assumeIsolated { print(XCUIApplication().debugDescription) }
+    override func tearDown() async throws {
+        // The log is all that is left of a failure on the Mac.
+        guard (testRun?.totalFailureCount ?? 0) > 0 else { return }
+        await MainActor.run { print(XCUIApplication().debugDescription) }
     }
 
     @MainActor
@@ -202,6 +202,88 @@ final class ConnectionUITests: XCTestCase {
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
         XCTAssertFalse(terminal.exists)
         if !pad { expectList() }
+    }
+
+    /// The list has the same name in another tailnet by the time of the second try.
+    @MainActor
+    func testChoosingTheMachineIsLeftToTheOwner() {
+        // The sheet takes the first tap: testOnlyTheTrustButtonTrusts is the one that proves the delay.
+        launch(flags: ["-sample-homonym"], stillness: 0)
+        tap("row-aurora")
+        expectSheet("Confirmar a identidade de aurora")
+        tap("identity-trust")
+        expectTerminal()
+        XCTAssertTrue(app.staticTexts["sheet-title"].waitForNonExistence(timeout: 5))
+        disconnect()
+        expect("Desconectado de aurora")
+        tap("connection-retry")
+        // One reading for VoiceOver, title and text.
+        expect("Escolha a máquina na lista. O Tailterm não conseguiu confirmar qual delas é aurora.exemplo.ts.net e não se conectou.")
+        for id in ["connection-retry", "connection-back", "connection-options"] { XCTAssertFalse(app.buttons[id].exists, id) }
+        shot("choose")
+        tap("connection-machines")
+        expectList()
+        XCTAssertFalse(app.staticTexts["sheet-title"].exists)
+    }
+
+    /// On the iPad in this position the list stays beside the page.
+    @MainActor
+    private func turnToLandscape() {
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let window = app.windows.firstMatch
+        let deadline = Date().addingTimeInterval(8)
+        while window.frame.width < window.frame.height && Date() < deadline { Thread.sleep(forTimeInterval: 0.1) }
+        XCTAssertGreaterThan(window.frame.width, window.frame.height)
+    }
+
+    /// Asks for the list again, as the owner does.
+    @MainActor
+    private func pullList(until element: XCUIElement, line: UInt = #line) {
+        let list = app.collectionViews.firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 8), "The list is not beside the page", line: line)
+        for _ in 0..<4 where !element.exists {
+            let top = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+            top.press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
+            _ = element.waitForExistence(timeout: 4)
+        }
+        XCTAssertTrue(element.exists, "The list did not change", line: line)
+    }
+
+    /// The rows that the list shows as the current one, also to VoiceOver.
+    @MainActor
+    private var current: [String] {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'row-'"))
+            .allElementsBoundByIndex.filter(\.isSelected).map(\.identifier)
+    }
+
+    /// Beside the notice, the list has the Machine that was open and its homonym, and marks neither.
+    @MainActor
+    func testNoRowIsTheCurrentOneWhileInDoubt() throws {
+        try XCTSkipUnless(pad)
+        launch(flags: ["-sample-homonym", "-sample-homonym-returns"], stillness: 0)
+        tap("row-aurora")
+        expectSheet("Confirmar a identidade de aurora")
+        tap("identity-trust")
+        expectTerminal()
+        XCTAssertTrue(app.staticTexts["sheet-title"].waitForNonExistence(timeout: 5))
+        disconnect()
+        expect("Desconectado de aurora")
+        tap("connection-retry")
+        XCTAssertTrue(app.buttons["connection-machines"].waitForExistence(timeout: 12))
+        turnToLandscape()
+        let opened = app.buttons["row-" + "aurora.exemplo.ts.net"].firstMatch, other = app.buttons["row-" + "aurora.outra.ts.net"].firstMatch
+        XCTAssertTrue(other.waitForExistence(timeout: 8))
+        XCTAssertEqual(current, [])
+        pullList(until: opened)
+        // The longer list has a search field, and is drawn again with it.
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["connection-machines"].exists && other.exists)
+        XCTAssertEqual(current, [])
+        shot("doubt")
+        // The owner says which one, and from then on the list marks it.
+        opened.tap()
+        expectTerminal()
+        XCTAssertEqual(Set(current), ["row-" + "aurora.exemplo.ts.net"])
     }
 
     @MainActor

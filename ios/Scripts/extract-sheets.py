@@ -71,8 +71,8 @@ BY_CLASS["ProtectionUITests"] = PROTECTION
 CONNECTION = {f"{family}-connection-{name}.png" for family in FAMILIES
               for name in ("identity", "open", "disconnected", "open-landscape", "identity-dark", "refused", "mismatch",
                     "cedro", "duna", "fiorde", "approval-page", "approval", "approval-denied", "large-identity",
-                    "large-fingerprint", "large-fingerprint-end", "large-failure", "release")}
-CONNECTION.update(["iPad-connection-narrow-identity.png", "iPad-connection-narrow-open.png"])
+                    "large-fingerprint", "large-fingerprint-end", "large-failure", "release", "choose")}
+CONNECTION.update(["iPad-connection-narrow-identity.png", "iPad-connection-narrow-open.png", "iPad-connection-doubt.png"])
 CONNECTION.update(["iPhone-connect.mp4", "iPad-connect.mp4"])
 BY_CLASS["ConnectionUITests"] = CONNECTION
 
@@ -98,22 +98,35 @@ BY_CLASS["WorkspaceWindowUITests"] = {
     "iPad-connection-windows-before-removal.png", "iPad-connection-windows-after-removal.png", "taken.mp4",
 }
 
+FILES = set()
+FILES.update(f"{family}-files-{name}.png" for family in ("iPhone", "iPad")
+                for name in ("home", "details", "links", "permission", "jump-error", "dropped", "empty",
+                             "hidden", "landscape", "approval", "sftp", "choose", "choose-scrolled"))
+FILES.update(f"{family}-gallery-files-{name}.png" for family in ("iPhone", "iPad")
+                for name in ("large", "dark", "mismatch", "large-details", "large-error",
+                             "large-jump", "large-approval", "dark-drop", "mismatch-list", "long", "long-wide", "approval-wide",
+                             "invisible", "two-errors", "choose", "dark-choose", "large-choose"))
+FILES.update(["iPad-files-beside.png", "iPad-files-narrow.png", "iPad-files-doubt.png", "iPad-files-protection.png"])
+FILES.update(["iPhone-files-large-approval.png", "iPhone-files-large-approval-end.png"])
+FILES.update(['iPhone-files.mp4', 'iPad-files.mp4', 'iPhone-files-retry.mp4', 'iPad-files-retry.mp4'])
 # From the hosted tests. Without a plan of the Mac they run with any choice of classes.
 HOSTED_BY_CLASS = {"SessionGalleryTests": {f"{family}-panel-{name}.png" for family in FAMILIES
           for name in ("check", "late-copy", "exit", "dropped", "no-status", "away", "identity", "replaced", "elsewhere",
                 "signal", "refused", "removed", "missing", "choose", "coming", "coming-stuck", "large-coming-stuck", "lost", "copied", "new-output", "large-terminal", "large-exit", "large-elsewhere")}}
 GALLERY = set()
-GALLERY.update(f"{family}-gallery-large-{name}.png" for family in FAMILIES for name in ("policy", "elsewhere"))
+GALLERY.update(f"{family}-gallery-large-{name}.png" for family in FAMILIES for name in ("policy", "elsewhere", "choose"))
 GALLERY.update(f"{family}-gallery-{theme}-{name}.png" for family in FAMILIES for theme in ("light", "dark")
               for name in ("vpn", "unreachable", "outside", "login", "policy", "user", "declined", "unanswered", "denied",
                      "expired", "approval-dropped", "question-dropped", "seed-question-dropped", "dropped", "removed", "replaced", "closed", "connecting", "question",
                      "mismatch-login", "mismatch-open", "elsewhere", "page-failed", "unreadable", "unverified", "unsaved",
-                     "changed", "early-drop", "missing", "choose", "terminal-refused", "terminal-closed",
+                     "changed", "early-drop", "missing", "choose", "choose-short", "terminal-refused", "terminal-closed",
                      "removal-changed", "removal-failed", "removal-unfinished", "removal-unconfirmed", "removal-stopped",
                      "removal-notices", "removal-changed-texts", "removal-changed-part", "removal-unidentified", "removal-identified"))
 HOSTED_BY_CLASS["ConnectionGalleryTests"] = GALLERY
 HOSTED_BY_CLASS["ListGalleryTests"] = {f"{family}-list-outside-{name}.png" for family in FAMILIES
               for name in ("homonyms", "homonyms-dark", "ended", "empty", "notice", "large")}
+HOSTED_BY_CLASS["FilesGalleryTests"] = {item for item in FILES if "-gallery-" in item}
+BY_CLASS["FilesUITests"] = FILES - HOSTED_BY_CLASS["FilesGalleryTests"]
 HOSTED = set().union(*HOSTED_BY_CLASS.values())
 
 EXPECTED = HOSTED.union(*BY_CLASS.values())

@@ -24,6 +24,8 @@ packages:
     path: Packages/KeySettings
   FileListing:
     path: Packages/FileListing
+  FileBrowser:
+    path: Packages/FileBrowser
   Access:
     path: Packages/Access
   TransportBridge:
@@ -82,6 +84,7 @@ targets:
       - package: Drafts
       - package: KeySettings
       - package: FileListing
+      - package: FileBrowser
       - package: Access
       - package: TransportBridge
       - package: Shell
@@ -91,12 +94,16 @@ targets:
   TailtermTests:
     type: bundle.unit-test
     platform: iOS
+    # Compile the shared doubles only in the hosted test bundle. Linking
+    # them as a second package product makes Xcode split Access into
+    # a dynamic framework that cannot link Directory.Seed.loginUser.
     sources:
       - path: AppTests
         excludes: [ProtectionInterruption.swift]
       - path: Packages/Machines/Tests/MachinesTests/TrustAdapterContract.swift
       - path: Packages/Drafts/Tests/DraftsTests/PlatformTests.swift
       - UITests/TestSignal.swift
+      - Packages/Access/Sources/AccessTesting
     settings:
       PRODUCT_BUNDLE_IDENTIFIER: tech.intrador.tailterm.tests
       "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator*]": $(inherited) TAILTERMTEST

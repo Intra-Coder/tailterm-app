@@ -12,7 +12,9 @@ import XCTest
 @MainActor
 final class ListGalleryTests: XCTestCase {
     private func reported(_ full: String) -> Machines.Machine {
-        Machines.Machine(reported: full, ["100.64.0.1"])
+        var row = Machines.Machine(reported: full, ["100.64.0.1"])
+        row.mark = IdentityMark(epoch: nil, all: 0, own: 0)
+        return row
     }
 
     func testSessionsOutsideTheListAreInSight() async throws {
@@ -66,7 +68,7 @@ final class ListGalleryTests: XCTestCase {
         window.overrideUserInterfaceStyle = dark ? .dark : .light
         let pad = UIDevice.current.userInterfaceIdiom == .pad
         let view = NavigationStack {
-            MachinesView(window: model, selected: nil, connected: nil, shown: lives.first, open: { _ in }, connect: { _ in }, goBack: { _ in }, events: events)
+            MachinesView(window: model, selected: nil, connected: nil, shown: lives.first, inDoubt: false, open: { _ in }, connect: { _ in }, files: { _ in }, goBack: { _ in }, events: events)
         }
         // On the iPad, as wide as the sidebar.
         window.rootViewController = UIHostingController(rootView: view.frame(maxWidth: pad ? Page.sidebar : .infinity)

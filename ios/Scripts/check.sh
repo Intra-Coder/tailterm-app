@@ -31,7 +31,7 @@ import sys
 binary = Path(sys.argv[1]).read_bytes()
 if b"tech.intrador.tailterm.device" not in binary:
     sys.exit("Device Keychain service missing in Release")
-for marker in [b"TrustMemory", b"InMemoryTrustStorage", b"SimulatorProbe", b"DiskTrustFixture", b"TAILTERM_PROTECTION_TEST", b"test.tailterm."]:
+for marker in [b"TrustMemory", b"InMemoryTrustStorage", b"SimulatorProbe", b"DiskTrustFixture", b"TailtermAccessDoubles", b"TAILTERM_PROTECTION_TEST", b"test.tailterm."]:
     if marker in binary:
         sys.exit("Unexpected test storage in Release")
 print("Release contains the device Keychain service and no test storage")
@@ -76,7 +76,17 @@ for family in "${families[@]}"; do
     xcrun simctl create "$name" "$kind" "$runtime" > "$work/simulator.udid"
     simulator=$(cat "$work/simulator.udid")
     xcrun simctl bootstatus "$simulator" -b
-    xcrun simctl status_bar "$simulator" override --time 09:41 --batteryState charged --batteryLevel 100
+    # iPad also shows the date. Newer simctl parsers require milliseconds.
+    status_bar=(xcrun simctl status_bar "$simulator" override --time)
+    battery=(--batteryState charged --batteryLevel 100)
+    if [[ $family == iPad ]]; then
+        if ! "${status_bar[@]}" 2025-01-15T09:41:00.000-03:00 "${battery[@]}"; then
+            echo "::warning::Simulator rejected the date. Check the iPad status bar before sharing media."
+            "${status_bar[@]}" 09:41 "${battery[@]}"
+        fi
+    else
+        "${status_bar[@]}" 09:41 "${battery[@]}"
+    fi
     # The server ends when this script does, however that happens: only descriptor 9 keeps its input open.
     exec 9>&-
     rm -f "$work/ports"
@@ -129,8 +139,8 @@ for family in "${families[@]}"; do
             fi
         }
         if [[ -n $selected ]]; then
-            # Both families record these.
-            for clip in connect session; do
+            # Keep both families' recordings in the same output directory.
+            for clip in connect files files-retry session; do
                 if [[ -f "$folder/$clip.mp4" ]]; then mv "$folder/$clip.mp4" "$folder/$family-$clip.mp4"; fi
             done
             xcrun xcresulttool export attachments --path "$bundle" --output-path "$folder/$family" || {
@@ -142,8 +152,8 @@ for family in "${families[@]}"; do
             if [[ -n $adjusted_minimum ]]; then
                 minimum=$adjusted_minimum
             elif [[ $selected == all ]]; then
-                minimum=29
-                if [[ $family == iPad ]]; then minimum=51; fi
+                minimum=33
+                if [[ $family == iPad ]]; then minimum=53; fi
             elif [[ -f $folder/minimum-$family ]]; then
                 minimum=$(cat "$folder/minimum-$family")
             fi

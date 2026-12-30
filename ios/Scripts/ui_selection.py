@@ -21,8 +21,8 @@ DECLARATION = re.compile(r";|\b(?:class|struct|enum|actor|protocol|extension|fun
 MARKER = re.compile(r'"tailterm-([\w-]+)-"|"([\w-]+)-start"|\bclip:(?:\s*String\s*=)?\s*"([\w-]+)"')
 # What the full suite records on each family. The tests themselves say which class marks each clip.
 RECORDINGS = {
-    "iPhone": ("add", "connect", "session", "reset", "unmark", "remove"),
-    "iPad": ("navigation", "keys", "seeds", "connect", "session", "windows", "taken"),
+    "iPhone": ("add", "connect", "files", "files-retry", "session", "reset", "unmark", "remove"),
+    "iPad": ("navigation", "keys", "seeds", "connect", "files", "files-retry", "session", "windows", "taken"),
 }
 
 

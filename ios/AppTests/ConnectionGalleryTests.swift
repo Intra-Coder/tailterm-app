@@ -29,14 +29,15 @@ final class ConnectionGalleryTests: XCTestCase {
         ("replaced", .failed(.identityReplaced, machine: "aurora", wasOpen: true)),
         ("closed", .disconnected("aurora")),
         ("missing", .missing(Machine(manual: "aurora"))),
-        ("choose", .choose(Machine(manual: "aurora"))),
+        ("choose-short", .choose(Machine(manual: "aurora"))),
         ("unreadable", .failed(.trust(.unavailableNow), machine: "aurora")),
         ("unverified", .failed(.trust(.corrupt), machine: "aurora")),
         ("unsaved", .failed(.trust(.writeFailed), machine: "aurora")),
         ("changed", .failed(.trustWithdrawn, machine: "aurora")),
-        ("terminal-refused", .failed(.channelRefused, machine: "aurora")),
-        ("terminal-closed", .failed(.channelEnded, machine: "aurora")),
+        ("terminal-refused", .failed(.channelRefused, machine: "aurora", terminal: true)),
+        ("terminal-closed", .failed(.channelEnded, machine: "aurora", terminal: true)),
         ("early-drop", .failed(.dropped, machine: "aurora")),
+        ("choose", .failed(.chooseMachine, machine: "aurora.exemplo.ts.net")),
     ]
 
     func testEveryPageDrawsInBothThemes() async throws {
@@ -74,6 +75,8 @@ final class ConnectionGalleryTests: XCTestCase {
         // The longest text at the largest size, with the title and the end of the page.
         try await draw("large-policy", .light, page(machine, .ended(.failed(.policyDenied, machine: "aurora")))
             .environment(\.dynamicTypeSize, .accessibility5))
+        try await draw("large-choose", .light, page(machine, .ended(.failed(.chooseMachine, machine: "aurora.exemplo.ts.net")))
+            .environment(\.dynamicTypeSize, .accessibility5))
         try await draw("large-elsewhere", .light, page(ConnectionWindow(example: machine, phase: .connecting, elsewhere: true))
             .environment(\.dynamicTypeSize, .accessibility5))
     }
@@ -104,7 +107,7 @@ final class ConnectionGalleryTests: XCTestCase {
     }
 
     private func page(_ window: ConnectionWindow) -> some View {
-        NavigationStack { ConnectionView(window: window, retry: {}, back: {}, options: {}, show: {}) }
+        NavigationStack { ConnectionView(window: window, retry: {}, back: {}, options: {}, machines: {}, show: {}) }
     }
 
     private func draw(_ name: String, _ style: UIUserInterfaceStyle, _ view: some View) async throws {

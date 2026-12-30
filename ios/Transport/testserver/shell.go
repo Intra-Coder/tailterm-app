@@ -17,7 +17,7 @@ import (
 const prompt = "\x1b[32mdemo\x1b[0m:~$ "
 
 // words is an invented shell with a handful of words. No command ever runs on this computer.
-func words(conn net.Conn, ch ssh.Channel, requests <-chan *ssh.Request) {
+func words(conn net.Conn, ch ssh.Channel, requests <-chan *ssh.Request, server *ssh.ServerConn) {
 	var mu sync.Mutex
 	var term, colour string
 	var columns, rows uint32
@@ -47,6 +47,10 @@ func words(conn net.Conn, ch ssh.Channel, requests <-chan *ssh.Request) {
 		switch r.Type {
 		case "pty-req", "env", "window-change":
 			r.Reply(true, nil)
+		case "subsystem":
+			if fileRequest(r, ch, requests, server) {
+				return
+			}
 		case "shell":
 			r.Reply(true, nil)
 			go shell(conn, ch, about)

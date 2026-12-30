@@ -4,7 +4,8 @@ import Machines
 /// What the page says when a connection is over. The texts carry the Machine's name and nothing else
 /// about it.
 struct ConnectionEnding: Equatable {
-    enum Second { case back, options, list }
+    /// `machines` is the only action of its page, and the prominent one.
+    enum Second { case back, options, machines, list }
     /// The question of the identity was open, nobody answered it, and the identity is not saved.
     /// Nothing else may say so.
     enum Asking: Equatable {
@@ -18,6 +19,9 @@ struct ConnectionEnding: Equatable {
     var retry: String? = "Tentar de novo"
     var second = Second.back
 
+    /// One reading of title and text, when both must be heard at once.
+    var spoken: String? { second == .machines ? [title, text].compactMap(\.self).joined(separator: ". ") : nil }
+
     static func disconnected(_ machine: String) -> Self {
         Self(title: "Desconectado de \(machine)", retry: "Reconectar")
     }
@@ -30,13 +34,11 @@ struct ConnectionEnding: Equatable {
 
     /// The list has something that may or may not be it.
     static func choose(_ machine: Machine) -> Self {
-        Self(title: "Escolha a máquina na lista",
-             text: "O Tailterm não conseguiu confirmar qual delas é \(machine.magicDNSName ?? machine.name) e não se conectou.",
-             retry: nil, second: .list)
+        failed(.chooseMachine, machine: machine.magicDNSName ?? machine.name)
     }
 
     static func failed(_ error: AccessError, machine: String, wasOpen: Bool = false, approving: Bool = false,
-                       asking: Asking? = nil) -> Self {
+                       asking: Asking? = nil, terminal: Bool = false) -> Self {
         func failed(_ text: String) -> Self { Self(title: "Não foi possível conectar a \(machine)", text: text) }
         func notOpened(_ text: String) -> Self { Self(title: "O terminal de \(machine) não abriu", text: text) }
         let notIn = "O Tailterm não entrou na máquina."
@@ -46,9 +48,14 @@ struct ConnectionEnding: Equatable {
         case .outsideTailnet:
             return failed("O nome da máquina aponta para um endereço fora da tailnet, e o app não se conectou a ele. Confira o nome ou o DNS da rede.")
         case .declined, .trust(.declined): return Self(title: "Você não confiou em \(machine)", text: notIn)
+        case .cancelled, .trust(.cancelled): return Self(title: "Conexão cancelada.")
         case .trust(.blocked), .trust(.refreshRequired):
             return Self(title: "A identidade de \(machine) precisa ser conferida",
                         text: "Atualize a lista de máquinas antes de conectar.")
+        case .chooseMachine:
+            return Self(title: "Escolha a máquina na lista",
+                        text: "O Tailterm não conseguiu confirmar qual delas é \(machine) e não se conectou.",
+                        retry: nil, second: .machines)
         case .unanswered: return Self(title: "A confirmação expirou", text: notIn)
         case .hostKeyMismatch, .trust(.mismatch): return Self(title: "A identidade de \(machine) mudou")
         case .loginRefused:
@@ -59,8 +66,8 @@ struct ConnectionEnding: Equatable {
             var ending = failed("O usuário de login não existe na máquina. Confira o nome ou crie a conta na máquina.")
             ending.second = .options
             return ending
-        case .channelRefused: return notOpened("A máquina recusou abrir o terminal.")
-        case .channelEnded:
+        case .channelRefused where terminal: return notOpened("A máquina recusou abrir o terminal.")
+        case .channelEnded where terminal:
             // The connection was still up, so nothing here may blame the network.
             guard wasOpen else {
                 return notOpened("A máquina fechou o terminal antes de responder. O comando pode ter sido executado.")
@@ -70,6 +77,8 @@ struct ConnectionEnding: Equatable {
         case .approvalExpired:
             return Self(title: "O tempo para aprovar terminou", text: "Conecte de novo para receber outra página.",
                         retry: "Conectar de novo")
+        case .channelEnded:
+            return Self(title: "Não foi possível concluir a operação em \(machine)", text: "A conexão continua ativa.")
         case .dropped where approving:
             return Self(title: "A conexão caiu durante a aprovação",
                         text: "O aparelho pode interromper o Tailterm quando você abre outro app. Conecte de novo e, se pegar um código em outro app, volte logo. Talvez seja preciso aprovar outra vez.",
