@@ -90,8 +90,10 @@ at the writer and filter, including its separate `SHELL_SWIFTTERM=1` differentia
   text never does, everything typed after it goes with it, provisional text and a latched modifier included,
   because an Enter meant for that line must not run another one (`aPlaceThatStaysEmptyTakesWhatCameAfterIt`, `aPlaceThatStaysEmptyTakesTheCompositionToo`, `aRefusedPasteTakesWhatCameAfterIt`). What came before goes out.
   `lost` tells each loss, also of what the Shell had and the connection did not (`whatTheShellStillHadIsLostAndToldOnce`),
-  except a turn of the wheel (`aTurnOfTheWheelIsNoLoss`). One that waits, here or in the Shell, goes with the
-  program that took it, and never to the next one (`theWheelOfAProgramThatEndedGoesNowhere`,
+  except for automatic replies and wheel reports (`changingWindowsDiscardsAnAutomaticReplySilently`,
+  `aDropDiscardsAnAutomaticReplySilently`, `aReplyBehindAbandonedTextIsSilent`, `aTurnOfTheWheelIsNoLoss`).
+  The queue still discards replies after an abandoned place together with any later keys.
+  A wheel report that waits, here or in the Shell, goes with the program that took it, and never to the next one (`theWheelOfAProgramThatEndedGoesNowhere`,
   `theWheelInTheShellGoesWithItsProgram`, `theWheelIsNotForTheNextProgram`).
   For a drop, call `expectText` when it is dropped and `arrive` when it loads, with nil when it does not. A Lease
   or a focus that changes gives it up (`droppedTextKeepsItsPlaceAndItsWindow`).

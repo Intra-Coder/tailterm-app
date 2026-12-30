@@ -103,3 +103,29 @@ func legacyTitleEndsBeforeVisibleText(_ title: [UInt8]) async {
         #expect(shown == bytes("café"))
     }
 }
+
+@Test(arguments: [bell, st])
+func aSplitClipboardPayloadCannotCopyAtRawST(end: [UInt8]) async {
+    let session = TerminalSession(titleUsesSevenBitST: true)
+    _ = await session.move(to: SceneID())
+    // The first half is not Base64 on its own. Joining the halves would copy "café".
+    let parts: [[UInt8]] = [bytes("A\u{1b}]52;c;Y2F"), [0x9c], bytes("mw6k="), end,
+                            bytes("B\u{1b}]52;c;YQ=="), [0x9c], bytes("C")]
+    for part in parts {
+        #expect(await session.offer(.stdout(part)))
+    }
+    await session.close()
+    var shown: [UInt8] = []
+    var copied: [String] = []
+    while let event = await session.next() {
+        switch event {
+        case .output(let output): shown += output
+        case .copy(let text, _): copied.append(text)
+        case .ended:
+            #expect(shown == joined(bytes("Amw6k="), end, bytes("BC")))
+            #expect(copied == ["a"])
+            return
+        }
+    }
+    Issue.record("Expected end")
+}

@@ -6,11 +6,11 @@ import Testing
 
 private let esc = "\u{1b}"
 
-@MainActor private func transmit(_ session: TerminalSession) async -> [UInt8]? {
+@MainActor private func transmit(_ session: TerminalSession, complete: Bool = true) async -> [UInt8]? {
     let captured = Mutex<[UInt8]?>(nil)
     await session.transmitNext(whenReady: { true }, bracketed: { false }) { write in
         if case .bytes(let bytes) = write { captured.withLock { $0 = bytes } }
-        InputPeriod.current?.left()
+        if complete { InputPeriod.current?.left() }
     }
     return captured.withLock { $0 }
 }
@@ -95,12 +95,15 @@ func realPrivateModes(number: Int) async {
     let session = TerminalSession()
     let input = TerminalInput(session: session, columns: 12, rows: 4)
     input.setLease(await session.move(to: SceneID()))
+    var losses: [Loss] = []
+    input.lost = { losses.append($0) }
     let dropped = input.expectText()
     #expect(await session.offer(.stdout(Array((esc + "[5n").utf8))))
     await deliver(session, input, count: 1)
     input.send(.key(.enter))
     dropped?.arrive(nil)
     await input.drain()
+    #expect(losses == [.drop(later: true)])
     #expect(await transmit(session) == nil)
 }
 
@@ -125,6 +128,82 @@ func realPrivateModes(number: Int) async {
     await session.close()
     if case .event(let event)? = await session.nextTerminalDelivery() { input.receive(event) }
     else { Issue.record("Expected end") }
+    #expect(await transmit(session) == nil)
+}
+
+@MainActor @Test(arguments: [false, true])
+func changingWindowsDiscardsAnAutomaticReplySilently(admitted: Bool) async {
+    let session = TerminalSession()
+    let input = TerminalInput(session: session)
+    let lease = await session.move(to: SceneID())
+    input.setLease(lease)
+    var losses: [Loss] = []
+    input.lost = { losses.append($0) }
+
+    input.respond(to: .status(dec: false), from: lease)
+    if admitted { await input.drain() }
+    // The old canvas loses authority before Shell finishes granting the next one.
+    input.setLease(nil)
+    input.setLease(await session.move(to: SceneID()))
+    await input.drain()
+
+    #expect(losses.isEmpty)
+    #expect(await transmit(session) == nil)
+}
+
+@MainActor @Test(arguments: [false, true])
+func aDropDiscardsAnAutomaticReplySilently(inFlight: Bool) async {
+    let session = TerminalSession()
+    let input = TerminalInput(session: session)
+    let lease = await session.move(to: SceneID())
+    input.setLease(lease)
+    var losses: [Loss] = []
+    input.lost = { losses.append($0) }
+
+    input.respond(to: .status(dec: false), from: lease)
+    await input.drain()
+    if inFlight {
+        #expect(await transmit(session, complete: false) == Array((esc + "[0n").utf8))
+    }
+    await session.end(.dropped)
+    #expect(await input.read { _, _ in } == .dropped)
+
+    #expect(losses.isEmpty)
+    #expect(await transmit(session) == nil)
+}
+
+@MainActor @Test func aReplyBehindAbandonedTextIsSilent() async throws {
+    let session = TerminalSession()
+    let input = TerminalInput(session: session)
+    let lease = await session.move(to: SceneID())
+    input.setLease(lease)
+    var losses: [Loss] = []
+    input.lost = { losses.append($0) }
+
+    let dropped = try #require(input.expectText())
+    input.respond(to: .status(dec: false), from: lease)
+    dropped.arrive(nil)
+    await input.drain()
+
+    #expect(losses == [.drop(later: false)])
+    #expect(await transmit(session) == nil)
+}
+
+@MainActor @Test func aLostKeyStillWarnsWhenQueuedWithAReply() async {
+    let session = TerminalSession()
+    let input = TerminalInput(session: session)
+    let lease = await session.move(to: SceneID())
+    input.setLease(lease)
+    var losses: [Loss] = []
+    input.lost = { losses.append($0) }
+
+    input.respond(to: .status(dec: false), from: lease)
+    input.send(.key(.enter))
+    await input.drain()
+    await session.end(.dropped)
+    #expect(await input.read { _, _ in } == .dropped)
+
+    #expect(losses == [.typing])
     #expect(await transmit(session) == nil)
 }
 

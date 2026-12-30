@@ -18,7 +18,7 @@ public final class InputPeriod: Sendable {
         }
     }
     fileprivate var expired: Bool { state.withLock { !$0.active } }
-    /// The connection has one of its writes and has not said that it left. If the connection ends, it did not.
+    /// The connection has the owner's key or paste and has not said that it left.
     public var isLeaving: Bool { state.withLock { $0.leaving > 0 } }
     func left() { state.withLock { $0.leaving -= 1 } }
     fileprivate func admit() { state.withLock { $0.waiting += 1 } }
@@ -52,7 +52,10 @@ actor TerminalSession: Session {
         let input: Input
         let period: InputPeriod?
         let program = InputPeriod.program
-        var counts: Bool { program == nil }
+        var counts: Bool {
+            if case .key(let key) = input, key.reply != nil { return false }
+            return program == nil
+        }
         var expired: Bool { period?.expired == true || program?.expired == true }
     }
     private var writes = Queue<Pending>()

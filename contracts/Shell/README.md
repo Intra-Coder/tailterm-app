@@ -54,13 +54,13 @@ refusal, including malformed mode numbers and payloads that contain report text.
 
 ## Suspension with the same Lease
 
-TerminalInput scopes key and paste admission to an `InputPeriod` using
+TerminalInput scopes input admission to an `InputPeriod` using
 `InputPeriod.$current.withValue`. A suspension expires the period without revoking the
 Session owner's Lease. Shell discards expired input at admission, while draining queued
-writes and after waiting for PTY capacity. `isLeaving` says that the
-connection has a write of that period and has not finished it: if the Session ends then, it did not leave. A turn of the wheel also carries `InputPeriod.$program`,
-the period of the program that took it: it expires with either, also while it waits for
-room (`theWheelThatWaitedForRoomIsCheckedAgain`), and is never told as lost. A period cannot grant ownership. Resizes remain
+writes and after waiting for PTY capacity. Only the owner's keys and pastes count as
+waiting or leaving for loss notices. Replies expire with the input period. Wheel
+reports also carry `InputPeriod.$program` and expire with either period, including
+while waiting for room (`theWheelThatWaitedForRoomIsCheckedAgain`). A period cannot grant ownership. Resizes remain
 coalesced independently. Session adapters must forward calls in the same task so the
 task-local period reaches Shell. Refusing an old paste question still uses its original Lease.
 
@@ -228,7 +228,10 @@ Titles on the Session PTY end with BEL or `ESC \` (ST). A raw 9C inside a title
 is treated as legacy text because CP850 uses it for £. A TAB inside a title does
 not make the following 90 start DCS. The title is discarded if its bytes are
 invalid UTF-8. An explicit terminator keeps the text after it intact. OSC 52 and
-other OSC commands keep their own termination rules.
+other OSC commands keep their own termination rules. A raw 9C after an incomplete
+OSC 52 Base64 value cannot approve a copy or let its remaining bytes finish it
+(`aSplitClipboardPayloadCannotCopyAtRawST`). A complete valid OSC 52 can still
+end at raw 9C.
 
 The emulator reads UTF-8. It does not draw the CP850 characters Ç, é, â, à, ç, ê,
 É, ô, ø, £, Ø, × and ƒ from the single bytes 80, 82, 83, 85, 87, 88, 90, 93,

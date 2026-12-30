@@ -71,8 +71,13 @@ enum Write: CustomStringConvertible, CustomReflectable {
         if case .place = write { isOpen = true } else { isOpen = false }
     }
 
-    /// The wheel says nothing to the program that the owner would miss.
-    var isTyped: Bool { if case .keys(_, _, false) = write { false } else { true } }
+    /// Automatic replies and wheel reports are silent when lost.
+    var isTyped: Bool {
+        switch write {
+        case .reply, .keys(_, _, false): false
+        case .keys, .place: true
+        }
+    }
 
     func loss(later: Bool) -> Loss {
         guard isOpen, case .place(_, let isDrop) = write else { return .typing }
@@ -124,7 +129,7 @@ extension TerminalInput {
         let loss = refused ? .refusedPaste : turn.loss(later: later)
         release(Array(gone))
         dropComposition()
-        if !refused || later { lost?(loss) }
+        if (!refused && turn.isTyped) || later { lost?(loss) }
     }
 
     /// Everything on its way, here or already in the Shell, was for a Lease that this window no longer has.
