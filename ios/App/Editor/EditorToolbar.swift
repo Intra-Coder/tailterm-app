@@ -111,7 +111,7 @@ struct EditorToolbar: View {
     }
 
     private var saveButton: some View {
-        let canSave = session.actions.savingAvailable && session.state?.canSave == true && !session.verifying
+        let canSave = session.state?.canSave == true && !session.verifying
         return Button { session.save() } label: {
             Text("Salvar")
                 .fontWeight(.semibold)
@@ -158,7 +158,6 @@ struct EditorToolbar: View {
     }
 
     private var saveHint: String {
-        if !session.actions.savingAvailable { return "Salvar na Máquina está indisponível." }
         if session.pending { return "Indisponível. Verifique o último salvamento antes." }
         if session.state?.identityMismatch == true { return "Indisponível nesta visita." }
         if session.state?.choice != nil { return "Indisponível. Escolha uma cópia antes." }

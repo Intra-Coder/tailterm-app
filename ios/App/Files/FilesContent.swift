@@ -43,6 +43,7 @@ final class FilesContent {
     let transfersStorage = TransferStorage.shared
     private(set) var transfer: TransferPresentation?
     private(set) var editor: EditorSession?
+    private(set) var saveState: FilesSaveState?
     private(set) var preview: PreviewSession?
     private(set) var opening = false
     private(set) var linked = false
@@ -126,6 +127,7 @@ final class FilesContent {
         if let old = channels.current { channels.retire(old, reason: .identityMismatch) }
         linked = false
         stopOpening()
+        saveState?.decide(false)
         editorVisit?.identityChanged()
         if let editor, editor.filesPreviewVisible { editor.togglePreview() }
         editor?.endFilesVisit()
@@ -166,8 +168,9 @@ final class FilesContent {
         }
         let drafts: DraftStore
         let scope: DraftScope
+        let attempt: TrustAttempt
         do {
-            let attempt = try await trust.begin(for: link.machine, scene: scene)
+            attempt = try await trust.begin(for: link.machine, scene: scene)
             let standing = try await trust.standing(of: attempt)
             guard standing.epoch == link.epoch, standing.keys.contains(link.key) else {
                 await invalidateIdentity()
@@ -186,7 +189,9 @@ final class FilesContent {
 
         let file = EditorSession.File(name: intent.entry.component, machine: machine, path: Data(intent.entry.bytes),
                                       destination: Data(intent.destination.bytes), size: intent.size, scene: scene)
-        let remote = FilesEditorTransport(channels: channels, destination: file.destination)
+        let saveState = FilesSaveState()
+        let remote = FilesEditorTransport(channels: channels, destination: file.destination, drafts: drafts,
+                                          trust: trust, attempt: attempt, saveState: saveState)
         let visit = EditorVisit(scope: scope, drafts: drafts, reader: remote, saver: remote)
         let markdown = String(decoding: intent.destination.bytes.suffix(3), as: UTF8.self).lowercased() == ".md"
         if markdown, let transfer {
@@ -194,9 +199,18 @@ final class FilesContent {
                                      downloads: adapter.previews(for: transfer.visit))
         }
         editorVisit = visit
-        editor = EditorSession(file: file, visit: visit, actions: .init(closed: { [weak self] notice in
+        let session = EditorSession(file: file, visit: visit, actions: .init(closed: { [weak self] notice in
             self?.editorClosed(notice)
-        }, savingAvailable: false), startsInPreview: preview != nil)
+        }, verify: { reference in
+            await remote.verify(reference, path: file.path)
+        }, reservation: { saveState.reservation }), startsInPreview: preview != nil)
+        saveState.stillShows = { [weak session] text in
+            guard let session, !session.finished, let state = session.state,
+                  !state.identityMismatch, let current = state.text else { return false }
+            return current.utf8.elementsEqual(text.utf8)
+        }
+        self.saveState = saveState
+        editor = session
     }
 
     @discardableResult
@@ -218,6 +232,7 @@ final class FilesContent {
         if let old = channels.current { channels.retire(old, reason: .cancelled) }
         linked = false
         stopOpening()
+        saveState?.decide(false)
         editor?.endFilesVisit()
         closePreview()
         if let visit = transfer?.visit { Task { await visit.send(.close) } }
@@ -231,6 +246,8 @@ final class FilesContent {
     }
 
     private func editorClosed(_ notice: String?) {
+        saveState?.decide(false)
+        saveState = nil
         editor = nil
         editorVisit = nil
         returnNotice = notice

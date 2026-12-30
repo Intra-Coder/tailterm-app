@@ -395,6 +395,7 @@ SessionWindowsTests SlowDeviceTests SystemResolverTests WorkspaceTests published
         times.setdefault(name, 5)
 # A class without a number is new: it counts as a long one, and the summary names it.
 UNMEASURED_UI, UNMEASURED = 10 * 60, 90
+TIMES["iPhone"]["TransferAppTests"] = TIMES["iPad"]["TransferAppTests"] = UNMEASURED
 UI.add("TransferUITests")
 MODULES["TransferUITests"] = APP + " Transfers"
 TIMES["iPhone"]["TransferUITests"], TIMES["iPad"]["TransferUITests"] = 75, 150
@@ -429,7 +430,9 @@ NETWORK_SECONDS = 4 * 60
 
 UI.add("PreviewUITests"); MODULES["PreviewUITests"] = APP + " Preview"; (TIMES["iPhone"]["PreviewUITests"], TIMES["iPad"]["PreviewUITests"]) = (75, 180)
 
-UI.add("FilesIntegrationUITests"); MODULES["FilesIntegrationUITests"] = APP + " Editor Preview Transfers"; (TIMES["iPhone"]["FilesIntegrationUITests"], TIMES["iPad"]["FilesIntegrationUITests"]) = (110, 150)
+UI.add("FilesIntegrationUITests")
+MODULES["FilesIntegrationUITests"] = APP + " Editor Preview Transfers"
+TIMES["iPhone"]["FilesIntegrationUITests"] = TIMES["iPad"]["FilesIntegrationUITests"] = UNMEASURED_UI
 
 def seconds(family, name):
     ui = name in UI or name.endswith("UITests")

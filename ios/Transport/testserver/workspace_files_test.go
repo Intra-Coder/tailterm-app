@@ -153,3 +153,25 @@ func TestWorkspaceFixtureDropsDuringDownload(t *testing.T) {
 		t.Fatal("could not reread after reconnect")
 	}
 }
+
+func TestWorkspaceFixtureDropsDuringStaging(t *testing.T) {
+	_, files := newWorkspaceClient(t)
+	destination := examples + "/Envio/Notas.txt"
+	before := readExample(t, files, destination)
+	tmp := path.Join(path.Dir(destination), stagingPrefix+"ensaio")
+	staging, err := files.OpenFile(tmp, os.O_CREATE|os.O_EXCL|os.O_WRONLY)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer staging.Close()
+	if _, err := staging.WriteAt([]byte("Primeiro bloco."), 0); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := staging.WriteAt([]byte("Segundo bloco."), 32768); err == nil {
+		t.Fatal("second block did not drop")
+	}
+	_, next := newWorkspaceClient(t)
+	if readExample(t, next, destination) != before {
+		t.Fatal("interrupted staging changed the original file")
+	}
+}

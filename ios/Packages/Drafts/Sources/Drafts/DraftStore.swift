@@ -544,3 +544,90 @@ public actor DraftStore {
         }
     }
 }
+
+/// The publication adapter can use the staging path, but cannot construct a
+/// reservation or change the file, opening or attempt it authorizes.
+@_spi(RemotePublication)
+public struct DraftPublication: Sendable, PrivateValue {
+    fileprivate var reference: PendingRef
+    fileprivate let generation: DraftGeneration
+    fileprivate let checking: Bool
+    fileprivate let sentSize: UInt64?
+    public var temporary: Data { reference.temporary }
+}
+
+@_spi(RemotePublication)
+public enum DraftPublicationResult: Sendable {
+    case notSent
+    case rejected
+    case published(Version)
+    case verified(Version)
+}
+
+extension DraftStore {
+    /// Durably retain the exact formatted edit before the transport opens a staging file.
+    @_spi(RemotePublication)
+    public func reservePublication(_ edit: Edit, path: Data, destination: Data, host: HostKeyBlob,
+                                   visitor: MachineStanding, generation: DraftGeneration) throws(DraftError) -> DraftPublication {
+        guard generation.path == path, !visitor.isDisputed, let version = edit.contentVersion else { throw .stale }
+        let reference = try beginSave(edit, destination: destination, host: host, sentHash: version.sha256,
+                                      to: visitor, generation: generation)
+        return DraftPublication(reference: reference, generation: generation, checking: false, sentSize: version.size)
+    }
+
+    /// The editor claims the file before asking to verify. Tie the check to
+    /// that current opening, even when the record came from an earlier process.
+    @_spi(RemotePublication)
+    public func reservePublication(checking reference: PendingRef, scope: DraftScope, path: Data, destination: Data, host: HostKeyBlob,
+                                   visitor: MachineStanding) throws(DraftError) -> DraftPublication {
+        let identity = Identity(reference.scope, path)
+        guard reference.original == path, reference.destination == destination, reference.host == host,
+              visitor.keys.contains(host), identity.concludes(reference.attempt, by: visitor),
+              scope == reference.scope, let holder = scope.opening,
+              let opening = openings[identity], opening.generation.scope.opening == holder,
+              opening.record == reference.record else { throw .stale }
+        _ = try scan().pendingRecord(reference)
+        return DraftPublication(reference: reference, generation: opening.generation, checking: true, sentSize: nil)
+    }
+
+    /// The returned ticket names the marked record. An old reservation cannot
+    /// conclude it as unsent, even after the process has restarted.
+    @_spi(RemotePublication)
+    public func markPublication(_ reservation: DraftPublication, host: HostKeyBlob,
+                                visitor: MachineStanding) throws(DraftError) -> DraftPublication {
+        let reference = reservation.reference
+        guard !reservation.checking, reference.host == host, !visitor.isDisputed else { throw .stale }
+        try markPublishing(reference, to: visitor, generation: reservation.generation)
+        var marked = reservation
+        marked.reference.attempt.publishing = true
+        return marked
+    }
+
+    /// Only a definitive answer on the sending link, a local proof of no
+    /// publication, or an authenticated read of the sent bytes can settle it.
+    @_spi(RemotePublication)
+    public func confirmPublication(_ publication: DraftPublication, result: DraftPublicationResult, path: Data,
+                                   destination: Data, host: HostKeyBlob, visitor: MachineStanding) throws(DraftError) {
+        let reference = publication.reference
+        let identity = try current(publication.generation)
+        guard reference.original == path, reference.destination == destination, reference.host == host,
+              visitor.keys.contains(host), identity.concludes(reference.attempt, by: visitor),
+              openings[identity]?.record == reference.record else { throw .stale }
+        let disposition: SaveEvidence.Result
+        switch result {
+        case .notSent:
+            try finishNotSent(reference)
+            return
+        case .rejected:
+            guard !publication.checking else { throw .stale }
+            disposition = .rejected
+        case .published(let version):
+            guard !publication.checking, version.size == publication.sentSize else { throw .stale }
+            disposition = .published(version)
+        case .verified(let version):
+            guard publication.checking else { throw .stale }
+            disposition = .published(version)
+        }
+        try finishSave(reference, evidence: SaveEvidence(attempt: reference, result: disposition, visitor: visitor))
+    }
+}

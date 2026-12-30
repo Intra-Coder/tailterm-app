@@ -226,6 +226,11 @@ schemes:
             - FilesIntegrationUITests/testDownloadAfterDropUsesTheNewConnection
             - FilesIntegrationUITests/testEditorKeepsTextAcrossPlacementAndAsksBeforeBack
             - FilesIntegrationUITests/testOpeningFromRowsLinksAndPath
+            - FilesIntegrationUITests/testDropDuringStagingLeavesTheOriginal
+            - FilesIntegrationUITests/testSaveConflictWaitsForExplicitOverwrite
+            - FilesIntegrationUITests/testSavePersistsOnTheMachine
+            - FilesIntegrationUITests/testSaveRefusesTheRemoteLock
+            - FilesIntegrationUITests/testUnknownPublicationIsVerifiedAfterRelaunch
             - FilesUITests/testApprovalResumesAndCancellationLeaves
             - FilesUITests/testChoosingFromTheSidebarKeepsTheSession
             - FilesUITests/testChoosingTheMachineIsLeftToTheOwner

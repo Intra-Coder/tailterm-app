@@ -6,7 +6,7 @@ final class FilesIntegrationUITests: XCTestCase {
     func testOpeningFromRowsLinksAndPath() {
         let app = open()
         defer { app.terminate() }
-        tap(row("Guia.md", in: app))
+        openRow("Guia.md", in: app)
         expect(app.staticTexts["Guia da Máquina"])
         let image = app.descendants(matching: .any).matching(identifier: "preview-image")
             .matching(NSPredicate(format: "label == %@", "Paisagem")).firstMatch
@@ -21,7 +21,7 @@ final class FilesIntegrationUITests: XCTestCase {
         shot(app, "markdown")
         tap(app.buttons["editor.close"])
 
-        tap(row("Atalho", in: app))
+        openRow("Atalho", in: app)
         expect(app.staticTexts["editor.name"])
         XCTAssertTrue((text.value as? String)?.contains("Texto de exemplo.") == true)
         tap(app.buttons["editor.close"])
@@ -31,10 +31,10 @@ final class FilesIntegrationUITests: XCTestCase {
         path.typeText("/demo/Exemplos/Guia.pdf\n")
         expect(app.descendants(matching: .any)["transfer-pdf"])
         tap(app.buttons["transfer-viewer-back"])
-        tap(row("Paisagem.png", in: app))
+        openRow("Paisagem.png", in: app)
         expect(app.descendants(matching: .any)["transfer-image"])
         tap(app.buttons["transfer-viewer-back"])
-        tap(row("Dados.bin", in: app))
+        openRow("Dados.bin", in: app)
         expect(app.staticTexts["Tipo não suportado"])
         tap(app.buttons["transfer-unsupported-close"])
         expect(row("Guia.md", in: app))
@@ -44,7 +44,7 @@ final class FilesIntegrationUITests: XCTestCase {
     func testEditorKeepsTextAcrossPlacementAndAsksBeforeBack() {
         let app = open()
         defer { app.terminate() }
-        tap(row("Notas.txt", in: app))
+        openRow("Notas.txt", in: app)
         let text = app.textViews["editor.text"]
         expect(text)
         text.tap()
@@ -70,7 +70,7 @@ final class FilesIntegrationUITests: XCTestCase {
     func testDownloadAfterDropUsesTheNewConnection() {
         let app = open()
         defer { app.terminate() }
-        tap(row("Queda.png", in: app))
+        openRow("Queda.png", in: app)
         let failure = app.descendants(matching: .any)["transfer-error"]
         expect(failure)
         XCTAssertTrue(failure.label.contains("A conexão caiu"))
@@ -85,7 +85,7 @@ final class FilesIntegrationUITests: XCTestCase {
     func testChangedIdentityEndsTheFileAndKeepsTheDraft() throws {
         let app = open("brisa")
         defer { app.terminate() }
-        tap(row("Notas.txt", in: app))
+        openRow("Notas.txt", in: app)
         let text = app.textViews["editor.text"]
         expect(text)
         text.tap()
@@ -100,6 +100,160 @@ final class FilesIntegrationUITests: XCTestCase {
         let kept = app.staticTexts["files-return-notice"]
         expect(kept)
         XCTAssertEqual(kept.label, "Uma cópia de Notas.txt ficou neste aparelho.")
+    }
+
+    @MainActor
+    func testSavePersistsOnTheMachine() {
+        let app = open()
+        defer { app.terminate() }
+        openRow("Publicar.txt", in: app)
+        let text = edit(in: app, adding: " Texto publicado")
+        save(in: app)
+        expectStatus("Salvo", in: app)
+        shot(app, "file-saved")
+
+        tap(app.buttons["editor.close"])
+        openRow("Publicar.txt", in: app)
+        expectText("Texto publicado", in: text)
+        expectStatus("Salvo", in: app)
+    }
+
+    @MainActor
+    func testSaveConflictWaitsForExplicitOverwrite() {
+        let app = open()
+        defer { app.terminate() }
+        openRow("Conflito.txt", in: app)
+        let text = edit(in: app, adding: " Versão escolhida")
+        save(in: app)
+        expect(app.staticTexts["O arquivo mudou na máquina"])
+        expectStatus("Não salvo", in: app)
+        shot(app, "file-conflict")
+
+        tap(app.buttons["Sobrescrever"])
+        tap(app.buttons["file-overwrite-confirm"])
+        expectStatus("Salvo", in: app)
+        tap(app.buttons["editor.close"])
+        openRow("Conflito.txt", in: app)
+        expectText("Versão escolhida", in: text)
+    }
+
+    @MainActor
+    func testSaveRefusesTheRemoteLock() {
+        let app = open()
+        defer { app.terminate() }
+        openRow("Ocupada", in: app)
+        openRow("Notas.txt", in: app)
+        let text = edit(in: app, adding: " Texto sob trava")
+        save(in: app)
+        expectNotice("Outro salvamento reservou", status: "Não salvo", in: app)
+        shot(app, "file-locked")
+        dismissNotice(in: app)
+        expectText("Texto sob trava", in: text)
+
+        tap(app.buttons["editor.close"])
+        tap(app.buttons["Descartar"])
+        openRow("Notas.txt", in: app)
+        expectText("Texto com trava.", in: text)
+        XCTAssertFalse((text.value as? String)?.contains("Texto sob trava") == true)
+    }
+
+    @MainActor
+    func testDropDuringStagingLeavesTheOriginal() {
+        let app = open()
+        defer { app.terminate() }
+        openRow("Envio", in: app)
+        openRow("Notas.txt", in: app)
+        let text = edit(in: app, adding: " Texto durante o envio")
+        save(in: app)
+        expectNotice("A conexão caiu antes de trocar o arquivo.", status: "Não salvo", in: app)
+        XCTAssertFalse(app.buttons["editor.verify"].exists)
+        shot(app, "file-staging-drop")
+        dismissNotice(in: app)
+        expectText("Texto durante o envio", in: text)
+
+        tap(app.buttons["file-reconnect"])
+        XCTAssertTrue(app.buttons["file-reconnect"].waitForNonExistence(timeout: 12))
+        tap(app.buttons["editor.close"])
+        tap(app.buttons["Descartar"])
+        openRow("Notas.txt", in: app)
+        expectText("linha de exemplo", in: text)
+        XCTAssertFalse((text.value as? String)?.contains("Texto durante o envio") == true)
+    }
+
+    @MainActor
+    func testUnknownPublicationIsVerifiedAfterRelaunch() {
+        let app = open()
+        openRow("Interromper.txt", in: app)
+        let text = edit(in: app, adding: " Texto sem resposta")
+        save(in: app)
+        expectNotice("Não sabemos se Interromper.txt foi salvo", status: "Não confirmado", in: app)
+        shot(app, "file-unconfirmed")
+        dismissNotice(in: app)
+        expectText("Texto sem resposta", in: text)
+        app.terminate()
+
+        let reopened = open()
+        defer { reopened.terminate() }
+        openRow("Interromper.txt", in: reopened)
+        let recovered = reopened.textViews["editor.text"]
+        expectText("Texto sem resposta", in: recovered)
+        expectNotice("Não sabemos se Interromper.txt foi salvo", status: "Não confirmado", in: reopened)
+        tap(reopened.buttons["editor.verify"])
+        expect(reopened.staticTexts["Interromper.txt já tem o seu texto"])
+        shot(reopened, "file-confirmed")
+        dismissNotice(in: reopened)
+        expectStatus("Salvo", in: reopened)
+    }
+
+    @MainActor
+    private func edit(in app: XCUIApplication, adding change: String) -> XCUIElement {
+        let text = app.textViews["editor.text"]
+        tap(text)
+        text.typeText(change)
+        expectText(change.trimmingCharacters(in: .whitespaces), in: text)
+        return text
+    }
+
+    @MainActor
+    private func save(in app: XCUIApplication) {
+        let button = app.buttons["editor.save"]
+        wait(button, for: NSPredicate(format: "exists == true AND enabled == true"))
+        tap(button)
+    }
+
+    @MainActor
+    private func expectNotice(_ label: String, status: String, in app: XCUIApplication) {
+        let message = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH %@", label)).firstMatch
+        let compact = app.buttons["editor.notice.open"]
+        let either = app.descendants(matching: .any).matching(NSPredicate(
+            format: "(identifier == %@ AND label == %@) OR label BEGINSWITH %@",
+            "editor.notice.open", status, label
+        )).firstMatch
+        expect(either)
+        if !message.exists { tap(compact) }
+        expect(message)
+    }
+
+    @MainActor
+    private func dismissNotice(in app: XCUIApplication) {
+        let close = app.buttons["Voltar ao editor"]
+        if close.exists { tap(close) }
+    }
+
+    @MainActor
+    private func expectStatus(_ status: String, in app: XCUIApplication) {
+        wait(app.staticTexts["editor.status"], for: NSPredicate(format: "exists == true AND label == %@", status))
+    }
+
+    @MainActor
+    private func expectText(_ expected: String, in element: XCUIElement) {
+        wait(element, for: NSPredicate(format: "exists == true AND value CONTAINS %@", expected))
+    }
+
+    @MainActor
+    private func wait(_ element: XCUIElement, for predicate: NSPredicate, file: StaticString = #filePath, line: UInt = #line) {
+        let expectation = XCTNSPredicateExpectation(predicate: predicate, object: element)
+        XCTAssertEqual(XCTWaiter.wait(for: [expectation], timeout: 12), .completed, file: file, line: line)
     }
 
     @MainActor
@@ -128,6 +282,23 @@ final class FilesIntegrationUITests: XCTestCase {
         if !examples.exists, trust.waitForExistence(timeout: 6) { tap(trust) }
         tap(examples)
         return app
+    }
+
+    @MainActor
+    private func openRow(_ name: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let list = app.scrollViews["folder-entries"]
+        expect(list, file: file, line: line)
+        let entry = row(name, in: app)
+        for _ in 0..<3 {
+            if entry.exists && entry.isHittable { break }
+            list.swipeUp()
+        }
+        for _ in 0..<3 {
+            if entry.exists && entry.isHittable { break }
+            list.swipeDown()
+        }
+        wait(entry, for: NSPredicate(format: "exists == true AND enabled == true"), file: file, line: line)
+        tap(entry, file: file, line: line)
     }
 
     @MainActor

@@ -253,7 +253,7 @@ struct EditorScreen: View {
                 copyAction(state)
             }
             action(text.safe) { session.dismiss() }
-            if session.actions.savingAvailable, state.canSaveAndClose, !session.verifying {
+            if state.canSaveAndClose, !session.verifying {
                 answer("Salvar e fechar", .saveAndClose, question)
             }
             answer(text.exit, .leave, question, role: question.loss.editorText ? .destructive : nil)

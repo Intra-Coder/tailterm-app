@@ -25,10 +25,9 @@ final class EditorSession {
         var verify: ((PendingRef) async -> Verification)?
         var reservation: () -> Reservation? = { nil }
         var interrupted: () -> Bool = { false }
-        var savingAvailable = true
     }
 
-    enum Verification: Equatable {
+    enum Verification: Equatable, Sendable {
         case sent, previous, different, failed(String)
     }
 
@@ -240,7 +239,7 @@ final class EditorSession {
     func save(retry: Bool = false) {
         input?.deliverPendingInput()
         refresh()
-        guard actions.savingAvailable, (state?.canSave == true || retry), !verifying else {
+        guard (state?.canSave == true || retry), !verifying else {
             if state?.dirty == true { actionRefused = true }
             return
         }
@@ -283,6 +282,7 @@ final class EditorSession {
     func endFilesVisit() {
         guard !finished, !endingFilesVisit, let editor else { return }
         endingFilesVisit = true
+        input?.deliverPendingInput()
         input?.view.isEditable = false
         input?.view.resignFirstResponder()
         // Keep this buffer alive while its protected journal is being flushed.

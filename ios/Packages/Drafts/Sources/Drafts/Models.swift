@@ -18,12 +18,29 @@ public enum DraftError: Error, Equatable {
 public struct DraftScope: Hashable, Sendable, PrivateValue {
     public let machine: MachineID
     public let epoch: MachineEpoch
+    let opening: TrustAttempt?
     var persistentID: UUID { epoch.persistentID }
+
+    init(machine: MachineID, epoch: MachineEpoch, opening: TrustAttempt? = nil) {
+        self.machine = machine
+        self.epoch = epoch
+        self.opening = opening
+    }
+
+    // A window owns an opening, but windows share the same on-device draft.
+    public static func == (left: Self, right: Self) -> Bool {
+        left.machine == right.machine && left.epoch == right.epoch
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(machine)
+        hasher.combine(epoch)
+    }
 }
 
 extension DraftScope {
     public init(_ attempt: TrustAttempt) {
-        self.init(machine: attempt.machine, epoch: attempt.epoch)
+        self.init(machine: attempt.machine, epoch: attempt.epoch, opening: attempt)
     }
 }
 

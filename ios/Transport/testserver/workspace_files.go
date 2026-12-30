@@ -47,6 +47,7 @@ func exampleEntries() map[string]item {
 		{examples, fs.ModeDir | 0755, ""},
 		{examples + "/Guia.md", 0644, "# Guia da Máquina\n\n![Paisagem](Paisagem.png)\n\nUm trecho de exemplo.\n"},
 		{examples + "/Notas.txt", 0644, "Texto de exemplo.\n"},
+		{examples + "/Publicar.txt", 0644, "Texto para publicar.\n"},
 		{examples + "/Atalho", alias, "Notas.txt"},
 		{examples + "/Conflito.txt", 0644, "Texto na Máquina.\n"},
 		{examples + "/Interromper.txt", 0644, "Texto antes da queda.\n"},
@@ -54,6 +55,8 @@ func exampleEntries() map[string]item {
 		{examples + "/Queda.png", 0444, pngBytes.String()},
 		{examples + "/Guia.pdf", 0444, examplePDF()},
 		{examples + "/Dados.bin", 0444, "Dados de exemplo."},
+		{examples + "/Envio", fs.ModeDir | 0755, ""},
+		{examples + "/Envio/Notas.txt", 0644, strings.Repeat("linha de exemplo\n", 2500)},
 		{examples + "/Ocupada", fs.ModeDir | 0755, ""},
 		{examples + "/Ocupada/Notas.txt", 0644, "Texto com trava.\n"},
 		{examples + "/Ocupada/" + stagingPrefix + "lock", 0600, ""},
@@ -112,18 +115,29 @@ func workspaceChildren(folder string) []fs.FileInfo {
 	return result
 }
 
-type workspaceWriter string
+type workspaceWriter struct {
+	name string
+	drop func() error
+}
 
-func (name workspaceWriter) WriteAt(data []byte, offset int64) (int, error) {
-	workspaceFiles.Lock()
-	defer workspaceFiles.Unlock()
-	file, ok := workspaceFiles.entries[string(name)]
-	if !ok {
-		return 0, fs.ErrNotExist
-	}
+var interruptedStaging atomic.Bool
+
+func (writer workspaceWriter) WriteAt(data []byte, offset int64) (int, error) {
 	if offset < 0 || offset > 1<<20 || int64(len(data)) > 1<<20-offset {
 		return 0, fs.ErrInvalid
 	}
+	workspaceFiles.Lock()
+	file, ok := workspaceFiles.entries[writer.name]
+	if !ok {
+		workspaceFiles.Unlock()
+		return 0, fs.ErrNotExist
+	}
+	if len(file.data) > 0 && path.Dir(writer.name) == examples+"/Envio" && !interruptedStaging.Swap(true) {
+		workspaceFiles.Unlock()
+		_ = writer.drop()
+		return 0, fs.ErrClosed
+	}
+	defer workspaceFiles.Unlock()
 	result := []byte(file.data)
 	end := int(offset) + len(data)
 	if end > len(result) {
@@ -131,11 +145,11 @@ func (name workspaceWriter) WriteAt(data []byte, offset int64) (int, error) {
 	}
 	copy(result[int(offset):], data)
 	file.data = string(result)
-	workspaceFiles.entries[string(name)] = file
+	workspaceFiles.entries[writer.name] = file
 	return len(data), nil
 }
 
-func (files) Filewrite(request *sftp.Request) (io.WriterAt, error) {
+func (f files) Filewrite(request *sftp.Request) (io.WriterAt, error) {
 	name := request.Filepath
 	if !inExamples(name) {
 		return nil, sftp.ErrSSHFxPermissionDenied
@@ -154,7 +168,7 @@ func (files) Filewrite(request *sftp.Request) (io.WriterAt, error) {
 	} else if flags.Excl || flags.Trunc || !entry.mode.IsRegular() || entry.mode&0200 == 0 {
 		return nil, sftp.ErrSSHFxPermissionDenied
 	}
-	return workspaceWriter(name), nil
+	return workspaceWriter{name, f.drop}, nil
 }
 
 func (files) Filecmd(request *sftp.Request) error {

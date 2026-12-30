@@ -26,9 +26,22 @@ struct FilesSurfaces<Folder: View>: View {
                     .allowsHitTesting(!editing)
                     .accessibilityHidden(editing)
                 if let editor = content.editor {
-                    EditorScreen(session: editor, filesPreview: { text in
-                        AnyView(markdown(text, editor: editor))
-                    })
+                    VStack(spacing: 0) {
+                        if let problem = content.saveState?.problem {
+                            Text(verbatim: problem)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(12)
+                                .accessibilityIdentifier("file-save-problem")
+                        }
+                        EditorScreen(session: editor, filesPreview: { text in
+                            AnyView(markdown(text, editor: editor))
+                        })
+                    }
+                    .sheet(isPresented: Binding(get: { content.saveState?.asksToReplace == true }, set: { shown in
+                        if !shown { content.saveState?.decide(false) }
+                    })) {
+                        replaceQuestion
+                    }
                 } else if content.opening {
                     VStack(spacing: 12) {
                         ProgressView("Abrindo…")
@@ -57,6 +70,25 @@ struct FilesSurfaces<Folder: View>: View {
                   drag.translation.width > abs(drag.translation.height) * 2 else { return }
             _ = content.back()
         }, including: editing ? .all : .none)
+    }
+
+    private var replaceQuestion: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Substituir a versão da Máquina?").font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                    Text("O arquivo mudou desde a abertura. O Tailterm vai conferir a versão atual mais uma vez antes de substituir.")
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            Button("Sobrescrever") { content.saveState?.decide(true) }
+                .frame(minHeight: 44)
+                .accessibilityIdentifier("file-overwrite-confirm")
+            Button("Cancelar", role: .cancel) { content.saveState?.decide(false) }
+                .frame(minHeight: 44)
+        }
+        .padding(16)
+        .interactiveDismissDisabled()
     }
 
     private var controls: some View {
