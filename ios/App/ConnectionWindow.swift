@@ -47,6 +47,7 @@ final class ConnectionWindow {
     struct Page: Equatable { let id = UUID(); let url: URL }
 
     /// A new one for each window, as Access asks.
+    var recentList: MachineList?
     let scene = UUID()
     /// The same window, as Shell knows it.
     let id = SceneID()
@@ -182,6 +183,7 @@ final class ConnectionWindow {
             if let replacing { Sessions.shared.remove(replacing) }
             Sessions.shared.add(live)
             self.show(live)
+            await self.recentList?.opened(machine)
         }
     }
 

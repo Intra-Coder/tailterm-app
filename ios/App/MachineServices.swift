@@ -15,8 +15,9 @@ struct MachineServices: Sendable {
     let workspaceExample: Bool
     /// For the Access of the product.
     let dialer: any SSHDialer
-    /// nil in the product until it can ask the real network. Nothing logs in without it.
     let access: (any Access)?
+
+    var asker: ListAsker? = nil
 
     /// An example with no server has nothing to connect to.
     var connects: Bool { !sample || access != nil }
@@ -34,44 +35,79 @@ struct MachineServices: Sendable {
         return services
     }
 
-    /// What the list asks, and whether there is a login. Only a test has one.
-    static func reach(_ composition: DeviceComposition, trust: TrustStore)
-        -> (sample: Bool, query: MachineList.Query, access: (any Access)?) {
+    @MainActor
+    static func reach(_ composition: DeviceComposition, trust: TrustStore,
+                      resolver: any AddressResolver = SystemResolver(), dialer: any SSHDialer = TransportDialer())
+        -> (sample: Bool, query: MachineList.Query, access: (any Access)?, asker: ListAsker?) {
+        #if DEBUG
+        let enabled = true
+        #else
+        let enabled = false
+        #endif
+
         var sample = false
         var query: MachineList.Query = { _ in throw Unavailable.transport }
-        // The product keeps identities now, and still logs in nowhere. Consulta real turns this on.
         var access: (any Access)?
+        var network: SSHAccess?
         #if DEBUG
         let args = composition.arguments
+        #if TAILTERMTEST && targetEnvironment(simulator)
+        if enabled, args.contains("-sample-query"), composition.example != nil,
+           !args.contains("-sample-release"), !args.contains("-login-off") {
+            network = TestComposition.queryAccess(trust: trust)
+        }
+        let permitted = args.contains("-product-network")
+        #else
+        let permitted = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+        #endif
+        let product = permitted && !args.contains("-login-off") && !args.contains { $0.hasPrefix("-sample-") }
         if composition.example != nil && !args.contains("-sample-release") {
             sample = true
             query = SampleMachines.query(args)
             #if TAILTERMTEST && targetEnvironment(simulator)
-            if args.contains("-sample-connections") {
+            if args.contains("-sample-connections"), !args.contains("-login-off"), !args.contains("-sample-query") {
                 (query, access) = (TestServer.list, TestComposition.access(trust: trust))
             }
             #endif
         }
-        if sample && args.contains("-sample-repair-race") {
-            try? composition.files.write(Data([0]), to: .options)
-        }
+        #else
+        let product = true
         #endif
-        return (sample, query, access)
+        if enabled && product {
+            network = SSHAccess(trust: trust, resolver: resolver, dialer: dialer, networks: { nil })
+        }
+        if let network {
+            let asker = ListAsker(trust: trust)
+            return (sample, asker.query(network.listQuery()), network, asker)
+        }
+        return (sample, query, access, nil)
     }
 
     private static func compose(_ composition: DeviceComposition, trust: TrustStore) async -> MachineServices {
-        let (sample, query, access) = reach(composition, trust: trust)
+        let (sample, query, access, asker) = await reach(composition, trust: trust)
         let files = composition.files
-        let list = await MachineList.shared(stores: files.machines(trust: trust), query: query)
+        #if DEBUG
+        if sample && composition.arguments.contains("-sample-repair-race") {
+            try? await files.device.apart { try files.write(Data([0]), to: .options) }
+        }
+        #endif
+        var window: MachineList.Window?
+        if let asker { window = { await asker.automaticWindow() } }
+        let list = await MachineList.shared(stores: files.machines(trust: trust), window: window, query: query)
         #if DEBUG
         if sample && composition.arguments.contains("-sample-removal") {
             await RemovalSample.prepare(composition.arguments, files: files, trust: trust, list: list)
         }
         #endif
+        #if DEBUG
+        let fictional = composition.example != nil && !composition.arguments.contains("-sample-query")
+        #else
+        let fictional = false
+        #endif
         return MachineServices(list: list, files: files, trust: trust, keys: KeyPreferences(files: files), sample: sample,
-                               fictional: composition.example != nil,
+                               fictional: fictional,
                                workspaceExample: composition.arguments.contains("-sample-workspace"),
-                               dialer: TransportDialer(), access: access)
+                               dialer: TransportDialer(), access: access, asker: asker)
     }
 
     #if DEBUG

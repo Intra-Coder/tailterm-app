@@ -44,7 +44,7 @@ final class ListStateUITests: XCTestCase {
         for theme in ["light", "dark"] {
             app.launchEnvironment = ["TAILTERM_THEME": theme]
             let prefix = theme + "-state-"
-            launch("-reset-sample", "-sample-release")
+            launch("-reset-sample", "-sample-release", "-login-off")
             check("A busca de máquinas ainda não está disponível nesta versão")
             if pad { check("Escolha uma máquina") }
             shot(prefix + "release")

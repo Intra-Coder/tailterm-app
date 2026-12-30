@@ -8,6 +8,7 @@ import Machines
 @MainActor
 final class FilesLogin {
     let window = ConnectionWindow()
+    var recentList: MachineList?
     private var location: ConnectionIdentity
     private var opening: UUID?
     private weak var visit: SFTPVisit?
@@ -42,6 +43,7 @@ final class FilesLogin {
         let attempt = UUID()
         // Only the first attempt belongs to the tap. Access checks the mark of that exact row.
         let chosen = opening == nil && location.opened.id?.isAddress == true && location.opened.mark != nil
+        let first = opening == nil
         opening = attempt
         let answer: Reopening
         if let address { answer = .open(address) }
@@ -53,7 +55,9 @@ final class FilesLogin {
             return .failure(cause.visitEnd)
         }
         switch answer {
-        case .open(let now): location = ConnectionIdentity(now)
+        case .open(let now):
+            if first, address == nil, now.mark != location.opened.mark { return await refuse(.chooseMachine) }
+            location = ConnectionIdentity(now)
         case .choose: return await refuse(.chooseMachine)
         case .removed: return await refuse(.machineRemoved)
         }
@@ -87,6 +91,7 @@ final class FilesLogin {
                 await window?.filesEnded(cause, attempt: attempt, wasOpen: true)
             }
             visit = remote
+            await recentList?.opened(machine)
             return .success(remote)
         } catch {
             await link.close()
@@ -105,6 +110,7 @@ struct FilePresentation {
         guard machine.mark != nil, let access = services.access,
               let target = Target(machine, user: services.user(machine)) else { return nil }
         let login = FilesLogin(machine: machine, access: access, user: services.user, reopening: services.reopening, trust: services.trust)
+        login.recentList = services.list
         self.login = login
         model = FilesModel(target: target, onChoice: { login.window.restoreFilesNotice() }) { _, report in
             await login.open(report: report)

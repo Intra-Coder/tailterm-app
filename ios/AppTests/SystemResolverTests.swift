@@ -266,14 +266,47 @@ final class SystemResolverTests: XCTestCase {
         XCTAssertFalse(output.contains(name))
     }
 
+    func testNoArgumentsAndDisabledLoginNeverResolveOrDial() async throws {
+        let resolutions = Mutex(0)
+        let resolver = SystemResolver { _, _, _ in
+            resolutions.withLock { $0 += 1 }
+            return EAI_NONAME
+        }
+        let dialer = RefusingDialer()
+        for arguments in [[], ["-product-network", "-login-off"], ["-sample-release", "-product-network"]] {
+            let composition = DeviceComposition(arguments: arguments, support: .temporaryDirectory)
+            let (trust, _) = Self.memoryTrust()
+            let reach = await MachineServices.reach(composition, trust: trust, resolver: resolver, dialer: dialer)
+            XCTAssertNil(reach.access)
+            let stores = MachineStores(trust: trust, recent: Memory<[MachineID]>(),
+                                      options: Memory<[MachineID: MachineOptions]>(), seeds: Memory<[String]>())
+            let list = MachineList(stores: stores, clock: Date.init, query: reach.query)
+            await list.refresh()
+            var seeds = try await list.editSeeds()
+            seeds.input = "birch"
+            seeds.add()
+            try await list.save(seeds)
+            await list.refresh()
+            let events = await DeviceEvents(available: { true }, composition: composition, trust: trust, prepare: {})
+            await events.start()
+            await events.attach(list)
+            _ = await events.changed(locking: true)
+            await events.changed()?.value
+            XCTAssertEqual(resolutions.withLock { $0 }, 0)
+            XCTAssertEqual(dialer.calls.withLock { $0 }, 0)
+        }
+    }
+
     func testProductCompositionHasNoLoginOrSeedQuery() async {
-        let composition = DeviceComposition(arguments: [], support: URL(fileURLWithPath: "/", isDirectory: true))
+        let composition = DeviceComposition(arguments: ["-login-off"], support: URL(fileURLWithPath: "/", isDirectory: true))
         let (trust, _) = Self.memoryTrust()
-        let reach = MachineServices.reach(composition, trust: trust)
+        let reach = await MachineServices.reach(composition, trust: trust)
         XCTAssertFalse(reach.sample)
         XCTAssertNil(reach.access)
         do {
-            _ = try await reach.query(Seed(name: "brisa"))
+            let context = SearchContext(id: UUID(), origin: .automatic, scene: nil, seeds: ["brisa"], initial: nil)
+            _ = try await reach.query(SeedRequest(seed: Seed(name: "brisa"), context: context,
+                                                  window: nil, progress: SearchProgress {}))
             XCTFail("The product Seed query should be unavailable")
         } catch {
             XCTAssertEqual(String(describing: error), "transport")

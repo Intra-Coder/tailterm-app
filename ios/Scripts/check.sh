@@ -24,6 +24,10 @@ case ${2:-} in
 esac
 generate
 if [[ -e $output/release ]]; then
+    "${build[@]}" -configuration Release -destination 'generic/platform=iOS' \
+        -showBuildSettings -json > "$work/archive-settings.json"
+    python3 -B "$ios/Scripts/archive_login.py" "$work/archive-settings.json" \
+        Tailterm.xcodeproj/xcshareddata/xcschemes/Tailterm.xcscheme
     "$ios/Scripts/transport.sh" "$work" product
     python3 -B "$ios/Scripts/prova.py" slice \
         "$ios/Packages/TransportBridge/build/Transport.xcframework/Info.plist" product arm64

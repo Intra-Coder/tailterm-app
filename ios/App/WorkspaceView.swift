@@ -4,6 +4,9 @@ import WorkspaceLayout
 
 struct WorkspaceView: View {
     @State private var machinesWindow = MachinesWindow()
+    @Environment(\.scenePhase) private var phase
+    @State private var questions: ListAsker.Window?
+    @State private var slots = PresentationSlots()
     @State private var navigation: WorkspaceNavigation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
@@ -56,14 +59,11 @@ struct WorkspaceView: View {
                 _ = workspace.arrange(metrics)
             }
             .background {
-                // Both panes share the presenter. A warning from the visible terminal takes priority.
                 let terminalBesideFiles = layout.files == .besideTerminal && page.back == .connection
-                let showingTerminalSheet = terminalBesideFiles && connection.sheet != nil
-                let showingHiddenFileSheet = page == .connection && connection.sheet == nil &&
-                    files?.login.window.sheet != nil
-                let presenter = showingTerminalSheet ? connection :
-                    showingHiddenFileSheet ? (files?.login.window ?? connection) : openWindow
-                Color.clear.modifier(ConnectionSheets(window: presenter,
+                let presenter = slots.presenter(session: connection, files: files?.login.window,
+                                                fallback: openWindow, in: questions)
+                let slot: PresentationSlots.Source = presenter === connection ? .session : .files
+                Color.clear.modifier(ConnectionSheets(window: presenter, allowed: slots.owns(slot, in: questions),
                                                       compact: compact, typeSize: typeSize,
                                                       files: presenter === visibleFiles?.login.window ? visibleFiles?.model : nil,
                                                       names: machinesWindow.names(open: openRow),
@@ -85,6 +85,45 @@ struct WorkspaceView: View {
             }
         }
         .task { await machinesWindow.observe() }
+        .onChange(of: machinesWindow.services.map { ObjectIdentifier($0.list) }, initial: true) { _, _ in
+            guard let services = machinesWindow.services else { return }
+            connection.recentList = services.list
+            questions = services.asker?.register()
+        }
+        .background {
+            if let questions, let services = machinesWindow.services {
+                SceneReader { ConnectionScenes.shared.keep($0, for: questions, services: services) }
+                    .id(questions.scene)
+                    .onChange(of: phase == .active && !DeviceEvents.shared.locked, initial: true) { _, value in
+                        services.asker?.update(questions, active: value, showsList: true)
+                    }
+                    .onChange(of: machinesWindow.sheet?.id, initial: true) { _, value in
+                        slots.update(.preferences, requested: value != nil, in: questions)
+                    }
+                    .onChange(of: connection.sheet?.id, initial: true) { _, value in
+                        slots.update(.session, requested: value != nil, in: questions)
+                    }
+                    .onChange(of: files?.login.window.presentedSheet(files: visibleFiles?.model)?.id, initial: true) { _, value in
+                        slots.update(.files, requested: value != nil, in: questions)
+                    }
+                    .sheet(item: searchSheet(questions)) { item in
+                        ListPresentation(window: questions, item: item) { _ in EmptyView() }
+                    }
+            }
+        }
+        .overlay(alignment: .bottom) {
+            if let questions {
+                switch machinesWindow.state?.waiting {
+                case .asking(_, let id), .approval(_, let id):
+                    if id != questions.scene {
+                        Button("Mostrar pergunta") { ConnectionScenes.shared.showSearch(id) }.buttonStyle(.borderedProminent)
+                    } else if case .approval = machinesWindow.state?.waiting, questions.presentation == nil {
+                        Button("Mostrar aprovação") { questions.reopenApproval() }.buttonStyle(.borderedProminent)
+                    }
+                default: EmptyView()
+                }
+            }
+        }
         .onChange(of: machinesWindow.state, initial: true) { _, state in
             guard let state else { return }
             Sessions.shared.follow(state.machines)
@@ -96,11 +135,28 @@ struct WorkspaceView: View {
         .onChange(of: files?.model.state.phase) { _, phase in
             if phase == .ready, let rows = machinesWindow.state?.machines { files?.login.follow(rows) }
         }
-        .sheet(item: $machinesWindow.sheet, onDismiss: machinesWindow.land) { destination in
+        .sheet(item: preferenceSheet, onDismiss: machinesWindow.land) { destination in
             if let services = machinesWindow.services {
                 PreferenceSheet(destination: destination, services: services, window: machinesWindow)
                     .environment(\.dynamicTypeSize, typeSize)
             }
+        }
+    }
+
+    private var preferenceSheet: Binding<PreferencePage?> {
+        Binding(get: { slots.owns(.preferences, in: questions) ? machinesWindow.sheet : nil },
+                set: { machinesWindow.sheet = $0 })
+    }
+
+    private func searchSheet(_ window: ListAsker.Window) -> Binding<ListAsker.Presentation?> {
+        let shown = window.presentation
+        return Binding {
+            if case .other = window.presentation?.content { return nil }
+            return window.presentation
+        } set: { value in
+            guard value == nil, let shown else { return }
+            if case .other = shown.content { return }
+            window.dismiss(shown.id)
         }
     }
 
@@ -214,7 +270,7 @@ struct WorkspaceView: View {
 
     /// A sheet of the app, or the alert about the trust.
     private var isCovered: Bool {
-        machinesWindow.sheet != nil || machinesWindow.reset.question.asking ||
+        questions?.presentation != nil || machinesWindow.sheet != nil || machinesWindow.reset.question.asking ||
             connection.sheet != nil || files?.login.window.sheet != nil || visibleFiles?.model.details != nil
     }
 
@@ -305,6 +361,7 @@ private extension Workspace {
 
 private struct ConnectionSheets: ViewModifier {
     let window: ConnectionWindow
+    let allowed: Bool
     let compact: Bool
     let typeSize: DynamicTypeSize
     let files: FilesModel?
@@ -316,7 +373,7 @@ private struct ConnectionSheets: ViewModifier {
     private func sheet(fullScreen: Bool) -> Binding<ConnectionWindow.Sheet?> {
         let shown = window.presentedSheet(files: files)
         return Binding {
-            guard let sheet = window.presentedSheet(files: files) else { return nil }
+            guard allowed, let sheet = window.presentedSheet(files: files) else { return nil }
             // The approval page covers the iPhone. On the iPad it stays centred over the panel.
             if case .approval = sheet { return compact == fullScreen ? sheet : nil }
             return fullScreen ? nil : sheet
@@ -346,5 +403,33 @@ private struct ConnectionSheets: ViewModifier {
         case .approval(let page):
             ApprovalPage(url: page.url) { window.close(page, failed: $0) }
         }
+    }
+}
+
+@Observable @MainActor
+final class PresentationSlots {
+    enum Source { case preferences, session, files }
+    private var tickets: [Source: UUID] = [:]
+
+    func update(_ source: Source, requested: Bool, in window: ListAsker.Window) {
+        if requested {
+            if tickets[source] == nil { tickets[source] = window.enqueuePresentation() }
+        } else if let id = tickets.removeValue(forKey: source) {
+            window.dismiss(id)
+        }
+    }
+
+    /// The window owns the sheet even when a rotation hides its terminal behind Files.
+    func presenter(session: ConnectionWindow, files: ConnectionWindow?, fallback: ConnectionWindow,
+                   in window: ListAsker.Window?) -> ConnectionWindow {
+        if let files, files.sheet != nil, owns(.files, in: window) { return files }
+        if session.sheet != nil, owns(.session, in: window) { return session }
+        return fallback
+    }
+
+    func owns(_ source: Source, in window: ListAsker.Window?) -> Bool {
+        guard let window else { return true }
+        guard let ticket = tickets[source] else { return false }
+        return window.presentation?.id == ticket
     }
 }

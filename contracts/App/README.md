@@ -3,18 +3,22 @@
 ## Telas de Máquinas
 
 Fatia Base de alto risco. Todos os IDs continuam com aceite pendente.
-O app oferece cadastro, opções e ajustes locais. As duas variantes iniciam sem
-rede. A fonte de produção retorna indisponibilidade de transporte. Sem uma
-consulta possível não há gesto de atualizar ou botão de repetição da rede.
-Tentar de novo relê uma preferência após falha local.
+O app oferece cadastro, opções e ajustes locais. Em `MachineServices.reach`, `enabled` liga a consulta automática e o login em Debug.
+Release mantém `false`. Para desligar, mude o valor de Debug para `false` e gere outro build
+com o mesmo identificador. Confiança, Seeds, Opções, Recentes e cache permanecem no aparelho.
+Sem consulta, salvar Seeds e desbloquear o aparelho só atualizam dados locais.
+A lista e as conexões usam o mesmo `SSHAccess` e `TrustStore`, com `SystemResolver`,
+`TransportDialer` e redes desconhecidas. Cada janela reserva a apresentação no `ListAsker`.
+O simulador de testes exige `-product-network` para usar a rede de produto. Os exemplos
+não a usam. `-login-off` exercita o caminho desligado em Debug.
 
 Tocar na linha abre a página da conexão, descrita em [Conexão](#conexão). O botão ⋯
 e o menu de contexto oferecem Opções e, com Acesso, [Arquivos](Files.md).
-Não há consulta real, Sessão ligada nem Tela remota. Tirar da lista manual e
+Não há Tela remota. Tirar da lista manual e
 Remover ficam em Opções, conforme
 [Machines](../Machines/README.md#homônimas-retirar-e-remover-na-tela).
 O cache serve à apresentação da lista. Não autoriza conexão. Abrir Opções nunca muda Recentes.
-Abrir uma Sessão ainda não grava em Recentes: P-025 continua pendente, e falta só ligar `MachineList.opened`.
+A abertura do terminal ou do canal de Arquivos chama `MachineList.opened`, que confere a marca antes de gravar em Recentes.
 
 ### Composição e persistência
 
@@ -155,7 +159,7 @@ Fatia Ponte, de alto risco. Todos os IDs continuam com aceite pendente. Quando
 a conexão abre, a [Sessão](#sessão) ocupa esta página.
 
 **Release não entra em nenhuma Máquina.** O app já guarda identidades em
-`DeviceStorage`, mas `MachineServices.access` continua nulo até a consulta real. A página
+`DeviceStorage`, mas `MachineServices.access` é nulo nessa configuração. A página
 diz que esta versão ainda não consegue conferir a identidade das máquinas.
 No simulador, `TestComposition` monta o `SSHAccess` de produção
 sobre `TestTrustStorage`, em memória, um resolvedor e uma rede fictícios e o servidor de
@@ -184,8 +188,7 @@ teste. Esses nomes só existem com `TAILTERMTEST`, e `test-code.sh` os procura n
   por quem ela espera, a página diz que a identidade não foi salva, e só quando o registro lido naquele instante confirma
   isso. Depois de um toque, com a identidade já salva por outra janela
   ou pela lista, ou com o registro ilegível, vale o texto comum de queda. A decisão fica em `ConnectionEnding` e
-  `ConnectionWindow`. O texto da primeira máquina de consulta já existe em `ConnectionEnding` (`.firstSeed`), ainda sem
-  quem o use: a lista não faz login no app, e `listQuery` ainda precisa levar a ela o motivo.
+  `ConnectionWindow`. A consulta registra o motivo da interrupção em `SearchStop`.
 
 | ID | Design | Teste no iPhone e no iPad | Limite a conferir |
 | --- | --- | --- | --- |

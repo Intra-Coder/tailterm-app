@@ -12,6 +12,20 @@ final class ConnectionScenes {
         weak var connection: ConnectionWindow?
         weak var files: FilesModel?
     }
+    private var searches: [UUID: (scene: ObjectIdentifier, close: @MainActor () -> Void)] = [:]
+
+    func keep(_ scene: UIWindowScene, for window: ListAsker.Window, services: MachineServices) {
+        searches[window.scene] = (ObjectIdentifier(scene), {
+            services.asker?.update(window, active: false, showsList: false)
+            Task { await services.asker?.close(window, list: services.list) }
+        })
+    }
+
+    func showSearch(_ id: UUID) {
+        guard let entry = searches[id] else { return }
+        Self.show(UIApplication.shared.connectedScenes.first { ObjectIdentifier($0) == entry.scene } as? UIWindowScene) {}
+    }
+
     private var entries: [UUID: Entry] = [:]
 
     init() {
@@ -33,6 +47,10 @@ final class ConnectionScenes {
 
     /// The window was closed. SwiftUI may keep its state for longer than the question may wait.
     func closed(_ id: ObjectIdentifier) {
+        for (key, entry) in searches where entry.scene == id {
+            searches[key] = nil
+            entry.close()
+        }
         for (key, entry) in entries where entry.scene.map(ObjectIdentifier.init) == id {
             entry.files?.close()
             entry.connection?.leave()
@@ -44,6 +62,7 @@ final class ConnectionScenes {
     /// until Access says who asks next.
     func showAsker(of connection: ConnectionWindow) {
         guard let asker = connection.elsewhere else { return }
+        if searches[asker] != nil { return showSearch(asker) }
         Self.show(entries[asker]?.scene) { [weak connection] in connection?.failedToShow(asker) }
     }
 

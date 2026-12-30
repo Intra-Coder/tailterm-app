@@ -207,6 +207,7 @@ printf '#!/bin/bash\necho "$1" >> "$TAILTERM_WORK_ROOT/terminal"\nif [[ $scenari
 # Prova's own checks run separately from the Debug server and cache scenarios here.
 printf 'prova() { return 0; }\n' > prova.sh
 printf 'raise SystemExit(0)\n' > prova.py
+printf 'raise SystemExit(0)\n' > archive_login.py
 cat > transport.sh <<'SH'
 #!/bin/bash
 [[ $2 == test ]] || exit 0

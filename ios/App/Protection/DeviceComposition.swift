@@ -23,7 +23,7 @@ struct DeviceComposition: Sendable {
             example = name
             files = Self.example(root.appendingPathComponent(name), name: name, args)
             #if TAILTERMTEST && targetEnvironment(simulator)
-            let remembers = !args.contains("-sample-connections") || args.contains("-sample-release")
+            let remembers = !args.contains("-sample-connections") || args.contains("-sample-release") || args.contains("-sample-query")
             storage = remembers ? files.device : TestTrustStorage(registrations: files.device)
             #else
             storage = files.device
@@ -60,7 +60,7 @@ struct DeviceComposition: Sendable {
         let device = DeviceStorage(root: root.appendingPathComponent("protected"),
                                    service: "tech.intrador.tailterm.example." + name, unlocked: { true })
         let files = PreferenceFiles(root: root, device: device)
-        if (try? files.read(.seeds)) == nil {
+        if !args.contains("-sample-query"), (try? files.read(.seeds)) == nil {
             try? files.write(Data(#"["atlas"]"#.utf8), to: .seeds)
         }
         // Digits alone were accepted by an earlier version.

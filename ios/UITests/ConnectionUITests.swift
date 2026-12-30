@@ -98,6 +98,19 @@ final class ConnectionUITests: XCTestCase {
     }
 
     @MainActor
+    func testCleanSearchOpensTheReportedMachine() {
+        launch(flags: ["-sample-query"])
+        expectSheet("Confirmar a identidade de acorn")
+        let trust = revealSeedTrust()
+        XCTAssertTrue(app.buttons["seed-refuse"].isHittable)
+        trust.tap()
+        tap("row-birch")
+        expectTerminal()
+        XCTAssertFalse(app.buttons["identity-trust"].exists)
+        disconnect()
+    }
+
+    @MainActor
     func testTrustLoginAndDisconnect() throws {
         launch()
         XCTAssertTrue(app.buttons["row-aurora"].waitForExistence(timeout: 10))
@@ -511,7 +524,7 @@ final class ConnectionUITests: XCTestCase {
     func testReleaseSaysThatLoginIsNotAvailable() {
         launch()
         XCTAssertTrue(app.buttons["row-aurora"].waitForExistence(timeout: 10))
-        launch(flags: ["-sample-release"], reset: false)
+        launch(flags: ["-sample-release", "-login-off"], reset: false)
         let row = app.buttons["machine"].firstMatch
         XCTAssertTrue(row.waitForExistence(timeout: 8))
         row.tap()

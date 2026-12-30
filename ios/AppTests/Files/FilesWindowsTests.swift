@@ -76,6 +76,28 @@ private struct FileWindowResolver: AddressResolver {
 }
 
 @Suite struct FilesWindowsTests {
+    @MainActor @Test func aTurnThatCoversTheTerminalKeepsItsQuestion() async throws {
+        let app = FileWorkspace()
+        let machine = try await app.machine("birch")
+        let session = app.navigation.connection
+        let files = ConnectionWindow()
+        defer { session.leave(); files.leave() }
+        let asker = ListAsker(trust: app.services.trust)
+        let window = asker.register()
+        asker.update(window, active: true, showsList: true)
+        let slots = PresentationSlots()
+        app.connect(machine)
+        try await app.until("Session identity") { session.sheet != nil }
+        slots.update(.session, requested: true, in: window)
+        let id = try #require(session.sheet?.id)
+        for fallback in [session, files, session] {
+            let presenter = slots.presenter(session: session, files: files, fallback: fallback, in: window)
+            #expect(presenter.sheet?.id == id)
+            #expect(!slots.owns(.files, in: window))
+        }
+        await asker.close(window, list: app.services.list)
+    }
+
     /// Closing a scene must withdraw its question even when SwiftUI still holds the model.
     @MainActor @Test func closingFilesHandsTheQuestionToTheWaitingVisit() async throws {
         let trust = TrustStore(testing: TestTrustStorage(), registrations: MachineRegistrations(store: FileWindowStore<Data>()),

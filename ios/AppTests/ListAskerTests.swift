@@ -250,6 +250,48 @@ final class ListAskerTests: XCTestCase {
         try await until { app.login.replies == [false, false] }
     }
 
+    func testLockWithAnOpenQuestionAndAConnectionThatMayDrop() async throws {
+        for drops in [false, true] {
+            let app = App(), window = app.window()
+            _ = await app.asker.touch(in: window, list: app.list)
+            let prompt = try await presented(in: window)
+            app.asker.update(window, active: false, showsList: true)
+            if drops {
+                app.login.drop()
+                try await until { window.presentation == nil }
+            }
+            app.asker.update(window, active: true, showsList: true)
+            if drops {
+                window.answer(prompt.id, trust: true)
+                XCTAssertNil(app.storage.record.load())
+                XCTAssertNil(window.presentation)
+            } else {
+                XCTAssertEqual(window.presentation?.id, prompt.id)
+                window.dismiss(prompt.id)
+            }
+        }
+    }
+
+    func testListWaitsForPreferencesSessionAndFilesInTheSameScene() async throws {
+        for source in [PresentationSlots.Source.preferences, .session, .files] {
+            let app = App(), window = app.window()
+            let slots = PresentationSlots()
+            slots.update(source, requested: true, in: window)
+            _ = await app.asker.touch(in: window, list: app.list)
+            try await until { app.login.question != nil }
+            XCTAssertTrue(slots.owns(source, in: window))
+            slots.update(source, requested: false, in: window)
+            let question = try await presented(in: window)
+            guard case .question = question.content else { return XCTFail("Missing Seed question") }
+            let second = app.window()
+            XCTAssertNil(second.presentation)
+            await app.asker.close(window, list: app.list)
+            window.answer(question.id, trust: true)
+            XCTAssertNil(app.storage.record.load())
+            XCTAssertNil(second.presentation)
+        }
+    }
+
     func testAQuestionWaitsForTheWindowAndForExistingSheets() async throws {
         let app = App(), window = app.window()
         // Four existing presentations compete for the same slot. A pending question

@@ -77,8 +77,11 @@ private struct FileResolver: AddressResolver {
         files.model.send(.start)
         try await wait("The first question") { files.login.window.sheet != nil }
         guard case .question(let question) = files.login.window.sheet else { Issue.record("Missing question"); return }
+        #expect(await app.services.list.state.recent.isEmpty)
         files.login.window.trust(question)
         try await wait("The folder") { files.model.state.phase == .ready }
+
+        #expect(await app.services.list.state.recent.map(\.id) == [machine.id])
 
         // Options saves through the same list, and the identity is already known.
         try await app.choose("certo")
@@ -117,6 +120,7 @@ private struct FileResolver: AddressResolver {
         var unmarked = machine
         unmarked.mark = nil
         #expect(FilePresentation(unmarked, services: app.services) == nil)
+        page.recentList = app.services.list
         page.connect(unmarked, user: "demo", access: app.services.access)
         try await wait("Unmarked connection refused") {
             if case .ended = page.phase { return true }
@@ -127,10 +131,14 @@ private struct FileResolver: AddressResolver {
         page.connect(machine, user: "demo", access: app.services.access)
         try await wait("The question") { page.sheet != nil }
         guard case .question(let question) = page.sheet else { Issue.record("Missing question"); return }
+        #expect(await app.services.list.state.recent.isEmpty)
         page.trust(question)
         try await wait("The terminal") { page.session != nil }
         let live = try #require(page.session)
         defer { live.disconnect(); Sessions.shared.remove(live) }
+        let deadline = ContinuousClock.now + .seconds(8)
+        while await app.services.list.state.recent.isEmpty, ContinuousClock.now < deadline { await Task.yield() }
+        #expect(await app.services.list.state.recent.map(\.id) == [machine.id])
         let other = ConnectionWindow()
         other.connect(unmarked, user: "demo", access: app.services.access)
         try await wait("Unmarked row cannot take an existing Session") {
