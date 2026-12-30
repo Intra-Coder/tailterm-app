@@ -96,7 +96,8 @@ final class SessionTabsUITests: XCTestCase {
         expect("estudio")
         XCTAssertTrue(app.staticTexts["A conexão com estudio caiu"].waitForExistence(timeout: 5))
         action("Reconectar")
-        expect("estudio")
+        expect("Conexão 2")
+        expect("Conexão 1")
         screenshot("reconexão")
     }
 
@@ -172,7 +173,12 @@ final class SessionTabsUITests: XCTestCase {
         open("oficina")
         expect("oficina")
         open("barco")
-        expect("tmux mobile")
+        expect("tmux mobile 1")
+        simulate("Derrubar esta sessão")
+        XCTAssertTrue(app.staticTexts["A conexão com barco caiu"].waitForExistence(timeout: 5))
+        action("Reconectar")
+        expect("tmux mobile 2")
+        expect("tmux mobile 1")
         action("Fechar aba")
         expect("oficina")
         XCTAssertFalse(app.alerts["Fechar aba?"].exists)

@@ -270,6 +270,7 @@ struct SessionTabsExample: View {
                 if let tab = tabs.tabs.last(where: { $0.name == "estudio" }) { example.end(tab, .dropped) }
             }
             if let tab = tabs.visible(in: window) {
+                Button("Derrubar esta sessão") { example.end(tab, .dropped) }
                 Button("Sair com zero") { example.end(tab, .remoteExit(0)) }
                 Button("Colagem lenta") { example.paste(tab, in: window) }
             }
@@ -293,6 +294,7 @@ private final class TabsExampleOrigin {
     var recent: [Machine] = []
     var inputStatus = ""
     private var connections: [UInt64: ExamplePTY] = [:]
+    private var attempts: [UInt64: Int] = [:]
     private var waiting: [(id: UUID, release: AsyncStream<Void>.Continuation)] = []
     private var slow: ExamplePTY?
 
@@ -337,8 +339,10 @@ private final class TabsExampleOrigin {
         let name = request.machine.name
         let terminal = ExamplePTY(name: name) { [weak self] in self?.inputStatus = $0 }
         connections[request.tab] = terminal
-        let command = request.command.starts(with: "tmux new -A -s mobile".utf8) ? "tmux mobile\r\n" : ""
-        terminal.say("\(name)\r\n\(command)$ ")
+        attempts[request.tab, default: 0] += 1
+        let number = attempts[request.tab, default: 1]
+        let command = request.command.starts(with: "tmux new -A -s mobile".utf8) ? "tmux mobile \(number)\r\n" : ""
+        terminal.say("\r\n\(name) · Conexão \(number)\r\n\(command)$ ")
         return terminal
     }
 
