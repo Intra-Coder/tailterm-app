@@ -9,6 +9,7 @@ import socketserver
 import subprocess
 import sys
 import threading
+import time
 
 ADDRESS = "100.64.0.1"
 HOSTS = Path("/etc/hosts")
@@ -57,6 +58,15 @@ def bound_socket():
 
 
 @contextmanager
+def timed(stage):
+    start = time.monotonic()
+    try:
+        yield
+    finally:
+        print(f"Prova: {stage}: {time.monotonic() - start:.2f}s", flush=True)
+
+
+@contextmanager
 def network():
     guard()
     original = HOSTS.read_bytes()
@@ -64,15 +74,17 @@ def network():
     if any(names.intersection(line.partition(b"#")[0].split()[1:]) for line in original.splitlines()):
         raise SystemExit("Prova names already configured")
     with ExitStack() as cleanup:
-        admin("/sbin/ifconfig", "lo0", "alias", ADDRESS, "255.255.255.255")
-        cleanup.callback(admin, "/sbin/ifconfig", "lo0", "-alias", ADDRESS)
-        listener = cleanup.enter_context(bound_socket())
-        if listener.getsockname() != (ADDRESS, 22):
-            raise SystemExit("Unexpected Prova address")
-        listener.listen()
-        print("Prova: listening on loopback alias, port 22", flush=True)
-        cleanup.callback(admin, "/usr/bin/tee", str(HOSTS), data=original)
-        admin("/usr/bin/tee", "-a", str(HOSTS), data=ENTRY)
+        with timed("loopback alias and TCP port 22"):
+            admin("/sbin/ifconfig", "lo0", "alias", ADDRESS, "255.255.255.255")
+            cleanup.callback(admin, "/sbin/ifconfig", "lo0", "-alias", ADDRESS)
+            listener = cleanup.enter_context(bound_socket())
+            if listener.getsockname() != (ADDRESS, 22):
+                raise SystemExit("Unexpected Prova address")
+            listener.listen()
+            print("Prova: listening on loopback alias, port 22", flush=True)
+        with timed("hosts"):
+            cleanup.callback(admin, "/usr/bin/tee", str(HOSTS), data=original)
+            admin("/usr/bin/tee", "-a", str(HOSTS), data=ENTRY)
         yield listener
 
 
@@ -114,16 +126,61 @@ def run(listener, binary, command):
             server.stdin.close()
 
 
+@contextmanager
+def running(command, **options):
+    process = subprocess.Popen(command, **options)
+    try:
+        yield process
+    finally:
+        if process.poll() is None:
+            process.kill()
+        process.wait(timeout=5)
+
+
+def probe(work, family):
+    guard()
+    scripts = Path(__file__).parent
+    simctl = ["xcrun", "simctl"]
+    name = f"Tailterm-{work.suffix[1:]}-{family}"
+    binary = work / "lookup"
+    with ExitStack() as cleanup:
+        # Start CoreSimulator immediately. A bind error cancels even a cold inventory.
+        with timed("simctl list and selection"):
+            with running([*simctl, "list", "-j"], stdout=subprocess.PIPE) as inventory:
+                listener = cleanup.enter_context(network())
+                data, _ = inventory.communicate(timeout=90)
+                if inventory.returncode:
+                    raise SystemExit("Simulator inventory failed")
+            kind, runtime = subprocess.check_output(
+                [sys.executable, scripts / "simulator.py", family], input=data, timeout=10).decode().split()
+        with timed("reservation"):
+            subprocess.run([sys.executable, scripts / "simulator-owner.py", "reserve", work, name],
+                           check=True, timeout=30)
+        with timed("simulator creation"):
+            with (work / "simulator.udid").open("w") as output:
+                subprocess.run([*simctl, "create", name, kind, runtime], stdout=output, check=True, timeout=60)
+            simulator = (work / "simulator.udid").read_text().strip()
+        with timed("simulator boot"):
+            with running([*simctl, "bootstatus", simulator, "-b"]) as boot:
+                with timed("compile lookup"):
+                    subprocess.run(["xcrun", "--sdk", "iphonesimulator", "clang", "-target",
+                                    os.uname().machine + "-apple-ios26.0-simulator",
+                                    scripts / "prova_lookup.c", "-o", binary], check=True, timeout=60)
+                if boot.wait(timeout=240):
+                    raise SystemExit("Simulator boot failed")
+        with timed("simulator getaddrinfo and TCP"):
+            subprocess.run([*simctl, "spawn", simulator, binary], check=True, timeout=30)
+            listener.settimeout(5)
+            connection, _ = listener.accept()
+            connection.close()
+            print("Prova: simulator getaddrinfo and TCP connection succeeded", flush=True)
+
+
 if __name__ == "__main__":
     guard()
     action = sys.argv[1]
     if action == "probe":
-        with network() as listener:
-            subprocess.run(["xcrun", "simctl", "spawn", *sys.argv[2:]], check=True, timeout=30)
-            listener.settimeout(5)
-            connection, _ = listener.accept()
-            connection.close()
-            print("Prova: simulator getaddrinfo and TCP connection succeeded")
+        probe(Path(sys.argv[2]), sys.argv[3])
     elif action == "test":
         with network() as listener:
             sys.exit(run(listener, sys.argv[2], sys.argv[3:]))
