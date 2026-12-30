@@ -5,6 +5,7 @@ import XCTest
 final class RemovalUITests: XCTestCase {
     @MainActor private lazy var app = XCUIApplication()
     @MainActor private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    @MainActor private var events = ""
     private let gone = "nas.tail1234.ts.net"
 
     override func tearDown() async throws {
@@ -23,6 +24,7 @@ final class RemovalUITests: XCTestCase {
         app.launchArguments = ["-sample-machines", "-sample-removal", "-reset-sample"] + flags
         app.launchEnvironment = ["TAILTERM_THEME": theme]
         app.launchEnvironment["TAILTERM_WIDTH"] = width.map(String.init)
+        events = TestSignal.channel(for: app)
         app.launch()
     }
 
@@ -75,8 +77,7 @@ final class RemovalUITests: XCTestCase {
     @MainActor
     private func reachRemover(line: UInt = #line) {
         let last = button("removal-remove", line: line), edge = button("removal-close", line: line).frame.minY
-        app.scrollSheet(to: last, line: line)
-        for _ in 0..<8 where last.frame.maxY > edge { app.dragUp() }
+        app.scrollSheet(to: last, above: edge, line: line)
         XCTAssertLessThanOrEqual(last.frame.maxY, edge, line: line)
     }
 
@@ -195,6 +196,8 @@ final class RemovalUITests: XCTestCase {
         let remove = app.buttons["remove"].firstMatch
         app.scrollSheet(to: remove)
         remove.tap()
+        title("Remover \(gone)?")
+        TestSignal.post("report-machine", on: events)
         title("\(gone) apareceu na consulta")
         XCTAssertTrue(app.staticTexts["Nada foi apagado."].exists)
         XCTAssertFalse(app.buttons["removal-remove"].exists)
@@ -252,6 +255,7 @@ final class RemovalUITests: XCTestCase {
         app.scrollSheet(to: remove)
         remove.tap()
         title("Remover \(gone)?")
+        TestSignal.post("take-machine-out", on: events)
         XCTAssertTrue(app.staticTexts["sheet-title"].firstMatch.waitForNonExistence(timeout: 20))
         return field
     }
@@ -300,8 +304,7 @@ final class RemovalUITests: XCTestCase {
         // The keyboard would cover part of the button.
         if app.keyboards.firstMatch.waitForExistence(timeout: 3) { app.typeText("\n") }
         let remove = app.buttons["remove"].firstMatch
-        app.scrollSheet(to: remove)
-        for _ in 0..<4 where remove.frame.maxY > app.frame.maxY - 80 { app.dragUp() }
+        app.scrollSheet(to: remove, above: app.frame.maxY - 80)
         remove.tap()
         title("Remover \(gone)?")
         reachRemover()
@@ -388,24 +391,61 @@ final class RemovalUITests: XCTestCase {
 }
 
 private extension XCUIApplication {
+    /// Scroll the front form by starting between controls, out of the keyboard and fixed buttons.
     @MainActor
-    func dragUp() {
-        coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)),
-                   withVelocity: XCUIGestureVelocity(rawValue: 600), thenHoldForDuration: 0.1)
-    }
-
-    /// Scrolls the sheet in front until the element can be touched. A swipe starts on the keyboard of
-    /// the small iPhone and moves nothing, so this drags only the part above it. Each file has its own:
-    /// a shared one would make every draft run all the interface tests.
-    @MainActor
-    func scrollSheet(to element: XCUIElement, down: Bool = true, line: UInt = #line) {
-        let high = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
-        let low = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let slow = XCUIGestureVelocity(rawValue: 600)
-        for _ in 0..<30 where !element.exists || !element.isHittable {
-            (down ? low : high).press(forDuration: 0.05, thenDragTo: down ? high : low, withVelocity: slow, thenHoldForDuration: 0.1)
+    func scrollSheet(to element: XCUIElement, down: Bool = true, above edge: CGFloat? = nil, line: UInt = #line) {
+        let deadline = ContinuousClock.now + .seconds(10)
+        let keyboard = keyboards.firstMatch, keyboardWasOpen = keyboard.exists
+        func reached() -> Bool {
+            element.exists && element.isHittable && (edge.map { element.frame.maxY <= $0 } ?? true)
         }
-        XCTAssertTrue(element.exists && element.isHittable, "Out of reach: \(element)", line: line)
+
+        for _ in 0..<8 {
+            if reached() { return }
+            if ContinuousClock.now >= deadline { break }
+            let decision = descendants(matching: .any)["sample-decision-scroll"].firstMatch
+            let inDecision = decision.exists
+            let form = inDecision ? decision : descendants(matching: .any)["sample-preference-form"].firstMatch
+            guard form.exists else { break }
+            let window = frame
+            let bounds = form.frame.intersection(window)
+            guard !bounds.isEmpty else { break }
+            let safe = buttons["removal-close"].firstMatch
+            var bottom = bounds.maxY
+            if keyboard.exists { bottom = min(bottom, keyboard.frame.minY) }
+            if inDecision, safe.exists { bottom = min(bottom, safe.frame.minY) }
+            guard bottom > bounds.minY else { break }
+            let viewport = CGRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bottom - bounds.minY)
+            let controls = [form.buttons, textFields, secureTextFields, switches, form.links]
+                .flatMap(\.allElementsBoundByIndex).map(\.frame)
+            guard ContinuousClock.now < deadline, let drag = sheetDrag(in: viewport, avoiding: controls, down: down) else { break }
+            let screen = coordinate(withNormalizedOffset: .zero)
+            func point(_ location: CGPoint) -> XCUICoordinate {
+                screen.withOffset(CGVector(dx: location.x - window.minX, dy: location.y - window.minY))
+            }
+            point(drag.start).press(forDuration: 0.05, thenDragTo: point(drag.end), withVelocity: XCUIGestureVelocity(rawValue: 600),
+                                    thenHoldForDuration: 0.1)
+            if !keyboardWasOpen, keyboard.exists { break }
+        }
+        if reached() && (keyboardWasOpen || !keyboard.exists) { return }
+        let window = frame
+        let visible = staticTexts.allElementsBoundByIndex.filter { $0.frame.intersects(window) }.prefix(12).map(\.label)
+        let controls = buttons.allElementsBoundByIndex.filter { $0.frame.intersects(window) }.prefix(12).map(\.identifier)
+        XCTFail("Out of reach: \(element). Keyboard: \(keyboard.exists). Text: \(visible). Buttons: \(controls).", line: line)
     }
+}
+
+private func sheetDrag(in viewport: CGRect, avoiding controls: [CGRect], down: Bool) -> (start: CGPoint, end: CGPoint)? {
+    let area = viewport.insetBy(dx: 8, dy: 8)
+    guard area.height >= 80, area.width > 0 else { return nil }
+    let obstacles = controls.map { $0.insetBy(dx: -5, dy: -5) }
+    let rows: [CGFloat] = down ? [0.83, 0.70, 0.57, 0.44] : [0.17, 0.30, 0.43, 0.56]
+    let columns: [CGFloat] = [0.2, 0.5, 0.8]
+    let points = rows.flatMap { row in
+        columns.map { column in
+            CGPoint(x: area.minX + area.width * column, y: area.minY + area.height * row)
+        }
+    }
+    guard let start = points.first(where: { point in !obstacles.contains(where: { $0.contains(point) }) }) else { return nil }
+    return (start, CGPoint(x: start.x, y: down ? area.minY : area.maxY))
 }

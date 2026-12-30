@@ -16,8 +16,13 @@ final class ConnectionScenes {
 
     init() {
         _ = NotificationCenter.default.addObserver(forName: UIScene.didDisconnectNotification, object: nil, queue: .main) { [weak self] note in
-            guard let id = (note.object as? UIScene).map(ObjectIdentifier.init) else { return }
-            MainActor.assumeIsolated { self?.closed(id) }
+            guard let scene = note.object as? UIScene else { return }
+            MainActor.assumeIsolated {
+                self?.closed(ObjectIdentifier(scene))
+                #if DEBUG && TAILTERMTEST && targetEnvironment(simulator)
+                TestWindows.disconnected(scene.session)
+                #endif
+            }
         }
     }
 
@@ -48,8 +53,8 @@ final class ConnectionScenes {
         UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(session: scene.session, userActivity: nil, options: nil)) { _ in
             Task { @MainActor in failed() }
         }
-        #if TAILTERMTEST && targetEnvironment(simulator)
-        TestWindows.shown(scene.session)
+        #if DEBUG && TAILTERMTEST && targetEnvironment(simulator)
+        TestWindows.rememberAsker(scene.session)
         #endif
     }
 }

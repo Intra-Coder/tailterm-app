@@ -12,27 +12,20 @@ struct IdentityQuestionSheet: View {
     let refuse: () -> Void
     @State private var ready = false
 
-    /// A tap meant for the list may land here.
-    private static let stillness: Duration = {
-        #if TAILTERMTEST && targetEnvironment(simulator)
-        // Longer than a test needs to tap too early.
-        if let text = ProcessInfo.processInfo.environment["TAILTERM_STILLNESS"], let seconds = Int(text) {
-            return .seconds(seconds)
-        }
+    private var readyToTrust: Bool {
+        #if DEBUG && TAILTERMTEST && targetEnvironment(simulator)
+        if TestEvents.holdsIdentity { return TestEvents.shared.identityIsStill }
         #endif
-        return .milliseconds(500)
-    }()
+        return ready
+    }
 
     private var machine: MachineText? { MachineID(question.machine).map { MachineText($0, among: names) } }
 
     var body: some View {
         DecisionSheet(title: "Confirmar a identidade de \(machine?.name ?? question.machine)",
                       machine: machine?.identity, escape: refuse, appeared: {
-            #if TAILTERMTEST && targetEnvironment(simulator)
-            TestWindows.asked()
-            #endif
             Task {
-                try? await Task.sleep(for: Self.stillness)
+                try? await Task.sleep(for: .milliseconds(500))
                 ready = true
             }
         }) {
@@ -44,9 +37,19 @@ struct IdentityQuestionSheet: View {
             WideButton(title: "Recusar", perform: refuse)
                 .keyboardShortcut(.cancelAction).accessibilityIdentifier("identity-refuse")
         } action: {
-            WideButton(title: "Confiar e conectar") { if ready { trust() } }
-                .accessibilityIdentifier("identity-trust")
+            trustButton
         }
+    }
+
+    @ViewBuilder private var trustButton: some View {
+        let button = WideButton(title: "Confiar e conectar") { if readyToTrust { trust() } }
+            .accessibilityIdentifier("identity-trust")
+        #if DEBUG && TAILTERMTEST && targetEnvironment(simulator)
+        if TestEvents.holdsIdentity { button.accessibilityValue(readyToTrust ? "sample-ready" : "sample-held") }
+        else { button }
+        #else
+        button
+        #endif
     }
 }
 
@@ -140,6 +143,9 @@ struct DecisionSheet<Content: View, Safe: View, Action: View>: View {
             .padding(24)
             .id("top")
         }
+        #if TAILTERMTEST && targetEnvironment(simulator)
+        .accessibilityIdentifier("sample-decision-scroll")
+        #endif
         .foregroundStyle(palette.color(.onSurface))
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 8) {

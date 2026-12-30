@@ -1,8 +1,7 @@
 import UIKit
 import XCTest
 
-/// Two real windows of the app on the iPad. The app opens the second and closes the first by itself,
-/// because XCTest can do neither. It runs after all the others: the window it leaves is another one.
+/// Two real windows of the app on the iPad. Each example window opens or closes on a signal from XCTest.
 final class WorkspaceWindowUITests: XCTestCase {
     @MainActor private lazy var app = XCUIApplication()
 
@@ -52,12 +51,12 @@ final class WorkspaceWindowUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         app.launchArguments = ["-sample-connections", "-reset-sample", "-sample-windows"]
         app.launchEnvironment = ["TAILTERM_THEME": "light", "TAILTERM_TEST_PORTS": TestSignal.ports]
+        let events = TestSignal.channel(for: app)
         app.launch()
         front("row-aurora").tap()
         XCTAssertTrue(front("identity-trust").exists)
 
-        // The second window opens a second later, in front, with its own list.
-        Thread.sleep(forTimeInterval: 5)
+        TestSignal.post("open-window", on: events)
         front("row-aurora", timeout: 20).tap()
         expect("Responda na outra janela")
         XCTAssertEqual(front("connection-text").label,
@@ -72,13 +71,11 @@ final class WorkspaceWindowUITests: XCTestCase {
         front("connection-show").tap()
         XCTAssertTrue(front("identity-trust").exists)
         shot("shown")
-        // That window closes by itself. The one that waited gets the question, and nobody refused.
+        // The one that waited gets the question, and nobody refused.
+        TestSignal.closeWindow("close-asker", on: events)
         XCTAssertTrue(app.buttons["connection-show"].waitForNonExistence(timeout: 15))
-        // Closing the front window leaves the Home Screen there. The app opens on the only window left.
-        Thread.sleep(forTimeInterval: 1)
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
-        Thread.sleep(forTimeInterval: 1)
         let trust = front("identity-trust")
         shot("passed")
         trust.tap()
@@ -153,6 +150,7 @@ final class WorkspaceWindowUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         app.launchArguments = ["-sample-machines", "-sample-removal", "-reset-sample", "-sample-windows-removal"]
         app.launchEnvironment = ["TAILTERM_THEME": "light"]
+        let events = TestSignal.channel(for: app)
         app.launch()
         let row = "row-nas.tail1234.ts.net"
         let first = put(row, left: true)
@@ -162,8 +160,7 @@ final class WorkspaceWindowUITests: XCTestCase {
         field.typeText("piloto\n")
         remover(below: field).tap()
         XCTAssertTrue(front("removal-remove").exists)
-        // The second window opens a second later, with its own list. The rows of the first are behind its sheet.
-        Thread.sleep(forTimeInterval: 4)
+        TestSignal.post("open-window", on: events)
         _ = put(row, left: false, besides: first)
         try mark("start", clip: "taken")
         shot("before-removal")
@@ -172,16 +169,17 @@ final class WorkspaceWindowUITests: XCTestCase {
         open.tap()
         // The sheet comes up, and then its button waits half a second.
         Thread.sleep(forTimeInterval: 2)
-        near(x, "removal-remove").tap()
-        let touched = Date()
+        let confirm = near(x, "removal-remove")
+        confirm.tap()
+        XCTAssertTrue(confirm.waitForNonExistence(timeout: 8), shown)
         let gone = app.alerts.staticTexts["nas.tail1234.ts.net não está mais na lista"].firstMatch
         let close = app.alerts.buttons["Fechar"].firstMatch
-        if !gone.waitForExistence(timeout: 8) || !close.isHittable {
-            // One over the other. The second closes by itself, and the first is then the only one.
-            Thread.sleep(forTimeInterval: 11)
+        let closesBeforeAlert = !gone.waitForExistence(timeout: 8) || !close.isHittable
+        if closesBeforeAlert {
+            // If one window covers the other, leave the first one in front to answer its alert.
+            TestSignal.closeWindow("close-extra-window", on: events)
             app.activate()
             XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
-            Thread.sleep(forTimeInterval: 1)
         }
         XCTAssertTrue(gone.waitForExistence(timeout: 8), shown)
         // Remover left both windows, and the notice is over the Options that had the edit.
@@ -196,8 +194,7 @@ final class WorkspaceWindowUITests: XCTestCase {
         none(row)
         try mark("stop", clip: "taken")
 
-        // The second window closes ten seconds after it removed. The first one is then alone, with its own list.
-        Thread.sleep(forTimeInterval: max(0, 13 - Date().timeIntervalSince(touched)))
+        if !closesBeforeAlert { TestSignal.closeWindow("close-extra-window", on: events) }
         app.activate()
         XCTAssertTrue(app.wait(for: .runningForeground, timeout: 5))
         XCTAssertTrue(front("row-farol").exists)

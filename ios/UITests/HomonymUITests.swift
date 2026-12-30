@@ -225,7 +225,14 @@ final class HomonymUITests: XCTestCase {
             launch(large ? ["-large-sample"] : [], sample: "-sample-connections")
             button("row-aurora").tap()
             let title = app.staticTexts["sheet-title"].firstMatch, name = app.staticTexts["machine-identity"].firstMatch
-            XCTAssertTrue(name.waitForExistence(timeout: 12))
+            guard name.waitForExistence(timeout: 12) else {
+                let screen = ["connection-title", "connection-text"].compactMap { id in
+                    let text = app.staticTexts[id].firstMatch
+                    return text.exists ? text.label : nil
+                }
+                XCTFail("Missing identity question. \(screen)")
+                return
+            }
             XCTAssertEqual(title.label, "Confirmar a identidade de aurora")
             XCTAssertEqual(name.label, "aurora.exemplo.ts.net")
             text("A identidade de aurora não está salva neste aparelho. A impressão digital deve ser igual à que a própria máquina mostra.")

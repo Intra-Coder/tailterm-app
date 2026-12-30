@@ -257,6 +257,9 @@ private struct PreferenceEditor: View {
                 }
             }
         }
+        #if TAILTERMTEST && targetEnvironment(simulator)
+        .accessibilityIdentifier("sample-preference-form")
+        #endif
         .environment(\.editMode, .constant(kind.nested ? .active : .inactive))
         .scrollDismissesKeyboard(.interactively)
         .disabled(saving)
@@ -311,7 +314,13 @@ private struct PreferenceEditor: View {
                 Button(EditingText.label(action, of: conflict), role: action == .open ? .destructive : .cancel) {
                     switch action {
                     case .keep: break
-                    case .open: Task { await load() }
+                    case .open:
+                        Task {
+                            #if DEBUG
+                            if case .options = kind { await services.simulateRemovalBeforeReadingOptions() }
+                            #endif
+                            await load()
+                        }
                     // The row is gone too, and the focus goes to the next one.
                     case .close: window.leave(saying: nil)
                     }
@@ -483,15 +492,7 @@ private struct PreferenceEditor: View {
             if removal.offersUnmark { UnmarkSection(state: removal.unmarking, working: removal.isUnmarking, row: removal.row, name: text.spoken) { unmark(removal) } }
             RemoveSection(offer: removal.offer, name: text.spoken, focus: $onRemove) {
                 field = false
-                Task {
-                    await removal.open()
-                    #if DEBUG
-                    #if TAILTERMTEST && targetEnvironment(simulator)
-                    TestWindows.removing()
-                    #endif
-                    await services.simulateMachineTakenOut()
-                    #endif
-                }
+                Task { await removal.open() }
             }
         }
     }
@@ -518,9 +519,6 @@ private struct PreferenceEditor: View {
             }
         case .removed:
             window.leave(saying: removal.map { RemovalText.removed($0.machine.name) })
-            #if TAILTERMTEST && targetEnvironment(simulator)
-            TestWindows.removed()
-            #endif
         case .gone: Task { await takenOut() }
         }
     }

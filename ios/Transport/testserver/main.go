@@ -18,15 +18,11 @@ import (
 	"net"
 	"os"
 	"sync"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 )
 
-const (
-	lifetime = 40 * time.Minute // if standard input never ends
-	page     = "https://login.tailscale.com/a/exemplo"
-)
+const page = "https://login.tailscale.com/a/exemplo"
 
 // gate holds the logins that wait for an approval.
 type gate struct {
@@ -80,7 +76,6 @@ func (b *behaviour) key() ssh.Signer {
 
 func main() {
 	log.SetFlags(0)
-	time.AfterFunc(lifetime, func() { os.Exit(0) })
 	approvals := &gate{waiting: map[chan bool]bool{}}
 	home, other := newKey(), newKey()
 	refusal := errors.New("refused")

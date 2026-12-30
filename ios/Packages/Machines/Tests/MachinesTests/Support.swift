@@ -30,9 +30,7 @@ final class Memory<Value: Sendable>: MachineStore {
         if failWrites.withLock({ $0 }) { throw StorageFailure.save }
         contents.withLock { $0 = (newValue, false) }
     }
-}
 
-extension Memory: MachineCacheStorage where Value == MachineCache {
     func remove() throws {
         if failWrites.withLock({ $0 }) { throw StorageFailure.save }
         contents.withLock { $0 = (nil, false) }
@@ -43,6 +41,8 @@ extension Memory: MachineCacheStorage where Value == MachineCache {
         contents.withLock { $0.invalidated = true }
     }
 }
+
+extension Memory: MachineCacheStorage where Value == MachineCache {}
 
 struct Stores: Sendable {
     let cache = Memory<MachineCache>()
