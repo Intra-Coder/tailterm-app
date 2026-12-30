@@ -18,20 +18,21 @@ private enum Outcome: CaseIterable {
 // Try every path through this small sequence. The expected version is tracked
 // independently of the Editor and the fake accepts any base, exposing bad sends.
 @Test func shortPublicationSequences() async throws {
+    var cases: [@Sendable () async throws -> Void] = []
     for throughAlias in [false, true] {
         for drop in [false, true] {
-            try await cleanAbandonSequence(throughAlias: throughAlias, drop: drop)
+            cases.append { try await cleanAbandonSequence(throughAlias: throughAlias, drop: drop) }
         }
     }
     for restart in [false, true] {
         for thirdParty in [false, true] {
             for action in Restoration.allCases {
-                try await restoreSequence(action, restart: restart, changeAgain: thirdParty)
+                cases.append { try await restoreSequence(action, restart: restart, changeAgain: thirdParty) }
             }
             for tick in TickInterval.allCases {
-                try await journalSequence(tick, restart: restart, restored: thirdParty, published: true)
+                cases.append { try await journalSequence(tick, restart: restart, restored: thirdParty, published: true) }
                 if !thirdParty {
-                    try await journalSequence(tick, restart: restart, restored: false, published: false)
+                    cases.append { try await journalSequence(tick, restart: restart, restored: false, published: false) }
                 }
             }
         }
@@ -41,11 +42,19 @@ private enum Outcome: CaseIterable {
             for editAgain in [false, true] {
                 for drop in [false, true] {
                     for thirdParty in [false, true] {
-                        try await sequence(outcome, reopen, editAgain, drop, thirdParty)
+                        cases.append { try await sequence(outcome, reopen, editAgain, drop, thirdParty) }
                     }
                 }
             }
         }
+    }
+    // They share nothing. Side by side, each one waits less for the other tests.
+    let all = cases
+    try await withThrowingTaskGroup(of: Void.self) { group in
+        for lane in 0..<8 {
+            group.addTask { for index in stride(from: lane, to: all.count, by: 8) { try await all[index]() } }
+        }
+        try await group.waitForAll()
     }
 }
 
@@ -82,14 +91,14 @@ private func sequence(_ outcome: Outcome, _ reopen: Bool, _ editAgain: Bool,
     }
     if drop {
         await lab.machine.reading(Data(), error: .dropped)
-        await editor.retryDraft(abandoningVerification: outcome == .abandoned)
+        await editor.check(abandoning: outcome == .abandoned)
         if outcome.failure == .unknown {
             #expect(await !editor.state.canSave)
             #expect(await !editor.state.canSaveAndClose)
         }
     }
     await lab.machine.reading(Data(previous.utf8), tag: tag)
-    await editor.retryDraft(abandoningVerification: !drop && outcome == .abandoned)
+    await editor.check(abandoning: !drop && outcome == .abandoned)
     let reconciled = await editor.state
     #expect(reconciled.prompt == nil)
     if editAgain { #expect(reconciled.text == "later") }

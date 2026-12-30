@@ -84,7 +84,7 @@ extension DelayedDiskTests {
     await editor.save()
     try #require(await editor.state.status == .saved)
     await lab.machine.reading(Data(), error: .dropped)
-    await editor.retryDraft(abandoningVerification: true)
+    await editor.abandon()
     #expect(try await lab.draft() == nil)
     #expect(await !editor.state.durable)
 }
@@ -176,7 +176,7 @@ private func inaccessibleAttempt(_ lab: Lab) async throws -> TextEditor {
         let result: SaveEvidence.Result = abandon ? .rejected : .published(Version(size: 5, seconds: 2, sha256: ref.sentHash))
         try await lab.store.finishSave(ref, evidence: SaveEvidence(attempt: ref, result: result))
         await lab.machine.reading(Data(), error: .dropped)
-        await editor.retryDraft(abandoningVerification: abandon)
+        await editor.check(abandoning: abandon)
         #expect(await !editor.state.canSave)
         if !abandon { #expect(try await lab.draft()?.edit.base.sha256 == ref.sentHash) }
         await lab.machine.reading(Data("sent\n".utf8), tag: 2)
@@ -227,7 +227,7 @@ private func inaccessibleAttempt(_ lab: Lab) async throws -> TextEditor {
     await editor.type("other")
     lab.disk.keys.withLock { $0.content[1] = .available(contentKey) }
     await editor.retryDraft()
-    #expect(await editor.state.canChooseMemory)
+    #expect(await editor.state.canChoose)
     await editor.requestClose()
     #expect(await editor.state.prompt == .leave)
     await editor.discardAndClose()
@@ -364,8 +364,11 @@ extension DelayedDiskTests {
     @Test func leavingRefusesInput() async throws {
         let lab = try await Lab()
         let editor = try await uncertain(lab)
+        // Leaving still has something to write only if asking could not store it.
+        lab.disk.fail.withLock { $0 = true }
         await editor.type("later")
         await editor.requestClose()
+        lab.disk.fail.withLock { $0 = false }
         let writing = AsyncStream.makeStream(of: Void.self)
         let release = DispatchSemaphore(value: 0)
         lab.disk.onWrite.withLock { callback in
@@ -381,6 +384,7 @@ extension DelayedDiskTests {
         release.signal()
         await leaving
         #expect(await editor.state.closed)
+        #expect(try await lab.draft()?.edit.text == "later")
     }
 }
 

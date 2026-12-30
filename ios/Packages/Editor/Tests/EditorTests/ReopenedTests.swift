@@ -20,7 +20,7 @@ private func reopened(_ lab: Lab, later: Bool, abandoning: Bool = false) async t
         result: abandoning ? .rejected : .published(sent)))
     await lab.machine.saving(publishAs: 3)
     await lab.machine.reading(Data(), error: .dropped)
-    await editor.retryDraft(abandoningVerification: abandoning)
+    await editor.check(abandoning: abandoning)
     return editor
 }
 
@@ -223,7 +223,7 @@ private func blocked(_ lab: Lab, _ editor: TextEditor) async {
     let next = try await lab.open()
     let ref = try #require(await next.state.pending.first)
     await lab.machine.reading(Data(), error: .dropped)
-    await next.retryDraft(abandoningVerification: true)
+    await next.abandon()
     #expect(await !next.state.canSave)
     try await lab.store.finishSave(ref, evidence: SaveEvidence(attempt: ref, result: .rejected))
     await readSent(lab, next)
