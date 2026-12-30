@@ -33,10 +33,10 @@ private actor LocalPDF: TransferSource {
 extension Transfers {
     /// Only this single-file copy may be given to the system share sheet.
     /// Its suggested name is metadata, never a path component.
-    public func sharePDF(_ opening: Opening) async throws(TransferFailure) -> PDFDelivery {
+    public func sharePDF(_ opening: Opening) async throws(PDFShareFailure) -> PDFDelivery {
         guard opening == viewing else { throw .cancelled }
         guard state.phase == .viewing(.pdf), copying == nil, state.sharing != .delivering,
-              let viewing else { throw .download }
+              let viewing else { throw .unavailable }
         shareState(.preparing)
         let id = generation
         let target = RemotePath(bytes: Array("copy.pdf".utf8))
@@ -57,7 +57,7 @@ extension Transfers {
         copying = nil
         guard case .success(let url) = result.result else {
             shareState(.failed)
-            throw .download
+            throw .preparationFailed
         }
         deliveries[url] = opening
         shareState(.delivering)

@@ -107,7 +107,7 @@ import Transfers
     let pdf = try #require(await visit.takeOpening())
     #expect(pdf.viewer == .pdf)
     #expect(await visit.state.name == "atual")
-    await #expect(throws: TransferFailure.download) { try await visit.sharePDF(pdf) }
+    await #expect(throws: PDFShareFailure.preparationFailed) { try await visit.sharePDF(pdf) }
     #expect(await visit.state.sharing == .failed)
     await visit.send(.dismiss)
     #expect(await visit.state.sharing == .idle)

@@ -72,6 +72,7 @@ struct WorkspaceWindow: View {
     var body: some View {
         GeometryReader { window in
             #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-sample-transfers") { TransferSample() } else
             // Render the design widths inside a real iPad simulator, even on a mini.
             // Scaling is applied after layout and never changes the measured grid.
             if let value = environment["TAILTERM_WIDTH"], let points = Int(value), (320...1366).contains(points) {

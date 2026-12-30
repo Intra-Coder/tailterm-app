@@ -13,15 +13,24 @@ extension FileDownload: DownloadHandle {}
 actor SFTPSource: TransferSource, CustomReflectable {
     nonisolated var customMirror: Mirror { Mirror(self, children: [:]) }
 
+    private typealias Reply = Result<TransferBlock, FileError>
     private let open: @Sendable () async throws(FileChannelError) -> any DownloadHandle
+    private let closeDeadline: @Sendable () async -> Void
     private var handle: (any DownloadHandle)?
-    private var operation: Task<Result<TransferBlock, FileError>, Never>?
-    private var closing: Task<Void, Never>?
+    private var reading: CheckedContinuation<Reply, Never>?
+    private var result: Reply?
+    private var waiters: [CheckedContinuation<Void, Never>] = []
+    private var deadline: Task<Void, Never>?
+    private var working = false
+    private var releasing = false
+    private var expired = false
     private var finished = false
     private(set) var closed = false
 
-    init(open: @escaping @Sendable () async throws(FileChannelError) -> any DownloadHandle) {
+    init(closeDeadline: @escaping @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(5)) },
+         open: @escaping @Sendable () async throws(FileChannelError) -> any DownloadHandle) {
         self.open = open
+        self.closeDeadline = closeDeadline
     }
 
     func read() async throws(FileError) -> TransferBlock {
@@ -29,64 +38,91 @@ actor SFTPSource: TransferSource, CustomReflectable {
             await close()
             throw .ended(.cancelled)
         }
-        guard operation == nil else { throw .failed }
+        guard reading == nil else { throw .failed }
         if finished { return .end }
-        // Access abandons a cancelled call. Keep its actual completion observable.
-        let work = Task { await step() }
-        operation = work
-        let result = await withTaskCancellationHandler {
-            await work.value
+        let reply = await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                reading = continuation
+                working = true
+                // Access abandons a cancelled call. Collect any late handle and close it here.
+                Task { await step() }
+            }
         } onCancel: { Task { await self.close() } }
-        operation = nil
-        if case .failure(.ended(.identityMismatch)) = result {
-            await close()
-            throw .ended(.identityMismatch)
-        }
-        if Task.isCancelled || closed {
-            await close()
-            throw .ended(.cancelled)
-        }
-        if case .failure = result { await close() }
-        return try result.get()
+        defer { if case .failure = reply { closed = true } }
+        if case .failure(.ended(.identityMismatch)) = reply { throw .ended(.identityMismatch) }
+        guard !Task.isCancelled, !closed else { throw .ended(.cancelled) }
+        return try reply.get()
     }
 
-    private func step() async -> Result<TransferBlock, FileError> {
+    private func step() async {
+        let reply: Reply
         do throws(FileChannelError) {
-            guard !closed else { return .failure(.ended(.cancelled)) }
+            guard !closed else { complete(.failure(.ended(.cancelled))); return }
             if handle == nil { handle = try await open() }
-            guard !closed, let handle else {
-                await release()
-                return .failure(.ended(.cancelled))
-            }
+            guard !closed, let handle else { complete(.failure(.ended(.cancelled))); return }
             let piece = try await handle.next()
             finished = piece.last
-            if finished { await release() }
-            if piece.bytes.isEmpty { return finished ? .success(.end) : .failure(.failed) }
-            return .success(.bytes(Data(piece.bytes)))
+            if piece.bytes.isEmpty { reply = finished ? .success(.end) : .failure(.failed) }
+            else { reply = .success(.bytes(Data(piece.bytes))) }
         } catch {
-            return .failure(SFTPTransfers.failure(error))
+            reply = .failure(SFTPTransfers.failure(error))
         }
+        complete(reply)
     }
 
-    private func release() async {
+    private func complete(_ reply: Reply) {
+        working = false
+        result = reading == nil ? nil : reply
+        if case .failure = reply { beginRelease() }
+        else if finished || closed { beginRelease() }
+        settle()
+    }
+
+    private func beginRelease() {
         if let handle {
             self.handle = nil
-            closing = Task {
+            releasing = true
+            Task {
                 await withCheckedContinuation { continuation in
                     DispatchQueue(label: "tailterm.download.close").async {
                         handle.close()
                         continuation.resume()
                     }
                 }
+                releasing = false
+                settle()
             }
         }
-        await closing?.value
+        guard deadline == nil, !expired, working || releasing else { return }
+        deadline = Task { [weak self, closeDeadline] in
+            await closeDeadline()
+            if !Task.isCancelled { await self?.expire() }
+        }
+    }
+
+    private func expire() {
+        expired = true
+        settle()
+    }
+
+    private func settle() {
+        guard expired || (!working && !releasing) else { return }
+        deadline?.cancel()
+        deadline = nil
+        let reply = result ?? .failure(.ended(.cancelled))
+        result = nil
+        let reader = reading
+        reading = nil
+        reader?.resume(returning: reply)
+        let done = waiters
+        waiters.removeAll()
+        for waiter in done { waiter.resume() }
     }
 
     func close() async {
         closed = true
-        let pending = operation
-        await release()
-        _ = await pending?.value
+        beginRelease()
+        guard !expired, working || releasing else { return }
+        await withCheckedContinuation { waiters.append($0) }
     }
 }

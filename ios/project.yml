@@ -42,6 +42,8 @@ packages:
     path: Packages/Preview
   TerminalInput:
     path: Packages/TerminalInput
+  Transfers:
+    path: Packages/Transfers
 targets:
   Tailterm:
     type: application
@@ -104,6 +106,10 @@ targets:
       - package: Shell
       - package: TerminalInput
       - package: Preview
+      - package: Transfers
+        product: Transfers
+      - package: Transfers
+        product: SFTPTransfers
     scheme:
       testTargets: [TailtermTests, TailtermUITests]
   TailtermTests:
@@ -262,6 +268,11 @@ schemes:
             - SessionUITests/testKeysCopyPasteAndReturn
             - SessionUITests/testReconnectAgainAndAgain
             - SessionUITests/testTheKeyboardOfTheIPadLeavesTheExtraKeysWhole
+            - TransferUITests/testDropRetryApprovalAndVPN
+            - TransferUITests/testImageZoomAndRotationKeepTheViewer
+            - TransferUITests/testPDFViewerSharingAndProtection
+            - TransferUITests/testProgressAndCancel
+            - TransferUITests/testUnsupportedAndViewerFailure
             - WorkspaceUITests/testDesignWidths
             - WorkspaceUITests/testNavigationAndAppearance
             - WorkspaceWindowUITests/testTheQuestionIsShownAndPassesOn
