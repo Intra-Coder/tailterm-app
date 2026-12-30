@@ -178,6 +178,84 @@ final class SessionUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["ending-text"].firstMatch.label.contains(text))
     }
 
+    /// The panel of a Session that Reconectar did not connect, for a row typed as an address: the words are
+    /// reached by scrolling and both buttons stay whole, upright and sideways.
+    @MainActor
+    func testAddressNoticeIsReachedAtTheLargestText() {
+        let address = "100.64.0.1", flags = ["-sample-shell-address"]
+        launch(flags)
+        tap("add-machine")
+        let field = app.textFields["manual-address"].firstMatch
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText(address + "\n")
+        // gaivota is in the list at this address, so the app asks first.
+        tap("add-anyway")
+        XCTAssertTrue(app.staticTexts["homonyms"].firstMatch.waitForNonExistence(timeout: 8))
+        app.terminate()
+
+        // The same Machines, now with the largest text.
+        app.launchArguments = ["-sample-connections", "-large-sample"] + flags
+        app.launch()
+        let row = app.buttons["row-" + address].firstMatch
+        // Rows below the screen do not exist yet: on a small phone, this one is the only one there.
+        _ = row.waitForExistence(timeout: 10)
+        for _ in 0..<14 where !row.exists || row.frame.midY > app.frame.height * 0.75 {
+            app.collectionViews.firstMatch.swipeUp(velocity: .slow)
+        }
+        tap("row-" + address)
+        let trust = app.buttons["identity-trust"].firstMatch, refuse = app.buttons["identity-refuse"].firstMatch
+        XCTAssertTrue(refuse.waitForExistence(timeout: 12), "No identity question")
+        Thread.sleep(forTimeInterval: 1)
+        for _ in 0..<24 where !trust.isHittable || trust.frame.maxY > refuse.frame.minY {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.52)).press(
+                forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38)),
+                withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        trust.tap()
+        expectPrompt()
+        app.typeText("sair 7\n")
+        expectEnd("Sessão encerrada", "código 7")
+        tap("session-reconnect")
+
+        let connect = app.buttons["session-address"].firstMatch, list = app.buttons["session-list"].firstMatch
+        XCTAssertTrue(connect.waitForExistence(timeout: 12), "No notice about the address")
+        XCTAssertEqual(connect.label, "Conectar a " + address)
+        let panel = app.scrollViews.containing(.staticText, identifier: "ending-title").firstMatch
+        let line = UIFont.preferredFont(forTextStyle: .body, compatibleWith:
+            UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)).lineHeight
+        func drag(from: CGFloat, to: CGFloat) {
+            panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: from)).press(
+                forDuration: 0.05, thenDragTo: panel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: to)),
+                withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        for orientation in [UIDeviceOrientation.portrait, .landscapeLeft] {
+            turn(orientation)
+            shot(orientation.isLandscape ? "address-notice-landscape" : "address-notice")
+            let window = app.windows.firstMatch.frame.insetBy(dx: -1, dy: -1)
+            for button in [connect, list] {
+                XCTAssertTrue(button.isHittable, "Out of reach: \(button.frame)")
+                XCTAssertTrue(window.contains(button.frame), "Cut: \(button.frame) in \(window)")
+                // Squeezed, the words are drawn outside the button.
+                XCTAssertGreaterThanOrEqual(button.frame.height, line)
+            }
+            // On a narrow phone the address does not fit in one line.
+            if window.width < 500 { XCTAssertGreaterThanOrEqual(connect.frame.height, 2 * line) }
+            XCTAssertLessThanOrEqual(connect.frame.maxY, list.frame.minY + 1)
+            XCTAssertLessThanOrEqual(panel.frame.maxY, connect.frame.minY + 1, "The words go under the buttons")
+            XCTAssertGreaterThanOrEqual(panel.frame.height, line, "No room for the words")
+            XCTAssertTrue(window.contains(panel.frame), "Cut: \(panel.frame) in \(window)")
+            // Each text shows its first line and, further down, its last one.
+            for id in ["ending-title", "ending-text"] {
+                let words = app.staticTexts[id].firstMatch
+                for _ in 0..<30 where words.frame.minY < panel.frame.minY - 1 { drag(from: 0.2, to: 0.8) }
+                XCTAssertGreaterThanOrEqual(words.frame.minY, panel.frame.minY - 1, "Top of " + id)
+                for _ in 0..<30 where words.frame.maxY > panel.frame.maxY + 1 { drag(from: 0.8, to: 0.2) }
+                XCTAssertLessThanOrEqual(words.frame.maxY, panel.frame.maxY + 1, "End of " + id)
+            }
+        }
+    }
+
     @MainActor
     func testCommandHistoryTurnAndEnds() throws {
         // Close the recording even if the test fails before it reaches the stop marker.
