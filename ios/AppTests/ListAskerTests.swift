@@ -27,6 +27,24 @@ final class ListAskerTests: XCTestCase {
         func openRegistrations(_ bytes: Data) -> Data? { bytes }
     }
 
+    @MainActor
+    private final class ConnectionClose {
+        private var continuation: CheckedContinuation<Void, Never>?
+        private var released = false
+        var blocked: Bool { continuation != nil }
+
+        func wait() async {
+            guard !released else { return }
+            await withCheckedContinuation { continuation = $0 }
+        }
+
+        func release() {
+            released = true
+            continuation?.resume()
+            continuation = nil
+        }
+    }
+
     /// The query seam used by the list. Delivers the notice before handing it to the UI,
     /// then lets the test end the login independently of any sheet or simulated tap.
     @MainActor
@@ -40,6 +58,7 @@ final class ListAskerTests: XCTestCase {
         var replies: [Bool] = []
         var question: Task<Bool, Never>?
         var approvalEnd: AsyncStream<Void>.Continuation?
+        var connectionClose: ConnectionClose?
         var usesApproval = false
         var cancelBeforeRegistration = false
         var dropped = false
@@ -61,6 +80,7 @@ final class ListAskerTests: XCTestCase {
                 notices.append((ui, attempt))
                 ui.approval(approval, attempt: attempt)
                 for await _ in events {}
+                await connectionClose?.wait()
                 throw SearchFailure.approvalDropped
             }
             do {
@@ -197,10 +217,12 @@ final class ListAskerTests: XCTestCase {
 
     func testTouchOwnsSearchUntilCloseAndAnotherTouchStartsANewAttempt() async throws {
         let app = App(), first = app.window(), second = app.window()
-        let original = await app.asker.touch(in: first, list: app.list)
+        guard case .started(let original) = await app.asker.touch(in: first, list: app.list) else {
+            return XCTFail("Expected a search in the first window")
+        }
         let sheet = try await presented(in: first)
         let pulled = await app.asker.touch(in: second, list: app.list)
-        XCTAssertNil(pulled)
+        XCTAssertEqual(pulled, .alreadySearching)
         XCTAssertEqual(app.login.calls.map(\.context.scene), [first.scene])
         XCTAssertEqual(app.login.calls.first?.context.origin, .touch)
         XCTAssertEqual(app.login.retries, [true])
@@ -218,8 +240,9 @@ final class ListAskerTests: XCTestCase {
             _ = try await app.trust.begin(for: XCTUnwrap(MachineID("acorn.example.ts.net")), scene: first.scene)
             XCTFail("The closed scene accepted a new opening")
         } catch { XCTAssertEqual(error as? TrustError, .stale) }
-        let next = await app.asker.touch(in: second, list: app.list)
-        XCTAssertNotNil(next)
+        guard case .started(let next) = await app.asker.touch(in: second, list: app.list) else {
+            return XCTFail("Expected a new search in the second window")
+        }
         XCTAssertNotEqual(next, original)
         let retry = try await presented(in: second)
         XCTAssertEqual(app.login.calls.last?.context.scene, second.scene)
@@ -299,7 +322,9 @@ final class ListAskerTests: XCTestCase {
     func testApprovalCanReopenAndClosingItsWindowEndsOnlyThatSearch() async throws {
         let app = App(), first = app.window(), second = app.window()
         app.login.usesApproval = true
-        let id = await app.asker.touch(in: first, list: app.list)
+        guard case .started(let id) = await app.asker.touch(in: first, list: app.list) else {
+            return XCTFail("Expected a search in the first window")
+        }
         let page = try await presented(in: first)
         guard case .approval = page.content else { return XCTFail("Expected Approval") }
         app.asker.update(first, active: false, showsList: true)
@@ -350,5 +375,86 @@ final class ListAskerTests: XCTestCase {
         XCTAssertEqual(window.presentation?.id, page.id)
         app.login.approvalEnd?.finish()
         try await until { window.presentation == nil }
+    }
+
+    func testCancellingWithdrawsQueuedApprovalBeforeDisconnectCompletes() async throws {
+        try await checkApprovalWithdrawal(removingSeed: false, queued: true)
+    }
+
+    func testCancellingWithdrawsOpenApprovalBeforeDisconnectCompletes() async throws {
+        try await checkApprovalWithdrawal(removingSeed: false, queued: false)
+    }
+
+    func testRemovingSeedWithdrawsQueuedApprovalBeforeDisconnectCompletes() async throws {
+        try await checkApprovalWithdrawal(removingSeed: true, queued: true)
+    }
+
+    func testRemovingSeedWithdrawsOpenApprovalBeforeDisconnectCompletes() async throws {
+        try await checkApprovalWithdrawal(removingSeed: true, queued: false)
+    }
+
+    private func checkApprovalWithdrawal(removingSeed: Bool, queued: Bool) async throws {
+        let app = App(), window = app.window(), close = ConnectionClose()
+        app.login.usesApproval = true
+        app.login.connectionClose = close
+        defer { close.release() }
+        guard case .started(let id) = await app.asker.touch(in: window, list: app.list) else {
+            return XCTFail("Expected a search that asks for Approval")
+        }
+        let page = try await presented(in: window)
+        guard case .approval = page.content else { return XCTFail("Expected Approval") }
+        let settings: UUID?
+        if queued {
+            window.dismiss(page.id)
+            let edit = window.enqueuePresentation()
+            window.reopenApproval()
+            XCTAssertEqual(window.presentation?.id, edit)
+            settings = edit
+        } else {
+            settings = nil
+        }
+
+        if removingSeed {
+            var draft = try await app.list.editSeeds()
+            draft.remove(at: 0)
+            try await app.list.save(draft)
+        } else {
+            await app.list.cancel(id)
+        }
+        let state = await app.list.state
+        XCTAssertEqual(state.stopped?.reason, removingSeed ? .seedsChanged : .cancelled)
+        XCTAssertNil(state.waiting)
+        if let settings {
+            XCTAssertEqual(window.presentation?.id, settings)
+            window.dismiss(settings)
+            XCTAssertNil(window.presentation, "Settings must never uncover an ended Approval")
+        }
+        try await until { close.blocked && window.presentation == nil }
+        window.reopenApproval()
+        XCTAssertNil(window.presentation)
+        XCTAssertTrue(close.blocked)
+        XCTAssertNotNil(app.login.approvalEnd)
+        close.release()
+        try await until { app.login.approvalEnd == nil }
+    }
+
+    func testTouchReportsChangedSeedsWithoutStartingAQuery() async throws {
+        let app = App(), window = app.window()
+        app.login.usesApproval = true
+        _ = await app.asker.touch(in: window, list: app.list)
+        _ = try await presented(in: window)
+        app.login.approvalEnd?.finish()
+        try await until { await app.list.state.stopped?.reason == .approvalDropped }
+
+        var draft = try await app.list.editSeeds()
+        draft.remove(at: 1)
+        try await app.list.save(draft)
+        let result = await app.asker.touch(in: window, list: app.list)
+        guard case .stopped(let stop) = result else { return XCTFail("Expected Seeds changed, got \(result)") }
+        XCTAssertEqual(stop.reason, .seedsChanged)
+        XCTAssertEqual(stop.name, "birch.example.ts.net")
+        XCTAssertEqual(stop.context.scene, window.scene)
+        XCTAssertEqual(app.login.calls.map(\.name), ["acorn.example.ts.net"])
+        XCTAssertNil(window.presentation)
     }
 }

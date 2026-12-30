@@ -34,11 +34,25 @@ final class ListAsker {
         windows.append(window)
     }
 
+    enum TouchResult: Sendable, Equatable {
+        case started(UUID)
+        case stopped(SearchStop)
+        case alreadySearching
+        case windowUnavailable
+    }
+
     @discardableResult
-    func touch(in window: Window, list: MachineList) async -> UUID? {
-        guard windows.contains(where: { $0 === window }), window.eligible else { return nil }
+    func touch(in window: Window, list: MachineList) async -> TouchResult {
+        guard windows.contains(where: { $0 === window }), window.eligible else { return .windowUnavailable }
         used(window)
-        return await list.touch(in: Search(window))
+        return await Self.touch(Search(window), in: list)
+    }
+
+    /// Classify the result before the list actor can publish a different search.
+    private static func touch(_ window: Search, in list: isolated MachineList) -> TouchResult {
+        guard let id = list.touch(in: window) else { return .alreadySearching }
+        if let stop = list.state.stopped, stop.context.id == id { return .stopped(stop) }
+        return .started(id)
     }
 
     /// Supply to MachineList as `window`. Cancellation must also release this provider,
@@ -211,8 +225,24 @@ final class ListAsker {
     @MainActor
     fileprivate final class Search: AccessUI {
         nonisolated let scene: UUID
+        private final class PendingQuery: Sendable {
+            private let request: SeedRequest
+            private let ended = Mutex(false)
+
+            init(_ request: SeedRequest) { self.request = request }
+
+            var waiting: SearchWait? { ended.withLock { $0 ? nil : request.waiting } }
+
+            var waitsForApproval: Bool {
+                guard let scene = request.context.scene else { return false }
+                return waiting == .approval(request.name, scene)
+            }
+
+            func end() { ended.withLock { $0 = true } }
+        }
+
         private weak var window: Window?
-        private var request: SeedRequest?
+        private var pending: PendingQuery?
         private var question: UUID?
         private var approval: (url: ApprovalURL, attempt: AttemptID, presentation: UUID?)?
 
@@ -223,22 +253,32 @@ final class ListAsker {
 
         fileprivate func run(_ request: SeedRequest, query: MachineList.Query) async throws -> String? {
             guard let window, !window.closed, !Task.isCancelled else { throw SearchFailure.interrupted }
-            self.request = request
+            let pending = PendingQuery(request)
+            self.pending = pending
             window.search = self
             defer {
+                pending.end()
                 if window.search === self { window.search = nil }
-                self.request = nil
+                self.pending = nil
                 if let question { window.dismiss(question) }
-                if let id = approval?.presentation { window.dismiss(id) }
-                approval = nil
+                withdrawApproval()
             }
-            return try await query(request)
+            return try await withTaskCancellationHandler {
+                try await query(request)
+            } onCancel: { [weak self] in
+                // Invalidate queued or late delivery before the query closes its connection.
+                pending.end()
+                Task { @MainActor in
+                    guard let self, self.pending === pending else { return }
+                    self.withdrawApproval()
+                }
+            }
         }
 
         nonisolated func confirm(_ key: HostKey, for machine: MachineID, attempt: AttemptID) async -> Bool { false }
 
         func confirmSeed(_ prompt: SeedPrompt, attempt: AttemptID) async -> Bool {
-            guard prompt.scene == scene, request?.waiting == .asking(prompt.machine.name, scene),
+            guard prompt.scene == scene, pending?.waiting == .asking(prompt.machine.name, scene),
                   question == nil, let window else { return false }
             let item = Presentation(content: .question(prompt, attempt))
             question = item.id
@@ -251,7 +291,7 @@ final class ListAsker {
         }
 
         private func receiveApproval(_ url: ApprovalURL, attempt: AttemptID) {
-            guard let request, request.waiting == .approval(request.name, scene),
+            guard pending?.waitsForApproval == true,
                   let window, !window.closed else { return }
             if let approval {
                 guard approval.attempt == attempt, approval.url != url else { return }
@@ -262,13 +302,19 @@ final class ListAsker {
         }
 
         func reopenApproval() {
-            guard let approval, let request, request.waiting == .approval(request.name, scene),
+            guard let approval, let pending, pending.waitsForApproval,
                   let window, !window.closed,
                   approval.presentation.map(window.contains) != true else { return }
-            let id = window.enqueue(Presentation(content: .approval(approval.url, approval.attempt))) { [scene] in
-                request.waiting == .approval(request.name, scene)
+            let id = window.enqueue(Presentation(content: .approval(approval.url, approval.attempt))) {
+                pending.waitsForApproval
             }
             self.approval?.presentation = id
+        }
+
+        private func withdrawApproval() {
+            let id = approval?.presentation
+            approval = nil
+            if let id { window?.dismiss(id) }
         }
 
         nonisolated func progress(_ stage: AccessStage, attempt: AttemptID) {}
