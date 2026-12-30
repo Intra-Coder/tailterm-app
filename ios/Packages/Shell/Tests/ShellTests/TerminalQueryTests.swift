@@ -14,6 +14,7 @@ func onlyTypedTerminalReplies(question: String, expected: String) async throws {
     for byte in [27] + question.utf8 {
         #expect(await session.offer(.stdout([byte])))
     }
+    #expect(await session.offer(.stdout(bytes("fim"))))
     guard case .query(let query, let origin)? = await session.nextTerminalDelivery() else {
         Issue.record("Missing terminal inquiry")
         return

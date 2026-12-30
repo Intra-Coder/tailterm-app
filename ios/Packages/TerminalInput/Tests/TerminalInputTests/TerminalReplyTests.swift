@@ -16,13 +16,20 @@ private let esc = "\u{1b}"
 }
 
 @MainActor private func deliver(_ session: TerminalSession, _ input: TerminalInput, count: Int) async {
-    for _ in 0..<count {
-        switch await session.nextTerminalDelivery() {
+    let marker: [UInt8] = [0]
+    #expect(await session.offer(.stdout(marker)))
+    var delivered = 0
+    while let delivery = await session.nextTerminalDelivery() {
+        switch delivery {
+        case .event(.output(let bytes)) where bytes == marker:
+            #expect(delivered == count)
+            return
         case .query(let query, let lease): input.respond(to: query, from: lease)
         case .event(let event): input.receive(event)
-        case nil: Issue.record("Expected output")
         }
+        delivered += 1
     }
+    Issue.record("Expected output")
 }
 
 @MainActor @Test(arguments: [
@@ -116,7 +123,8 @@ func realPrivateModes(number: Int) async {
     await deliver(session, input, count: 1)
     await input.drain()
     await session.close()
-    await deliver(session, input, count: 1)
+    if case .event(let event)? = await session.nextTerminalDelivery() { input.receive(event) }
+    else { Issue.record("Expected end") }
     #expect(await transmit(session) == nil)
 }
 
