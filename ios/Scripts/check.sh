@@ -27,34 +27,42 @@ if [[ -e $output/release ]]; then
     "$ios/Scripts/transport.sh" "$work" product
     python3 -B "$ios/Scripts/prova.py" slice \
         "$ios/Packages/TransportBridge/build/Transport.xcframework/Info.plist" product arm64
-    "${build[@]}" -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
-    "$ios/Scripts/test-code.sh" "$work/DerivedData/Build/Products/Release-iphoneos/Tailterm.app" absent
-
-    # Verify the built Release binary, including accidental test-source membership.
-    release="$work/DerivedData/Build/Products/Release-iphoneos/Tailterm.app/Tailterm"
-    python3 - "$release" <<'PYTHON'
-from pathlib import Path
-import sys
-binary = Path(sys.argv[1]).read_bytes()
-if b"tech.intrador.tailterm.device" not in binary:
-    sys.exit("Device Keychain service missing in Release")
-for marker in [b"TrustMemory", b"InMemoryTrustStorage", b"SimulatorProbe", b"DiskTrustFixture", b"TAILTERM_PROTECTION_TEST", b"test.tailterm."]:
-    if marker in binary:
-        sys.exit("Unexpected test storage in Release")
-print("Release contains the device Keychain service and no test storage")
-PYTHON
-    for marker in TailtermProva "Tailterm Prova" tech.intrador.tailterm.prova ProvaUITests; do
-        if grep -rqaF -- "$marker" "${release%/*}"; then
-            echo "Unexpected Prova name in Release: $marker" >&2
-            exit 1
-        fi
-    done
+    "${build[@]}" -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build \
+        2>&1 | tee "$work/ReleaseDevice.log"
+    "$ios/Scripts/test-code.sh" "$work/DerivedData/Build/Products/Release-iphoneos/Tailterm.app" absent release
     touch "$output/release-ok"
 fi
 source "$ios/Scripts/prova.sh"
-prova "${families[@]}"
+prova_status=0
+run_prova() {
+    local step=$1 status message
+    shift
+    "$@" && return 0
+    status=$?
+    if (( status > 128 )); then exit "$status"; fi
+    if (( !prova_status )); then prova_status=$status; fi
+    message="Prova falhou · $step (código $status)"
+    echo "::error::$message"
+    if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then printf '%s\n' "- $message" >> "$GITHUB_STEP_SUMMARY"; fi
+    return "$status"
+}
+clean() { python3 "$ios/Scripts/simulator-owner.py" clean "$work"; }
+
+# The iPhone job owns the shared checks. A local run covers them once as well.
+if [[ ${2:-} != iPad ]]; then
+    run_prova "ajustes de aparelho" prova_device_settings || true
+fi
+if run_prova "transporte do simulador" prova_transport; then
+    for family in "${families[@]}"; do
+        run_prova "tela e pacote · $family" prova "$family" || true
+        if ! run_prova "limpeza do simulador · $family" clean; then clean; fi
+    done
+    if [[ ${2:-} != iPad ]]; then
+        run_prova "ajustes, esquemas e proteção" prova_shared_checks || true
+    fi
+fi
 if [[ -n ${MAC_RESULTS:-} && ! -d $output/first && ! -d $output/rest ]]; then
-    [[ -e $output/debug ]] || exit 0
+    [[ -e $output/debug ]] || exit "$prova_status"
     "$ios/Scripts/transport.sh" "$work" test
     "${build[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' build
 else
@@ -69,8 +77,6 @@ broke() {
     [[ " $failed " == *" $family "* ]] || failed="${failed:+$failed }$family"
     (( code )) || code=$2
 }
-clean() { python3 "$ios/Scripts/simulator-owner.py" clean "$work"; }
-
 for family in "${families[@]}"; do
     if [[ -n ${MAC_RESULTS:-} ]]; then
         [[ -e $output/first/arguments-$family || -e $output/rest/arguments-$family ]] || continue
@@ -171,3 +177,4 @@ fi
 touch "$output/debug-started"
 "$ios/Scripts/test-code.sh" "$work/DerivedData/Build/Products/Debug-iphonesimulator/Tailterm.app" present
 touch "$output/debug-ok"
+exit "$prova_status"

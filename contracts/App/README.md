@@ -103,8 +103,12 @@ Preserve esse identificador nas renovações.
 
 O esquema `TailtermProva` instala no simulador o app otimizado com as condições
 de compilação de Release. O nome visível é Tailterm Prova e o identificador
-termina em `.prova`, com contêiner próprio. O esquema executa só os testes de
-tela da Prova. O esquema `Tailterm` arquiva Release. A consulta e o login
+termina em `.prova`, com contêiner próprio. Os alvos de interface
+`TailtermProvaUITests` e `TailtermUITests` executam na configuração Prova.
+Os exemplos de Debug ficam fora da seleção padrão do esquema Prova.
+Os testes de função em `ios/UITests` podem ser selecionados com
+`-only-testing:TailtermUITests/Classe/testAlgo_P030`.
+O esquema `Tailterm` arquiva Release. A consulta e o login
 continuam desligados.
 
 Nos simuladores, `DurableFile.protect` e `DeviceStorage.probe` dispensam apenas
@@ -116,10 +120,17 @@ Debug, Release e Prova. Os ganchos de teste continuam restritos a Debug.
 `testManualMachineSurvivesRelaunch` parte de um simulador descartável,
 adiciona uma Máquina pela tela sem argumentos de exemplo e confere a lista
 depois de encerrar e reabrir o processo, no iPhone e no iPad simulados.
-O CI compara os ajustes efetivos de Release e Prova no mesmo SDK com
-[`prova-settings.tsv`](../../ios/Scripts/prova-settings.tsv), confere os destinos
-dos frameworks e varre todo o app Prova por dublês, com controle positivo em
-Debug. A prova de tela cobre a gravação local observável após reabrir o app.
+O CI seleciona somente esse teste no passo da Prova. O job do iPhone
+compara os ajustes efetivos da Release e da Prova no simulador com
+[`prova-settings.tsv`](../../ios/Scripts/prova-settings.tsv), confere os
+esquemas e verifica as condições de compilação e a otimização do app e dos
+pacotes também no SDK de aparelho. Na comparação, os componentes de caminho
+derivados dos nomes Release e Prova são normalizados. A compilação das duas
+verificações de proteção usa as condições do módulo que contém cada função.
+O CI confere os destinos dos frameworks, exige o serviço de Chaves de
+aparelho nos dois apps e varre os bundles Release e Prova pela mesma lista
+de dublês, com controle positivo em Debug. Uma falha da Prova aparece no
+resumo e reprova o job depois da execução de Debug. A prova de tela cobre a gravação local observável após reabrir o app.
 Ela não comprova proteção efetiva de arquivos, Chaves no aparelho, assinatura
 de distribuição nem Tailscale real.
 
