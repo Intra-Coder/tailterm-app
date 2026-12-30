@@ -110,7 +110,7 @@ class ProvaChecks(unittest.TestCase):
     def test_port_failure_stops_the_inventory_before_boot(self):
         import prova_network as network
         from unittest.mock import patch
-        hosts = self.release.parent / "hosts"
+        hosts = self.work / "hosts"
         hosts.write_bytes(b"")
         with patch.object(network, "guard"), patch.object(network, "HOSTS", hosts), \
                 patch.object(network, "admin") as admin, patch.object(network, "bound_socket", side_effect=PermissionError), \
@@ -118,7 +118,7 @@ class ProvaChecks(unittest.TestCase):
             inventory = start.return_value
             inventory.poll.return_value = None
             with self.assertRaises(PermissionError):
-                network.probe(self.release.parent, "iPhone")
+                network.probe(self.work, "iPhone")
             start.assert_called_once_with(["xcrun", "simctl", "list", "-j"], stdout=network.subprocess.PIPE)
             inventory.communicate.assert_not_called()
             inventory.kill.assert_called_once_with()
@@ -131,7 +131,7 @@ class ProvaChecks(unittest.TestCase):
         events = []
         inventory = MagicMock(returncode=0)
         compiling = Event()
-        developer = self.release.parent
+        developer = self.work
 
         def communicate(timeout):
             self.assertTrue(compiling.wait(5))
@@ -184,7 +184,7 @@ class ProvaChecks(unittest.TestCase):
     def test_network_restores_hosts_and_alias_on_failure(self):
         import prova_network as network
         from unittest.mock import patch, call
-        hosts = self.release.parent / "hosts"
+        hosts = self.work / "hosts"
         hosts.write_bytes(b"")
         with patch.object(network, "guard"), patch.object(network, "HOSTS", hosts), \
                 patch.object(network, "admin") as admin, patch.object(network, "bound_socket") as socket:
@@ -197,6 +197,15 @@ class ProvaChecks(unittest.TestCase):
                 call("/usr/bin/tee", str(hosts), data=b""),
                 call("/sbin/ifconfig", "lo0", "-alias", network.ADDRESS),
             ])
+
+    def test_device_protection_probe_uses_both_source_guards(self):
+        sources = protection_source()
+        self.assertIn("enum DurableFile", sources["Machines"])
+        self.assertIn("struct DeviceStorage", sources[APP])
+        self.assertIn("requireCompleteProtection()\n            throw Failure.unchanged",
+                      sources["Machines"].split("enum DurableFile", 1)[1])
+        self.assertIn("requireCompleteProtection()\n            throw StorageFailure.load",
+                      sources[APP].split("struct DeviceStorage", 1)[1])
 
     def test_unlisted_differences_print_one_line_per_setting_with_both_values(self):
         changed = self.prova["FRAMEWORK_SEARCH_PATHS"].replace("/Frameworks", "/OtherFrameworks")

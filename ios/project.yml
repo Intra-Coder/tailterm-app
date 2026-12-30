@@ -157,6 +157,7 @@ schemes:
             - ConnectionUITests/testApprovalIsGrantedOrCancelled
             - ConnectionUITests/testChangedIdentityHasNoWayPast
             - ConnectionUITests/testChoosingTheMachineIsLeftToTheOwner
+            - ConnectionUITests/testCleanSearchOpensTheReportedMachine
             - ConnectionUITests/testDisconnectClearsTheSelectedMachineInTheSidebar
             - ConnectionUITests/testEachRefusalSaysWhy
             - ConnectionUITests/testLargestTextReachesEveryButton
