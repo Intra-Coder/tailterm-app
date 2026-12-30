@@ -1,0 +1,702 @@
+[
+  {
+    "id": "P-001",
+    "nome": "Janela única, sem links externos"
+  },
+  {
+    "id": "P-002",
+    "nome": "Ícone e abertura"
+  },
+  {
+    "id": "P-003",
+    "nome": "Tema claro/escuro"
+  },
+  {
+    "id": "P-004",
+    "nome": "Textos em pt-BR, sem seletor"
+  },
+  {
+    "id": "P-005",
+    "nome": "Variante de teste lado a lado"
+  },
+  {
+    "id": "P-006",
+    "nome": "Voltar preserva a origem"
+  },
+  {
+    "id": "P-007",
+    "nome": "Transição e voltar interativo"
+  },
+  {
+    "id": "P-008",
+    "nome": "Estado após recriação"
+  },
+  {
+    "id": "P-009",
+    "nome": "Sem backup"
+  },
+  {
+    "id": "P-010",
+    "nome": "Permissões de rede"
+  },
+  {
+    "id": "P-011",
+    "nome": "Voltar, Salvar e descarte"
+  },
+  {
+    "id": "P-012",
+    "nome": "Reordenar consultas e teclas"
+  },
+  {
+    "id": "P-013",
+    "nome": "Cache e atualização"
+  },
+  {
+    "id": "P-014",
+    "nome": "Consulta por Seeds"
+  },
+  {
+    "id": "P-015",
+    "nome": "Leitura da resposta"
+  },
+  {
+    "id": "P-016",
+    "nome": "Online, ordem e grupos"
+  },
+  {
+    "id": "P-017",
+    "nome": "Título, origem e idade"
+  },
+  {
+    "id": "P-018",
+    "nome": "Busca, falhas e repetir"
+  },
+  {
+    "id": "P-019",
+    "nome": "Chave de Seed mudou"
+  },
+  {
+    "id": "P-020",
+    "nome": "Vazio e offline"
+  },
+  {
+    "id": "P-021",
+    "nome": "Cartão da Máquina"
+  },
+  {
+    "id": "P-022",
+    "nome": "Retomar aba pelo cartão"
+  },
+  {
+    "id": "P-023",
+    "nome": "Marcas e botão Sessões"
+  },
+  {
+    "id": "P-024",
+    "nome": "Pasta e menu do cartão"
+  },
+  {
+    "id": "P-025",
+    "nome": "Recentes"
+  },
+  {
+    "id": "P-026",
+    "nome": "Busca por nome"
+  },
+  {
+    "id": "P-027",
+    "nome": "Atalhos no ícone"
+  },
+  {
+    "id": "P-028",
+    "nome": "Entrada por atalho"
+  },
+  {
+    "id": "P-029",
+    "nome": "Atalho com tela aberta"
+  },
+  {
+    "id": "P-030",
+    "nome": "Adicionar e validar"
+  },
+  {
+    "id": "P-031",
+    "nome": "Salvar manual e precedência"
+  },
+  {
+    "id": "P-032",
+    "nome": "Usuário de login"
+  },
+  {
+    "id": "P-033",
+    "nome": "Tmux automático nas Opções"
+  },
+  {
+    "id": "P-034",
+    "nome": "Edição e falhas das Opções"
+  },
+  {
+    "id": "P-035",
+    "nome": "Remover Máquina manual"
+  },
+  {
+    "id": "P-036",
+    "nome": "Remoção não ressuscita"
+  },
+  {
+    "id": "P-037",
+    "nome": "Máquinas de consulta"
+  },
+  {
+    "id": "P-038",
+    "nome": "Salvar Seeds e refazer busca"
+  },
+  {
+    "id": "P-039",
+    "nome": "Observar rota VPN"
+  },
+  {
+    "id": "P-040",
+    "nome": "Ligar Tailscale"
+  },
+  {
+    "id": "P-041",
+    "nome": "Endereços e porta 22"
+  },
+  {
+    "id": "P-042",
+    "nome": "Erros de endereço e rota"
+  },
+  {
+    "id": "P-043",
+    "nome": "Chave fixada"
+  },
+  {
+    "id": "P-044",
+    "nome": "Primeira Seed"
+  },
+  {
+    "id": "P-045",
+    "nome": "Confiar ou recusar"
+  },
+  {
+    "id": "P-046",
+    "nome": "Identidade divergente"
+  },
+  {
+    "id": "P-047",
+    "nome": "Só autenticação none"
+  },
+  {
+    "id": "P-048",
+    "nome": "Aprovação"
+  },
+  {
+    "id": "P-049",
+    "nome": "Troca de link e prazos"
+  },
+  {
+    "id": "P-050",
+    "nome": "Cancelar aprovação"
+  },
+  {
+    "id": "P-051",
+    "nome": "Abas"
+  },
+  {
+    "id": "P-052",
+    "nome": "Conectando e cancelar"
+  },
+  {
+    "id": "P-053",
+    "nome": "PTY e keepalive"
+  },
+  {
+    "id": "P-054",
+    "nome": "Auto-tmux"
+  },
+  {
+    "id": "P-055",
+    "nome": "Saída, freio e fim"
+  },
+  {
+    "id": "P-056",
+    "nome": "Menu da Sessão"
+  },
+  {
+    "id": "P-057",
+    "nome": "Fechar aba"
+  },
+  {
+    "id": "P-058",
+    "nome": "Desconectar e saída 0"
+  },
+  {
+    "id": "P-059",
+    "nome": "Fim anormal"
+  },
+  {
+    "id": "P-060",
+    "nome": "Reconectar na mesma aba"
+  },
+  {
+    "id": "P-061",
+    "nome": "Pedir notificações"
+  },
+  {
+    "id": "P-062",
+    "nome": "Serviço em segundo plano"
+  },
+  {
+    "id": "P-063",
+    "nome": "Notificação contínua"
+  },
+  {
+    "id": "P-064",
+    "nome": "Desconectar todas"
+  },
+  {
+    "id": "P-065",
+    "nome": "Interrupção e recriação"
+  },
+  {
+    "id": "P-066",
+    "nome": "Fonte e cores do terminal"
+  },
+  {
+    "id": "P-067",
+    "nome": "Tamanho da letra"
+  },
+  {
+    "id": "P-068",
+    "nome": "Histórico de 10.000 linhas"
+  },
+  {
+    "id": "P-069",
+    "nome": "Rolagem local"
+  },
+  {
+    "id": "P-070",
+    "nome": "Rolagem alternativa"
+  },
+  {
+    "id": "P-071",
+    "nome": "Roda de mouse"
+  },
+  {
+    "id": "P-072",
+    "nome": "Ir para o fim"
+  },
+  {
+    "id": "P-073",
+    "nome": "Teclado virtual e físico"
+  },
+  {
+    "id": "P-074",
+    "nome": "CSI u"
+  },
+  {
+    "id": "P-075",
+    "nome": "Acessibilidade do terminal"
+  },
+  {
+    "id": "P-076",
+    "nome": "Sem abrir links"
+  },
+  {
+    "id": "P-077",
+    "nome": "Seleção"
+  },
+  {
+    "id": "P-078",
+    "nome": "Texto copiado"
+  },
+  {
+    "id": "P-079",
+    "nome": "Copiar tela"
+  },
+  {
+    "id": "P-080",
+    "nome": "Colar"
+  },
+  {
+    "id": "P-081",
+    "nome": "Confirmar colagem"
+  },
+  {
+    "id": "P-082",
+    "nome": "Saneamento da colagem"
+  },
+  {
+    "id": "P-083",
+    "nome": "OSC 52"
+  },
+  {
+    "id": "P-084",
+    "nome": "Sem leitura da área"
+  },
+  {
+    "id": "P-085",
+    "nome": "Faixa de teclas"
+  },
+  {
+    "id": "P-086",
+    "nome": "Ctrl e Alt travados"
+  },
+  {
+    "id": "P-087",
+    "nome": "Tela Teclas extras"
+  },
+  {
+    "id": "P-088",
+    "nome": "Salvar teclas para todas"
+  },
+  {
+    "id": "P-089",
+    "nome": "Visita SFTP própria"
+  },
+  {
+    "id": "P-090",
+    "nome": "Ciclo da visita"
+  },
+  {
+    "id": "P-091",
+    "nome": "Chave e aprovação em Arquivos"
+  },
+  {
+    "id": "P-092",
+    "nome": "Falha de login e SFTP"
+  },
+  {
+    "id": "P-093",
+    "nome": "Chave divergente em Arquivos"
+  },
+  {
+    "id": "P-094",
+    "nome": "Barra de Arquivos"
+  },
+  {
+    "id": "P-095",
+    "nome": "Progresso e resposta atrasada"
+  },
+  {
+    "id": "P-096",
+    "nome": "Ocultos"
+  },
+  {
+    "id": "P-097",
+    "nome": "Ordenação natural"
+  },
+  {
+    "id": "P-098",
+    "nome": "Ícones e nomes"
+  },
+  {
+    "id": "P-099",
+    "nome": "Data e tamanho"
+  },
+  {
+    "id": "P-100",
+    "nome": "Link simbólico"
+  },
+  {
+    "id": "P-101",
+    "nome": "Abrir por link"
+  },
+  {
+    "id": "P-102",
+    "nome": "Trilha de caminho"
+  },
+  {
+    "id": "P-103",
+    "nome": "Campo de caminho"
+  },
+  {
+    "id": "P-104",
+    "nome": "Salto de caminho"
+  },
+  {
+    "id": "P-105",
+    "nome": "Erro de salto"
+  },
+  {
+    "id": "P-106",
+    "nome": "Voltar entre pastas"
+  },
+  {
+    "id": "P-107",
+    "nome": "Puxar e restaurar posição"
+  },
+  {
+    "id": "P-108",
+    "nome": "Erros e repetição"
+  },
+  {
+    "id": "P-109",
+    "nome": "Tipos suportados"
+  },
+  {
+    "id": "P-110",
+    "nome": "Prévia e edição de .md"
+  },
+  {
+    "id": "P-111",
+    "nome": "Limite de 1 MiB"
+  },
+  {
+    "id": "P-112",
+    "nome": "UTF-8 estrito"
+  },
+  {
+    "id": "P-113",
+    "nome": "Falha ao abrir"
+  },
+  {
+    "id": "P-114",
+    "nome": "Campo de edição"
+  },
+  {
+    "id": "P-115",
+    "nome": "Estados do título"
+  },
+  {
+    "id": "P-116",
+    "nome": "Quebras de linha"
+  },
+  {
+    "id": "P-117",
+    "nome": "Limite ao gravar"
+  },
+  {
+    "id": "P-118",
+    "nome": "Temporário e permissões"
+  },
+  {
+    "id": "P-119",
+    "nome": "Substituição com mv"
+  },
+  {
+    "id": "P-120",
+    "nome": "Verificação sob trava"
+  },
+  {
+    "id": "P-121",
+    "nome": "Conflito"
+  },
+  {
+    "id": "P-122",
+    "nome": "Digitar enquanto salva"
+  },
+  {
+    "id": "P-123",
+    "nome": "Voltar com alterações"
+  },
+  {
+    "id": "P-124",
+    "nome": "Falhas ao salvar"
+  },
+  {
+    "id": "P-125",
+    "nome": "Chave muda no editor"
+  },
+  {
+    "id": "P-126",
+    "nome": "Rascunho durável"
+  },
+  {
+    "id": "P-127",
+    "nome": "Recuperar rascunho"
+  },
+  {
+    "id": "P-128",
+    "nome": "Descartar rascunho"
+  },
+  {
+    "id": "P-129",
+    "nome": "Prévia Markdown"
+  },
+  {
+    "id": "P-130",
+    "nome": "Tarefas, alertas e código"
+  },
+  {
+    "id": "P-131",
+    "nome": "Revisão de links"
+  },
+  {
+    "id": "P-132",
+    "nome": "Imagens da Máquina"
+  },
+  {
+    "id": "P-133",
+    "nome": "Downloads da prévia"
+  },
+  {
+    "id": "P-134",
+    "nome": "Marcas de imagem"
+  },
+  {
+    "id": "P-135",
+    "nome": "Blocos e janela"
+  },
+  {
+    "id": "P-136",
+    "nome": "Cache privado"
+  },
+  {
+    "id": "P-137",
+    "nome": "Progresso do download"
+  },
+  {
+    "id": "P-138",
+    "nome": "Cancelar download"
+  },
+  {
+    "id": "P-139",
+    "nome": "Erros de download"
+  },
+  {
+    "id": "P-140",
+    "nome": "Repetir com Aprovação"
+  },
+  {
+    "id": "P-141",
+    "nome": "Visor de imagem"
+  },
+  {
+    "id": "P-142",
+    "nome": "Abrir PDF"
+  },
+  {
+    "id": "P-143",
+    "nome": "Sem leitor de PDF"
+  },
+  {
+    "id": "P-144",
+    "nome": "Abrir Tela remota"
+  },
+  {
+    "id": "P-145",
+    "nome": "Porta"
+  },
+  {
+    "id": "P-146",
+    "nome": "Progresso e cancelar"
+  },
+  {
+    "id": "P-147",
+    "nome": "Rota antes de resolver"
+  },
+  {
+    "id": "P-148",
+    "nome": "Resolver endereços"
+  },
+  {
+    "id": "P-149",
+    "nome": "Prova da rota do socket"
+  },
+  {
+    "id": "P-150",
+    "nome": "Perda de rota"
+  },
+  {
+    "id": "P-151",
+    "nome": "Prazo de 30 s"
+  },
+  {
+    "id": "P-152",
+    "nome": "Versões RFB"
+  },
+  {
+    "id": "P-153",
+    "nome": "Autenticação tipo 2"
+  },
+  {
+    "id": "P-154",
+    "nome": "Senha VNC"
+  },
+  {
+    "id": "P-155",
+    "nome": "DES"
+  },
+  {
+    "id": "P-156",
+    "nome": "Senha recusada"
+  },
+  {
+    "id": "P-157",
+    "nome": "Pixels e codificações"
+  },
+  {
+    "id": "P-158",
+    "nome": "Limites de imagem"
+  },
+  {
+    "id": "P-159",
+    "nome": "Mensagens ignoradas"
+  },
+  {
+    "id": "P-160",
+    "nome": "Quadro pendente"
+  },
+  {
+    "id": "P-161",
+    "nome": "Primeira imagem"
+  },
+  {
+    "id": "P-162",
+    "nome": "Ajuste e zoom"
+  },
+  {
+    "id": "P-163",
+    "nome": "Clique"
+  },
+  {
+    "id": "P-164",
+    "nome": "Arrasto"
+  },
+  {
+    "id": "P-165",
+    "nome": "Pinça e deslocamento"
+  },
+  {
+    "id": "P-166",
+    "nome": "Rolagem"
+  },
+  {
+    "id": "P-167",
+    "nome": "Teclado"
+  },
+  {
+    "id": "P-168",
+    "nome": "Texto para X11"
+  },
+  {
+    "id": "P-169",
+    "nome": "Composição"
+  },
+  {
+    "id": "P-170",
+    "nome": "Exclusões"
+  },
+  {
+    "id": "P-171",
+    "nome": "Faixa de teclas VNC"
+  },
+  {
+    "id": "P-172",
+    "nome": "Fila de entrada"
+  },
+  {
+    "id": "P-173",
+    "nome": "Segundo plano"
+  },
+  {
+    "id": "P-174",
+    "nome": "Fim e reconectar"
+  },
+  {
+    "id": "P-175",
+    "nome": "Respostas do emulador"
+  }
+]

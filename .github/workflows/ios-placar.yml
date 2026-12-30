@@ -1,0 +1,241 @@
+name: Placar iOS
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios-placar.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    name: Contar testes marcados
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      run_mac: ${{ steps.plan.outputs.run_mac }}
+      marked_count: ${{ steps.plan.outputs.marked_count }}
+      scheme: ${{ steps.plan.outputs.scheme }}
+      configuration: ${{ steps.plan.outputs.configuration }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Testar e planejar o placar no Linux
+        id: plan
+        shell: bash
+        run: |
+          if ! /usr/bin/python3 -c 'import yaml' 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends python3-yaml
+          fi
+          /usr/bin/python3 -B ios/Scripts/test_placar.py
+          /usr/bin/python3 -B ios/Scripts/placar.py plan \
+            --paridade ios/paridade.json \
+            --project ios/project.yml \
+            --provas ios/provas-aparelho.json \
+            --json-out "$RUNNER_TEMP/placar.json" \
+            --tests-out "$RUNNER_TEMP/only-testing.txt" \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Publicar placar sem execução no Mac
+        if: steps.plan.outputs.run_mac != 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: placar-ios
+          path: ${{ runner.temp }}/placar.json
+          retention-days: 30
+          if-no-files-found: error
+
+      - name: Guardar lista de testes marcados
+        if: steps.plan.outputs.run_mac == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: placar-only-testing
+          path: ${{ runner.temp }}/only-testing.txt
+          retention-days: 1
+          if-no-files-found: error
+
+  simulator:
+    needs: plan
+    if: needs.plan.outputs.run_mac == 'true'
+    name: placar (${{ matrix.family }})
+    runs-on: macos-26
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [iPhone, iPad]
+    env:
+      FAMILY: ${{ matrix.family }}
+      SCHEME: ${{ needs.plan.outputs.scheme }}
+      CONFIGURATION: ${{ needs.plan.outputs.configuration }}
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      JOB_FOLDER: tailterm-placar-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          path: ${{ env.JOB_FOLDER }}/source
+          persist-credentials: false
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        timeout-minutes: 2
+        with:
+          name: placar-only-testing
+          path: ${{ env.JOB_FOLDER }}/plan
+
+      - name: Compilar em Prova e rodar apenas os testes marcados
+        timeout-minutes: 45
+        shell: bash
+        run: |
+          set -euo pipefail
+          export TAILTERM_WORK_ROOT="$GITHUB_WORKSPACE/$JOB_FOLDER"
+          results="$TAILTERM_WORK_ROOT/results"
+          mkdir -p "$results"
+          source "$TAILTERM_WORK_ROOT/source/ios/Scripts/project.sh"
+
+          # Compila o transporte para simulador sem a marca tailtermtest.
+          version=1.27.4
+          case "$(uname -m)" in
+            arm64) arch=arm64 checksum=91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4 ;;
+            x86_64) arch=amd64 checksum=2b799377704ef12db39bd254995d5c348c9cc8d86562ca817724390e56c38f43 ;;
+            *) echo "No Go for $(uname -m)" >&2; exit 1 ;;
+          esac
+          (
+            unset GOROOT GOWORK GOPROXY GOSUMDB GONOSUMDB GONOSUMCHECK GOPRIVATE GOINSECURE GOEXPERIMENT
+            export GOENV=off GOTOOLCHAIN=local GOFLAGS=-modcacherw
+            export GOPATH="$work/gopath" GOMODCACHE="$work/gopath/pkg/mod" GOCACHE="$work/gocache" GOBIN="$work/gobin"
+            export GOTMPDIR="$work" TMPDIR="$work" PATH="$work/go/bin:$work/gobin:$PATH"
+            cd "$ios/Transport"
+            [[ $(sed -n 's/^go //p' go.mod) == "$version" ]] || { echo "go.mod version mismatch" >&2; exit 1; }
+            archive="$work/go.tar.gz"
+            curl -fsSL --retry 3 "https://go.dev/dl/go$version.darwin-$arch.tar.gz" -o "$archive"
+            echo "$checksum  $archive" | shasum -a 256 -c -
+            tar -xzf "$archive" -C "$work"
+            rm "$archive"
+            bash prepare.sh
+            go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
+            output="$ios/Packages/TransportBridge/build/Transport.xcframework"
+            mkdir -p "$(dirname "$output")"
+            rm -rf "$output"
+            gomobile bind -target="iossimulator/$arch" -trimpath -iosversion=26.0 -o "$output" .
+            header=$(find "$output" -name Transport.objc.h)
+            diff -u "$ios/../contracts/Transport/Transport.objc.h" "$header"
+          )
+
+          generate
+
+          choice=$(xcrun simctl list -j | python3 "$ios/Scripts/simulator.py" "$FAMILY")
+          read -r kind runtime <<< "$choice"
+          name="Tailterm-${work##*.}-$FAMILY"
+          python3 "$ios/Scripts/simulator-owner.py" reserve "$work" "$name"
+          xcrun simctl create "$name" "$kind" "$runtime" > "$work/simulator.udid"
+          simulator=$(cat "$work/simulator.udid")
+          xcrun simctl bootstatus "$simulator" -b
+          xcrun simctl status_bar "$simulator" override --time 09:41 --batteryState charged --batteryLevel 100
+
+          only_testing=()
+          while IFS= read -r identifier; do
+            [[ -n $identifier ]] && only_testing+=("-only-testing:$identifier")
+          done < "$TAILTERM_WORK_ROOT/plan/only-testing.txt"
+          (( ${#only_testing[@]} > 0 )) || { echo "Lista de testes marcados vazia" >&2; exit 1; }
+
+          bundle="$work/$FAMILY.xcresult"
+          status=0
+          xcodebuild -project Tailterm.xcodeproj -scheme "$SCHEME" -configuration "$CONFIGURATION" \
+            -derivedDataPath "$work/DerivedData" -jobs 2 \
+            -destination "platform=iOS Simulator,id=$simulator" \
+            -parallel-testing-enabled NO \
+            "${only_testing[@]}" \
+            -resultBundlePath "$bundle" test 2>&1 | tee "$results/$FAMILY.log" || status=$?
+          if (( status != 0 && status != 65 )); then
+            exit "$status"
+          fi
+          [[ -d $bundle ]] || { echo "Bundle de resultados ausente após xcodebuild" >&2; exit 1; }
+
+          app="$work/DerivedData/Build/Products/${CONFIGURATION}-iphonesimulator/Tailterm.app"
+          "$ios/Scripts/test-code.sh" "$app" absent
+
+          xcrun xcresulttool get test-results tests --path "$bundle" > "$results/$FAMILY.json"
+
+      - name: Remover simulador reservado
+        if: always()
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          root="$GITHUB_WORKSPACE/$JOB_FOLDER"
+          if [[ -f "$root/source/ios/Scripts/simulator-owner.py" ]]; then
+            python3 "$root/source/ios/Scripts/simulator-owner.py" clean-job "$root"
+          fi
+
+      - name: Enviar resultados do aparelho
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: placar-resultado-${{ matrix.family }}
+          path: ${{ env.JOB_FOLDER }}/results/${{ matrix.family }}.json
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Limpar cópia de trabalho
+        if: always()
+        shell: bash
+        run: |
+          folder="${GITHUB_WORKSPACE:?}/${JOB_FOLDER:?}"
+          if [[ -d $folder ]]; then chmod -R u+w "$folder" || true; fi
+          rm -rf -- "$folder"
+
+  report:
+    needs: [plan, simulator]
+    if: needs.plan.outputs.run_mac == 'true'
+    name: Publicar placar final
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: placar-resultado-iPhone
+          path: ${{ runner.temp }}/results
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: placar-resultado-iPad
+          path: ${{ runner.temp }}/results
+
+      - name: Apurar e publicar o placar
+        shell: bash
+        run: |
+          if ! /usr/bin/python3 -c 'import yaml' 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends python3-yaml
+          fi
+          /usr/bin/python3 -B ios/Scripts/placar.py score \
+            --paridade ios/paridade.json \
+            --project ios/project.yml \
+            --configuration "${{ needs.plan.outputs.configuration }}" \
+            --scan-project-tests \
+            --iphone "$RUNNER_TEMP/results/iPhone.json" \
+            --ipad "$RUNNER_TEMP/results/iPad.json" \
+            --provas ios/provas-aparelho.json \
+            --json-out "$RUNNER_TEMP/placar.json"
+
+      - name: Publicar JSON do placar
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: placar-ios
+          path: ${{ runner.temp }}/placar.json
+          retention-days: 30
+          if-no-files-found: error
