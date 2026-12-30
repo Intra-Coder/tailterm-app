@@ -55,7 +55,12 @@ struct Inventory: PrivateValue {
             }
             guard try codec.belongs(header, to: scope) else { continue }
             if let destination, try !codec.matches(header, Identity(scope, destination), aliases: true) { continue }
-            if let failure = entry.failure { result.unreadable.append(failure) }
+            if let failure = entry.failure {
+                result.unreadable.append(failure)
+                if let destination, try codec.matches(header, Identity(scope, destination), aliases: false) {
+                    result.own.append(failure)
+                }
+            }
             if let attempt = entry.payload?.pending, let path = entry.path {
                 let ref = PendingRef(scope: scope, original: path, record: entry.id, attempt: attempt)
                 // Interruption after committing the choice can leave the same
