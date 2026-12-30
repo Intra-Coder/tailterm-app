@@ -114,6 +114,33 @@ func dropDuringChoice() async throws {
     }
 }
 
+func dropDuringDismissCleanup() async throws {
+    try await withFolder { folder in
+        let deleting = SlowDisk()
+        defer { deleting.free.store(true, ordering: .relaxed) }
+        let cache = await TransferCache(in: folder, privacy: Privacy()) { stage in
+            if stage == .removing { deleting.hold() }
+        }
+        let last = Gate()
+        let visit = Transfers(cache: cache) { _ in Source(last: last) }
+        let file = try await intent()
+        let open = Task { await visit.send(.open(file)) }
+        try await eventually { await last.count == 1 }
+        let dismiss = Task { await visit.send(.dismiss) }
+        try await eventually { deleting.writing.load(ordering: .relaxed) == 1 }
+        var updates = await visit.states().makeAsyncIterator()
+        #expect(await updates.next()?.phase == .cancelling)
+        let drop = Task { await visit.send(.ended(.dropped)) }
+        #expect(await updates.next()?.phase == .cancelling)
+        deleting.free.store(true, ordering: .relaxed)
+        await drop.value
+        await dismiss.value
+        await open.value
+        #expect(await visit.state.phase == .idle)
+        await visit.send(.close)
+    }
+}
+
 func mismatchDuringChoice() async throws {
     let a = try await intent("a.png"), b = try await intent("b.pdf")
     for choice: TransferEvent in [.dismiss, .open(b), .close] {

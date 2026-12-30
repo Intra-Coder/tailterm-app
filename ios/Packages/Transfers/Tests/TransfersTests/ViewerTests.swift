@@ -74,6 +74,8 @@ import Transfers
             await visit.send(.open(file))
             let retry = Task { await visit.send(.retry) }
             try await eventually { await visit.state.phase == .waiting(wait) }
+            await visit.send(.ended(.dropped))
+            #expect(await visit.state.phase == .waiting(wait))
             if cancel {
                 defer { Task { await gate.release() } }
                 let back = Task { await visit.send(.dismiss) }

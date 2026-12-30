@@ -39,8 +39,7 @@ cases = [
      "guard id == generation else { disconnected = true; return }\n            reconnecting = false"),
     ("mismatchEndsVisit", "Transfers", "guard !terminal, generation == id, reconnecting",
      "guard generation == id, reconnecting"),
-    ("lastBlock", "Transfers", "guard id == generation else { return }\n            reconnecting = false",
-     "guard id == generation else { disconnected = false; return }\n            reconnecting = false"),
+    ("waitsAndBack", "Transfers", "if viewing != nil || reconnecting {", "if viewing != nil {"),
     # RV9. Repeat through the current visit exactly once.
     ("errorsAndRetry", "Transfers", "retryConnection = disconnected", "retryConnection = false"),
 ]
