@@ -252,7 +252,7 @@ Com `saveError == .conflict`, `dirty` falso e nenhuma pergunta aberta: “{arqui
 |---|---|---|
 | `nothingStored` | Esta tentativa não gravou nem apagou nada. | Dizer “Nada foi apagado” só com `erasedEarlier` falso. Com ele verdadeiro, uma tentativa anterior pode ter apagado uma cópia: dizer “Nenhuma cópia foi apagada desta vez.” Com `choice == .changed`, o título segue `change(in:)`, em [Quando algo mudou](#quando-algo-mudou). Se `copies` estiver vazio, “Ver de novo” chama `retryDraft()`. |
 | `stored(remaining: n)` | A escolha está guardada e restam `n` outras cópias. | Marcar `state.chosen` como “Escolhida” e oferecer Apagar…, com nova confirmação, só se `loss.copies` for maior que zero. Ver [Sobra que não pode ser lida](#sobra-que-não-pode-ser-lida). Se repetir falhar, inclusive sem conseguir ler o aparelho, este resultado continua. Uma sobra escondida pela falta da chave não aparece em `copies`, mas conta em `n` (`hiddenLeftoverStillCounts`). |
-| `storedUnchecked` | A escolha está guardada. Falta reler o aparelho. | Não mostrar lista. Oferecer `retryDraft()`. |
+| `storedUnchecked` | A gravação da escolha foi confirmada. Só uma releitura bem-sucedida permite contar o texto e as cópias como guardados ao sair. | Não mostrar lista. Oferecer `retryDraft()`. |
 | `unknown` | Nada. Parte das cópias pode ter sido apagada. | Não afirmar nada sobre as cópias. Oferecer Copiar todo o texto e `retryDraft()`. |
 
 Apagar… usa as referências relidas depois da falha. Uma cópia nova no intervalo leva a `changed`, sem gravar nem apagar. A confirmação e os textos estão em [Apagar as sobras](#apagar-as-sobras). Se a pessoa digita depois da escolha, `chosen` e `choiceOutcome` somem e volta a pergunta normal. Salvar espera a escolha terminar.

@@ -18,10 +18,11 @@ public actor TextEditor: PrivateValue {
     var turn: UInt64 = 0
     var edit: Edit?
     /// The only authority to replace or delete the stored copy.
-    var held: Possession? { didSet { unseen = false } }
-    /// A send may have removed the remembered copy, and the device could not be
-    /// read since. What this edition remembers then proves nothing.
-    var unseen = false
+    var held: Possession?
+    /// A failed local read makes remembered copies insufficient evidence.
+    var draftReadFailed = false
+    var draftReadsInProgress = 0
+
     /// A write the disk refused. Its bytes may have landed anyway.
     var unconfirmed: Written?
     // The last local edit this buffer actually continues, even through a failed load.
@@ -65,6 +66,18 @@ public actor TextEditor: PrivateValue {
     var stored: Edit? { held?.edit }
     var generation: DraftGeneration? { held?.generation }
 
+    var copiesUnchecked: Bool {
+        guard !view.closed else { return false }
+        switch view.choiceOutcome {
+        case .storedUnchecked, .unknown: return true
+        default: return draftReadFailed || draftReadsInProgress > 0 || view.draftError == .unavailableNow
+        }
+    }
+
+    var storedChoice: Edit? {
+        guard case .stored = view.choiceOutcome else { return nil }
+        return chosen?.copy.edit
+    }
     public var state: EditorState {
         // One copy of the whole view, not one for each field read below.
         let view = view
@@ -75,7 +88,7 @@ public actor TextEditor: PrivateValue {
         result.refreshing = refreshing
         result.reading = reading != nil
         result.closingAfterSave = closeAfterSave && !view.closed
-        result.durable = edit != nil && (stored == edit && !unseen || chosen?.copy.edit == edit)
+        result.durable = !copiesUnchecked && edit != nil && (stored == edit || storedChoice == edit)
         result.continued = continued(in: view.copies)?.reference
         if let chosen {
             if edit.map({ $0.text.utf8.elementsEqual(chosen.copy.edit.text.utf8) }) == true {
@@ -102,8 +115,7 @@ public actor TextEditor: PrivateValue {
         result.needsCopy = needsCopy
         result.leavingKeepsRecords = leavesRecords(durable: result.durable) || view.status == .saving || !view.pending.isEmpty
         result.leavingKeepsCopies = leavingKeepsCopies
-        result.copiesUnchecked = !view.closed && (unseen || view.draftError == .unavailableNow
-            || edit != nil && held == nil && view.copies.isEmpty && view.draftError != nil)
+        result.copiesUnchecked = copiesUnchecked
         result.conflictActions = result.actions
         return result
     }
@@ -157,7 +169,8 @@ public actor TextEditor: PrivateValue {
             if error == .missing {
                 do {
                     try await inspect()
-                    view.copyOnly = try await visit.drafts.copies(visit.scope, path: path)
+                    view.copyOnly = try await readCopies()
+                    draftReadFailed = false
                     view.draftError = nil
                 } catch { view.draftError = error }
             }
@@ -300,7 +313,7 @@ public actor TextEditor: PrivateValue {
     /// record, an older one, none, or a copy nobody has seen. Look before
     /// removing, but keep this opening if the disk cannot be read.
     private func forgetOwn() async {
-        do { _ = try await visit.drafts.copies(visit.scope, path: path) }
+        do { _ = try await readCopies() }
         catch { view.draftError = error; return }
         let opening = await loadDraft()
         // Another copy with exactly this text holds nothing else to decide.
@@ -316,9 +329,10 @@ public actor TextEditor: PrivateValue {
     var unsavedText: Bool {
         guard let edit, needsCopy else { return false }
         let view = view
-        let remembered = unseen ? [] : view.copies.filter(outlivesItsSend).map(\.edit)
+        guard !copiesUnchecked else { return true }
+        let stored = view.copies.filter(outlivesItsSend).map(\.edit)
             + [held?.edit].compactMap { $0 }.filter(outlivesItsSend)
-        let stored = remembered + [chosen?.copy.edit].compactMap { $0 }
+            + [storedChoice].compactMap { $0 }
         return !stored.contains { $0.text.utf8.elementsEqual(edit.text.utf8) }
     }
 
@@ -391,7 +405,7 @@ public actor TextEditor: PrivateValue {
                 view.prompt = .leave
                 return .changed
             }
-        } else if question.keepsCopies || leavesRecords(durable: state.durable) {
+        } else if question.keepsCopies || leavesRecords(durable: state.durable) || leavesUnreadableCopy {
             // Only the text in memory goes. No record is touched.
         } else {
             view.status = .reloading
@@ -406,20 +420,27 @@ public actor TextEditor: PrivateValue {
 
     private func leavesRecords(durable: Bool) -> Bool { disputed || (view.needsDraftRetry && !view.dirty && !durable) }
 
+    /// An unreadable record is outside the discard, even if a key returns.
+    private var leavesUnreadableCopy: Bool {
+        view.ownUnreadable && stored == nil && !claim.besideASend
+    }
+
     private var leavingKeepsCopies: Bool {
         let view = view
-        guard !view.closed else { return false }
+        guard !view.closed, !copiesUnchecked else { return false }
         // Ending a send that is on its way removes the copy it publishes. Ask the
         // registry of the process only when the answer depends on it.
         var sending: Bool { view.status == .saving || claim.besideASend }
         if !view.copies.isEmpty {
-            return view.copies.contains { !($0.pending != nil && sending || unseen && $0.pending?.publishing == true) }
+            return view.copies.contains { !($0.pending != nil && sending) }
         }
         // The unreadable copy may be that one.
-        if view.ownUnreadable && stored == nil { return !sending }
-        if let outcome = view.choiceOutcome { return outcome != .nothingStored }
-        // After a failed look at the device, older references prove nothing.
-        guard stored != nil && !unseen || !view.pending.isEmpty && view.draftError == nil else { return false }
+        if view.ownUnreadable && stored == nil { return leavesUnreadableCopy && !sending }
+        if let outcome = view.choiceOutcome {
+            if case .stored = outcome { return true }
+            return false
+        }
+        guard stored != nil || !view.pending.isEmpty && view.draftError == nil else { return false }
         if stored.map(isBeingSent) ?? true, sending { return false }
         return (view.needsDraftRetry && !view.dirty && stored != edit) || view.status == .saving || !view.pending.isEmpty
     }
@@ -427,8 +448,8 @@ public actor TextEditor: PrivateValue {
     /// Look at the device. A send may have consumed the copy meanwhile.
     private func leftBehind() async -> EditorState.Remainder {
         do {
-            if try await !visit.drafts.copies(visit.scope, path: path).isEmpty { return .stored }
-            let inventory = try await visit.drafts.pending(visit.scope, destination: path)
+            if try await !readCopies().isEmpty { return .stored }
+            let inventory = try await readPending(at: path)
             return inventory.unreadable.isEmpty && inventory.unattributed.isEmpty ? .none : .unknown
         } catch { return .unknown }
     }

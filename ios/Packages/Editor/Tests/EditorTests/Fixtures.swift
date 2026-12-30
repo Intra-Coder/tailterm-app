@@ -32,6 +32,16 @@ final class Memory: DraftDisk, Sendable {
     let failRead = Mutex(false)
     /// Reading breaks as soon as this many records are left.
     let failReadAtCount = Mutex<Int?>(nil)
+    /// One scan fails after this many successful scans.
+    let readsBeforeFailure = Mutex<Int?>(nil)
+
+    func failsThisRead() -> Bool {
+        readsBeforeFailure.withLock { remaining in
+            guard let count = remaining else { return false }
+            remaining = count == 0 ? nil : count - 1
+            return count == 0
+        }
+    }
 
     private func breakReading() {
         let count = records.withLock { $0.count }
@@ -303,7 +313,7 @@ final class Lab: Sendable {
         let memory = disk
         store = DraftStore(disk: disk, installation: installation, keys: {
             if memory.locked.withLock({ $0 }) { throw DraftError.unavailableNow }
-            if memory.failRead.withLock({ $0 }) { throw DraftError.storage }
+            if memory.failRead.withLock({ $0 }) || memory.failsThisRead() { throw DraftError.storage }
             return memory.keys.withLock { $0 }
         })
         machine = MachineDouble(store)

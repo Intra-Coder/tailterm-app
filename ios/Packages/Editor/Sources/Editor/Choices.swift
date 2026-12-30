@@ -114,7 +114,8 @@ extension TextEditor {
             view.draftError = error
             do {
                 try await inspect()
-                let copies = try await visit.drafts.copies(visit.scope, path: path)
+                let copies = try await readCopies()
+                draftReadFailed = false
                 let hidden = await hiddenLeftovers(earlier, beside: copies)
                 present(copies)
                 // What an earlier attempt stored stays stored.
@@ -143,6 +144,7 @@ extension TextEditor {
         view.reloadError = nil
         var failure: DraftError?
         if case .done = result { view.erasedEarlier = false } else { view.erasedEarlier = true }
+        draftReadFailed = false
         switch result {
         case .done(let opening):
             guard let draft = opening.draft else { return assertionFailure("A finished choice has a copy") }
@@ -158,6 +160,7 @@ extension TextEditor {
             if view.choice != .verifyPublication { view.choice = .failed }
             failure = error
         case .unread(let copy, let error):
+            draftReadFailed = true
             bind(copy, choice, current)
             present([])
             view.choice = nil
@@ -165,6 +168,7 @@ extension TextEditor {
             view.choiceOutcome = .storedUnchecked
             failure = error
         case .unknown(let copy, let error):
+            draftReadFailed = true
             if case .memory = choice {
                 tried = copy
                 exchanged = copy.edit

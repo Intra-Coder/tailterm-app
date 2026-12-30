@@ -139,7 +139,7 @@ private func answered(_ editor: TextEditor) async -> Bool {
             #expect((lab.disk.snapshot() == before) == (failure == .write))
             let decided = failure != .write && failure != .blindWrite
             #expect(state.text == (decided && stored ? "b" : "memory"))
-            #expect(state.durable == decided)
+            #expect(state.durable == (failure == .first || failure == .second))
             #expect((state.chosen != nil) == (failure == .first || failure == .second))
             // Everything works again. The person can always finish.
             lab.disk.fail.withLock { $0 = false }

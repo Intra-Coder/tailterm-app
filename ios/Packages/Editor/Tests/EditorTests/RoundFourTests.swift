@@ -176,7 +176,8 @@ private func contentKey(_ lab: Lab, available: Bool) {
     #expect(await !editor.state.leavingKeepsCopies)
     contentKey(lab, available: false)
     await editor.retryDraft()
-    #expect(await editor.state.leavingKeepsCopies)
+    let unchecked = await editor.state
+    #expect(unchecked.copiesUnchecked && !unchecked.leavingKeepsCopies)
     await editor.requestClose()
     await editor.discardAndClose()
     #expect(lab.disk.snapshot().count == 1)

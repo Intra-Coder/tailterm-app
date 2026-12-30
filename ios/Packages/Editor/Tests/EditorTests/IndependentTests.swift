@@ -979,7 +979,8 @@ func unreadableCopyBeingSentIsNotPromised(sending: Bool) async throws {
     await second.requestClose()
     let question = try #require(await second.state.question)
     #expect(question.loss.editorText)
-    #expect(question.keepsCopies == !sending)
+    #expect(!question.keepsCopies)
+    #expect(LeavingRow.fitting(await second.state) == [.unchecked])
     lab.disk.keys.withLock { $0.content[1] = .available(contentKey) }
     await gate.resume()
     await saving?.value
