@@ -60,48 +60,46 @@ enum TestComposition {
     }
 }
 
-/// XCTest can neither open nor close a window of the app. With `-sample-windows`, a second one opens
-/// when the first asks about an identity, and the one that Mostrar brought forward then closes. With
-/// `-sample-windows-removal`, it opens when the first asks about Remover, and closes after it removed.
+#if DEBUG
+/// XCTest asks the app to open and close its example windows.
 @MainActor
 enum TestWindows {
-    private static let isOn = ProcessInfo.processInfo.arguments.contains("-sample-windows")
-    private static let removes = ProcessInfo.processInfo.arguments.contains("-sample-windows-removal")
-    private static var opened = false
-    private static var first: Set<String> = []
+    private static let arguments = ProcessInfo.processInfo.arguments
+    private static var first: Set<String>?
+    private static var asker: UISceneSession?
+    private static var closing: Set<String> = []
 
-    static func asked() { if isOn { open() } }
-    static func removing() { if removes { open() } }
-
-    static func removed() {
-        guard removes else { return }
-        Task {
-            // Long enough to see what the first window says, and to answer it when both are in sight.
-            try? await Task.sleep(for: .seconds(10))
-            for session in UIApplication.shared.openSessions where !first.contains(session.persistentIdentifier) {
-                UIApplication.shared.requestSceneSessionDestruction(session, options: nil, errorHandler: nil)
-            }
-        }
-    }
-
-    private static func open() {
-        guard !opened else { return }
-        opened = true
+    static func open() {
+        guard first == nil, arguments.contains("-sample-windows") || arguments.contains("-sample-windows-removal") else { return }
         first = Set(UIApplication.shared.openSessions.map(\.persistentIdentifier))
-        Task {
-            try? await Task.sleep(for: .seconds(1))
-            UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(role: .windowApplication, userActivity: nil, options: nil), errorHandler: nil)
-        }
+        UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(role: .windowApplication, userActivity: nil, options: nil), errorHandler: nil)
     }
 
-    static func shown(_ session: UISceneSession) {
-        guard isOn else { return }
-        Task {
-            try? await Task.sleep(for: .seconds(5))
-            UIApplication.shared.requestSceneSessionDestruction(session, options: nil, errorHandler: nil)
-        }
+    static func rememberAsker(_ session: UISceneSession) {
+        if arguments.contains("-sample-windows") { asker = session }
+    }
+
+    static func closeAsker() {
+        guard let session = asker else { return }
+        asker = nil
+        close(session)
+    }
+
+    static func closeExtra() {
+        guard arguments.contains("-sample-windows-removal"), let first else { return }
+        for session in UIApplication.shared.openSessions where !first.contains(session.persistentIdentifier) { close(session) }
+    }
+
+    static func disconnected(_ session: UISceneSession) {
+        if closing.remove(session.persistentIdentifier) != nil, closing.isEmpty { TestEvents.reportWindowClosed() }
+    }
+
+    private static func close(_ session: UISceneSession) {
+        closing.insert(session.persistentIdentifier)
+        UIApplication.shared.requestSceneSessionDestruction(session, options: nil, errorHandler: nil)
     }
 }
+#endif
 
 /// Keeps the trust in memory, for one run of the app. Every run starts with no known identity.
 final class TestTrustStorage: TrustStorage, RegistrationProtection {

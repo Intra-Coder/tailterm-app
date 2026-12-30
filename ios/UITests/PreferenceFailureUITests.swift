@@ -105,8 +105,6 @@ final class PreferenceFailureUITests: XCTestCase {
             field.typeText("piloto\n")
             app.buttons["save"].tap()
             if first {
-                // Long enough for the other window, with this alert open.
-                RunLoop.current.run(until: Date().addingTimeInterval(2))
                 openCurrent(in: app, "As opções mudaram enquanto você editava", text: "Suas alterações não foram salvas.", "Abrir opções atuais")
             }
             let gone = app.alerts.staticTexts["nas.tail1234.ts.net não está mais na lista"]
