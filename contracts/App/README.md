@@ -544,20 +544,29 @@ variants. The app reads the same JetBrains Mono font and OFL as Android.
 
 ## Xcode checks
 
-GitHub-hosted macOS 26 runs Xcode 26.5 in parallel for iPhone and iPad.
+GitHub-hosted macOS 26 runs Xcode 26.5 in parallel for iPhone and iPad. A draft pull
+request asks for those Macs only with the `ios-full` label, and until then `macos` fails
+saying so. Marking it ready or adding the label runs the same commit, without a push.
+Main and a run started by hand always ask for them.
 
-Each device has one to three jobs, such as `simulator (iPhone, 1)` and `simulator (iPhone, 2)`.
+Each device has one to six jobs, such as `simulator (iPhone, 1)` and `simulator (iPhone, 2)`.
 Linux decides before asking for a Mac: it reads the stored results, and divides the
-classes by the time each one took (`TIMES` in `ios/Scripts/mac_results.py`). A class
-without a time joins the lighter job. As few jobs are asked for as keep each one,
-build included, within 45 minutes. A class that alone passes that is a warning.
+classes by the time each one took (`TIMES` in `ios/Scripts/mac_results.py`). A new
+class without a time counts as ten minutes if it drives the screen and ninety seconds
+otherwise, and the summary of `directory` names it. As few jobs are asked for as keep
+each one, build included, within 45 minutes, up to the `CAP` of the device. A class
+that alone passes that, or a suite that the cap cannot keep within it, is a warning.
 Every class belongs to exactly one job, and the first one also proves Release and the
-Debug build. A Mac runs the missing classes of its own share and stores its own
-results. A class that Linux did not expect to run, after a change of Xcode or of
+Debug build. On the iPhone that first job alone compiles and runs the tests of
+`TerminalInput`, and `macos` fails when they did not run; their pass is reused while
+nothing they read changes. A Mac runs the missing classes of its own share and stores its own
+results. A class with tests skipped on a device (`NOT_APPLICABLE`) stores a pass that
+names them, and it is reused only while they are the ones declared. A skip that was not
+declared, an absent test or a failure leaves no pass. A class that Linux did not expect to run, after a change of Xcode or of
 simulator, still runs in its job, which may then take longer than expected. The
-required check `macos` asks each planned job for its proof and fails when a job is
-cancelled or absent, proves another commit or another list of classes, or when a
-class of either device lacks its result or media.
+required check `macos` asks each planned job for its proof, by name, and fails when a
+job is cancelled or absent, proves another commit, another division or another list of
+classes, or when a class of either device lacks its result or media.
 
 The check builds Release for generic iOS with signing disabled. It creates
 one disposable simulator of each family and runs the hosted unit tests and

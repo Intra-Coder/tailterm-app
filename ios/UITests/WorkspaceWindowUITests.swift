@@ -45,7 +45,7 @@ final class WorkspaceWindowUITests: XCTestCase {
 
     @MainActor
     func testTheQuestionIsShownAndPassesOn() throws {
-        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
         continueAfterFailure = false
         XCTAssertFalse(TestSignal.ports.isEmpty, "Run ios/Scripts/check.sh")
         XCUIDevice.shared.orientation = .portrait
@@ -145,7 +145,7 @@ final class WorkspaceWindowUITests: XCTestCase {
 
     @MainActor
     func testTheWindowWithAnEditHearsAboutTheRemoval() throws {
-        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         app.launchArguments = ["-sample-machines", "-sample-removal", "-reset-sample", "-sample-windows-removal"]
