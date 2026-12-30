@@ -420,6 +420,60 @@ Test Suite 'EndedShellTests' passed at 12."""
                 proofs.update(proof)
             self.assertEqual(mac.verify(self.files, repeat, proofs, "head"), [])
 
+    def test_failed_bridge_overrules_receipts_with_an_older_pass_in_any_order(self):
+        _, old_plan = self.make_plan({"passes": {}, "failures": []})
+        if not old_plan["supported"]:
+            self.skipTest("Unfiltered scheme")
+        bridge = "iPhone/BridgeTests"
+        older = {"passes": {bridge: [old_plan["keys"][bridge], "123"]}, "failures": [],
+                 "environment": old_plan["environment"]}
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            cache = folder / ".mac-results-iPhone-2.json"
+            mac.save(cache, "ref", older)
+            first = {"family": "iPhone", "part": 1, "classes": ",".join(sorted(mac.ONCE))}
+            green, _, _ = self.run_job(folder, first)
+            self.assertTrue(green)
+            cache.unlink()
+            second = {"family": "iPhone", "part": 2, "classes": "BridgeTests"}
+            green, ran, _ = self.run_job(folder, second, {"BridgeTests"})
+            self.assertFalse(green)
+            self.assertEqual(ran, {"BridgeTests"})
+            failed = mac.read(folder / "saved-iPhone-2", "ref")
+            self.assertIn(bridge, failed["failures"])
+            first_receipt = mac.read(folder / "saved-iPhone-1", "ref")
+            # Exercise both newly written receipts and a previous-format
+            # receipt that still carries another job's older approval.
+            for receipts in ([first_receipt, failed], [older, failed]):
+                for previous in (receipts, receipts[::-1]):
+                    with self.subTest(previous=previous):
+                        self.assertIn("BridgeTests", mac.pending_on_linux(self.files, "iPhone", previous, False))
+                        output, retry = self.make_plan(previous)
+                        self.assertNotIn(bridge, retry["reused"])
+                        self.assertIn("-only-testing:TailtermTests/BridgeTests",
+                                      (output / "first/arguments-iPhone").read_text().splitlines())
+            self.assertNotIn(bridge, first_receipt["passes"])
+
+    def test_unsupported_package_syntax_plans_and_accepts_unfiltered_jobs(self):
+        path = "ios/Packages/Machines/Package.swift"
+        manifest = self.files[path]
+        self.assertIn(b".package(path:", manifest)
+        files = {**self.files, path: manifest.replace(b".package(path:", b".package( path:", 1)}
+        output, plan = self.make_plan({"passes": {}, "failures": []}, files=files)
+        self.assertFalse(plan["supported"])
+        planned = mac.matrix(files, {}, True)
+        self.assertEqual([(entry["family"], entry["part"]) for entry in planned["include"]],
+                         [("iPhone", 1), ("iPad", 1)])
+        proofs = {}
+        for entry in planned["include"]:
+            family = entry["family"]
+            self.assertEqual((output / "rest" / ("arguments-" + family)).read_text(), "")
+            proofs[family + "_1"] = json.dumps({
+                "sha": "head", "assigned": entry["classes"].split(","),
+                "proven": sorted(mac.ONCE), "unfiltered": True,
+            })
+        self.assertEqual(mac.verify(files, planned, proofs, "head"), [])
+
     def test_macos_requires_every_class_once(self):
         if not mac.recognized(self.files):
             self.skipTest("Unfiltered scheme")
