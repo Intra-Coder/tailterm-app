@@ -147,10 +147,14 @@ extension TrustStore {
     }
 
     private func erase(_ id: MachineID, _ stores: Settlement.Preferences, beginning: () -> Void) throws {
-        let options = try stores.options.read() ?? [:], recent = try stores.recent.read() ?? []
+        let options = try stores.options.read() ?? [:]
         beginning()
         if options[id] != nil { try stores.options.write(options.filter { $0.key != id }) }
-        if recent.contains(id) { try stores.recent.write(recent.filter { $0 != id }) }
+        // As on Android, the recents never hold back a removal. A name that stays there is taken out
+        // by the list, which reads the mark below.
+        if let recent = try? stores.recent.read(), recent.contains(id) {
+            try? stores.recent.write(recent.filter { $0 != id })
+        }
         // The mark, the key and only then the epoch: a new epoch never meets the old key, and no key
         // comes back by itself in between.
         try recording { () throws(TrustError) in try registrations.mark(id) }

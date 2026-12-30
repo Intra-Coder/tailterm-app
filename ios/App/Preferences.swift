@@ -53,6 +53,11 @@ struct PreferenceFiles: Sendable {
 
     func write(_ data: Data, to file: File, using io: FileIO = FileIO()) throws {
         let manager = FileManager.default
+        #if DEBUG && targetEnvironment(simulator)
+        // A UI test puts this file here from outside, so that a write does not end until it takes it away.
+        let hold = root.appendingPathComponent("hold").path, limit = Date().addingTimeInterval(60)
+        while manager.fileExists(atPath: hold) && Date() < limit { Thread.sleep(forTimeInterval: 0.05) }
+        #endif
         do {
             try manager.createDirectory(at: root, withIntermediateDirectories: true)
             let destination = root.appendingPathComponent(file.rawValue)

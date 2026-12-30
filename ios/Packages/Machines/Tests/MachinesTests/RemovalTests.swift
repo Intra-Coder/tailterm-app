@@ -196,6 +196,34 @@ private func noDrafts(_: MachineID, _: MachineEpoch?) {}
         #expect(try JSONDecoder().decode(Ledger.self, from: site.ledger.load()!).removed.isEmpty)
     }
 
+    @Test(arguments: [true, false])
+    func removalFinishesWithoutTheRecentsAndTheNameStaysOut(_ unreadable: Bool) async throws {
+        let site = Site()
+        let (_, list, reply) = try await found(site)
+        try reply.save(nobody)
+        await list.refresh()
+        #expect(try site.recent.load() == [desk])
+        let shown = try await list.removal(of: desk)
+        try reply.remove()
+        func fail(_ value: Bool) {
+            if unreadable { site.recent.failReads.withLock { $0 = value } }
+            else { site.recent.failWrites.withLock { $0 = value } }
+        }
+        fail(true)
+        try await list.remove(shown, drafts: noDrafts)
+        #expect(try site.options.load() == [:])
+        #expect(try site.manual.load() == [])
+        #expect(await !list.state.machines.map(\.id).contains(desk))
+        // Added again while the file still fails, and then the file works, also in a new process.
+        try await list.addManual(desk.name)
+        fail(false)
+        #expect(try site.recent.load() == [desk])
+        let reopened = site.list(site.stores(), reply: reply)
+        #expect(await reopened.state.machines.map(\.id).contains(desk))
+        #expect(await reopened.state.recent.isEmpty)
+        #expect(try site.recent.load() == [])
+    }
+
     @Test func aConfirmedSeedBringsTheKeyBack() async throws {
         let site = Site()
         let (store, list, reply) = try await found(site)

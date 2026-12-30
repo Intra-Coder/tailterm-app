@@ -13,6 +13,52 @@ extension XCUIApplication {
     }
 }
 
+/// The preference files of the app on this simulator. The runner belongs to the same user of the Mac, so a
+/// test reaches them from outside the app, also in Prova.
+struct AppPreferences: Sendable {
+    private let folder: URL
+    private static let files = ["options", "recent"]
+
+    init() throws {
+        #if DEBUG
+        let identifier = "tech.intrador.tailterm.teste"
+        #else
+        let identifier = "tech.intrador.tailterm.prova"
+        #endif
+        let containers = URL(fileURLWithPath: NSHomeDirectory()).deletingLastPathComponent()
+        let found = try FileManager.default.contentsOfDirectory(at: containers, includingPropertiesForKeys: nil).first {
+            let file = $0.appendingPathComponent(".com.apple.mobile_container_manager.metadata.plist")
+            guard let data = try? Data(contentsOf: file),
+                  let info = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
+            else { return false }
+            return info["MCMMetadataIdentifier"] as? String == identifier
+        }
+        folder = try XCTUnwrap(found, "No container of the app")
+            .appendingPathComponent("Library/Application Support/Preferences")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    }
+
+    /// Without the name of a file, the folder: at 0o500 its files are read and none is replaced.
+    func permit(_ mode: Int, _ name: String = "") throws {
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: folder.appendingPathComponent(name).path)
+    }
+
+    func write(_ text: String, to name: String) throws {
+        try Data(text.utf8).write(to: folder.appendingPathComponent(name))
+    }
+
+    func remove(_ name: String) throws {
+        try FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+    }
+
+    /// For the teardown, after any failure.
+    func release() {
+        try? permit(0o755)
+        for name in Self.files { try? permit(0o644, name) }
+        try? remove("hold")
+    }
+}
+
 final class ListStateUITests: XCTestCase {
     @MainActor
     func testListStatesAndRecovery() {
@@ -424,6 +470,7 @@ extension ListStateUITests {
         var app = launchClean()
         openKeys(in: app)
         restoreDefaultKeys(in: app)
+        checkRestore(enabled: false, in: app)
 
         let arrowCaps = ["Seta para a esquerda", "Seta para cima", "Seta para baixo", "Seta para a direita"]
         for cap in arrowCaps {
@@ -483,12 +530,14 @@ extension ListStateUITests {
         scrollSheet(to: physical, in: app, down: false)
         toggleSwitch(physical)
         XCTAssertEqual(physical.value as? String, "1")
+        checkRestore(enabled: true, in: app)
         let moveEscape = app.buttons["move-Escape"].firstMatch
         scrollSheet(to: moveEscape, in: app)
         moveEscape.tap()
         tapButton("Mover para baixo", in: app)
 
         restoreDefaultKeys(in: app)
+        checkRestore(enabled: false, in: app)
         XCTAssertTrue(lockReason.waitForNonExistence(timeout: 5))
         XCTAssertEqual(physical.value as? String, "0")
         let movePaste = app.buttons["move-Paste"].firstMatch
@@ -507,6 +556,20 @@ extension ListStateUITests {
         scrollSheet(to: alt, in: app)
         toggleSwitch(alt)
         XCTAssertEqual(alt.value as? String, "0")
+        // Hiding one key alone is already something to restore.
+        checkRestore(enabled: true, in: app)
+        // Only the physical keyboard differs from the default.
+        scrollSheet(to: alt, in: app)
+        toggleSwitch(alt)
+        checkRestore(enabled: false, in: app)
+        scrollSheet(to: physical, in: app, down: false)
+        toggleSwitch(physical)
+        checkRestore(enabled: true, in: app)
+        scrollSheet(to: physical, in: app, down: false)
+        toggleSwitch(physical)
+        scrollSheet(to: alt, in: app)
+        toggleSwitch(alt)
+        XCTAssertEqual(alt.value as? String, "0")
         tapButton("save", in: app)
         XCTAssertTrue(moveEscape.waitForNonExistence(timeout: 8))
 
@@ -520,6 +583,147 @@ extension ListStateUITests {
         tapButton("save", in: app)
         XCTAssertTrue(moveEscape.waitForNonExistence(timeout: 8))
         app.terminate()
+    }
+
+    /// Back, Continuar editando and Descartar in Máquinas de consulta and in Teclas extras.
+    @MainActor
+    func testDiscardAsksOnEveryPreferenceSheet() {
+        let app = launchClean()
+        openSeeds(in: app)
+        ensureDefaultSeeds(in: app)
+        let field = app.textFields["seed-name"].firstMatch
+
+        // Nothing changed: the Back of the system, without a question.
+        XCTAssertFalse(app.buttons["leave"].exists)
+        app.navigationBars.containing(.button, identifier: "save").buttons.firstMatch.tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        tapButton("edit-seeds", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+
+        addSeed("box-1", in: app)
+        let added = app.staticTexts["4. box-1"].firstMatch
+        scrollSheet(to: added, in: app)
+        swipeSheetDown(in: app)
+        XCTAssertTrue(added.exists, "The sheet closed with a change in it")
+        answerDiscard("Continuar editando", in: app)
+        scrollSheet(to: added, in: app)
+        answerDiscard("Descartar", in: app)
+        XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+        tapButton("edit-seeds", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        XCTAssertFalse(added.exists)
+        app.navigationBars.containing(.button, identifier: "save").buttons.firstMatch.tap()
+
+        tapButton("edit-keys", in: app)
+        XCTAssertTrue(app.switches.firstMatch.waitForExistence(timeout: 8))
+        restoreDefaultKeys(in: app)
+        tapButton("save", in: app)
+        openKeys(in: app)
+        let alt = app.switches["Alt"].firstMatch
+        scrollSheet(to: alt, in: app)
+        toggleSwitch(alt)
+        XCTAssertEqual(alt.value as? String, "0")
+        answerDiscard("Continuar editando", in: app)
+        XCTAssertEqual(alt.value as? String, "0")
+        answerDiscard("Descartar", in: app)
+        XCTAssertTrue(alt.waitForNonExistence(timeout: 8))
+        tapButton("edit-keys", in: app)
+        scrollSheet(to: alt, in: app)
+        XCTAssertEqual(alt.value as? String, "1")
+        app.terminate()
+    }
+
+    @MainActor
+    private func answerDiscard(_ answer: String, in app: XCUIApplication, line: UInt = #line) {
+        tapButton("leave", in: app, line: line)
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.staticTexts["Descartar as alterações?"].waitForExistence(timeout: 5), line: line)
+        alert.buttons[answer].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5), line: line)
+    }
+
+    @MainActor
+    private func swipeSheetDown(in app: XCUIApplication) {
+        let bar = app.navigationBars.containing(.button, identifier: "leave").firstMatch
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
+        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: end)
+    }
+
+    /// The handle of the system, held at an edge until the list scrolls under it. Each drag goes to a row
+    /// that was out of sight before it.
+    @MainActor
+    func testHandleDragScrollsAtTheEdge() {
+        var app = XCUIApplication()
+        defer { XCUIDevice.shared.orientation = .portrait }
+        func relaunch() {
+            app.terminate()
+            app = launchClean()
+            // A form sheet of the iPad in portrait may show every row, and then nothing has to scroll.
+            if UIDevice.current.userInterfaceIdiom == .pad { XCUIDevice.shared.orientation = .landscapeLeft }
+        }
+        func inSight(_ element: XCUIElement) -> Bool { element.exists && element.isHittable }
+
+        relaunch()
+        openKeys(in: app)
+        restoreDefaultKeys(in: app)
+        var escape: XCUIElement { app.buttons["move-Escape"].firstMatch }
+        var paste: XCUIElement { app.buttons["move-Paste"].firstMatch }
+        var last: XCUIElement { app.buttons["move-PageDown"].firstMatch }
+        scrollSheet(to: escape, in: app)
+        XCTAssertFalse(inSight(last), "Every key fits, nothing to scroll")
+        drag("move-Escape", toBottom: true, in: app)
+        XCTAssertTrue(inSight(escape) && last.exists, "The list did not scroll to the end")
+        XCTAssertLessThan(last.frame.midY, escape.frame.midY)
+        tapButton("save", in: app)
+        XCTAssertTrue(escape.waitForNonExistence(timeout: 8))
+
+        relaunch()
+        openKeys(in: app)
+        scrollSheet(to: escape, in: app)
+        XCTAssertLessThan(last.frame.midY, escape.frame.midY)
+        XCTAssertFalse(inSight(paste), "The top is already in sight")
+        drag("move-Escape", toBottom: false, in: app)
+        XCTAssertTrue(inSight(escape) && paste.exists, "The list did not scroll back")
+        XCTAssertLessThan(escape.frame.midY, paste.frame.midY)
+        restoreDefaultKeys(in: app)
+        tapButton("save", in: app)
+        XCTAssertTrue(escape.waitForNonExistence(timeout: 8))
+
+        openSeeds(in: app)
+        ensureDefaultSeeds(in: app)
+        for index in 1...12 { addSeed("box-\(index)", in: app) }
+        // With a change in the sheet, the drag that sends the keyboard away does not close it.
+        let top = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+        top.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.98)))
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        scrollSheet(to: app.buttons["move-seed-0"].firstMatch, in: app, down: false)
+        XCTAssertFalse(inSight(app.staticTexts["15. box-12"].firstMatch), "Every Machine fits, nothing to scroll")
+        drag("move-seed-0", toBottom: true, in: app)
+        let moved = app.staticTexts["15. acorn"].firstMatch
+        XCTAssertTrue(moved.waitForExistence(timeout: 5), "acorn did not reach the end")
+        tapButton("save", in: app)
+        XCTAssertTrue(app.textFields["seed-name"].firstMatch.waitForNonExistence(timeout: 8))
+
+        relaunch()
+        openSeeds(in: app)
+        scrollSheet(to: app.staticTexts["15. acorn"].firstMatch, in: app)
+        restoreDefaultSeeds(in: app)
+        app.terminate()
+    }
+
+    @MainActor
+    private func drag(_ identifier: String, toBottom: Bool, in app: XCUIApplication, line: UInt = #line) {
+        let cell = app.cells.containing(.button, identifier: identifier).firstMatch
+        let list = app.collectionViews.containing(.button, identifier: identifier).firstMatch
+        XCTAssertTrue(cell.exists && list.exists, "No row to drag", line: line)
+        // The handle is at the trailing edge of the row.
+        let handle = cell.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 0.5)).withOffset(CGVector(dx: -24, dy: 0))
+        let bar = app.navigationBars.containing(.button, identifier: "save").firstMatch
+        let y = toBottom ? min(list.frame.maxY, app.frame.maxY - 34) - 8 : max(list.frame.minY, bar.frame.maxY) + 8
+        let end = app.coordinate(withNormalizedOffset: .zero)
+            .withOffset(CGVector(dx: handle.screenPoint.x - app.frame.minX, dy: y - app.frame.minY))
+        handle.press(forDuration: 0.5, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: 5)
     }
 
     @MainActor
@@ -615,7 +819,24 @@ extension ListStateUITests {
         let more = app.buttons["Mais opções"].firstMatch
         scrollSheet(to: more, in: app, down: false, line: line)
         more.tap()
-        tapButton("Restaurar padrão", in: app, line: line)
+        let restore = app.buttons["Restaurar padrão"].firstMatch
+        XCTAssertTrue(restore.waitForExistence(timeout: 8), line: line)
+        // Already the default: a touch outside only closes the menu.
+        if restore.isEnabled { restore.tap() }
+        else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap() }
+        XCTAssertTrue(restore.waitForNonExistence(timeout: 5), line: line)
+    }
+
+    @MainActor
+    private func checkRestore(enabled: Bool, in app: XCUIApplication, line: UInt = #line) {
+        let more = app.buttons["Mais opções"].firstMatch
+        scrollSheet(to: more, in: app, down: false, line: line)
+        more.tap()
+        let restore = app.buttons["Restaurar padrão"].firstMatch
+        XCTAssertTrue(restore.waitForExistence(timeout: 8), line: line)
+        XCTAssertEqual(restore.isEnabled, enabled, line: line)
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)).tap()
+        XCTAssertTrue(restore.waitForNonExistence(timeout: 5), line: line)
     }
 
     @MainActor

@@ -263,6 +263,172 @@ final class ManualNoticeUITests: XCTestCase {
         app.terminate()
     }
 
+    /// The files are made to fail from outside the app, so this holds in Prova too.
+    @MainActor
+    func testOptionsSurviveRotationAndRecoverFromFailures_P034() throws {
+        let files = try AppPreferences()
+        addTeardownBlock { files.release() }
+        var app = launchClean()
+        removeAllManualMachines(in: app)
+        addManualMachine("birch", in: app)
+
+        openOptions(of: "birch", in: app)
+        let login = app.textFields["login-user"].firstMatch
+        let tmux = app.switches["tmux"].firstMatch
+        login.tap()
+        login.typeText("piloto\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        scrollSheet(to: tmux, in: app)
+        tmux.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+
+        func checkDraft(line: UInt = #line) {
+            scrollSheet(to: login, in: app, down: false, line: line)
+            XCTAssertEqual(login.value as? String, "piloto", line: line)
+            scrollSheet(to: tmux, in: app, line: line)
+            XCTAssertEqual(tmux.value as? String, "1", line: line)
+        }
+        for orientation in [UIDeviceOrientation.landscapeLeft, .portrait] {
+            turn(app, to: orientation)
+            checkDraft()
+        }
+
+        tapButton("leave", in: app)
+        let discard = app.alerts.firstMatch
+        XCTAssertTrue(discard.staticTexts["Descartar as alterações?"].waitForExistence(timeout: 5))
+        discard.buttons["Continuar editando"].tap()
+        XCTAssertTrue(discard.waitForNonExistence(timeout: 5))
+        checkDraft()
+
+        try files.permit(0o500)
+        tapButton("save", in: app)
+        let failure = app.staticTexts["Não foi possível salvar as opções. Tente novamente."].firstMatch
+        scrollSheet(to: failure, in: app, down: false)
+        checkDraft()
+        try files.permit(0o755)
+        tapButton("save", in: app)
+        XCTAssertTrue(login.waitForNonExistence(timeout: 8))
+
+        app.terminate()
+        app = launchClean()
+        openOptions(of: "birch", in: app)
+        checkDraft()
+        tapButton("leave", in: app)
+        XCTAssertTrue(login.waitForNonExistence(timeout: 8))
+        let row = app.buttons.matching(NSPredicate(format: "identifier == 'machine' AND label CONTAINS 'birch'")).firstMatch
+        XCTAssertTrue(row.label.contains("entra como piloto"))
+
+        // Unreadable from the first reading of the process: the list keeps the Machine and claims no login.
+        app.terminate()
+        try files.permit(0o000, "options")
+        app = launchClean()
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        XCTAssertFalse(row.label.contains("entra como"))
+        let options = app.buttons["Opções de birch"].firstMatch
+        reachRow(options, in: app)
+        options.tap()
+        XCTAssertTrue(app.staticTexts["Não foi possível carregar as opções."].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(login.exists)
+        XCTAssertFalse(app.buttons["Criar novas opções"].exists)
+        try files.permit(0o644, "options")
+        tapButton("Tentar de novo", in: app)
+        XCTAssertTrue(login.waitForExistence(timeout: 8))
+        XCTAssertEqual(login.value as? String, "piloto")
+        if app.keyboards.firstMatch.waitForExistence(timeout: 3) { login.typeText("\n") }
+        tapButton("leave", in: app)
+        XCTAssertTrue(login.waitForNonExistence(timeout: 8))
+
+        removeAllManualMachines(in: app)
+        app.terminate()
+    }
+
+    /// Only Debug can keep a write from ending, so this is not the proof of a whole function.
+    @MainActor
+    func testSavingHoldsTheSheetUntilTheWriteEnds() throws {
+        #if !DEBUG
+        throw XCTSkip("Only Debug holds a write")
+        #else
+        let files = try AppPreferences()
+        addTeardownBlock { files.release() }
+        let app = launchClean()
+        removeAllManualMachines(in: app)
+        addManualMachine("birch", in: app)
+
+        func checkHeld(line: UInt = #line) {
+            let progress = app.activityIndicators.firstMatch
+            XCTAssertTrue(progress.waitForExistence(timeout: 8), "No progress", line: line)
+            XCTAssertFalse(app.buttons["save"].exists, line: line)
+            let leave = app.buttons["leave"].firstMatch
+            XCTAssertTrue(leave.exists, line: line)
+            XCTAssertFalse(leave.isEnabled, line: line)
+            let bar = app.navigationBars.containing(.button, identifier: "leave").firstMatch
+            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
+            bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: end)
+            XCTAssertTrue(progress.exists && leave.exists, "The sheet closed while saving", line: line)
+        }
+        func save(line: UInt = #line) throws {
+            try files.write("", to: "hold")
+            tapButton("save", in: app, line: line)
+            checkHeld(line: line)
+            try files.remove("hold")
+            XCTAssertTrue(app.buttons["leave"].firstMatch.waitForNonExistence(timeout: 8), line: line)
+        }
+
+        openOptions(of: "birch", in: app)
+        let login = app.textFields["login-user"].firstMatch
+        login.tap()
+        login.typeText("piloto\n")
+        try save()
+        XCTAssertFalse(login.exists)
+
+        tapButton("settings", in: app)
+        tapButton("edit-seeds", in: app)
+        let seed = app.textFields["seed-name"].firstMatch
+        XCTAssertTrue(seed.waitForExistence(timeout: 8))
+        scrollSheet(to: seed, in: app, down: false)
+        seed.tap()
+        seed.typeText("box-1")
+        try save()
+        XCTAssertFalse(seed.exists)
+
+        // The seed added above leaves again.
+        tapButton("settings", in: app)
+        tapButton("edit-seeds", in: app)
+        let added = app.buttons["Remover box-1"].firstMatch
+        scrollSheet(to: added, in: app)
+        added.tap()
+        tapButton("save", in: app)
+        XCTAssertTrue(seed.waitForNonExistence(timeout: 8))
+
+        tapButton("settings", in: app)
+        tapButton("edit-keys", in: app)
+        let alt = app.switches["Alt"].firstMatch
+        scrollSheet(to: alt, in: app)
+        let before = alt.value as? String
+        alt.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        try save()
+
+        tapButton("settings", in: app)
+        tapButton("edit-keys", in: app)
+        scrollSheet(to: alt, in: app)
+        XCTAssertNotEqual(alt.value as? String, before)
+        alt.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        tapButton("save", in: app)
+        XCTAssertTrue(alt.waitForNonExistence(timeout: 8))
+
+        removeAllManualMachines(in: app)
+        app.terminate()
+        #endif
+    }
+
+    @MainActor
+    private func turn(_ app: XCUIApplication, to orientation: UIDeviceOrientation, line: UInt = #line) {
+        XCUIDevice.shared.orientation = orientation
+        let window = app.windows.firstMatch, limit = Date().addingTimeInterval(8)
+        func done() -> Bool { (window.frame.width > window.frame.height) == orientation.isLandscape }
+        while !done() && Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+        XCTAssertTrue(done(), line: line)
+    }
+
     @MainActor
     private func launchClean() -> XCUIApplication {
         continueAfterFailure = false

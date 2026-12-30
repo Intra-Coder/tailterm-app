@@ -315,6 +315,115 @@ final class RemovalUITests: XCTestCase {
         XCTAssertTrue(heading.isHittable)
     }
 
+    /// The files are made to fail from outside the app, with no example and no hook. A removal that cannot
+    /// start asks to try again, one that stops midway asks to finish, and recents that cannot be read
+    /// neither hold it back nor bring the name again.
+    @MainActor
+    func testAFailedRemovalAsksAgainAndFinishes() throws {
+        continueAfterFailure = false
+        let files = try AppPreferences()
+        addTeardownBlock { files.release() }
+        XCUIDevice.shared.orientation = .portrait
+
+        func launch() {
+            app.launchArguments = []
+            app.launchEnvironment = [:]
+            app.launch()
+            let add = button("add-machine")
+            expectation(for: NSPredicate(format: "isEnabled == true"), evaluatedWith: add)
+            waitForExpectations(timeout: 12)
+        }
+        let field = app.textFields["manual-address"].firstMatch
+        let login = app.textFields["login-user"].firstMatch
+        func add(_ name: String) {
+            button("add-machine").tap()
+            XCTAssertTrue(field.waitForExistence(timeout: 8))
+            field.tap()
+            field.typeText(name)
+            button("save").tap()
+            XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+        }
+        func open(_ name: String) {
+            let options = app.buttons["Opções de " + name].firstMatch
+            reachRow(options)
+            options.tap()
+            XCTAssertTrue(login.waitForExistence(timeout: 8))
+        }
+        /// With a login of its own, so that there are Options to erase.
+        func addWithOptions(_ name: String) {
+            add(name)
+            open(name)
+            login.tap()
+            login.typeText("piloto")
+            button("save").tap()
+            XCTAssertTrue(login.waitForNonExistence(timeout: 8))
+        }
+        func ask(_ name: String) {
+            open(name)
+            if app.keyboards.firstMatch.waitForExistence(timeout: 3) { login.typeText("\n") }
+            let remove = app.buttons["remove"].firstMatch
+            for _ in 0..<8 where !remove.exists || !remove.isHittable {
+                let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.54))
+                let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.28))
+                low.press(forDuration: 0.05, thenDragTo: high, withVelocity: .slow, thenHoldForDuration: 0.1)
+            }
+            remove.tap()
+            title("Remover \(name)?")
+        }
+        /// The sheet ignores a touch in its first half second.
+        func touch(_ id: String, until done: () -> Bool, line: UInt = #line) {
+            let target = app.buttons[id].firstMatch
+            for _ in 0..<10 where !done() {
+                if target.exists && target.isHittable { target.tap() }
+                _ = app.staticTexts["sheet-title"].firstMatch.waitForNonExistence(timeout: 1)
+            }
+            XCTAssertTrue(done(), "Nothing came of \(id)", line: line)
+        }
+        let sheet = app.staticTexts["sheet-title"].firstMatch
+        func gone(_ name: String) {
+            XCTAssertTrue(login.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(app.buttons["Opções de " + name].firstMatch.waitForNonExistence(timeout: 8))
+        }
+
+        launch()
+        addWithOptions("cedar")
+        ask("cedar")
+        try files.permit(0o000, "options")
+        let again = app.buttons["removal-again"].firstMatch
+        touch("removal-remove") { again.exists }
+        title("Não foi possível remover cedar")
+        XCTAssertTrue(app.staticTexts["Nada foi apagado."].exists)
+        try files.permit(0o644, "options")
+        touch("removal-again") { !sheet.exists }
+        gone("cedar")
+
+        addWithOptions("willow")
+        app.terminate()
+        try files.write(#"["willow"]"#, to: "recent")
+        launch()
+        let recents = app.staticTexts["Recentes"].firstMatch
+        XCTAssertTrue(recents.waitForExistence(timeout: 8))
+        ask("willow")
+        try files.permit(0o000, "recent")
+        try files.permit(0o500)
+        touch("removal-remove") { again.exists }
+        title("A remoção de willow não terminou")
+        try files.permit(0o755)
+        touch("removal-again") { !sheet.exists }
+        gone("willow")
+
+        app.terminate()
+        try files.permit(0o644, "recent")
+        launch()
+        add("willow")
+        XCTAssertTrue(app.buttons["Opções de willow"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(recents.exists)
+        ask("willow")
+        touch("removal-remove") { !sheet.exists }
+        gone("willow")
+        app.terminate()
+    }
+
     private func mark(_ phase: String) throws {
         try ClipRecording.mark(phase)
     }

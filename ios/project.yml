@@ -184,11 +184,16 @@ schemes:
             - HomonymUITests/testRowsAndOptionsTellThemApart
             - HomonymUITests/testRowsThatDoNotConnectSayWhy
             - HomonymUITests/testTheLongestNameFits
+            - ListStateUITests/testDiscardAsksOnEveryPreferenceSheet
+            - ListStateUITests/testExtraKeysVisibilityLockAndRestore
+            - ListStateUITests/testHandleDragScrollsAtTheEdge
             - ListStateUITests/testLargestTextAndDarkForms
             - ListStateUITests/testListStatesAndRecovery
+            - ListStateUITests/testReorderingSeedsAndKeysByMoveMenu
             - ListStateUITests/testResizeWhileSearching
             - MachineUITests/testMachinePreferencesSurviveRelaunch
             - ManualNoticeUITests/testAddingIsOfferedOnlyWhenItWorks
+            - ManualNoticeUITests/testSavingHoldsTheSheetUntilTheWriteEnds
             - PreferenceFailureUITests/testANameOfDigitsNeedsTheRest
             - PreferenceFailureUITests/testOptionsOfAMachineThatLeftSaveNothing
             - PreferenceFailureUITests/testRejectedOptionsKeepTheDraft
@@ -196,6 +201,7 @@ schemes:
             - ProtectionInterruption/testReopenAtEachCommitBoundary
             - ProtectionUITests/testOtherStatesAndSizes
             - ProtectionUITests/testResetKeepsTheAddedMachines
+            - RemovalUITests/testAFailedRemovalAsksAgainAndFinishes
             - RemovalUITests/testARemovalElsewhereSaysThatTheEditWasNotSaved
             - RemovalUITests/testASearchThatNamesItCancels
             - RemovalUITests/testASeedLeavesTheSeedsFirst

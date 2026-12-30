@@ -82,16 +82,16 @@ public actor MachineList {
         // One turn: the options of a row and the machine that they were chosen for. Each may be
         // unreadable alone, and the other still counts.
         let known = Array(Set(reported.compactMap(\.id) + (manual ?? [])))
-        let (options, marks) = (try? stores.preferences { [registrations = stores.registrations] stores throws(StorageFailure) in
-            (Result { try stores.options.read() ?? [:] }, (try? registrations.marks(known)) ?? [:])
-        }) ?? (.failure(StorageFailure.load), [:])
+        let (options, marks, recent) = (try? stores.preferences { [registrations = stores.registrations] stores throws(StorageFailure) in
+            (Result { try stores.options.read() ?? [:] }, (try? registrations.marks(known)) ?? [:],
+             Self.recents(in: stores.recent, without: (try? registrations.read().removed) ?? []))
+        }) ?? (.failure(StorageFailure.load), [:], [])
         func complete(_ row: inout Machine) {
             guard let id = row.id else { return }
             row.mark = marks[id]
             guard let choices = try? options.get() else { return row.knowsOptions = false }
             row.options = choices[id] ?? MachineOptions()
         }
-        let recent = (try? stores.recent.load()) ?? []
         var rows = reported
         // The same full name is one row, even when the answer repeated it and it cannot connect.
         // A short name or an address stays apart: nothing proves that it is the same Machine.
@@ -113,6 +113,16 @@ public actor MachineList {
             machines: rows, added: added, recent: Array(visible), nameless: cache?.nameless ?? 0, manualCondition: condition,
             unfinished: manual.map { unfinished.intersection($0.map(\.name)) } ?? unfinished
         )
+    }
+
+    /// A removal that could not write the recents left its name there. Its mark lasts until a key is
+    /// accepted for that name again, and until then the name leaves the recents as soon as they can be
+    /// written. A recents file that cannot be read shows none.
+    private static func recents(in store: any MachineStore<[MachineID]>, without removed: Set<String>) -> [MachineID] {
+        guard let saved = try? store.read() else { return [] }
+        let kept = saved.filter { !removed.contains($0.name) }
+        if kept.count != saved.count { try? store.write(kept) }
+        return kept
     }
 
     /// The first subscriber starts discovery. Slow observers keep the newest complete snapshot.

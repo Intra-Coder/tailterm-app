@@ -49,6 +49,7 @@ struct KeyRows: View {
                         selection.editor.edit(.restoreDefaults)
                         selection.physical = false
                     }
+                    .disabled(draft == KeyLayout() && !selection.physical)
                 } label: {
                     Image(systemName: "ellipsis").frame(width: 44, height: 44)
                 }.accessibilityLabel("Mais opções")
