@@ -135,12 +135,20 @@ struct TransferSample: View {
                 let manager = FileManager.default
                 if retained {
                     let verified = [file, file.deletingLastPathComponent()].allSatisfy { item in
-                        let attributes = try? manager.attributesOfItem(atPath: item.path)
-                        let backup = try? item.resourceValues(forKeys: [.isExcludedFromBackupKey])
-                        return attributes?[.protectionKey] as? FileProtectionType == .complete
-                            && backup?.isExcludedFromBackup == true
+                        guard let attributes = try? manager.attributesOfItem(atPath: item.path),
+                              let backup = try? item.resourceValues(forKeys: [.isExcludedFromBackupKey]),
+                              backup.isExcludedFromBackup == true else { return false }
+                        #if targetEnvironment(simulator)
+                        return DeviceTransferPrivacy.requestedProtection(for: attributes)
+                        #else
+                        return attributes[.protectionKey] as? FileProtectionType == .complete
+                        #endif
                     }
+                    #if targetEnvironment(simulator)
+                    reply.resume(returning: verified ? "Proteção solicitada" : "Proteção ausente")
+                    #else
                     reply.resume(returning: verified ? "Protegido" : "Proteção ausente")
+                    #endif
                 } else {
                     reply.resume(returning: manager.fileExists(atPath: file.path) ? "Cópia presente" : "Cópia apagada")
                 }

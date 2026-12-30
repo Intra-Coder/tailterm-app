@@ -93,7 +93,11 @@ final class TransferUITests: XCTestCase {
         tap("transfer-sample-resume")
         let share = button("transfer-share")
         XCTAssertTrue(share.waitForExistence(timeout: 8))
+        #if targetEnvironment(simulator)
+        expectValue("Proteção solicitada", on: button("transfer-sample-resume"))
+        #else
         expectValue("Protegido", on: button("transfer-sample-resume"))
+        #endif
         XCTAssertTrue(share.isEnabled)
         assertDeviceLayout()
         capture("pdf")

@@ -269,18 +269,28 @@ struct TransferCleanupBanner: View {
 
     var body: some View {
         if storage.warning && !dismissed {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Uma cópia temporária ficou neste aparelho").font(.headline)
-                Text("O Tailterm vai tentar apagá-la de novo.")
-                transferButton("Apagar agora", id: "transfer-cleanup", prominent: true) { Task { await storage.retry() } }
-                    .disabled(storage.cleaning)
-                transferButton("Fechar", id: "transfer-cleanup-close") { dismissed = true }
+            ViewThatFits(in: .vertical) {
+                notice.fixedSize(horizontal: false, vertical: true)
+                ScrollView { notice }
             }
-            .padding(12)
+            .frame(maxHeight: 176)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(.regularMaterial)
         }
         Color.clear.frame(height: 0)
             .onChange(of: storage.warning) { _, visible in if !visible { dismissed = false } }
+    }
+
+    private var notice: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Uma cópia temporária ficou neste aparelho").font(.headline)
+            Text("O Tailterm vai tentar apagá-la de novo.")
+            HStack(spacing: 8) {
+                transferButton("Apagar agora", id: "transfer-cleanup", prominent: true) { Task { await storage.retry() } }
+                    .disabled(storage.cleaning)
+                transferButton("Fechar", id: "transfer-cleanup-close") { dismissed = true }
+            }
+        }
+        .padding(12)
     }
 }

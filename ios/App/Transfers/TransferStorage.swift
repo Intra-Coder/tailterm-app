@@ -1,15 +1,40 @@
 import Foundation
 import Observation
 import SwiftUI
+import Synchronization
 import Transfers
 
 struct DeviceTransferPrivacy: FilePrivacy {
+    #if DEBUG && targetEnvironment(simulator)
+    private static let requestedInodes = Mutex<Set<UInt64>>([])
+
+    static func requestedProtection(for attributes: [FileAttributeKey: Any]) -> Bool {
+        guard let inode = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value else { return false }
+        return requestedInodes.withLock { $0.contains(inode) }
+    }
+    #endif
+
     func protect(_ url: URL) throws {
-        try FileManager.default.setAttributes([.protectionKey: FileProtectionType.complete], ofItemAtPath: url.path)
-        let attributes = try FileManager.default.attributesOfItem(atPath: url.path)
+        let manager = FileManager.default
+        let requested: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.complete]
+        try manager.setAttributes(requested, ofItemAtPath: url.path)
+        #if targetEnvironment(simulator)
+        #if DEBUG
+        // The simulator accepts this request without guaranteeing that it reports a protection class.
+        if ProcessInfo.processInfo.environment["TAILTERM_TRANSFER_PRIVACY"] == "1",
+           requested[.protectionKey] as? FileProtectionType == .complete {
+            let attributes = try manager.attributesOfItem(atPath: url.path)
+            if let inode = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value {
+                _ = Self.requestedInodes.withLock { $0.insert(inode) }
+            }
+        }
+        #endif
+        #else
+        let attributes = try manager.attributesOfItem(atPath: url.path)
         guard attributes[.protectionKey] as? FileProtectionType == .complete else {
             throw CocoaError(.fileWriteNoPermission)
         }
+        #endif
     }
 
     func excludeFromBackup(_ url: URL) throws {

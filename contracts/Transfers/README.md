@@ -4,7 +4,7 @@ Fatia Linux de alto risco. [Transfers](../../ios/Packages/Transfers) consome a i
 
 ## Entrada da tela iOS
 
-O app usa `TransferStorage.shared` para preparar um cache em Caches e observar o aviso de limpeza. A composição monta `TransferCleanupBanner` uma vez na superfície da janela, aguarda `storage.cache` e cria um `Transfers` e um `TransferPresentation` por visita. A proteção completa e a exclusão de backup são verificadas no diretório e em cada parcial antes da gravação.
+O app usa `TransferStorage.shared` para preparar um cache em Caches e observar o aviso de limpeza. A composição monta `TransferCleanupBanner` uma vez na superfície da janela, aguarda `storage.cache` e cria um `Transfers` e um `TransferPresentation` por visita. O adaptador solicita proteção completa e verifica a exclusão de backup no diretório e em cada parcial antes da gravação. Em aparelho, verifica também a classe de proteção. No simulador, o teste associa o pedido ao inode publicado.
 
 `TransferPanel` recebe a apresentação, o nome da Máquina, as ações da visita e a vista da pasta. No iPhone, ocupa o conteúdo da janela. No iPad, ocupa o painel de Arquivos e deixa o painel da Sessão visível. O dono da pasta entrega a intenção resolvida por `FileBrowser` a `presentation.open(intent)` e continua a tratar texto e navegação. Devolve o foco à última linha em `returnedToFolder`. O Voltar externo consulta `presentation.back()` e consome o gesto se retornar verdadeiro. As ações de Aprovação, VPN, impressão divergente e causa de fim vêm da visita. A tela permanece montada durante o redimensionamento.
 
