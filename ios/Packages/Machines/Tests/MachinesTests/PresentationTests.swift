@@ -93,5 +93,19 @@ struct PresentationTests {
         #expect(state.recent.first?.loginUser == "root")
         try stores.recent.save([id("gone"), id("e"), id("c"), id("b")])
         #expect(await stores.list().state.recent.map(\.name) == ["e", "c", "b"])
+        #expect(await stores.list().state.lastOpened.map(\.name) == ["e", "c", "b"])
+    }
+
+    @Test func theLastOpenedMachinesAreFourAndOnlyTheListedOnes() async throws {
+        let stores = Stores()
+        let list = stores.list()
+        for name in ["a", "b", "c", "d", "e"].map(id) {
+            try await list.addManual(name.name)
+            await list.opened(Machine(manual: name))
+        }
+        try stores.recent.save([id("e"), id("d"), id("c"), id("b")])
+        #expect(await list.state.lastOpened.map(\.name) == ["e", "d", "c", "b"])
+        try stores.recent.save([id("gone"), id("e"), id("c"), id("b")])
+        #expect(await list.state.lastOpened.map(\.name) == ["e", "c", "b"])
     }
 }

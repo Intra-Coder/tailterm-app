@@ -14,7 +14,8 @@ Não há consulta real, Sessão ligada nem Tela remota. Tirar da lista manual e
 Remover ficam em Opções, conforme
 [Machines](../Machines/README.md#homônimas-retirar-e-remover-na-tela).
 O cache serve à apresentação da lista. Não autoriza conexão. Abrir Opções nunca muda Recentes.
-Abrir uma Sessão ainda não grava em Recentes: P-025 continua pendente, e falta só ligar `MachineList.opened`.
+Tocar na linha, ou num [atalho do ícone](../Machines/README.md#atalhos-no-ícone--p-027-p-028-e-p-029),
+grava a Máquina em Recentes, mesmo quando a conexão não chega a abrir.
 
 ### Composição e persistência
 

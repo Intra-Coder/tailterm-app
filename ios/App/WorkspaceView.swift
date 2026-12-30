@@ -84,6 +84,8 @@ struct WorkspaceView: View {
                     .id(files.model.id)
             }
         }
+        .modifier(ShortcutLink(state: machinesWindow.state, route: workspace.route,
+                               covered: isCovered || visibleFiles != nil, open: openOrResume))
         .task { await machinesWindow.observe() }
         .onChange(of: machinesWindow.state, initial: true) { _, state in
             guard let state else { return }
@@ -201,7 +203,7 @@ struct WorkspaceView: View {
                      connected: visibleFiles == nil ? connection.selectedMachine : openWindow.machine,
                      shown: visibleFiles == nil ? connection.session : nil,
                      inDoubt: openWindow.isInDoubt, open: { select($0) },
-                     connect: { connect($0, again: false) }, files: browse, goBack: {
+                     connect: openOrResume, files: browse, goBack: {
                          endSearch()
                          if connection.goBack(to: $0) { select(.connection, keepingFiles: files?.isFor($0.identity) == true) }
                      })
@@ -228,6 +230,13 @@ struct WorkspaceView: View {
     private func endSearch() {
         guard machinesWindow.browser.query != nil else { return }
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    /// What a tap on a row and a shortcut of the icon do. It makes the Machine the most recent one.
+    private func openOrResume(_ machine: Machine) {
+        connect(machine, again: false)
+        guard let list = machinesWindow.services?.list else { return }
+        Task { await list.opened(machine) }
     }
 
     private func connect(_ machine: Machine, again: Bool) {

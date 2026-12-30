@@ -104,14 +104,15 @@ public actor MachineList {
             complete(&machine)
             return machine
         }
-        let visible = recent.compactMap { id in rows.first { $0.id == id } }.prefix(3)
+        let listed = recent.compactMap { id in rows.first { $0.id == id } }
         let empty = phase == .ready && cache?.source != nil && rows.isEmpty && manual != nil && cache?.nameless == 0
         return MachineListState(
             search: context, waiting: progress?.value.wait, stopped: stopped,
             phase: empty ? .empty : phase, seedIssues: seedIssues,
             source: cache?.source, age: cache?.source?.age(at: clock()),
-            machines: rows, added: added, recent: Array(visible), nameless: cache?.nameless ?? 0, manualCondition: condition,
-            unfinished: manual.map { unfinished.intersection($0.map(\.name)) } ?? unfinished
+            machines: rows, added: added, recent: Array(listed.prefix(3)), nameless: cache?.nameless ?? 0, manualCondition: condition,
+            unfinished: manual.map { unfinished.intersection($0.map(\.name)) } ?? unfinished,
+            lastOpened: listed
         )
     }
 

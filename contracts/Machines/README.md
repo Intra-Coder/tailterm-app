@@ -1384,3 +1384,48 @@ Notas 15 a 18 do parecer do PR, sem correção aqui:
 - `chosenIn` ignora a época e pode incluir a própria Máquina. `blockedIn` ignora o destino e inclui Máquinas fora da lista.
 - Um ID do nó aprendido depois da reserva não entra na tentativa.
 - `finishSave`: uma escolha feita em outra Máquina invalida a resposta a caminho. Basta reler a tentativa e verificar de novo.
+
+## Atalhos no ícone · P-027, P-028 e P-029
+
+O ícone do app oferece até quatro atalhos, um para cada Máquina aberta por último, da mais recente
+para a mais antiga. O título é o nome curto e o subtítulo é "Abrir sessão em {nome}". Quando duas
+Máquinas da lista têm o mesmo nome curto, o subtítulo usa o nome completo. O atalho leva só o nome,
+nunca endereço nem usuário de acesso.
+
+`MachineListState.lastOpened` traz as Máquinas guardadas em Recentes que estão na lista, até quatro,
+e a lista mostra as três primeiras em `recent`. Tocar na linha e tocar no atalho gravam a Máquina em
+Recentes. Os atalhos são refeitos quando a lista de uma janela muda, inclusive por remoção e por
+redefinição. Enquanto as Máquinas adicionadas não podem ser lidas, o ícone fica como estava.
+
+Só vale o atalho do próprio app, com nome não vazio de até 253 caracteres. O toque é entregue a uma
+janela só e é executado uma vez: girar, reabrir ou recriar a janela não o repete. O nome é procurado
+na lista local quando a janela está ativa:
+
+| Situação | O que acontece |
+|---|---|
+| A Máquina está na lista | Abre ou retoma a Máquina, como o toque na linha |
+| Saiu da lista | "{nome} não está mais na lista de máquinas." |
+| Arquivos, Tela remota, ajustes, Adicionar, Opções ou um aviso aberto | "A sessão em {nome} abre quando você fechar esta tela." Nada é fechado |
+
+Só o último nome fica pendente, e é conferido de novo quando a tela sai de fato. Uma folha que
+pergunta sobre alterações continua aberta, e o pedido também.
+
+O aviso aparece embaixo do que está por cima na janela que recebeu o atalho, dentro da folha quando
+há uma, acima do teclado e das teclas extras, sem mover o conteúdo. Listas e formulários ganham
+folga para rolar além dele. Fica até "Fechar" ou até a tela sair; "Fechar" tira só o aviso. Outro
+atalho troca o nome no mesmo aviso. Ele espera sair um alerta, a página de Aprovação ou uma folha
+do sistema, e um teclado que não deixe altura. O VoiceOver o anuncia uma vez, sem mover o foco.
+A decisão está em `ios/App/Shortcuts/ShortcutDecision.swift`.
+
+| Regra | Teste |
+|---|---|
+| Até quatro, na ordem dos recentes, só os listados | `theLastOpenedMachinesAreFourAndOnlyTheListedOnes`, `testUpToFourShortcutsInTheOrderOfTheRecents` |
+| Nome curto, subtítulo e homônimas | `testMachinesThatShareAShortNameAreToldApart`, `testTheItemCarriesTheNameAndNothingElseOfTheMachine` |
+| Lista vazia e lista ilegível | `testTheShortcutsFollowTheListAndWaitWhileItCannotBeRead` |
+| Tipo e nome aceitos | `testOnlyTheShortcutOfTheAppWithAPlausibleNameCounts` |
+| Uma vez, numa janela só | `testAShortcutIsCarriedOutOnce`, `testAShortcutGoesToTheOneWindowThatGotIt` |
+| Espera, aviso e nova procura | `testAShortcutWaitsForTheList`, `testAMachineThatLeftIsSaidAndNothingOpens`, `testACoveredWindowKeepsOneNameAndLooksItUpAgain` |
+| Na tela de início, app fechado e aberto | `testAShortcutStartsTheAppOnTheMachine`, `testAShortcutTakesTheRunningAppToTheMachine`, `testAShortcutWaitsForSettingsToClose`, `testTheNoticeStaysAboveTheKeyboardOfAdding` |
+
+Ficam para o aparelho a leitura pelo VoiceOver, o atalho com duas janelas do iPad e o aviso sobre
+Arquivos.

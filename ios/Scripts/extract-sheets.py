@@ -82,6 +82,8 @@ SESSION = {f"{family}-session-{name}.png" for family in FAMILIES
 SESSION.update(["iPhone-session.mp4", "iPad-session.mp4", "iPhone-session-landscape-closed.png",
                 "iPad-session-opened-landscape.png", "iPad-session-reopened-landscape.png"])
 BY_CLASS["SessionUITests"] = SESSION
+# Its screenshots stay in the result bundle and make no sheet.
+BY_CLASS["ShortcutUITests"] = set()
 
 HOMONYM = {"list", "search", "options", "large-list", "large-options", "narrow-list", "narrow-options", "identity",
            "large-identity", "unavailable", "large-unavailable", "add-one", "add-two", "large-add-one", "large-add-two",

@@ -37,6 +37,9 @@ public struct MachineListState: Sendable, Equatable {
     public let manualCondition: RecordCondition
     /// Added names that the disk did not confirm yet. Whoever closes a sheet with one of them loses nothing.
     public let unfinished: Set<String>
+    /// The listed Machines among all the recents that are kept, newest first. `recent` is the part
+    /// that the list shows; the app icon offers these.
+    public internal(set) var lastOpened: [Machine] = []
     public var manualReadFailed: Bool { manualCondition != .intact }
     public var searchable: Bool { machines.count > 8 }
 

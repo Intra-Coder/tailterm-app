@@ -211,6 +211,10 @@ schemes:
             - SessionUITests/testKeysCopyPasteAndReturn
             - SessionUITests/testReconnectAgainAndAgain
             - SessionUITests/testTheKeyboardOfTheIPadLeavesTheExtraKeysWhole
+            - ShortcutUITests/testAShortcutStartsTheAppOnTheMachine
+            - ShortcutUITests/testAShortcutTakesTheRunningAppToTheMachine
+            - ShortcutUITests/testAShortcutWaitsForSettingsToClose
+            - ShortcutUITests/testTheNoticeStaysAboveTheKeyboardOfAdding
             - WorkspaceUITests/testDesignWidths
             - WorkspaceUITests/testNavigationAndAppearance
             - WorkspaceWindowUITests/testTheQuestionIsShownAndPassesOn

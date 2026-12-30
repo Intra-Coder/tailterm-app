@@ -4,6 +4,7 @@ import WorkspaceLayout
 
 @main
 struct TailtermApp: App {
+    @UIApplicationDelegateAdaptor(ShortcutAppDelegate.self) private var shortcuts
     var body: some Scene {
         WindowGroup {
             #if DEBUG && targetEnvironment(simulator)
