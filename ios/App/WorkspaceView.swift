@@ -298,6 +298,7 @@ struct WorkspaceView: View {
                         if case .approval(let name, _) = state.waiting { approvalTitle(name) }
                         if failedSearch == search.id {
                             Text(ConnectionView.showFailed).foregroundStyle(palette.color(.onSurface))
+                                .accessibilityIdentifier("search-show-failed")
                         }
                         WideButton(title: "Responder na outra janela") {
                             failedSearch = nil
@@ -309,6 +310,7 @@ struct WorkspaceView: View {
                         }
                         .buttonStyle(.borderedProminent)
                         .foregroundStyle(palette.color(.onPrimary))
+                        .accessibilityIdentifier("search-show-window")
                     }
                     .padding().background(palette.color(.surface))
                 } else if case .approval(let name, _) = state.waiting, questions.presentation == nil,

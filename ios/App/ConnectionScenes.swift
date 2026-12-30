@@ -22,6 +22,9 @@ final class ConnectionScenes {
     func keep(_ scene: UIWindowScene, for window: ListAsker.Window, services: MachineServices) {
         keep(SearchEntry(scene: ObjectIdentifier(scene), activate: { [weak scene] failed in
             guard let scene, UIApplication.shared.connectedScenes.contains(scene) else { return failed() }
+            #if DEBUG && TAILTERMTEST && targetEnvironment(simulator)
+            if TestWindows.failsActivation() { return failed() }
+            #endif
             Self.show(scene, failed: failed)
         }, close: {
             services.asker?.update(window, active: false, showsList: false)

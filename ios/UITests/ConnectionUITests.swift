@@ -492,6 +492,80 @@ final class ConnectionUITests: XCTestCase {
     }
 
     @MainActor
+    private func startListApproval(theme: String = "light", flags: [String] = []) {
+        launch(theme: theme, flags: ["-sample-query", "-sample-approvals"] + flags)
+        expectSheet("Confirmar a identidade de acorn")
+        let key = app.descendants(matching: .any)["fingerprint"].firstMatch
+        XCTAssertTrue(key.waitForExistence(timeout: 8))
+        XCTAssertFalse((key.value as? String ?? "").isEmpty)
+        if flags.contains("-large-sample") { revealSeedTrust().tap() }
+        else { tap("seed-trust") }
+        XCTAssertTrue(app.staticTexts["approval-search"].firstMatch.waitForExistence(timeout: 12))
+    }
+
+    @MainActor
+    func testConcurrentApprovalsOnPhoneOrActivationAcrossWindowsOnPad() throws {
+        if pad { try checkOtherWindowShowsFailureThenBringsTheApprovalForward() }
+        else { try checkPhoneOpensSessionWhileSearchStillWaitsForApproval() }
+    }
+
+    @MainActor
+    private func checkOtherWindowShowsFailureThenBringsTheApprovalForward() throws {
+        startListApproval(flags: ["-sample-windows", "-sample-fail-first-activation"])
+        TestSignal.post("open-window", on: events)
+        let show = app.buttons["search-show-window"].firstMatch
+        XCTAssertTrue(show.waitForExistence(timeout: 20))
+        expectAvailable("search-show-window")
+        XCTAssertEqual(show.label, "Responder na outra janela")
+        XCTAssertEqual(app.staticTexts["search-approval-title"].firstMatch.label, "acorn pede sua aprovação")
+        show.tap()
+        let failure = app.staticTexts["search-show-failed"].firstMatch
+        XCTAssertTrue(failure.waitForExistence(timeout: 8))
+        XCTAssertEqual(failure.label, "Não foi possível mostrar a outra janela.")
+        show.tap()
+        expectAvailable("approval-page-close")
+        tap("approval-page-close")
+        expectAvailable("search-approval-cancel")
+        tap("search-approval-cancel")
+        XCTAssertTrue(failure.waitForNonExistence(timeout: 8))
+    }
+
+    @MainActor
+    private func checkPhoneOpensSessionWhileSearchStillWaitsForApproval() throws {
+        startListApproval()
+        try TestSignal.send("list-grant")
+        let row = app.buttons["row-birch"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 12))
+        let search = app.staticTexts["approval-search"].firstMatch
+        XCTAssertTrue(search.waitForNonExistence(timeout: 8))
+        TestSignal.post("query-again", on: events)
+        XCTAssertTrue(search.waitForExistence(timeout: 12))
+        tap("approval-page-close")
+        expectAvailable("search-approval-open")
+        expectAvailable("row-birch")
+        row.tap()
+        let pending = app.staticTexts["search-waiting"].firstMatch
+        XCTAssertTrue(pending.waitForExistence(timeout: 12))
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+        app.activate()
+        XCTAssertTrue(pending.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["approval-session"].firstMatch.exists)
+        XCTAssertFalse(search.exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "approval-page-close").count, 1)
+        tap("approval-page-close")
+        expect("birch pede sua aprovação")
+        tap("connection-cancel")
+        expectAvailable("search-approval-open")
+        tap("search-approval-open")
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        try TestSignal.send("list-grant")
+        XCTAssertTrue(search.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        XCTAssertFalse(terminal.exists)
+    }
+
+    @MainActor
     func testSessionAndSearchApprovalsSurviveBackgroundAndCancelIndependently() async throws {
         let session = app.staticTexts["approval-session"].firstMatch
         let search = app.staticTexts["approval-search"].firstMatch

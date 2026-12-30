@@ -76,6 +76,13 @@ enum TestWindows {
     private static var asker: UISceneSession?
     private static var closing: Set<String> = []
 
+    private static var failNextActivation = arguments.contains("-sample-fail-first-activation")
+
+    static func failsActivation() -> Bool {
+        defer { failNextActivation = false }
+        return failNextActivation
+    }
+
     static func open() {
         guard first == nil, arguments.contains("-sample-windows") || arguments.contains("-sample-windows-removal") else { return }
         first = Set(UIApplication.shared.openSessions.map(\.persistentIdentifier))

@@ -156,6 +156,7 @@ schemes:
         - name: TailtermUITests
           skippedTests:
             - ConnectionUITests/testFailedListApprovalShowsItsAddressUntilCancellation
+            - ConnectionUITests/testConcurrentApprovalsOnPhoneOrActivationAcrossWindowsOnPad
             - ConnectionUITests/testSessionAndSearchApprovalsSurviveBackgroundAndCancelIndependently
             - ConnectionUITests/testSettingsDismissalPresentsTheQueuedQuestion
             - ConnectionUITests/testRefuseThenPullToAskAgain
