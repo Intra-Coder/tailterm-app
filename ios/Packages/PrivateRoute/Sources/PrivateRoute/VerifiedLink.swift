@@ -41,7 +41,12 @@ public final class VerifiedLink: Sendable, Redacted {
     private var closing: Task<Void, Never>?
     private var awaitingPassword = true
     private var readingResult = false
-    private var eof = false
+    private(set) var eof = false
+    #if DEBUG
+    // Allow tests to deliver the SSH end before the motor drains SecurityResult.
+    @TaskLocal static var beforeResult: (@Sendable (RouteStream) async throws -> Void)?
+    private(set) var observedEnd = false
+    #endif
     private var bytes: ArraySlice<UInt8> = []
     private var reader: CheckedContinuation<Void, Never>?
     private var space: CheckedContinuation<Void, Never>?
@@ -74,6 +79,9 @@ public final class VerifiedLink: Sendable, Redacted {
     func watch() {
         Task {
             guard case .failed(let reason) = await ssh.end() else { return }
+            #if DEBUG
+            defer { observedEnd = true }
+            #endif
             // Only the channel reader knows which reply bytes preceded a generic drop.
             if readingResult && reason == .dropped { return }
             await stop(.access(reason))
@@ -132,6 +140,9 @@ public final class VerifiedLink: Sendable, Redacted {
     }
 
     public func read(upTo limit: Int) async throws -> [UInt8] {
+        #if DEBUG
+        if readingResult { try await Self.beforeResult?(self) }
+        #endif
         while closing == nil && bytes.isEmpty {
             if eof { await stop(.access(.dropped)); break }
             await withTaskCancellationHandler {

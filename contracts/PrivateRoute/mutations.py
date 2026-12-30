@@ -12,11 +12,68 @@ import tempfile
 access = "Access/Sources/Access/"
 route = "PrivateRoute/Sources/PrivateRoute/"
 screen = "RemoteScreen/Sources/RemoteScreen/PrivateRoute.swift"
+scene_tests = "RemoteScreen/Tests/RemoteScreenTests/PrivateRouteTests.swift"
 # label, package, test, source, original, regression
 cases = [
+    ("connectExit", "RemoteScreen", "leavingAtEitherReturnClosesSSH", scene_tests,
+     "if leaving == nil {", "if FAULT || leaving == nil {"),
+    ("openExit", "RemoteScreen", "leavingAtEitherReturnClosesSSH", scene_tests,
+     "if let leaving {", "if !FAULT, let leaving {"),
+    ("discardSwitch", "RemoteScreen", "leavingDiscardsSwitchButKeepsPort", scene_tests,
+     "switchPending = exit == .replace", "if !FAULT || exit == .replace { switchPending = exit == .replace }"),
+    ("keepPort", "RemoteScreen", "leavingDiscardsSwitchButKeepsPort", scene_tests,
+     "leaving = exit", "leaving = exit; if FAULT { port = .standard }"),
+    ("approvedLoss", "RemoteScreen", "approvedInBackgroundWaitsForPassword", screen,
+     "public func background() async { await engine.background() }",
+     "public func background() async { if FAULT { await engine.close() } else { await engine.background() } }"),
+    ("approvedRefusal", "RemoteScreen", "openingFailureAfterBackgroundApprovalKeepsCause", route + "Visit.swift",
+     "case .portRefused: self = .portRefused", "case .portRefused: self = FAULT ? .timeout : .portRefused"),
+    ("outsideApproval", "RemoteScreen", "dropOutsideApprovalIsInactive", route + "PrivateRoute.swift",
+     "state.paused != nil &&", "(FAULT || state.paused != nil) &&"),
+    ("switchPassword", "RemoteScreen", "switchingWhilePasswordIsPendingClosesSSH", scene_tests,
+     "await activeScreen.close()", "if !FAULT { await activeScreen.close() }"),
+    ("staleScreen", "RemoteScreen", "switchingWhilePasswordIsPendingClosesSSH", scene_tests,
+     "activeScreen = nil", "if !FAULT { activeScreen = nil }"),
+    ("finishedSwitch", "RemoteScreen", "switchingFromFinishedVisitStartsLive", scene_tests,
+     "guard current != nil else {", "guard current != nil else { if FAULT && !events.isEmpty { switchPending = true }"),
+    ("openCancel", "RemoteScreen", "cancelDuringOpenKeepsOwnerAction", screen,
+     "if Task.isCancelled { await verified.close() }", "if !FAULT, Task.isCancelled { await verified.close() }"),
+    ("ownerAction", "RemoteScreen", "cancelDuringOpenKeepsOwnerAction", scene_tests,
+     "cause == .cancelled ? action ?? cause : cause", "!FAULT && cause == .cancelled ? action ?? cause : cause"),
+    ("backgroundApproval", "RemoteScreen", "backgroundKeepsPendingApproval", route + "PrivateRoute.swift",
+     "attempt.setApproval(.pending)", "if !FAULT { attempt.setApproval(.pending) }"),
+    ("approved", "RemoteScreen", "backgroundAfterApprovalCancelsConnect", route + "PrivateRoute.swift",
+     "attempt.setApproval(.inactive)", "if !FAULT { attempt.setApproval(.inactive) }"),
+    ("approvalDrop", "RemoteScreen", "dropDuringApprovalSurvivesBackground", route + "PrivateRoute.swift",
+     "interrupted ? .interrupted", "!FAULT && interrupted ? .interrupted"),
+    ("liveLoser", "Access", "remoteLosersAreClosedBeforeSSHAndTheAddressStays", access + "TransportLogin.swift",
+     "group.addTask { await blocking { connection.close() } }",
+     "if FAULT { Task { await blocking { connection.close() } } } else { group.addTask { await blocking { connection.close() } } }"),
+    ("failedClose", "Access", "failedLoginWaitsForExpiredClose", access + "TransportLogin.swift",
+     "in expired.values { await close.value }", "in expired.values { if !FAULT { await close.value } }"),
+    ("addressQueue", "Access", "queuedAddressExpiresBeforeTCP", access + "TransportLogin.swift",
+     "if let deadline, clock.now() >= deadline { return false }",
+     "if !FAULT, let deadline, clock.now() >= deadline { return false }"),
+    ("lateExpiry", "PrivateRoute", "winnerLogsInWhileExpiredDialCloses", access + "TransportLogin.swift",
+     "if winner != nil, let deadline = dial.deadline", "if !FAULT, winner != nil, let deadline = dial.deadline"),
+    ("winner", "PrivateRoute", "winnerLogsInWhileExpiredDialCloses", access + "TransportLogin.swift",
+     "if winner == nil { for close", "if FAULT || winner == nil { for close"),
+    ("finishEOF", "PrivateRoute", "retainedReplyBeforeChannelEnd", route + "VerifiedLink.swift",
+     "if eof { await stop(.access(.dropped)); break }",
+     "if eof { if !FAULT { await stop(.access(.dropped)) }; break }"),
+    ("ownerPassword", "RemoteScreen", "ownerLeavesDuringPasswordWrite", route + "VerifiedLink.swift",
+     "public func close() async { await stop(.closed) }",
+     "public func close() async { await stop(FAULT ? .access(.cancelled) : .closed) }"),
+    ("retryCancel", "RemoteScreen", "cancelBeforeAndAfterLinkDelivery", route + "Visit.swift",
+     "case .access(.cancelled), .timeout", "case .access(.cancelled) where FAULT: false\n        case .access(.cancelled), .timeout"),
+    ("returnLink", "RemoteScreen", "sceneCancelsReturningLinkWithoutWaitingForClosed", route + "VerifiedLink.swift",
+     "await stream.cancel()", "if !FAULT { await stream.cancel() }"),
+    ("scene", "RemoteScreen", "sceneKeepsPasswordAndDictationAcrossViews", screen,
+     "public func close() async { await engine.close() }",
+     "public func close() async { if FAULT { await engine.cancel() } else { await engine.close() } }"),
     ("drainReply", "RemoteScreen", "rejectionPrecedesBlockedSSHRelease", route + "VerifiedLink.swift",
      "!(drainingReply && closing == nil", "!(!FAULT && drainingReply && closing == nil"),
-    ("refusedDrop", "RemoteScreen", "refusedPasswordFollowedByADrop", route + "VerifiedLink.swift",
+    ("refusedDrop", "RemoteScreen", "refusalSurvivesSSHObserverBeforeRead", route + "VerifiedLink.swift",
      "if readingResult && reason == .dropped { return }", "if !FAULT && readingResult && reason == .dropped { return }"),
     ("withdrawn", "PrivateRoute", "theFirstCauseStaysExceptForAnotherKey", access + "LoginAttempt.swift",
      "record.record(.access(.trustWithdrawn))", "if !FAULT { record.record(.access(.trustWithdrawn)) }"),
@@ -101,7 +158,7 @@ cases = [
      "guard !over() else { throw .cancelled }", "guard FAULT || !over() else { throw .cancelled }"),
     ("publishedInTime", "Access", "anAnswerPublishedInTimeIsASuccess", access + "LoginAttempt.swift",
      "record.clearLimit()\n        return true", "if !FAULT { record.clearLimit() }\n        return true"),
-    ("lateHandOver", "Access", "aLateLimitOfTheRouteAcceptsNoKeyAndLogsNobodyIn", access + "LoginAttempt.swift",
+    ("lateHandOver", "PrivateRoute", "lateLoginCannotHandOverWhileWindowIsHeld", access + "LoginAttempt.swift",
      "if let cause = record.check(), cause != .closed", "if let cause = FAULT ? record.cause : record.check(), cause != .closed"),
     ("lateRouteLimit", "Access", "aLateLimitNeedsNoNewsToTheWindow", access + "LinkCore.swift",
      "if let cause = record.check() { return cause.accessError }", "if let cause = FAULT ? record.cause : record.check() { return cause.accessError }"),
@@ -259,7 +316,7 @@ def swift_mutants(root):
         mutation = after.replace("FAULT", f"({flag})")
         text = replace(path, before, mutation)
         if "import Foundation" not in text:
-            text = ("internal " if package == "RemoteScreen" and source.startswith("RemoteScreen/") else "") + "import Foundation\n" + text
+            text = ("internal " if package == "RemoteScreen" and source.startswith("RemoteScreen/Sources/") else "") + "import Foundation\n" + text
         path.write_text(text)
     for package in sorted({case[1] for case in selected_cases}):
         names = [case[2] for case in selected_cases if case[1] == package]

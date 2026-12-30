@@ -13,7 +13,7 @@ Fatia de alto risco. Todos os IDs continuam com aceite pendente. Somente ensaios
 - Roda contínua de trackpad usa `scrollPoints` em pontos já orientados. Cada 40 pt vira um passo. Acumular o resto com sinal, consumindo-o na inversão. O teto é de oito passos por callback, descartando o excesso inteiro e conservando só a fração. Marcar inércia com `inertia: true` para ignorá-la e enviar `scrollEnded` no fim da sequência para zerar o resto. Medir esses valores no iPad. A roda discreta continua em passos inteiros.
 - Oferecer `zoom(by:around:)` e `pan(by:)` locais, sem exigir dois contatos, por trackpad, VoiceOver e Controle Assistivo. O fator é relativo ao zoom atual e o foco padrão é o centro. Deslocamentos em pontos movem a imagem. Mudanças de geometria, inclusive `resize` e nova resolução, cancelam contatos e soltam o arrasto no último pixel antes da alteração. Um quadro de tamanho idêntico preserva o gesto. As teclas já saem em pares no `keyDown`. O `keyUp` atrasado não repete a soltura.
 - Traduzir UITextInput em `compose`, `mark`, `commit`, `finish`, `replace`, `delete` e `clear` ao ocultar o teclado. Como no Android, o intervalo sobre texto enviado representa um sufixo antes do cursor. O adaptador informa quantas teclas apagar pelos extremos desse intervalo. Na composição local, a unidade de exclusão é UTF-16 ou escalar, sempre retirando o escalar inteiro. Enviar Enter numérico e comum como `keyDown(.enter)`, ação do editor como `action`, botões da faixa como `control`. A camada nativa deve escolher uma via para o texto imprimível, sem duplicar insertText com eventos físicos. Atalhos Command, Ctrl e Option ficam de fora.
-- Na perda de foco enviar `focusLost`. Tanto ele quanto `inactive` soltam o arrasto e descartam a composição. Como `clear`, preservam a janela de 50 ms para ecos de Enter. Ao inativar a cena, cobrir a imagem imediatamente e enviar `inactive`. Central de Controle, notificação e seletor não encerram a visita. Retomar com `active`. Somente fundo efetivo da própria cena usa `background`. A saída voluntária usa `leave`. Ao receber o evento terminal, enviar `closed` e descartar também as cópias da imagem na tela. Aguardar esse fim antes de iniciar outra tentativa, inclusive ao mudar a porta. Manter `PortPreference` só durante a visita. Cancelar ou reaplicar a mesma porta não reinicia a tentativa. PrivateRoute valida a porta ao conectar.
+- Na perda de foco enviar `focusLost`. Tanto ele quanto `inactive` soltam o arrasto e descartam a composição. Como `clear`, preservam a janela de 50 ms para ecos de Enter. Ao inativar a cena, cobrir a imagem imediatamente e enviar `inactive`. Central de Controle, notificação e seletor não encerram a visita. Retomar com `active`. Somente fundo efetivo da própria cena usa `background`. A saída voluntária usa `leave`. Ao receber o evento terminal, enviar `closed` e descartar também as cópias da imagem na tela. Aguardar a limpeza da visita antes de iniciar outra tentativa, inclusive ao mudar a porta. Manter `PortPreference` só durante a visita. Cancelar ou reaplicar a mesma porta não reinicia a tentativa. PrivateRoute valida a porta ao conectar.
 
 ## Ditado, roda e ordem de envio
 
@@ -26,6 +26,8 @@ Não misturar `ControlResult.send()` manual com esse emissor. A admissão não
 confirma que a Máquina recebeu o lote.
 
 A cena observa `ControlAttempt` no ator principal com Observation.
+Quem observa nunca chama `handle` de forma síncrona dentro do aviso.
+Agendar a ação para depois do retorno e conferir se a tentativa ainda é a mesma.
 `hasPendingInput` cobre a fila local e o lote até a confirmação da admissão.
 Mostrar “Enviando…” só depois de 0,5 s de espera contínua. Cancelar o aviso
 e seu temporizador assim que a espera acabar, inclusive ao sair.
@@ -53,9 +55,27 @@ cancelar a tarefa nem repetir texto. Zoom, teclado, composição, perda de foco
 e cobertura da cena continuam locais enquanto a escrita aguarda. A soltura
 remota de uma interrupção segue em ordem assim que houver espaço.
 `leave` e `background` descartam o restante local, oferecem a última soltura
-sem esperar e mandam fechar. Não chamar também `cancelSending()`. Esse método
+sem esperar e mandam fechar. Desde o primeiro quadro, toda saída voluntária usa
+`leave`. Nenhuma ação da pessoa usa `cancelSending()`. Esse método
 cancela o emissor e a tentativa durante a espera por vaga,
-com fim `cancelled` sem Reconectar. Depois de `closed` descartar a tentativa.
+com fim `cancelled` sem ação da pessoa (“Conexão interrompida” e Voltar).
+Depois de `closed`, ler o indicador e descartar o Controle. A cena conserva
+a tentativa até [concluir a limpeza](../PrivateRoute/README.md#uma-visita).
+Seguir os [textos dos fins](../RemoteScreen/README.md#textos-dos-fins).
+Em `inputOverflow`, mostrar o aviso da última entrada só uma vez, mesmo com
+o indicador ativo.
+
+Mostrar o fim na hora. Reconectar espera terminar o fechamento da tentativa anterior:
+antes da entrega, aguardar o retorno de `connect` e, se vier um enlace tardio,
+de `link.close()`. Depois da entrega, aguardar `closed`, `screen.close()` e por
+último `link.close()`, que espera a liberação do SSH.
+Um toque em Reconectar nesse intervalo fica registrado uma vez e mostra
+“Encerrando a conexão anterior…”. Voltar continua disponível e descarta o toque.
+Voltar, ir para segundo plano ou fechar a janela descarta qualquer troca pendente,
+inclusive Reconectar, reabrir a Máquina ou trocar a porta. Conservar a última porta
+válida escolhida durante a visita, mesmo se a troca ainda aguardava a limpeza.
+Retomar a cena não inicia outra tentativa.
+Se chegar divergência de chave, ela substitui a tela e cancela o Reconectar pendente.
 Não reproduzir nenhuma entrada na próxima.
 
 | Prova da rodada 2 | Teste Linux |

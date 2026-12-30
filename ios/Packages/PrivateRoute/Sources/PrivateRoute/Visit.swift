@@ -20,6 +20,16 @@ public struct RemotePort: Sendable, Equatable {
 public final class RouteAttempt: Sendable, Redacted {
     public let machine: Machine
     public let port: RemotePort
+    public enum Approval: Sendable { case inactive, pending, interrupted }
+    private let approvalState = Mutex(Approval.inactive)
+
+    /// Read at background entry. An interrupted Approval qualifies only a dropped login.
+    public var approval: Approval { approvalState.withLock { $0 } }
+
+    func setApproval(_ value: Approval) {
+        approvalState.withLock { $0 = value }
+    }
+
     private let used = Mutex(false)
 
     public init(_ machine: Machine, port: RemotePort = .standard) {
@@ -61,7 +71,7 @@ public enum RouteError: Error, Equatable {
 
     public var canRetry: Bool {
         switch self {
-        case .timeout, .portRefused, .targetConnectFailed,
+        case .access(.cancelled), .timeout, .portRefused, .targetConnectFailed,
              .access(.vpnOff), .access(.unreachable), .access(.dropped),
              .access(.approvalDenied), .access(.approvalExpired): true
         default: false

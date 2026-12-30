@@ -104,6 +104,22 @@ Esta é uma conta de pixels, não uma medição no aparelho.
 
 ## Ações depois de `closed`
 
+Mostrar o fim na hora. Reconectar espera terminar o fechamento da tentativa anterior:
+antes da entrega, aguardar o retorno de `connect` e, se vier um enlace tardio,
+de `link.close()`. Depois da entrega, aguardar `closed`, `screen.close()` e por
+último `link.close()`, que espera a liberação do SSH.
+Um toque em Reconectar nesse intervalo fica registrado uma vez e mostra
+“Encerrando a conexão anterior…”. Voltar continua disponível e descarta o toque.
+Voltar, ir para segundo plano ou fechar a janela descarta qualquer troca pendente,
+inclusive Reconectar, reabrir a Máquina ou trocar a porta. Conservar a última porta
+válida escolhida durante a visita, mesmo se a troca ainda aguardava a limpeza.
+Retomar a cena não inicia outra tentativa.
+Se chegar divergência de chave, ela substitui a tela e cancela o Reconectar pendente.
+
+Seguir a [limpeza da visita](../PrivateRoute/README.md#uma-visita), inclusive
+a espera pela liberação do SSH. Uma divergência tardia muda a apresentação
+da cena sem gerar outro evento terminal.
+
 `ScreenEnd.canRetry` permite oferecer nova tentativa por ação da pessoa.
 No Android, [RemoteScreen.kt](../../app/src/main/kotlin/tech/intrador/tailterm/remote/RemoteScreen.kt)
 usa `retryable` e escolhe `remote_reconnect` para `ClosedByOwner`, inclusive
@@ -113,13 +129,22 @@ produzir `closedByOwner`. **Voltar** encerra e sai sem tela de fim e sem aviso
 de entrada, mesmo se houver perda. **Desconectar** mantém a tela de fim.
 
 - Antes da entrega do enlace, **Cancelar** cancela a tarefa de `connect`.
-  O fim `cancelled` mostra “Conexão cancelada” e apenas Voltar.
-- Depois da entrega do enlace ao motor, **Cancelar** chama `screen.close()`, inclusive
-  com senha pendente. Como no Android, `closedByOwner` oferece Reconectar e Voltar.
-- `inputOverflow` mostra “Fila de entrada cheia”, Reconectar e Voltar.
-- Em toda tela de fim, se [o Controle](../RemoteControl/README.md) indicar
-  `lastInputMayNotHaveReachedMachine`, acrescentar “Parte da última entrada pode não ter chegado a {máquina}. Confira antes de repetir.”
-  Usar o nome da Máquina. Nunca mostrar a entrada nem repeti-la automaticamente.
+  Registrar a ação na cena antes de cancelar. Se `connect` retornar um enlace
+  nesse intervalo, fechá-lo sem abrir o motor. Pode não haver `closed`.
+  Mostrar “Conexão cancelada” pela ação registrada, sem esperar esse evento,
+  preservando a precedência das causas da rota. Oferecer Reconectar com a
+  porta da visita e Voltar.
+- Durante `RemoteScreen.open`, registrar a ação antes de cancelar a abertura.
+  Receber o motor e consumir os eventos em tarefa separada da cena.
+  Se a pessoa tocou em Cancelar, um `closed(.cancelled)` posterior do motor
+  não troca a tela: continuam “Conexão cancelada”, Reconectar e Voltar.
+  Divergência de chave e causa anterior ainda prevalecem. O `cancelled` sem
+  ação registrada mostra “Conexão interrompida” e Voltar.
+- Com o motor aberto e antes da primeira imagem, Cancelar chama `screen.close()`
+  e segundo plano chama `screen.background()`. Depois da primeira imagem,
+  usar `leave` e `background` no Controle, respectivamente. O evento
+  `connected` ainda não é a primeira imagem. A tabela trata o cancelamento
+  do motor sem ação registrada.
 
 | Fim | Pode repetir |
 | --- | --- |
@@ -128,12 +153,63 @@ de entrada, mesmo se houver perda. **Desconectar** mantém a tela de fim.
 | `hostKeyMismatch`, `identityReplaced`, `machineRemoved`, `cancelled` | Não |
 | `unsupportedVersion`, `unauthenticatedRefused`, `unsupportedAuthentication`, `unsupportedEncoding`, `protocolError` | Não |
 
-Antes do primeiro pedido de senha, orientar a conferir a porta se a conexão
+### Aprovação e segundo plano
+
+**Segundo plano com a Aprovação pendente** (`attempt.approval == .pending`)
+não encerra a tentativa. Não registrar saída, cancelar o login, abrir outra página
+nem renovar o prazo da Aprovação. Vale o aviso síncrono do transporte, mesmo
+se a página ainda estiver visível depois do login. Se a Aprovação for concedida
+antes da volta, a conexão segue até o pedido de senha e espera ali, com o prazo
+de rede pausado. Ao voltar:
+
+- Aprovação ainda pendente: **Verificando a conexão…** e, viva, o painel e a mesma página.
+- Aprovada e ainda abrindo: a página fecha e aparece **Conectando a {máquina}…**, com **Cancelar**.
+- Já no pedido de senha: a página fecha e aparece o pedido, com o campo vazio.
+- Caiu com a Aprovação pendente (`.access(.dropped)` com `attempt.approval == .interrupted`):
+  **A conexão caiu durante a aprovação**.
+- Aprovada, mas caiu, perdeu a rota ou passou do prazo antes da volta
+  (`dropped`, `routeLost`, `unreachable` ou `timeout`): **Tela remota encerrada**,
+  com o texto de segundo plano. Não orientar a conferir a porta nem dizer que a
+  máquina demorou. Identidade trocada e recusas da Máquina mantêm o próprio aviso.
+  As demais causas, inclusive expiração da Aprovação, também conservam seu aviso.
+- Depois da volta, uma nova ida ao segundo plano segue a regra geral: encerra,
+  salvo se a Aprovação ainda estiver pendente.
+
+Fora da espera, inclusive se a concessão veio antes de ir para segundo plano,
+registrar `background`, cancelar a abertura ou enviar a ação de segundo plano
+ao motor ou Controle. Mostrar o fim por segundo plano com Reconectar e Voltar.
+Respeitar a causa anterior e a divergência de chave.
+
+Fora da exceção acima, após a abertura do canal e antes do primeiro pedido de senha, orientar a conferir a porta se a conexão
 fechar. A partir do pedido, queda oferece Reconectar e Voltar. Só em
 `routeLost` consultar a VPN e, se desligada, oferecer a ação do Tailscale.
 Recusa completa da senha mantém a orientação de senha recusada. Em todo fim,
 retirar a imagem e fechar o campo vazio. Divergência oferece Fechar, troca
 pela pessoa e remoção oferecem Voltar.
+
+### Textos dos fins
+
+Em todo fim que permite repetir, oferecer **Reconectar** e **Voltar**.
+Substituir {máquina} pelo nome da Máquina.
+
+| Estado | Título | Texto | Ações |
+|---|---|---|---|
+| Identidade trocada | **A identidade de {máquina} mudou** | A Tela remota foi encerrada. Pode ser outra máquina no lugar dela. | **Fechar** |
+| Conexão caiu | **Conexão caiu** | A Tela remota de {máquina} foi encerrada. | **Reconectar** / **Voltar** |
+| Cancelou antes da primeira imagem | **Conexão cancelada** | A Tela remota de {máquina} não foi aberta. | **Reconectar** / **Voltar** |
+| Encerrou depois da primeira imagem | **Desconectado** | Você encerrou a Tela remota de {máquina}. | **Reconectar** / **Voltar** |
+| Cancelada pelo motor, sem ação da pessoa | **Conexão interrompida** | A Tela remota de {máquina} foi encerrada. | **Voltar** |
+| Senha recusada | **Senha VNC recusada** | {máquina} não aceitou a senha. Confira e digite de novo ao reconectar. | **Reconectar** / **Voltar** |
+| App em segundo plano | **Tela remota encerrada** | A Tela remota de {máquina} foi encerrada quando o app foi para segundo plano. | **Reconectar** / **Voltar** |
+| Fila de entrada cheia | **Envio interrompido** | A conexão com {máquina} não acompanhou os comandos e foi encerrada. | **Reconectar** / **Voltar** |
+| Identidade substituída por você | **A identidade de {máquina} foi trocada** | A Tela remota foi encerrada. Volte à lista e abra de novo para usar a nova identidade. | **Voltar** |
+| Máquina removida | **{máquina} foi removida** | A Tela remota foi encerrada. | **Voltar** |
+| Queda durante a Aprovação | **A conexão caiu durante a aprovação** | O aparelho pode interromper o Tailterm quando você abre outro app. Conecte de novo e, se pegar um código em outro app, volte logo. Talvez seja preciso aprovar outra vez. | **Reconectar** / **Voltar** |
+
+Depois da mensagem, se houve `inputOverflow` ou se [o Controle](../RemoteControl/README.md)
+indicar `lastInputMayNotHaveReachedMachine`, acrescentar uma única vez, mesmo
+quando ambos se aplicam: “Parte da última entrada pode não ter chegado a {máquina}. Confira antes de repetir.”
+Nunca mostrar a entrada nem repeti-la automaticamente.
 
 ## Admissão de entrada com espera
 
