@@ -73,38 +73,96 @@ extension SeedTests {
         #expect(other.asked.count == 1)
     }
 
-    @Test func cancellationFromTheWriteReportsTheSavedKey() async throws {
+    @Test(arguments: [Event.cancel, .save, .saveSecond])
+    func cancellationFromTheWriteReportsTheSavedKey(event: Event) async throws {
         let world = World(), tap = Tap(), ui = tap.ui
-        world.transport.script.trusted = { _ in }
-        let list = search(world, ui)
+        world.answers([:])
+        // Share the executor only here. The store can then cancel synchronously
+        // inside replace, before it copies the key, without holding a thread.
+        let list = search(world, ui, queue: world.trust.queue)
         let id = try #require(await list.touch(in: ui))
         await until { !ui.asked.isEmpty }
-        let cancelled = Promise<Bool>()
+        let entered = Promise<Void>()
         world.storage.writing.withLock { action in
             action = {
-                Task {
-                    await list.cancel(id, scene: ui.scene)
-                    cancelled.resolve(true)
+                guard entered.resolve(()) else { return }
+                list.assumeIsolated { isolated in
+                    if event == .cancel {
+                        isolated.cancel(id, scene: ui.scene)
+                    } else {
+                        do {
+                            var draft = try isolated.editSeeds()
+                            draft.remove(at: event == .save ? 0 : 1)
+                            try isolated.saveSeeds(draft)
+                        } catch { Issue.record(error) }
+                    }
+                    #expect(isolated.state.stopped == nil)
+                    #expect(isolated.state.search?.id == id)
                 }
             }
         }
+        defer { world.storage.writing.withLock { $0 = {} } }
         tap.answer.resolve(true)
-        _ = await cancelled.wait()
-        world.storage.writing.withLock { $0 = {} }
-        await until { await list.state.stopped != nil }
+        await until { await list.state.phase != .loading }
+        #expect(entered.current != nil)
         #expect(await world.pins(World.seed)?[FakeKey.b]?.confirmedSeed == true)
         #expect(await list.state.stopped?.reason == .confirmedWithoutList)
-        #expect(await list.state.stopped?.next == World.other.name)
+        #expect(await list.state.stopped?.next == (event == .cancel ? World.other.name : nil))
         #expect(world.resolver.calls.count == 1)
     }
 
-    @Test func aTouchedLoginKeepsItsOnlyApprovalThroughTheCommand() async throws {
+    @Test(arguments: [0, 1])
+    func removingASeedBeforeTheKeyStopsTheTouch(index: Int) async throws {
+        let world = World(), ui = TestUI()
+        if index == 1 {
+            // A fallback to the withdrawn Seed would succeed without another question.
+            world.answers(["desk": [FakeKey.a]], from: "other")
+            try await world.ask("other")
+        }
+        let previous = world.resolver.calls
+        let login = world.transport.script.login
+        let waiting = Promise<FakeConnection>()
+        world.transport.script.login = { waiting.resolve($0) }
+        let list = search(world, ui)
+        let id = try #require(await list.touch(in: ui))
+        let first = await waiting.wait()
+        world.transport.script.login = login
+        var draft = try await list.editSeeds()
+        draft.move(from: 1, to: 0)
+        try await list.save(draft)
+        #expect(await list.state.search?.id == id)
+        #expect(await list.state.phase == .loading)
+        draft = try await list.editSeeds()
+        draft.remove(at: 1 - index)
+        try await list.save(draft)
+        if index == 0 { first.present(FakeKey.b) }
+        else { first.end(.dropped) }
+        await until { await list.state.phase != .loading }
+        await until { first.released }
+        #expect(ui.asked.isEmpty)
+        #expect(await world.pins(World.seed) == nil)
+        #expect(await list.state.stopped?.reason == .seedsChanged)
+        #expect(await list.state.stopped?.next == nil)
+        #expect(await list.state.source == nil)
+        #expect(await list.state.machines.isEmpty)
+        #expect(world.resolver.calls == previous + [World.seed.name])
+        world.answers([:], from: index == 0 ? "other" : "seed")
+        _ = await list.touch(in: ui)
+        await until { await list.state.phase != .loading }
+        #expect(world.resolver.calls == previous + [World.seed.name] + draft.names)
+        #expect(await list.state.phase == .ready)
+    }
+
+    @Test(arguments: [false, true])
+    func aTouchedLoginKeepsItsOnlyApprovalThroughTheCommand(automatic: Bool) async throws {
         let world = World(), ui = TestUI()
         let list = search(world, ui)
         world.transport.script.trusted = { $0.banner(approvalPage) }
         world.transport.script.command = { _, _ in }
-        let id = try #require(await list.touch(in: ui))
+        if automatic { Task { await list.refresh() } }
+        else { _ = await list.touch(in: ui) }
         await until { !ui.approvals.isEmpty }
+        let id = try #require(await list.state.search?.id)
         world.last.emit(.loggedIn)
         await until { !world.last.channels.isEmpty }
         let command = world.last.channels[0]
@@ -135,44 +193,56 @@ extension SeedTests {
         let updates = await list.states()
         var window = updates.makeAsyncIterator()
         #expect(await window.next()?.machines.isEmpty == false)
+        // Drain the subscription handshake before reset. Leave the old rows buffered
+        // in a second window so a missing publication fails without a timer.
+        await until { await !world.trust.eventObservers.isEmpty }
+        await world.trust.emit(.replaced(World.desk, confirmed: [FakeKey.a]))
+        #expect(await window.next()?.machines.isEmpty == false)
+        let second = await list.states()
         try await world.reset()
-        await list.reread()
-        for await state in updates where state.machines.isEmpty {
-            #expect(state.source == nil)
-            #expect(state.stopped == stop)
-            break
-        }
+        for observer in await world.trust.eventObservers.values { observer.finish() }
+        await list.finishFollowingTrustEvents()
+        var latest = second.makeAsyncIterator()
+        let state = try #require(await latest.next())
+        #expect(state.machines.isEmpty)
+        #expect(state.source == nil)
+        #expect(state.stopped == stop)
+        if state.machines.isEmpty { #expect(await window.next()?.machines.isEmpty == true) }
         #expect(world.resolver.calls.count == 2)
     }
 }
 
 extension SeedTests {
     enum Event: Int, CaseIterable, Sendable {
-        case touch, automatic, save, cancel, unlock, drop, answer
+        case touch, automatic, save, saveSecond, cancel, unlock, drop, answer
     }
 
     enum Effect {
-        case keep, start, resume, claim, cancel, remove, interrupt, fallback, lost, approveLost, success
+        case keep, start, resume, claim, cancel, remove, interrupt, fallback, lost, approveLost, success, confirmed
     }
 
     enum Stage: CaseIterable, Sendable {
-        case idle, deferred, automatic, touched, question, approval, command, ready, stopped, blocked, warned
+        case idle, deferred, automatic, touched, question, approval, touchedQuestion, touchedApproval
+        case command, automaticCommand, writing, ready, stopped, blocked, warned
 
-        // Save removes the first name. The identical save and reordering have separate tests.
         var effects: [Effect] {
             switch self {
-            //               touch     automatic save        cancel    unlock  drop           answer
-            case .idle:      [.start,  .start,   .start,     .keep,    .keep,  .keep,         .keep]
-            case .deferred:  [.claim,  .keep,    .remove,    .cancel,  .keep,  .keep,         .success]
-            case .automatic: [.keep,   .start,   .start,     .cancel,  .keep,  .fallback,     .success]
-            case .touched:   [.keep,   .keep,    .keep,      .cancel,  .keep,  .fallback,     .success]
-            case .question:  [.keep,   .keep,    .interrupt, .interrupt,.keep, .interrupt,    .success]
-            case .approval:  [.keep,   .keep,    .remove,    .cancel,  .keep,  .approveLost,  .success]
-            case .command:   [.keep,   .keep,    .keep,      .cancel,  .keep,  .lost,         .success]
-            case .ready:     [.start,  .start,   .start,     .keep,    .keep,  .keep,         .keep]
-            case .stopped:   [.resume, .start,   .keep,      .keep,    .keep,  .keep,         .keep]
-            case .blocked:   [.resume, .keep,    .keep,      .keep,    .keep,  .keep,         .keep]
-            case .warned:    [.start,  .keep,    .keep,      .keep,    .keep,  .keep,         .keep]
+            //                       touch    automatic first       second      cancel      unlock  drop          answer
+            case .idle:             [.start,  .start,   .start,     .start,     .keep,      .keep,  .keep,        .keep]
+            case .deferred:         [.claim,  .keep,    .remove,    .remove,    .cancel,    .keep,  .keep,        .success]
+            case .automatic:        [.keep,   .start,   .start,     .start,     .cancel,    .keep,  .fallback,    .success]
+            case .touched:          [.keep,   .keep,    .remove,    .remove,    .cancel,    .keep,  .fallback,    .success]
+            case .question:         [.keep,   .keep,    .interrupt, .keep,      .interrupt, .keep,  .interrupt,   .success]
+            case .approval:         [.keep,   .keep,    .remove,    .keep,      .cancel,    .keep,  .approveLost, .success]
+            case .touchedQuestion:  [.keep,   .keep,    .remove,    .remove,    .interrupt, .keep,  .interrupt,   .success]
+            case .touchedApproval:  [.keep,   .keep,    .remove,    .remove,    .cancel,    .keep,  .approveLost, .success]
+            case .command:          [.keep,   .keep,    .remove,    .remove,    .cancel,    .keep,  .lost,        .success]
+            case .automaticCommand: [.keep,   .keep,    .remove,    .keep,      .cancel,    .keep,  .lost,        .success]
+            case .writing:          [.keep,   .keep,    .confirmed, .confirmed, .confirmed, .keep,  .confirmed,   .success]
+            case .ready:            [.start,  .start,   .start,     .start,     .keep,      .keep,  .keep,        .keep]
+            case .stopped:          [.resume, .start,   .keep,      .keep,      .keep,      .keep,  .keep,        .keep]
+            case .blocked:          [.resume, .keep,    .keep,      .keep,      .keep,      .keep,  .keep,        .keep]
+            case .warned:           [.start,  .keep,    .keep,      .keep,      .keep,      .keep,  .keep,        .keep]
             }
         }
     }
@@ -183,7 +253,8 @@ extension SeedTests {
         let arrival = Promise<Bool>(), finish = Promise<Bool>(), entered = Promise<Bool>()
         let calls = Shared<[String]>([])
         let answer = status([:], from: "seed")
-        let list = search(world, a, window: {
+        let names = stage == .warned ? ["seed", "other", "desk"] : ["seed", "other"]
+        let list = search(world, a, names: names, window: {
             if stage == .deferred { _ = await arrival.value() }
             return a
         }, query: { request in
@@ -195,9 +266,17 @@ extension SeedTests {
                 #expect(request.requestApproval())
                 throw SearchFailure.approvalDropped
             case .stopped: throw SearchFailure.loginRefused
-            case .question: #expect(request.deliverQuestion())
-            case .approval: #expect(request.requestApproval())
-            case .command:
+            case .question, .touchedQuestion: #expect(request.deliverQuestion())
+            case .approval, .touchedApproval: #expect(request.requestApproval())
+            case .writing:
+                #expect(request.deliverQuestion())
+                try request.beginConfirmation()
+                entered.resolve(true)
+                let success = await finish.wait()
+                request.answered(confirmed: true)
+                guard success else { throw SearchFailure.confirmedWithoutList }
+                return answer
+            case .command, .automaticCommand:
                 #expect(request.requestApproval())
                 request.answered()
             case .automatic, .touched: break
@@ -206,15 +285,15 @@ extension SeedTests {
             guard let success = await finish.value() else { throw CancellationError() }
             if success { request.answered(); return answer }
             switch stage {
-            case .question: throw SearchFailure.interrupted
-            case .approval: throw SearchFailure.approvalDropped
+            case .question, .touchedQuestion: throw SearchFailure.interrupted
+            case .approval, .touchedApproval: throw SearchFailure.approvalDropped
             default: throw SearchFailure.noAnswer
             }
         })
         defer { arrival.resolve(true); finish.resolve(true) }
         switch stage {
         case .idle: break
-        case .deferred, .automatic, .question, .approval:
+        case .deferred, .automatic, .question, .approval, .automaticCommand:
             Task { await list.refresh() }
             await until {
                 let state = await list.state
@@ -222,10 +301,10 @@ extension SeedTests {
                 case .deferred: return state.waiting == .deferred
                 case .question: return state.waiting == .asking(World.seed.name, a.scene)
                 case .approval: return state.waiting == .approval(World.seed.name, a.scene)
-                default: return calls.withLock { !$0.isEmpty }
+                default: return entered.current != nil
                 }
             }
-        case .touched, .command:
+        case .touched, .command, .touchedQuestion, .touchedApproval, .writing:
             _ = await list.touch(in: a)
             _ = await entered.wait()
         case .ready, .stopped, .blocked, .warned:
@@ -245,9 +324,9 @@ extension SeedTests {
             let accepted = await list.touch(in: b)
             #expect((accepted == nil) == (effect == .keep))
         case .automatic: await list.refresh()
-        case .save:
+        case .save, .saveSecond:
             var draft = try await list.editSeeds()
-            draft.remove(at: 0)
+            draft.remove(at: event == .save ? 0 : 1)
             try await list.save(draft)
             if stage == .deferred { arrival.resolve(true) }
         case .cancel: await list.cancel(before.search?.id ?? UUID())
@@ -255,6 +334,11 @@ extension SeedTests {
         case .drop: finish.resolve(false)
         case .answer: arrival.resolve(true); finish.resolve(true)
         }
+        if effect == .confirmed && event != .drop {
+            #expect(await list.state.stopped == nil)
+            finish.resolve(false)
+        }
+        if effect == .remove { finish.resolve(false) }
         if effect != .keep { await until { await list.state.phase != .loading } }
         let after = await list.state
         switch effect {
@@ -270,6 +354,10 @@ extension SeedTests {
             #expect((after.search?.id == before.search?.id) == (effect == .claim))
             #expect(calls.withLock { $0.count } == count + 1)
             #expect(calls.withLock { $0.last } == (effect == .resume || event == .save ? World.other.name : World.seed.name))
+        case .confirmed:
+            #expect(after.stopped?.reason == .confirmedWithoutList)
+            #expect(after.waiting == nil)
+            #expect(after.stopped?.next == (event == .save || event == .saveSecond ? nil : World.other.name))
         case .fallback:
             #expect(after.phase == .ready)
             #expect(after.search == before.search)
@@ -287,6 +375,10 @@ extension SeedTests {
             }
             #expect(after.stopped?.reason == expected)
             #expect(after.waiting == nil)
+            if effect == .remove && before.search?.origin == .touch {
+                #expect(after.stopped?.next == nil)
+                #expect(after.stopped?.name == (event == .save ? World.seed.name : World.other.name))
+            }
             if stage == .deferred {
                 arrival.resolve(true)
                 #expect(calls.withLock { $0.isEmpty })

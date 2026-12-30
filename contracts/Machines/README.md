@@ -20,14 +20,19 @@ busca automática. O app continua com a consulta sintética e o login desligado.
 Com o provedor assíncrono `window`, a automática sem dona fica em `waiting == .deferred` antes
 de resolver ou iniciar o relógio. O toque assume essa busca. Depois de iniciada a rede, outro
 toque é recusado sem alterar a dona nem autorizar uma pergunta futura. A automática nunca
-substitui uma busca tocada em curso, inclusive antes da chave e no comando depois da Aprovação. A entrega da pergunta
-consome a repetição da busca tocada. Cada consulta recebe o mesmo contexto em `SeedRequest`.
+substitui uma busca tocada em curso, inclusive antes da chave. A partir do pedido de Aprovação,
+nenhuma atualização automática substitui a busca até o fim do comando, seja qual for a origem.
+Assim, a busca abre no máximo uma página. A entrega da pergunta consome a repetição da busca
+tocada. Cada consulta recebe o mesmo contexto em `SeedRequest`.
 
-`waiting` distingue pergunta e Aprovação com nome e cena. Durante a espera, desbloquear,
-atualizar ou salvar as Seeds preserva a busca. A ordem nova vale para a próxima. Remover a Seed
-interrompe a confirmação ou encerra a Aprovação com aviso de lista mudada. Depois do sim e
-imediatamente antes da gravação, a Seed ainda precisa constar da lista. Salvar outra vez ou
-reordenar não invalida a resposta.
+`waiting` distingue pergunta e Aprovação com nome e cena. Desbloquear ou atualizar durante a
+espera preserva a busca. Salvar as mesmas Seeds, acrescentar nomes ou reordenar mantém a
+busca tocada e a ordem nova vale para a próxima. Na busca tocada ou adiada, retirar qualquer
+nome do contexto encerra a tentativa com `seedsChanged`, mesmo se ainda falta consultar esse
+nome. A janela retira a pergunta ou a Aprovação e o toque seguinte começa pelo primeiro nome
+da lista atual. Depois do sim e imediatamente antes da gravação, a Seed ainda precisa constar
+da lista. Se a escrita já começou, a lista aguarda seu resultado. A chave salva aparece como
+`confirmedWithoutList` e a remoção descarta a posição na ordem anterior.
 
 `cancel(_:scene:)` só cancela a geração indicada e, quando informada, exige a cena dona.
 Cancelar a consulta impede avançar. A janela que sai retira a pergunta sem transferi-la.
@@ -42,7 +47,8 @@ as linhas do cache de todas as janelas mesmo quando a próxima consulta exige to
 As telas podem continuar usando `MachineListState.Failure`.
 
 A tabela executável `searchTransitions` em `SearchTransitions.swift` cruza toque, atualização
-automática, salvamento, cancelamento, desbloqueio, queda e resposta com cada situação da lista.
+automática, retirada da primeira ou segunda Seed, cancelamento, desbloqueio, queda e resposta
+com 15 situações da lista. Inclui a escrita em curso e o comando após Aprovação nas duas origens.
 Os limites entre a entrega, as releituras e a escrita são cobertos por `aDropAfterYesNeedsATouch`
 e `cancellationFromTheWriteReportsTheSavedKey`.
 
@@ -64,9 +70,11 @@ aceita espaços internos, como no Kotlin. Apenas as pontas são aparadas.
    automaticamente.
 2. `save` grava as Seeds e retorna sem esperar resposta de rede. Se há próxima Seed indicada,
    exigência de toque, busca tocada ou espera em curso, salvar não inicia descoberta.
-   Retirar uma Seed da busca adiada encerra a espera antes da rede. Nas esperas por pergunta
-   ou Aprovação, só retirar o nome em uso interrompe a tentativa. Nos demais casos, salvar
-   inicia uma automática em `loading` com as linhas anteriores. A folha fecha ao receber
+   Na busca tocada ou adiada, retirar qualquer nome da busca a encerra. Na automática que
+   já iniciou a rede, retirar a Seed em uso interrompe a pergunta ou encerra a Aprovação.
+   A automática que já pediu Aprovação também fica protegida durante o comando, enquanto
+   a Seed em uso permanecer. Nos demais casos, salvar inicia uma automática em `loading`
+   com as linhas anteriores. A folha fecha ao receber
    sucesso, mesmo que a Seed nunca responda.
 3. Falha de gravação mantém a folha e a edição para repetir. Não muda a fase nem
    inicia outra consulta. Nas opções, se a leitura para salvar falhar, `save` lança
