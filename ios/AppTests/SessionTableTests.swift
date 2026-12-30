@@ -1,5 +1,4 @@
 #if TAILTERMTEST && targetEnvironment(simulator)
-import AccessTesting
 @testable import Machines
 import Shell
 import TerminalInput
