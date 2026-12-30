@@ -80,6 +80,54 @@ class ProvaChecks(unittest.TestCase):
                     connection, _ = listener.accept()
                     connection.close()
 
+    def test_port_failure_stops_the_inventory_before_boot(self):
+        import prova_network as network
+        from unittest.mock import patch
+        hosts = self.release.parent / "hosts"
+        hosts.write_bytes(b"")
+        with patch.object(network, "guard"), patch.object(network, "HOSTS", hosts), \
+                patch.object(network, "admin") as admin, patch.object(network, "bound_socket", side_effect=PermissionError), \
+                patch.object(network.subprocess, "Popen") as start:
+            inventory = start.return_value
+            inventory.poll.return_value = None
+            with self.assertRaises(PermissionError):
+                network.probe(self.release.parent, "iPhone")
+            start.assert_called_once_with(["xcrun", "simctl", "list", "-j"], stdout=network.subprocess.PIPE)
+            inventory.communicate.assert_not_called()
+            inventory.kill.assert_called_once_with()
+            admin.assert_called_with("/sbin/ifconfig", "lo0", "-alias", network.ADDRESS)
+
+    def test_lookup_compiles_during_boot_and_runs_afterwards(self):
+        import prova_network as network
+        from unittest.mock import MagicMock, patch
+        events = []
+        inventory, boot = MagicMock(), MagicMock()
+        inventory.communicate.return_value = (b"{}", None)
+        inventory.returncode = 0
+
+        def start(command, **options):
+            events.append(command[2])
+            return inventory if command[2] == "list" else boot
+
+        def run(command, **options):
+            events.append(command[2])
+            if command[2] == "create":
+                options["stdout"].write("simulator")
+
+        def wait(timeout):
+            if timeout != 5:
+                events.append("ready")
+            return 0
+
+        boot.wait.side_effect = wait
+        with patch.object(network, "guard"), patch.object(network, "network") as setup, \
+                patch.object(network.subprocess, "Popen", side_effect=start), \
+                patch.object(network.subprocess, "check_output", return_value=b"device runtime"), \
+                patch.object(network.subprocess, "run", side_effect=run):
+            setup.return_value.__enter__.return_value.accept.return_value = (MagicMock(), None)
+            network.probe(self.release.parent, "iPad")
+        self.assertEqual(events, ["list", "reserve", "create", "bootstatus", "iphonesimulator", "ready", "spawn"])
+
     def test_network_restores_hosts_and_alias_on_failure(self):
         import prova_network as network
         from unittest.mock import patch, call

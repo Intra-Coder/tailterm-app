@@ -165,7 +165,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Check port 22 and simulator getaddrinfo before Prova
-        timeout-minutes: 2
+        timeout-minutes: 6
         env:
           PROVA_RUNNER: ${{ runner.environment }}
         run: |
