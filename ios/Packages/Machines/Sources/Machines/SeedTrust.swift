@@ -6,6 +6,7 @@ extension TrustStore {
     /// login ended meanwhile: nothing suspends between it and the question or a write.
     public func verifySeed(
         _ attempt: TrustAttempt, key: HostKeyBlob, retry: Bool = false,
+        delivered: @Sendable () -> Bool = { true },
         unless over: @Sendable () -> Bool = { false },
         ask: @Sendable (SeedPrompt) async -> Bool
     ) async throws(TrustError) -> SeedTicket {
@@ -25,6 +26,8 @@ extension TrustStore {
             guard !retryRequired || retry else { throw .retryRequired }
             firstQuestion = attempt
             defer { if firstQuestion == attempt { firstQuestion = nil } }
+            let previous = retryRequired
+            defer { if !delivered() { retryRequired = previous } }
             let consent = try await seedDecision(attempt, key: key, first: true, unless: over, ask: ask)
             try confirmSeed(consent) { () throws(TrustError) in
                 do throws(TrustError) {

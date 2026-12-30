@@ -148,7 +148,6 @@ final class LoginAttempt: LoginChecks {
         let cause = record.record(.access(error)).accessError
         settle()
         state.withLock { $0.watching }?.cancel()
-        if cause == .dropped, state.withLock({ $0.seedOpen }) { questions.seeds.dropped(id) }
         switch cause {
         case .loginRefused where approvals.asked: return .approvalDenied
         case .approvalExpired where !approvals.asked: return .unreachable
@@ -249,11 +248,9 @@ final class LoginAttempt: LoginChecks {
                 throw .identityRequired(origin == nil ? .missing : .automaticOnly)
             }
         case .seed(let retry):
-            let retry = retry || questions.seeds.lastWasDropped
-            let ticket = try await trusted { [trust, opening, ui, id, questions] () async throws(TrustError) in
-                try await trust.verifySeed(opening, key: presented, retry: retry, unless: { over() != nil }) { prompt in
+            let ticket = try await trusted { [trust, opening, ui, id] () async throws(TrustError) in
+                try await trust.verifySeed(opening, key: presented, retry: retry, delivered: { self.state.withLock { $0.seedOpen } }, unless: { over() != nil }) { prompt in
                     self.pause()
-                    questions.seeds.asking(id)
                     self.state.withLock { $0.seedOpen = true }
                     // Settled once: true as the window is asked, false when this gives up on it first.
                     let shown = Promise<Bool>()
@@ -265,11 +262,9 @@ final class LoginAttempt: LoginChecks {
                     self.resume()
                     // Nobody saw it and nobody will, so the next query asks at once.
                     if shown.resolve(false) {
-                        questions.seeds.dropped(id)
+                        self.state.withLock { $0.seedOpen = false }
                         return false
                     }
-                    // Only a refusal given in time is one.
-                    if !answer, over() == nil { self.state.withLock { $0.seedOpen = false } }
                     return answer
                 }
             }

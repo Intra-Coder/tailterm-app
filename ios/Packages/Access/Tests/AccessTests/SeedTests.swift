@@ -217,9 +217,8 @@ import Testing
             let list = list(world, ["seed", "other"], ui)
             await list.refresh()
             let state = await list.state
-            #expect(state.phase == .ready && state.source?.seed == World.other.name)
-            #expect(state.seedIssues == [])
-            #expect(ui.asked == [FakeKey.b.display, FakeKey.c.display])
+            #expect(state.source == nil)
+            #expect(ui.asked == [FakeKey.b.display])
             #expect(await world.pins(World.seed) == nil)
         }
         // A refusal after the drop still stops the next question.
@@ -228,7 +227,8 @@ import Testing
         await until { !open.asked.isEmpty }
         world.last.end(.dropped)
         await #expect(throws: AccessError.dropped) { try await dropped.value }
-        await #expect(throws: AccessError.declined) { try await world.ask("seed", retry: false, TestUI { false }) }
+        await #expect(throws: AccessError.trust(.retryRequired)) { try await world.ask() }
+        await #expect(throws: AccessError.declined) { try await world.ask("seed", retry: true, TestUI { false }) }
         await #expect(throws: AccessError.trust(.retryRequired)) { try await world.ask() }
     }
 

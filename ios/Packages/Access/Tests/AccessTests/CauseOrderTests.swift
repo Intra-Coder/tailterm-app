@@ -263,7 +263,9 @@ import Testing
         #expect(await world.pins(World.seed) == nil)
 
         let next = TestUI()
-        try await world.ask("seed", next)
+        await #expect(throws: AccessError.trust(.retryRequired)) { try await world.ask("seed", next) }
+        #expect(next.asked.isEmpty)
+        try await world.ask("seed", retry: true, next)
         #expect(next.asked.count == 1)
     }
 
