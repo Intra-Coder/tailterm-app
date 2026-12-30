@@ -1,6 +1,14 @@
 import XCTest
 
 extension XCUIApplication {
+    /// Waits for a sheet that focuses a field by itself: the field, and then its keyboard, which comes after the form.
+    /// Scrolling only then keeps that keyboard from passing for the work of a drag.
+    @MainActor
+    func waitForFocused(_ field: XCUIElement, within timeout: TimeInterval = 8, line: UInt = #line) {
+        XCTAssertTrue(field.waitForExistence(timeout: timeout), line: line)
+        XCTAssertTrue(keyboards.firstMatch.waitForExistence(timeout: 8), "No keyboard for \(field).", line: line)
+    }
+
     /// Scrolls the front form by starting between controls, out of the keyboard and fixed buttons, until the
     /// element can be touched. It goes on while the content moves. Two drags that move nothing mean that the
     /// element cannot be reached, which is a defect of the app, and the failure tells that from a lack of time.
