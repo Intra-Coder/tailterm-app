@@ -378,22 +378,26 @@ final class ListAskerTests: XCTestCase {
     }
 
     func testCancellingWithdrawsQueuedApprovalBeforeDisconnectCompletes() async throws {
-        try await checkApprovalWithdrawal(removingSeed: false, queued: true)
+        try await checkApprovalWithdrawal(queued: true)
     }
 
     func testCancellingWithdrawsOpenApprovalBeforeDisconnectCompletes() async throws {
-        try await checkApprovalWithdrawal(removingSeed: false, queued: false)
+        try await checkApprovalWithdrawal(queued: false)
     }
 
     func testRemovingSeedWithdrawsQueuedApprovalBeforeDisconnectCompletes() async throws {
-        try await checkApprovalWithdrawal(removingSeed: true, queued: true)
+        try await checkApprovalWithdrawal(queued: true, removingSeedAt: 0)
     }
 
     func testRemovingSeedWithdrawsOpenApprovalBeforeDisconnectCompletes() async throws {
-        try await checkApprovalWithdrawal(removingSeed: true, queued: false)
+        try await checkApprovalWithdrawal(queued: false, removingSeedAt: 0)
     }
 
-    private func checkApprovalWithdrawal(removingSeed: Bool, queued: Bool) async throws {
+    func testRemovingAnotherSeedWithdrawsQueuedApprovalBeforeDisconnectCompletes() async throws {
+        try await checkApprovalWithdrawal(queued: true, removingSeedAt: 1)
+    }
+
+    private func checkApprovalWithdrawal(queued: Bool, removingSeedAt index: Int? = nil) async throws {
         let app = App(), window = app.window(), close = ConnectionClose()
         app.login.usesApproval = true
         app.login.connectionClose = close
@@ -414,15 +418,24 @@ final class ListAskerTests: XCTestCase {
             settings = nil
         }
 
-        if removingSeed {
+        let stoppedName: String
+        let reason: SearchFailure
+        if let index {
             var draft = try await app.list.editSeeds()
-            draft.remove(at: 0)
+            stoppedName = draft.names[index]
+            reason = .seedsChanged
+            draft.remove(at: index)
             try await app.list.save(draft)
         } else {
+            stoppedName = "acorn.example.ts.net"
+            reason = .cancelled
             await app.list.cancel(id)
         }
         let state = await app.list.state
-        XCTAssertEqual(state.stopped?.reason, removingSeed ? .seedsChanged : .cancelled)
+        XCTAssertEqual(state.stopped?.reason, reason)
+        XCTAssertEqual(state.stopped?.name, stoppedName)
+        XCTAssertEqual(state.stopped?.context.id, id)
+        XCTAssertEqual(state.stopped?.waitingAtEnd, .approval("acorn.example.ts.net", window.scene))
         XCTAssertNil(state.waiting)
         if let settings {
             XCTAssertEqual(window.presentation?.id, settings)
