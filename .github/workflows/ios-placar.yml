@@ -6,6 +6,15 @@ on:
     paths:
       - 'ios/**'
       - '.github/workflows/ios-placar.yml'
+  pull_request:
+    paths:
+      - 'ios/paridade.json'
+      - 'ios/provas-aparelho.json'
+      - 'ios/Scripts/placar.py'
+      - 'ios/Scripts/test_placar.py'
+      - 'ios/Scripts/prova-settings.tsv'
+      - 'ios/project.yml'
+      - '.github/workflows/ios-placar.yml'
   workflow_dispatch:
 
 permissions:
@@ -13,7 +22,7 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id || github.ref }}
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   plan:
@@ -28,6 +37,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Testar e planejar o placar no Linux
@@ -43,12 +53,14 @@ jobs:
             --paridade ios/paridade.json \
             --project ios/project.yml \
             --provas ios/provas-aparelho.json \
+            --commit "$GITHUB_SHA" \
+            --execucao "$GITHUB_RUN_ID" \
             --json-out "$RUNNER_TEMP/placar.json" \
             --tests-out "$RUNNER_TEMP/only-testing.txt" \
             --github-output "$GITHUB_OUTPUT"
 
       - name: Publicar placar sem execução no Mac
-        if: steps.plan.outputs.run_mac != 'true'
+        if: github.event_name != 'pull_request' && steps.plan.outputs.run_mac != 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: placar-ios
@@ -57,7 +69,7 @@ jobs:
           if-no-files-found: error
 
       - name: Guardar lista de testes marcados
-        if: steps.plan.outputs.run_mac == 'true'
+        if: github.event_name != 'pull_request' && steps.plan.outputs.run_mac == 'true'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: placar-only-testing
@@ -67,7 +79,7 @@ jobs:
 
   simulator:
     needs: plan
-    if: needs.plan.outputs.run_mac == 'true'
+    if: github.event_name != 'pull_request' && needs.plan.outputs.run_mac == 'true'
     name: placar (${{ matrix.family }})
     runs-on: macos-26
     timeout-minutes: 60
@@ -104,36 +116,8 @@ jobs:
           mkdir -p "$results"
           source "$TAILTERM_WORK_ROOT/source/ios/Scripts/project.sh"
 
-          # Compila o transporte para simulador sem a marca tailtermtest.
-          version=1.27.4
-          case "$(uname -m)" in
-            arm64) arch=arm64 checksum=91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4 ;;
-            x86_64) arch=amd64 checksum=2b799377704ef12db39bd254995d5c348c9cc8d86562ca817724390e56c38f43 ;;
-            *) echo "No Go for $(uname -m)" >&2; exit 1 ;;
-          esac
-          (
-            unset GOROOT GOWORK GOPROXY GOSUMDB GONOSUMDB GONOSUMCHECK GOPRIVATE GOINSECURE GOEXPERIMENT
-            export GOENV=off GOTOOLCHAIN=local GOFLAGS=-modcacherw
-            export GOPATH="$work/gopath" GOMODCACHE="$work/gopath/pkg/mod" GOCACHE="$work/gocache" GOBIN="$work/gobin"
-            export GOTMPDIR="$work" TMPDIR="$work" PATH="$work/go/bin:$work/gobin:$PATH"
-            cd "$ios/Transport"
-            [[ $(sed -n 's/^go //p' go.mod) == "$version" ]] || { echo "go.mod version mismatch" >&2; exit 1; }
-            archive="$work/go.tar.gz"
-            curl -fsSL --retry 3 "https://go.dev/dl/go$version.darwin-$arch.tar.gz" -o "$archive"
-            echo "$checksum  $archive" | shasum -a 256 -c -
-            tar -xzf "$archive" -C "$work"
-            rm "$archive"
-            bash prepare.sh
-            go install golang.org/x/mobile/cmd/gomobile golang.org/x/mobile/cmd/gobind
-            output="$ios/Packages/TransportBridge/build/Transport.xcframework"
-            mkdir -p "$(dirname "$output")"
-            rm -rf "$output"
-            gomobile bind -target="iossimulator/$arch" -trimpath -iosversion=26.0 -o "$output" .
-            header=$(find "$output" -name Transport.objc.h)
-            diff -u "$ios/../contracts/Transport/Transport.objc.h" "$header"
-          )
-
           generate
+          "$ios/Scripts/transport.sh" "$work" simulator
 
           choice=$(xcrun simctl list -j | python3 "$ios/Scripts/simulator.py" "$FAMILY")
           read -r kind runtime <<< "$choice"
@@ -167,6 +151,14 @@ jobs:
           "$ios/Scripts/test-code.sh" "$app" absent
 
           xcrun xcresulttool get test-results tests --path "$bundle" > "$results/$FAMILY.json"
+          python3 - "$results/$FAMILY.meta.json" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$FAMILY" <<'PY'
+          import json, sys
+          from pathlib import Path
+          Path(sys.argv[1]).write_text(
+              json.dumps({"commit": sys.argv[2], "execucao": sys.argv[3], "aparelho": sys.argv[4]}) + "\n",
+              encoding="utf-8",
+          )
+          PY
 
       - name: Remover simulador reservado
         if: always()
@@ -182,7 +174,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: placar-resultado-${{ matrix.family }}
-          path: ${{ env.JOB_FOLDER }}/results/${{ matrix.family }}.json
+          path: |
+            ${{ env.JOB_FOLDER }}/results/${{ matrix.family }}.json
+            ${{ env.JOB_FOLDER }}/results/${{ matrix.family }}.meta.json
           retention-days: 7
           if-no-files-found: error
 
@@ -196,13 +190,14 @@ jobs:
 
   report:
     needs: [plan, simulator]
-    if: needs.plan.outputs.run_mac == 'true'
+    if: github.event_name != 'pull_request' && needs.plan.outputs.run_mac == 'true'
     name: Publicar placar final
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
@@ -227,8 +222,12 @@ jobs:
             --project ios/project.yml \
             --configuration "${{ needs.plan.outputs.configuration }}" \
             --scan-project-tests \
+            --commit "$GITHUB_SHA" \
+            --execucao "$GITHUB_RUN_ID" \
             --iphone "$RUNNER_TEMP/results/iPhone.json" \
+            --iphone-meta "$RUNNER_TEMP/results/iPhone.meta.json" \
             --ipad "$RUNNER_TEMP/results/iPad.json" \
+            --ipad-meta "$RUNNER_TEMP/results/iPad.meta.json" \
             --provas ios/provas-aparelho.json \
             --json-out "$RUNNER_TEMP/placar.json"
 

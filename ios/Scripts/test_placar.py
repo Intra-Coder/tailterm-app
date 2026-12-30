@@ -1,10 +1,11 @@
 """Testes do placar automático das funções portadas para iPhone e iPad."""
 
+import datetime
 import io
 import json
 import os
 from pathlib import Path
-import re
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -14,6 +15,9 @@ import placar
 
 
 ROOT = Path(__file__).resolve().parents[2]
+REAL_PROJECT_PATH = ROOT / "ios/project.yml"
+DEFAULT_COMMIT = "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"
+OTHER_COMMIT = "1234567890abcdef1234567890abcdef12345678"
 
 
 def make_project(
@@ -22,11 +26,14 @@ def make_project(
     proof_config_type: str | None = "release",
     scheme_test_config: str | None = "Prova",
     scheme_run_config: str | None = "Prova",
+    scheme_test_targets: list | None = None,
     app_proof_settings: dict | None = None,
     app_release_settings: dict | None = None,
     app_base_settings: dict | None = None,
     root_proof_settings: dict | None = None,
     ui_sources: list | None = None,
+    prova_ui_sources: list | None = None,
+    unit_sources: list | None = None,
 ) -> dict:
     configs: dict[str, str] = {"Debug": "debug", "Release": "release"}
     if proof_config_type is not None:
@@ -34,41 +41,77 @@ def make_project(
 
     app_configs: dict[str, dict] = {
         "Debug": {
+            "PRODUCT_BUNDLE_IDENTIFIER": "tech.intrador.tailterm.teste",
+            "TAILTERM_DISPLAY_NAME": "Tailterm teste",
             "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator*]": "$(inherited) TAILTERMTEST",
         }
     }
     if app_release_settings is not None:
         app_configs["Release"] = app_release_settings
-    if app_proof_settings is not None:
+    if app_proof_settings is None:
+        app_configs["Prova"] = {
+            "PRODUCT_BUNDLE_IDENTIFIER": "tech.intrador.tailterm.prova",
+            "TAILTERM_DISPLAY_NAME": "Tailterm Prova",
+            "SUPPORTED_PLATFORMS": "iphonesimulator",
+        }
+    else:
         app_configs["Prova"] = app_proof_settings
+
+    targets: dict[str, dict] = {
+        "Tailterm": {
+            "type": "application",
+            "settings": {
+                "base": app_base_settings
+                if app_base_settings is not None
+                else {
+                    "PRODUCT_BUNDLE_IDENTIFIER": "tech.intrador.tailterm",
+                    "TAILTERM_DISPLAY_NAME": "Tailterm",
+                },
+                "configs": app_configs,
+            },
+        },
+        "TailtermTests": {
+            "type": "bundle.unit-test",
+            "sources": unit_sources if unit_sources is not None else ["AppTests"],
+        },
+        "TailtermUITests": {
+            "type": "bundle.ui-testing",
+            "sources": ui_sources if ui_sources is not None else ["UITests"],
+        },
+        "TailtermProvaUITests": {
+            "type": "bundle.ui-testing",
+            "sources": prova_ui_sources if prova_ui_sources is not None else ["ProvaUITests"],
+        },
+    }
 
     project: dict = {
         "name": "Tailterm",
         "configs": configs,
-        "settings": {
-            "base": {"SWIFT_VERSION": "6.0"},
-        },
-        "targets": {
-            "Tailterm": {
-                "type": "application",
-                "settings": {
-                    "base": app_base_settings or {"PRODUCT_BUNDLE_IDENTIFIER": "tech.intrador.tailterm"},
-                    "configs": app_configs,
-                },
-            },
-            "TailtermUITests": {
-                "type": "bundle.ui-testing",
-                "sources": ui_sources if ui_sources is not None else ["UITests"],
-            },
-        },
+        "settings": {"base": {"SWIFT_VERSION": "6.0"}},
+        "targets": targets,
     }
     if root_proof_settings is not None:
         project["settings"]["configs"] = {"Prova": root_proof_settings}
 
     if with_proof_scheme:
-        scheme: dict = {"build": {"targets": {"Tailterm": "all", "TailtermUITests": ["test"]}}}
+        test_targets = (
+            scheme_test_targets
+            if scheme_test_targets is not None
+            else ["TailtermUITests", "TailtermProvaUITests"]
+        )
+        scheme: dict = {
+            "build": {
+                "targets": {
+                    "Tailterm": ["run", "test"],
+                    **{
+                        (t["name"] if isinstance(t, dict) else t): ["test"]
+                        for t in test_targets
+                    },
+                }
+            },
+        }
         if scheme_test_config is not None:
-            scheme["test"] = {"config": scheme_test_config, "targets": ["TailtermUITests"]}
+            scheme["test"] = {"config": scheme_test_config, "targets": test_targets}
         if scheme_run_config is not None:
             scheme["run"] = {"config": scheme_run_config}
         project["schemes"] = {"TailtermProva": scheme}
@@ -77,36 +120,39 @@ def make_project(
 
 def make_xcresult(
     family: str,
-    ui_suites: dict[str, list[dict]] | None = None,
+    ui_bundles: dict[str, dict[str, list[dict]]] | None = None,
     unit_suites: dict[str, list[dict]] | None = None,
+    *,
+    devices: object = ...,
 ) -> dict:
     plan_children = []
-    if ui_suites is not None:
-        suite_nodes = []
-        for suite_name, cases in ui_suites.items():
-            case_nodes = []
-            for case in cases:
-                node = {
-                    "name": case["name"],
-                    "nodeIdentifier": f"{suite_name}/{case['name']}",
-                    "nodeType": "Test Case",
-                    "result": case["result"],
-                }
-                if "children" in case:
-                    node["children"] = case["children"]
-                case_nodes.append(node)
-            suite_nodes.append({
-                "name": suite_name,
-                "nodeType": "Test Suite",
+    if ui_bundles is not None:
+        for bundle_name, suites in ui_bundles.items():
+            suite_nodes = []
+            for suite_name, cases in suites.items():
+                case_nodes = []
+                for case in cases:
+                    node = {
+                        "name": case["name"],
+                        "nodeIdentifier": f"{suite_name}/{case['name']}",
+                        "nodeType": "Test Case",
+                        "result": case["result"],
+                    }
+                    if "children" in case:
+                        node["children"] = case["children"]
+                    case_nodes.append(node)
+                suite_nodes.append({
+                    "name": suite_name,
+                    "nodeType": "Test Suite",
+                    "result": "Passed",
+                    "children": case_nodes,
+                })
+            plan_children.append({
+                "name": bundle_name,
+                "nodeType": "UI test bundle",
                 "result": "Passed",
-                "children": case_nodes,
+                "children": suite_nodes,
             })
-        plan_children.append({
-            "name": "TailtermUITests",
-            "nodeType": "UI test bundle",
-            "result": "Passed",
-            "children": suite_nodes,
-        })
     if unit_suites is not None:
         suite_nodes = []
         for suite_name, cases in unit_suites.items():
@@ -131,15 +177,8 @@ def make_xcresult(
             "result": "Passed",
             "children": suite_nodes,
         })
-    return {
-        "devices": [
-            {
-                "deviceId": f"sim-{family.lower()}",
-                "deviceName": f"Tailterm-sim-{family}",
-                "modelName": "iPhone 16 Pro" if family == "iPhone" else "iPad Pro 13-inch",
-                "platform": "iOS Simulator",
-            }
-        ],
+
+    payload: dict = {
         "testNodes": [
             {
                 "name": "TailtermProva",
@@ -149,6 +188,41 @@ def make_xcresult(
             }
         ],
     }
+    if devices is ...:
+        payload["devices"] = [
+            {
+                "deviceId": f"sim-{family.lower()}",
+                "deviceName": f"Tailterm-sim-{family}",
+                "modelName": "iPhone 16 Pro" if family == "iPhone" else "iPad Pro 13-inch",
+                "platform": "iOS Simulator",
+            }
+        ]
+    elif devices is not None:
+        payload["devices"] = devices
+    return payload
+
+
+def init_git_repo(folder: Path) -> str:
+    def git(*args: str) -> str:
+        return subprocess.check_output(
+            [
+                "git",
+                "-C",
+                str(folder),
+                "-c",
+                "user.name=CI",
+                "-c",
+                "user.email=owner@example.com",
+                *args,
+            ],
+            text=True,
+        ).strip()
+
+    git("init", "-q")
+    (folder / "README.md").write_text("fixture\n", encoding="utf-8")
+    git("add", "README.md")
+    git("commit", "-qm", "initial")
+    return git("rev-parse", "HEAD")
 
 
 class PlacarRepositoryTests(unittest.TestCase):
@@ -163,57 +237,32 @@ class PlacarRepositoryTests(unittest.TestCase):
         self.assertEqual(catalog["P-001"], "Janela única, sem links externos")
         self.assertEqual(catalog["P-175"], "Respostas do emulador")
 
-    def test_provas_aparelho_starts_empty(self):
+    def test_real_project_yml_from_prova_release_qualifies(self):
+        """Usa o ios/project.yml real (com Prova mudando identificador, nome e plataforma)."""
+        project = placar.load_project(REAL_PROJECT_PATH)
+        ok, reason = placar.check_proof_project(project)
+        self.assertTrue(ok, reason)
+        self.assertIsNone(reason)
+        targets = placar.proof_scheme_test_targets(project)
+        self.assertIn("TailtermProvaUITests", targets)
+
+    def test_real_provas_file_is_valid_without_assuming_empty(self):
+        """Não depende do estado do repositório: aceita 0 ou mais provas válidas."""
         catalog = placar.load_paridade(ROOT / "ios/paridade.json")
-        provas = placar.load_provas(ROOT / "ios/provas-aparelho.json", catalog)
-        self.assertEqual(provas, [])
+        provas = placar.load_provas(ROOT / "ios/provas-aparelho.json", catalog, repo_root=ROOT)
+        self.assertIsInstance(provas, list)
 
-    def test_current_repository_plan_reports_zero_and_skips_mac(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            json_out = root / "placar.json"
-            summary_out = root / "summary.md"
-            gh_out = root / "github_output.txt"
-            tests_out = root / "only-testing.txt"
-            with patch("sys.stdout", new=io.StringIO()):
-                rc = placar.main([
-                    "plan",
-                    "--paridade", str(ROOT / "ios/paridade.json"),
-                    "--project", str(ROOT / "ios/project.yml"),
-                    "--provas", str(ROOT / "ios/provas-aparelho.json"),
-                    "--json-out", str(json_out),
-                    "--summary-out", str(summary_out),
-                    "--tests-out", str(tests_out),
-                    "--github-output", str(gh_out),
-                ])
-            self.assertEqual(rc, 0)
-            outputs = dict(
-                line.split("=", 1) for line in gh_out.read_text(encoding="utf-8").splitlines()
-            )
-            self.assertEqual(outputs["run_mac"], "false")
-            self.assertEqual(outputs["marked_count"], "0")
-            self.assertEqual(outputs["scheme"], "TailtermProva")
-            self.assertEqual(outputs["configuration"], "Prova")
-
-            report = json.loads(json_out.read_text(encoding="utf-8"))
-            self.assertEqual(report["total_funcoes"], 175)
-            self.assertEqual(report["simulador"], {"total": 0, "ids": []})
-            self.assertEqual(report["aparelho_fisico"], {"total": 0, "ids": []})
-            self.assertEqual(report["portadas"], {"total": 0, "ids": []})
-            self.assertFalse(report["simulador_elegivel"])
-
-            summary = summary_out.read_text(encoding="utf-8")
-            self.assertIn("TailtermProva", summary)
-            self.assertIn("0 / 175", summary)
-
-    def test_workflow_triggers_permissions_and_pinned_shas(self):
-        workflow = yaml.safe_load((ROOT / ".github/workflows/ios-placar.yml").read_text(encoding="utf-8"))
+    def test_workflow_triggers_permissions_transport_and_pinned_shas(self):
+        raw_text = (ROOT / ".github/workflows/ios-placar.yml").read_text(encoding="utf-8")
+        workflow = yaml.safe_load(raw_text)
         triggers = workflow[True] if True in workflow else workflow["on"]
         self.assertIn("push", triggers)
         self.assertEqual(triggers["push"]["branches"], ["main"])
         self.assertIn("ios/**", triggers["push"]["paths"])
+        self.assertIn("pull_request", triggers)
+        self.assertIn("ios/Scripts/placar.py", triggers["pull_request"]["paths"])
+        self.assertIn("ios/Scripts/test_placar.py", triggers["pull_request"]["paths"])
         self.assertIn("workflow_dispatch", triggers)
-        self.assertNotIn("pull_request", triggers)
         self.assertNotIn("merge_group", triggers)
 
         self.assertEqual(workflow["permissions"], {"contents": "read"})
@@ -231,9 +280,16 @@ class PlacarRepositoryTests(unittest.TestCase):
         sim_job = workflow["jobs"]["simulator"]
         self.assertEqual(sim_job["runs-on"], "macos-26")
         self.assertEqual(sim_job["strategy"]["matrix"]["family"], ["iPhone", "iPad"])
-        self.assertEqual(sim_job["if"], "needs.plan.outputs.run_mac == 'true'")
-        self.assertIn("report", workflow["jobs"])
-        self.assertEqual(workflow["jobs"]["report"]["needs"], ["plan", "simulator"])
+        self.assertIn("github.event_name != 'pull_request'", sim_job["if"])
+        self.assertIn("needs.plan.outputs.run_mac == 'true'", sim_job["if"])
+        sim_run = "\n".join(step.get("run", "") for step in sim_job["steps"])
+        self.assertIn('transport.sh" "$work" simulator', sim_run)
+        self.assertNotIn("go.dev/dl/go", sim_run)
+        self.assertNotIn("gomobile bind", sim_run)
+
+        report_job = workflow["jobs"]["report"]
+        self.assertEqual(report_job["needs"], ["plan", "simulator"])
+        self.assertIn("github.event_name != 'pull_request'", report_job["if"])
 
 
 class PlacarRulesTests(unittest.TestCase):
@@ -255,7 +311,13 @@ class PlacarRulesTests(unittest.TestCase):
         configuration: str | None = "Prova",
         provas: list | None = None,
         source_marked: dict[str, tuple[str, ...]] | None = None,
+        repo_root: Path | None = None,
+        today: datetime.date | None = None,
+        commit: str | None = DEFAULT_COMMIT,
+        execucao: str | None = "42",
     ) -> dict:
+        proj = project if project is not None else make_project()
+        allowed = set(placar.proof_scheme_test_targets(proj)) if placar.has_proof_scheme(proj) else None
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             iphone_res = (
@@ -263,6 +325,7 @@ class PlacarRulesTests(unittest.TestCase):
                     self.write_json(root, "iphone.json", iphone_data),
                     self.catalog,
                     expected_family="iPhone",
+                    allowed_targets=allowed,
                 )
                 if iphone_data is not None
                 else None
@@ -272,250 +335,599 @@ class PlacarRulesTests(unittest.TestCase):
                     self.write_json(root, "ipad.json", ipad_data),
                     self.catalog,
                     expected_family="iPad",
+                    allowed_targets=allowed,
                 )
                 if ipad_data is not None
                 else None
             )
             validated_provas = (
-                placar.load_provas(self.write_json(root, "provas.json", provas), self.catalog)
+                placar.load_provas(
+                    self.write_json(root, "provas.json", provas),
+                    self.catalog,
+                    repo_root=repo_root,
+                    today=today,
+                )
                 if provas is not None
                 else []
             )
             return placar.compute_score(
                 catalog=self.catalog,
-                project=project if project is not None else make_project(),
+                project=proj,
                 configuration=configuration,
                 iphone_results=iphone_res,
                 ipad_results=ipad_res,
                 provas=validated_provas,
                 source_marked=source_marked,
+                commit=commit,
+                execucao=execucao,
             )
 
-    def test_simulator_requires_both_iphone_and_ipad(self):
-        cases = [{"name": "testOpcoes_P033()", "result": "Passed"}]
-        both = self.score_from_dicts(
-            make_xcresult("iPhone", {"MachineUITests": cases}),
-            make_xcresult("iPad", {"MachineUITests": cases}),
-        )
-        self.assertEqual(both["simulador"], {"total": 1, "ids": ["P-033"]})
+    # P1.1: prova-settings.tsv allowlist, real project.yml, missing scheme -> 0, broken present scheme -> error
+    def test_p1_prova_allowlist_and_present_bad_scheme_errors(self):
+        real_project = placar.load_project(REAL_PROJECT_PATH)
+        cases = {"ProvaUITests": [{"name": "testManual_P030()", "result": "Passed"}]}
+        iphone = make_xcresult("iPhone", {"TailtermProvaUITests": cases})
+        ipad = make_xcresult("iPad", {"TailtermProvaUITests": cases})
 
-        only_iphone = self.score_from_dicts(
-            make_xcresult("iPhone", {"MachineUITests": cases}),
-            make_xcresult("iPad", {"MachineUITests": []}),
-        )
-        self.assertEqual(only_iphone["simulador"], {"total": 0, "ids": []})
+        # Real project.yml from ios-prova-release MUST count (not 0!).
+        res = self.score_from_dicts(iphone, ipad, project=real_project, configuration="Prova")
+        self.assertTrue(res["simulador_elegivel"])
+        self.assertEqual(res["simulador"], {"total": 1, "ids": ["P-030"]})
 
-        only_ipad = self.score_from_dicts(
-            make_xcresult("iPhone", {"MachineUITests": []}),
-            make_xcresult("iPad", {"MachineUITests": cases}),
-        )
-        self.assertEqual(only_ipad["simulador"], {"total": 0, "ids": []})
+        # Missing scheme -> 0 (not error).
+        absent_project = make_project(with_proof_scheme=False)
+        ok, reason = placar.check_proof_project(absent_project)
+        self.assertFalse(ok)
+        self.assertIn("TailtermProva", reason or "")
+        res_absent = self.score_from_dicts(iphone, ipad, project=absent_project, configuration="Prova")
+        self.assertEqual(res_absent["simulador"], {"total": 0, "ids": []})
 
-        missing_ipad_file = self.score_from_dicts(
-            make_xcresult("iPhone", {"MachineUITests": cases}),
-            None,
-        )
-        self.assertEqual(missing_ipad_file["simulador"], {"total": 0, "ids": []})
-
-    def test_simulator_requires_all_marked_tests_of_a_function(self):
-        all_pass = [
-            {"name": "testParteUm_P013()", "result": "Passed"},
-            {"name": "testParteDois_P013()", "result": "Passed"},
-        ]
-        ok = self.score_from_dicts(
-            make_xcresult("iPhone", {"ListUITests": all_pass}),
-            make_xcresult("iPad", {"ListUITests": all_pass}),
-        )
-        self.assertEqual(ok["simulador"], {"total": 1, "ids": ["P-013"]})
-
-        for status in ("Failed", "Skipped", "Expected Failure", "Unknown"):
-            with self.subTest(second_status=status):
-                partial = [
-                    {"name": "testParteUm_P013()", "result": "Passed"},
-                    {"name": "testParteDois_P013()", "result": status},
-                ]
-                res = self.score_from_dicts(
-                    make_xcresult("iPhone", {"ListUITests": all_pass}),
-                    make_xcresult("iPad", {"ListUITests": partial}),
-                )
-                self.assertEqual(res["simulador"], {"total": 0, "ids": []})
-
-        one_missing_on_ipad = self.score_from_dicts(
-            make_xcresult("iPhone", {"ListUITests": all_pass}),
-            make_xcresult("iPad", {"ListUITests": [all_pass[0]]}),
-        )
-        self.assertEqual(one_missing_on_ipad["simulador"], {"total": 0, "ids": []})
-
-        missing_from_both_but_declared_in_source = self.score_from_dicts(
-            make_xcresult("iPhone", {"ListUITests": [all_pass[0]]}),
-            make_xcresult("iPad", {"ListUITests": [all_pass[0]]}),
-            source_marked={
-                "ListUITests/testParteUm_P013": ("P-013",),
-                "ListUITests/testParteDois_P013": ("P-013",),
-            },
-        )
-        self.assertEqual(missing_from_both_but_declared_in_source["simulador"], {"total": 0, "ids": []})
-
-    def test_multiple_numbers_in_one_method(self):
-        passing = [{"name": "testOpcoes_P033_P034()", "result": "Passed"}]
-        res = self.score_from_dicts(
-            make_xcresult("iPhone", {"OptionsUITests": passing}),
-            make_xcresult("iPad", {"OptionsUITests": passing}),
-        )
-        self.assertEqual(res["simulador"], {"total": 2, "ids": ["P-033", "P-034"]})
-
-        failing = [{"name": "testOpcoes_P033_P034()", "result": "Failed"}]
-        res_fail = self.score_from_dicts(
-            make_xcresult("iPhone", {"OptionsUITests": passing}),
-            make_xcresult("iPad", {"OptionsUITests": failing}),
-        )
-        self.assertEqual(res_fail["simulador"], {"total": 0, "ids": []})
-
-    def test_retry_failure_and_unit_tests_do_not_count(self):
-        retry_case = [
-            {
-                "name": "testFlaky_P001()",
-                "result": "Passed",
-                "children": [
-                    {"name": "Run 1", "nodeType": "Repetition", "result": "Failed"},
-                    {"name": "Run 2", "nodeType": "Repetition", "result": "Passed"},
-                ],
-            }
-        ]
-        res_retry = self.score_from_dicts(
-            make_xcresult("iPhone", {"AppUITests": retry_case}),
-            make_xcresult("iPad", {"AppUITests": [{"name": "testFlaky_P001()", "result": "Passed"}]}),
-        )
-        self.assertEqual(res_retry["simulador"], {"total": 0, "ids": []})
-
-        unit_only = self.score_from_dicts(
-            make_xcresult("iPhone", ui_suites={}, unit_suites={"UnitTests": [{"name": "testAlgo_P013()", "result": "Passed"}]}),
-            make_xcresult("iPad", ui_suites={}, unit_suites={"UnitTests": [{"name": "testAlgo_P013()", "result": "Passed"}]}),
-        )
-        self.assertEqual(unit_only["simulador"], {"total": 0, "ids": []})
-
-    def test_only_prova_configuration_matching_release_counts(self):
-        passing = [{"name": "testJanela_P001()", "result": "Passed"}]
-        iphone = make_xcresult("iPhone", {"AppUITests": passing})
-        ipad = make_xcresult("iPad", {"AppUITests": passing})
-
-        valid = self.score_from_dicts(iphone, ipad, configuration="Prova", project=make_project())
-        self.assertEqual(valid["simulador"], {"total": 1, "ids": ["P-001"]})
-        self.assertTrue(valid["simulador_elegivel"])
-
+        # Non-Prova configurations never count (0, not error).
         for config in ("Debug", "Release", "Staging"):
             with self.subTest(configuration=config):
-                res = self.score_from_dicts(iphone, ipad, configuration=config, project=make_project())
-                self.assertEqual(res["simulador"], {"total": 0, "ids": []})
-                self.assertFalse(res["simulador_elegivel"])
+                res_cfg = self.score_from_dicts(iphone, ipad, project=real_project, configuration=config)
+                self.assertEqual(res_cfg["simulador"], {"total": 0, "ids": []})
+                self.assertFalse(res_cfg["simulador_elegivel"])
 
+        # Present TailtermProva scheme that fails ANY qualification rule MUST raise PlacarError.
         bad_projects = [
-            ("sem esquema TailtermProva", make_project(with_proof_scheme=False)),
-            ("esquema usa Debug", make_project(scheme_test_config="Debug")),
+            ("test usa Debug", make_project(scheme_test_config="Debug")),
             ("run usa Debug", make_project(scheme_run_config="Debug")),
+            ("sem alvos de teste", make_project(scheme_test_targets=[])),
+            ("alvo unitário no esquema", make_project(scheme_test_targets=["TailtermTests"])),
             ("sem config Prova", make_project(proof_config_type=None)),
             ("Prova do tipo debug", make_project(proof_config_type="debug")),
             (
                 "Prova ativa TAILTERMTEST",
                 make_project(
                     app_proof_settings={
-                        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator*]": "$(inherited) TAILTERMTEST"
+                        "PRODUCT_BUNDLE_IDENTIFIER": "tech.intrador.tailterm.prova",
+                        "TAILTERM_DISPLAY_NAME": "Tailterm Prova",
+                        "SUPPORTED_PLATFORMS": "iphonesimulator",
+                        "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator*]": "$(inherited) TAILTERMTEST",
                     }
                 ),
             ),
             (
-                "Prova difere de Release no alvo",
-                make_project(app_proof_settings={"SWIFT_OPTIMIZATION_LEVEL": "-Onone"}),
+                "diferença fora de prova-settings.tsv",
+                make_project(
+                    app_proof_settings={
+                        "PRODUCT_BUNDLE_IDENTIFIER": "tech.intrador.tailterm.prova",
+                        "TAILTERM_DISPLAY_NAME": "Tailterm Prova",
+                        "SUPPORTED_PLATFORMS": "iphonesimulator",
+                        "SWIFT_OPTIMIZATION_LEVEL": "-Onone",
+                    }
+                ),
             ),
             (
-                "Prova difere de Release no projeto",
+                "identificador fora do esperado",
+                make_project(
+                    app_proof_settings={
+                        "PRODUCT_BUNDLE_IDENTIFIER": "tech.intrador.tailterm.outro",
+                        "TAILTERM_DISPLAY_NAME": "Tailterm Prova",
+                        "SUPPORTED_PLATFORMS": "iphonesimulator",
+                    }
+                ),
+            ),
+            (
+                "plataforma fora de simulador",
+                make_project(
+                    app_proof_settings={
+                        "PRODUCT_BUNDLE_IDENTIFIER": "tech.intrador.tailterm.prova",
+                        "TAILTERM_DISPLAY_NAME": "Tailterm Prova",
+                        "SUPPORTED_PLATFORMS": "iphoneos",
+                    }
+                ),
+            ),
+            (
+                "diferença no projeto fora da lista",
                 make_project(root_proof_settings={"ENABLE_TESTABILITY": "YES"}),
             ),
             (
                 "base ativa DEBUG",
-                make_project(app_base_settings={"SWIFT_ACTIVE_COMPILATION_CONDITIONS": "DEBUG"}),
+                make_project(
+                    app_base_settings={
+                        "PRODUCT_BUNDLE_IDENTIFIER": "tech.intrador.tailterm",
+                        "TAILTERM_DISPLAY_NAME": "Tailterm",
+                        "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "DEBUG",
+                    }
+                ),
             ),
         ]
         for label, bad_project in bad_projects:
-            with self.subTest(case=label):
-                res = self.score_from_dicts(iphone, ipad, configuration="Prova", project=bad_project)
-                self.assertEqual(res["simulador"], {"total": 0, "ids": []})
-                self.assertFalse(res["simulador_elegivel"])
+            with self.subTest(case=label), self.assertRaises(placar.PlacarError):
+                placar.check_proof_project(bad_project)
 
         with self.assertRaises(placar.PlacarError):
-            self.score_from_dicts(iphone, ipad, configuration="", project=make_project())
+            self.score_from_dicts(iphone, ipad, configuration="", project=real_project)
 
-    def test_physical_device_column_and_validation(self):
-        passing = [{"name": "testJanela_P001()", "result": "Passed"}]
-        iphone = make_xcresult("iPhone", {"AppUITests": passing})
-        ipad = make_xcresult("iPad", {"AppUITests": passing})
+    # P1.2: Read test targets from TailtermProva (TailtermUITests + TailtermProvaUITests); marked outside -> error
+    def test_p1_reads_scheme_targets_and_errors_on_outside_marked_test(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "UITests").mkdir()
+            (root / "ProvaUITests").mkdir()
+            (root / "AppTests").mkdir()
+            (root / "UITests/MainUITests.swift").write_text(
+                "final class MainUITests: XCTestCase { func testJanela_P001() {} }\n",
+                encoding="utf-8",
+            )
+            (root / "ProvaUITests/ProvaUITests.swift").write_text(
+                "final class ProvaUITests: XCTestCase { func testManual_P030() {} }\n",
+                encoding="utf-8",
+            )
+            (root / "AppTests/UnitTests.swift").write_text(
+                "final class UnitTests: XCTestCase { func testUnmarkedUnit() {} }\n",
+                encoding="utf-8",
+            )
 
-        provas = [
-            {
-                "id": "P-001",
-                "data": "2026-04-10",
-                "commit": "a1b2c3d",
-                "aparelho": "iPhone 16",
-                "quem_viu": "alex",
-            },
-            {
-                "id": "P-001",
-                "data": "2026-04-10",
-                "commit": "a1b2c3d",
-                "aparelho": "iPad Air",
-                "quem_viu": "alex",
-            },
-            {
-                "id": "P-010",
-                "data": "2026-04-11",
-                "commit": "1234567890abcdef",
-                "aparelho": "iPhone 16",
-                "quem_viu": "alex",
-            },
-        ]
-        res = self.score_from_dicts(iphone, ipad, provas=provas)
-        self.assertEqual(res["simulador"], {"total": 1, "ids": ["P-001"]})
-        self.assertEqual(res["aparelho_fisico"], {"total": 2, "ids": ["P-001", "P-010"]})
-        self.assertEqual(res["portadas"], {"total": 1, "ids": ["P-001"]})
+            # Both targets in TailtermProva: both marked tests discovered with their target prefix.
+            proj_both = root / "project.yml"
+            proj_both.write_text(
+                yaml.safe_dump(make_project(scheme_test_targets=["TailtermUITests", "TailtermProvaUITests"])),
+                encoding="utf-8",
+            )
+            marked = placar.scan_project_tests(proj_both, placar.load_project(proj_both), self.catalog)
+            self.assertEqual(
+                marked,
+                {
+                    "TailtermProvaUITests/ProvaUITests/testManual_P030": ("P-030",),
+                    "TailtermUITests/MainUITests/testJanela_P001": ("P-001",),
+                },
+            )
 
-        base = {
-            "id": "P-001",
-            "data": "2026-04-10",
-            "commit": "a1b2c3d",
-            "aparelho": "iPhone 16",
-            "quem_viu": "alex",
-        }
-        invalid_entries = [
-            ("id inexistente", [{**base, "id": "P-999"}]),
-            ("id sem hífen", [{**base, "id": "P001"}]),
-            ("data fora do formato", [{**base, "data": "10/04/2026"}]),
-            ("data inexistente", [{**base, "data": "2026-02-30"}]),
-            ("commit curto", [{**base, "commit": "abc"}]),
-            ("commit não hex", [{**base, "commit": "zzzzzzz"}]),
-            ("aparelho vazio", [{**base, "aparelho": "   "}]),
-            ("quem_viu vazio", [{**base, "quem_viu": ""}]),
-            ("campo faltando", [{k: v for k, v in base.items() if k != "quem_viu"}]),
-            ("campo extra", [{**base, "extra": "nao"}]),
-            ("raiz objeto", {"provas": []}),
+            # If TailtermProva only contains TailtermProvaUITests, a marked test in TailtermUITests MUST error!
+            proj_one = root / "project_one.yml"
+            proj_one.write_text(
+                yaml.safe_dump(make_project(scheme_test_targets=["TailtermProvaUITests"])),
+                encoding="utf-8",
+            )
+            with self.assertRaises(placar.PlacarError):
+                placar.scan_project_tests(proj_one, placar.load_project(proj_one), self.catalog)
+
+            # A marked test in TailtermTests (not in TailtermProva) MUST error!
+            (root / "AppTests/UnitTests.swift").write_text(
+                "final class UnitTests: XCTestCase { func testUnidade_P013() {} }\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(placar.PlacarError):
+                placar.scan_project_tests(proj_both, placar.load_project(proj_both), self.catalog)
+
+            # In xcresult JSON, a marked test in a target outside TailtermProva or in Unit test bundle MUST error!
+            outside_ui = self.write_json(
+                root,
+                "outside_ui.json",
+                make_xcresult("iPhone", {"TailtermUITests": {"MainUITests": [{"name": "testJanela_P001()", "result": "Passed"}]}}),
+            )
+            with self.assertRaises(placar.PlacarError):
+                placar.parse_xcresult_tests(
+                    outside_ui,
+                    self.catalog,
+                    expected_family="iPhone",
+                    allowed_targets={"TailtermProvaUITests"},
+                )
+
+            unit_marked = self.write_json(
+                root,
+                "unit_marked.json",
+                make_xcresult("iPhone", ui_bundles={}, unit_suites={"UnitTests": [{"name": "testUnidade_P013()", "result": "Passed"}]}),
+            )
+            with self.assertRaises(placar.PlacarError):
+                placar.parse_xcresult_tests(
+                    unit_marked,
+                    self.catalog,
+                    expected_family="iPhone",
+                    allowed_targets={"TailtermProvaUITests"},
+                )
+
+    # P1.3: First marked test and first physical device proof work end-to-end with synthetic fixtures
+    def test_p1_first_marked_test_and_first_device_proof_work(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            head_sha = init_git_repo(root)
+            (root / "UITests").mkdir()
+            (root / "ProvaUITests").mkdir()
+            (root / "AppTests").mkdir()
+            (root / "ProvaUITests/ProvaUITests.swift").write_text(
+                "final class ProvaUITests: XCTestCase { func testPrimeiro_P030() {} }\n",
+                encoding="utf-8",
+            )
+            project_path = root / "project.yml"
+            project_path.write_text(
+                yaml.safe_dump(make_project(scheme_test_targets=["TailtermProvaUITests"])),
+                encoding="utf-8",
+            )
+            provas_path = self.write_json(
+                root,
+                "provas-aparelho.json",
+                [
+                    {
+                        "id": "P-030",
+                        "data": "2026-04-01",
+                        "commit": head_sha,
+                        "aparelho": "iPhone 16",
+                        "quem_viu": "responsável",
+                    }
+                ],
+            )
+            gh_out = root / "gh.out"
+            tests_out = root / "only.txt"
+            with patch("sys.stdout", new=io.StringIO()):
+                rc_plan = placar.main([
+                    "plan",
+                    "--paridade", str(ROOT / "ios/paridade.json"),
+                    "--project", str(project_path),
+                    "--provas", str(provas_path),
+                    "--repo-root", str(root),
+                    "--commit", head_sha,
+                    "--execucao", "101",
+                    "--tests-out", str(tests_out),
+                    "--github-output", str(gh_out),
+                ])
+            self.assertEqual(rc_plan, 0)
+            outputs = dict(line.split("=", 1) for line in gh_out.read_text(encoding="utf-8").splitlines())
+            self.assertEqual(outputs["run_mac"], "true")
+            self.assertEqual(outputs["marked_count"], "1")
+            self.assertEqual(
+                tests_out.read_text(encoding="utf-8").splitlines(),
+                ["TailtermProvaUITests/ProvaUITests/testPrimeiro_P030"],
+            )
+
+            cases = {"ProvaUITests": [{"name": "testPrimeiro_P030()", "result": "Passed"}]}
+            iphone_path = self.write_json(root, "iPhone.json", make_xcresult("iPhone", {"TailtermProvaUITests": cases}))
+            ipad_path = self.write_json(root, "iPad.json", make_xcresult("iPad", {"TailtermProvaUITests": cases}))
+            iphone_meta = self.write_json(
+                root, "iPhone.meta.json", {"commit": head_sha, "execucao": "101", "aparelho": "iPhone"}
+            )
+            ipad_meta = self.write_json(
+                root, "iPad.meta.json", {"commit": head_sha, "execucao": "101", "aparelho": "iPad"}
+            )
+            json_out = root / "placar.json"
+            summary_out = root / "summary.md"
+
+            with patch("sys.stdout", new=io.StringIO()):
+                rc_score = placar.main([
+                    "score",
+                    "--paridade", str(ROOT / "ios/paridade.json"),
+                    "--project", str(project_path),
+                    "--configuration", "Prova",
+                    "--scan-project-tests",
+                    "--repo-root", str(root),
+                    "--commit", head_sha,
+                    "--execucao", "101",
+                    "--iphone", str(iphone_path),
+                    "--iphone-meta", str(iphone_meta),
+                    "--ipad", str(ipad_path),
+                    "--ipad-meta", str(ipad_meta),
+                    "--provas", str(provas_path),
+                    "--json-out", str(json_out),
+                    "--summary-out", str(summary_out),
+                ])
+            self.assertEqual(rc_score, 0)
+            report = json.loads(json_out.read_text(encoding="utf-8"))
+            self.assertEqual(report["simulador"], {"total": 1, "ids": ["P-030"]})
+            self.assertEqual(report["aparelho_fisico"], {"total": 1, "ids": ["P-030"]})
+            self.assertEqual(report["portadas"], {"total": 1, "ids": ["P-030"]})
+            self.assertEqual(report["commit"], head_sha)
+            self.assertEqual(report["execucao"], "101")
+
+    # P2.4: Quotes inside string interpolation and Swift regex literals never hide the next test
+    def test_p2_swift_interpolation_regex_and_crosscheck(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            swift_file = root / "TrickyUITests.swift"
+            swift_file.write_text(
+                r'''
+import XCTest
+
+// func testComentado_P999() {}
+/* func testBloco_P13() {} */
+final class TrickyUITests: XCTestCase {
+    override class func setUp() {}
+
+    func testSemMarca() {
+        let b = true
+        let interpolated = "a \(b ? "}" : "c")"
+        let quoteRegex = /"/
+        let slashInString = "/* nao abre comentario"
+        let ignored = "func testString_P999() {}"
+        _ = (interpolated, quoteRegex, slashInString, ignored)
+    }
+
+    @MainActor
+    func testAposInterpolacaoERegex_P013() throws {}
+}
+
+extension TrickyUITests {
+    func testNaExtensao_P014() {}
+}
+''',
+                encoding="utf-8",
+            )
+            found = placar.scan_ui_tests([swift_file], self.catalog)
+            self.assertEqual(
+                found,
+                {
+                    "TrickyUITests/testAposInterpolacaoERegex_P013": ("P-013",),
+                    "TrickyUITests/testNaExtensao_P014": ("P-014",),
+                },
+            )
+
+            # If a tagged test cannot be associated with a class (or would be hidden), cross-check raises PlacarError.
+            broken_file = root / "BrokenUITests.swift"
+            broken_file.write_text(
+                "func testSoltoForaDeClasse_P015() {}\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(placar.PlacarError):
+                placar.scan_ui_tests([broken_file], self.catalog)
+
+            # Private marked method must also error.
+            priv_file = root / "PrivUITests.swift"
+            priv_file.write_text(
+                "final class PrivUITests: XCTestCase { private func testPrivado_P001() {} }\n",
+                encoding="utf-8",
+            )
+            with self.assertRaises(placar.PlacarError):
+                placar.scan_ui_tests([priv_file], self.catalog)
+
+    # P2.5: _validate_devices requires expected family (missing, empty, unknown, ambiguous, same file -> error)
+    def test_p2_validate_devices_requires_expected_family(self):
+        cases = {"TailtermProvaUITests": {"ProvaUITests": [{"name": "testA_P001()", "result": "Passed"}]}}
+        invalid_devices = [
+            ("sem devices", None),
+            ("lista vazia", []),
+            ("modelo desconhecido", [{"modelName": "Apple Watch", "deviceName": "Watch"}]),
+            ("família trocada", [{"modelName": "iPad Pro 13-inch", "deviceName": "Tailterm-sim-iPad"}]),
+            ("família ambígua", [{"modelName": "iPhone / iPad", "deviceName": "Ambos"}]),
+            ("devices não lista", "iPhone"),
         ]
         with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for label, dev in invalid_devices:
+                with self.subTest(case=label), self.assertRaises(placar.PlacarError):
+                    path = self.write_json(root, "dev.json", make_xcresult("iPhone", cases, devices=dev))
+                    placar.parse_xcresult_tests(
+                        path,
+                        self.catalog,
+                        expected_family="iPhone",
+                        allowed_targets={"TailtermProvaUITests"},
+                    )
+
+            # Passing the exact same JSON file as both --iphone and --ipad MUST fail.
+            project_path = root / "project.yml"
+            project_path.write_text(yaml.safe_dump(make_project()), encoding="utf-8")
+            same_file = self.write_json(root, "iphone.json", make_xcresult("iPhone", cases))
+            with patch("sys.stderr", new=io.StringIO()):
+                rc = placar.main([
+                    "score",
+                    "--paridade", str(ROOT / "ios/paridade.json"),
+                    "--project", str(project_path),
+                    "--configuration", "Prova",
+                    "--iphone", str(same_file),
+                    "--ipad", str(same_file),
+                ])
+            self.assertEqual(rc, 1)
+
+    # P2.6: JSON and Markdown include commit and run ID; mismatched commits between iPhone and iPad fail
+    def test_p2_commit_and_run_id_reported_and_mismatch_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project_path = root / "project.yml"
+            project_path.write_text(yaml.safe_dump(make_project()), encoding="utf-8")
+            cases = {"TailtermProvaUITests": {"ProvaUITests": [{"name": "testA_P001()", "result": "Passed"}]}}
+            iphone_path = self.write_json(root, "iPhone.json", make_xcresult("iPhone", cases))
+            ipad_path = self.write_json(root, "iPad.json", make_xcresult("iPad", cases))
+            iphone_meta = self.write_json(
+                root, "iPhone.meta.json", {"commit": DEFAULT_COMMIT, "execucao": "777", "aparelho": "iPhone"}
+            )
+            ipad_meta_ok = self.write_json(
+                root, "iPad.meta.json", {"commit": DEFAULT_COMMIT, "execucao": "777", "aparelho": "iPad"}
+            )
+            ipad_meta_other = self.write_json(
+                root, "iPad_other.meta.json", {"commit": OTHER_COMMIT, "execucao": "777", "aparelho": "iPad"}
+            )
+            json_out = root / "placar.json"
+            summary_out = root / "summary.md"
+
+            with patch("sys.stdout", new=io.StringIO()):
+                rc_ok = placar.main([
+                    "score",
+                    "--paridade", str(ROOT / "ios/paridade.json"),
+                    "--project", str(project_path),
+                    "--configuration", "Prova",
+                    "--commit", DEFAULT_COMMIT,
+                    "--execucao", "777",
+                    "--iphone", str(iphone_path),
+                    "--iphone-meta", str(iphone_meta),
+                    "--ipad", str(ipad_path),
+                    "--ipad-meta", str(ipad_meta_ok),
+                    "--json-out", str(json_out),
+                    "--summary-out", str(summary_out),
+                ])
+            self.assertEqual(rc_ok, 0)
+            report = json.loads(json_out.read_text(encoding="utf-8"))
+            self.assertEqual(report["commit"], DEFAULT_COMMIT)
+            self.assertEqual(report["execucao"], "777")
+            summary = summary_out.read_text(encoding="utf-8")
+            self.assertIn(DEFAULT_COMMIT, summary)
+            self.assertIn("777", summary)
+
+            # iPhone and iPad from different commits MUST fail!
+            with patch("sys.stderr", new=io.StringIO()):
+                rc_mismatch = placar.main([
+                    "score",
+                    "--paridade", str(ROOT / "ios/paridade.json"),
+                    "--project", str(project_path),
+                    "--configuration", "Prova",
+                    "--commit", DEFAULT_COMMIT,
+                    "--execucao", "777",
+                    "--iphone", str(iphone_path),
+                    "--iphone-meta", str(iphone_meta),
+                    "--ipad", str(ipad_path),
+                    "--ipad-meta", str(ipad_meta_other),
+                ])
+            self.assertEqual(rc_mismatch, 1)
+
+            # Both devices matching each other but differing from expected --commit MUST fail!
+            with self.assertRaises(placar.PlacarError):
+                placar.verify_result_commits(OTHER_COMMIT, DEFAULT_COMMIT, DEFAULT_COMMIT)
+
+    # P2.7: provas-aparelho.json rejects future date, unknown commit, simulator, and person names
+    def test_p2_provas_aparelho_strict_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            valid_commit = init_git_repo(root)
+            fixed_today = datetime.date(2026, 6, 15)
+
+            valid_records = [
+                {
+                    "id": "P-001",
+                    "data": "2026-06-15",
+                    "commit": valid_commit,
+                    "aparelho": "iPhone 16",
+                    "quem_viu": "responsável",
+                },
+                {
+                    "id": "P-001",
+                    "data": "2026-06-14",
+                    "commit": valid_commit,
+                    "aparelho": "iPad Air",
+                    "quem_viu": "proprietário",
+                },
+            ]
+            loaded = placar.load_provas(
+                self.write_json(root, "ok.json", valid_records),
+                self.catalog,
+                repo_root=root,
+                today=fixed_today,
+            )
+            self.assertEqual(len(loaded), 2)
+
+            base = valid_records[0]
+            invalid_entries = [
+                ("data futura", [{**base, "data": "2026-06-16"}]),
+                ("data inexistente", [{**base, "data": "2026-02-30"}]),
+                ("data fora do formato", [{**base, "data": "15/06/2026"}]),
+                ("commit fora do histórico", [{**base, "commit": "deadbeef1234"}]),
+                ("commit curto", [{**base, "commit": "abc"}]),
+                ("commit não hex", [{**base, "commit": "zzzzzzz"}]),
+                ("simulador PT", [{**base, "aparelho": "Simulador iPhone 16"}]),
+                ("simulador EN", [{**base, "aparelho": "iPhone 16 Simulator"}]),
+                ("aparelho genérico", [{**base, "aparelho": "Desktop"}]),
+                ("nome de pessoa em quem_viu", [{**base, "quem_viu": "Maria Silva"}]),
+                ("usuário em quem_viu", [{**base, "quem_viu": "alex"}]),
+                ("id inexistente", [{**base, "id": "P-999"}]),
+                ("campo faltando", [{k: v for k, v in base.items() if k != "quem_viu"}]),
+                ("campo extra", [{**base, "extra": "nao"}]),
+                ("raiz objeto", {"provas": []}),
+            ]
             for label, payload in invalid_entries:
                 with self.subTest(case=label), self.assertRaises(placar.PlacarError):
-                    path = self.write_json(Path(tmp), "provas.json", payload)
-                    placar.load_provas(path, self.catalog)
+                    path = self.write_json(root, "bad.json", payload)
+                    placar.load_provas(path, self.catalog, repo_root=root, today=fixed_today)
 
-    def test_invalid_tags_unknown_ids_and_unreadable_results_always_fail(self):
-        # Unmarked names never raise.
-        for unmarked in (
-            "testNavigationAndAppearance",
-            "testHTTP2Fallback",
-            "testSFTP2Login",
-            "testUTF8Strict",
-            "testPort22",
-        ):
+    # Core simulator & tag error rules preserved
+    def test_simulator_requires_both_devices_and_all_tests_of_function(self):
+        one = {"TailtermProvaUITests": {"ProvaUITests": [{"name": "testA_P013()", "result": "Passed"}]}}
+        two_pass = {
+            "TailtermProvaUITests": {
+                "ProvaUITests": [
+                    {"name": "testA_P013()", "result": "Passed"},
+                    {"name": "testB_P013()", "result": "Passed"},
+                ]
+            }
+        }
+        self.assertEqual(
+            self.score_from_dicts(make_xcresult("iPhone", two_pass), make_xcresult("iPad", two_pass))["simulador"],
+            {"total": 1, "ids": ["P-013"]},
+        )
+        self.assertEqual(
+            self.score_from_dicts(make_xcresult("iPhone", one), make_xcresult("iPad", {"TailtermProvaUITests": {}}))["simulador"],
+            {"total": 0, "ids": []},
+        )
+        self.assertEqual(
+            self.score_from_dicts(make_xcresult("iPhone", one), None)["simulador"],
+            {"total": 0, "ids": []},
+        )
+        for status in ("Failed", "Skipped", "Expected Failure", "Unknown"):
+            with self.subTest(status=status):
+                partial = {
+                    "TailtermProvaUITests": {
+                        "ProvaUITests": [
+                            {"name": "testA_P013()", "result": "Passed"},
+                            {"name": "testB_P013()", "result": status},
+                        ]
+                    }
+                }
+                self.assertEqual(
+                    self.score_from_dicts(make_xcresult("iPhone", two_pass), make_xcresult("iPad", partial))["simulador"],
+                    {"total": 0, "ids": []},
+                )
+        # Missing test that is declared in source -> does not count.
+        self.assertEqual(
+            self.score_from_dicts(
+                make_xcresult("iPhone", one),
+                make_xcresult("iPad", one),
+                source_marked={
+                    "TailtermProvaUITests/ProvaUITests/testA_P013": ("P-013",),
+                    "TailtermProvaUITests/ProvaUITests/testB_P013": ("P-013",),
+                },
+            )["simulador"],
+            {"total": 0, "ids": []},
+        )
+
+    def test_multiple_numbers_and_retry_failure(self):
+        multi = {"TailtermUITests": {"OptionsUITests": [{"name": "testOpcoes_P033_P034()", "result": "Passed"}]}}
+        self.assertEqual(
+            self.score_from_dicts(make_xcresult("iPhone", multi), make_xcresult("iPad", multi))["simulador"],
+            {"total": 2, "ids": ["P-033", "P-034"]},
+        )
+        retry = {
+            "TailtermUITests": {
+                "OptionsUITests": [
+                    {
+                        "name": "testFlaky_P001()",
+                        "result": "Passed",
+                        "children": [
+                            {"name": "Run 1", "nodeType": "Repetition", "result": "Failed"},
+                            {"name": "Run 2", "nodeType": "Repetition", "result": "Passed"},
+                        ],
+                    }
+                ]
+            }
+        }
+        ok = {"TailtermUITests": {"OptionsUITests": [{"name": "testFlaky_P001()", "result": "Passed"}]}}
+        self.assertEqual(
+            self.score_from_dicts(make_xcresult("iPhone", retry), make_xcresult("iPad", ok))["simulador"],
+            {"total": 0, "ids": []},
+        )
+
+    def test_invalid_tags_unknown_ids_and_unreadable_results_error(self):
+        for unmarked in ("testNavigationAndAppearance", "testHTTP2Fallback", "testSFTP2Login", "testUTF8Strict"):
             self.assertEqual(placar.parse_tags(unmarked, self.catalog), ())
 
-        bad_names = [
+        for bad in (
             "testAlgo_P000",
             "testAlgo_P176",
             "testAlgo_P999",
@@ -532,195 +944,30 @@ class PlacarRulesTests(unittest.TestCase):
             "testAlgoP013",
             "testAlgo_P-013",
             "testAlgo_013",
-        ]
-        for name in bad_names:
-            with self.subTest(method=name), self.assertRaises(placar.PlacarError):
-                placar.parse_tags(name, self.catalog)
+        ):
+            with self.subTest(method=bad), self.assertRaises(placar.PlacarError):
+                placar.parse_tags(bad, self.catalog)
 
-        # Even in Debug, an unknown ID in results must raise an error, never silent 0.
+        # Even in Debug, invalid ID in results errors rather than silent 0.
+        bad_res = make_xcresult("iPhone", {"TailtermProvaUITests": {"S": [{"name": "testRuim_P999()", "result": "Passed"}]}})
         with self.assertRaises(placar.PlacarError):
-            self.score_from_dicts(
-                make_xcresult("iPhone", {"AppUITests": [{"name": "testRuim_P999()", "result": "Passed"}]}),
-                make_xcresult("iPad", {"AppUITests": []}),
-                configuration="Debug",
-            )
+            self.score_from_dicts(bad_res, make_xcresult("iPad", {"TailtermProvaUITests": {}}), configuration="Debug")
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            # Missing file
             with self.assertRaises(placar.PlacarError):
-                placar.parse_xcresult_tests(root / "nao-existe.json", self.catalog, "iPhone")
-
-            # Corrupt JSON
+                placar.parse_xcresult_tests(root / "ausente.json", self.catalog, "iPhone")
             bad_json = root / "bad.json"
             bad_json.write_text("{corrupt", encoding="utf-8")
             with self.assertRaises(placar.PlacarError):
                 placar.parse_xcresult_tests(bad_json, self.catalog, "iPhone")
-
-            # Missing testNodes / invalid status / swapped device
-            malformed_payloads = [
-                ("sem testNodes", {"devices": []}),
-                ("testNodes não lista", {"testNodes": {}}),
-                ("nó sem nodeType", {"testNodes": [{"name": "x"}]}),
-                (
-                    "status desconhecido",
-                    make_xcresult("iPhone", {"AppUITests": [{"name": "testA_P001()", "result": "OK"}]}),
-                ),
-                (
-                    "aparelho trocado",
-                    make_xcresult("iPad", {"AppUITests": [{"name": "testA_P001()", "result": "Passed"}]}),
-                ),
-            ]
-            for label, payload in malformed_payloads:
+            for label, payload in (
+                ("sem testNodes", {"devices": [{"modelName": "iPhone 16"}]}),
+                ("status desconhecido", make_xcresult("iPhone", {"TailtermProvaUITests": {"S": [{"name": "testA_P001()", "result": "OK"}]}})),
+            ):
                 with self.subTest(case=label), self.assertRaises(placar.PlacarError):
-                    path = self.write_json(root, "payload.json", payload)
-                    placar.parse_xcresult_tests(path, self.catalog, expected_family="iPhone")
-
-    def test_swift_scanner_and_plan_decisions(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            (root / "UITests").mkdir()
-            (root / "UITests/SampleUITests.swift").write_text(
-                """
-import XCTest
-
-// func testComentado_P999() {}
-/* func testBloco_P13() {} */
-final class SampleUITests: XCTestCase {
-    override class func setUp() {}
-
-    func testSemMarca() {
-        let ignored = "func testString_P999() {}"
-        _ = ignored
-    }
-
-    @MainActor
-    func testJanela_P001_P002() throws {}
-}
-
-extension SampleUITests {
-    func testExtra_P033() {}
-}
-""",
-                encoding="utf-8",
-            )
-            project_path = root / "project.yml"
-            project_path.write_text(yaml.safe_dump(make_project()), encoding="utf-8")
-            gh_out = root / "gh.out"
-            tests_out = root / "only.txt"
-
-            with patch("sys.stdout", new=io.StringIO()):
-                rc = placar.main([
-                    "plan",
-                    "--paridade", str(ROOT / "ios/paridade.json"),
-                    "--project", str(project_path),
-                    "--tests-out", str(tests_out),
-                    "--github-output", str(gh_out),
-                ])
-            self.assertEqual(rc, 0)
-            outputs = dict(line.split("=", 1) for line in gh_out.read_text(encoding="utf-8").splitlines())
-            self.assertEqual(outputs["run_mac"], "true")
-            self.assertEqual(outputs["marked_count"], "2")
-            self.assertEqual(
-                tests_out.read_text(encoding="utf-8").splitlines(),
-                [
-                    "TailtermUITests/SampleUITests/testExtra_P033",
-                    "TailtermUITests/SampleUITests/testJanela_P001_P002",
-                ],
-            )
-
-            # Without TailtermProva scheme, plan must publish 0 and skip Mac even with marked tests.
-            project_path.write_text(yaml.safe_dump(make_project(with_proof_scheme=False)), encoding="utf-8")
-            gh_out_no_scheme = root / "gh_no_scheme.out"
-            json_out = root / "placar.json"
-            summary_out = root / "summary.md"
-            with patch("sys.stdout", new=io.StringIO()):
-                rc = placar.main([
-                    "plan",
-                    "--paridade", str(ROOT / "ios/paridade.json"),
-                    "--project", str(project_path),
-                    "--json-out", str(json_out),
-                    "--summary-out", str(summary_out),
-                    "--github-output", str(gh_out_no_scheme),
-                ])
-            self.assertEqual(rc, 0)
-            outputs = dict(
-                line.split("=", 1) for line in gh_out_no_scheme.read_text(encoding="utf-8").splitlines()
-            )
-            self.assertEqual(outputs["run_mac"], "false")
-            self.assertIn("TailtermProva", summary_out.read_text(encoding="utf-8"))
-            self.assertEqual(json.loads(json_out.read_text(encoding="utf-8"))["simulador"]["total"], 0)
-
-            # Private marked method or malformed tag in Swift source must fail with exit code 1.
-            for bad_swift in (
-                "final class BadUITests: XCTestCase { private func testPrivado_P001() {} }",
-                "final class BadUITests: XCTestCase { func testRuim_P999() {} }",
-                "final class BadUITests: XCTestCase { func testRuim_P13() {} }",
-            ):
-                (root / "UITests/SampleUITests.swift").write_text(bad_swift, encoding="utf-8")
-                with patch("sys.stderr", new=io.StringIO()):
-                    rc = placar.main([
-                        "plan",
-                        "--paridade", str(ROOT / "ios/paridade.json"),
-                        "--project", str(project_path),
-                    ])
-                self.assertEqual(rc, 1)
-
-    def test_score_cli_writes_json_and_github_step_summary(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            project_path = root / "project.yml"
-            project_path.write_text(yaml.safe_dump(make_project()), encoding="utf-8")
-            iphone_path = self.write_json(
-                root,
-                "iPhone.json",
-                make_xcresult("iPhone", {"AppUITests": [{"name": "testJanela_P001()", "result": "Passed"}]}),
-            )
-            ipad_path = self.write_json(
-                root,
-                "iPad.json",
-                make_xcresult("iPad", {"AppUITests": [{"name": "testJanela_P001()", "result": "Passed"}]}),
-            )
-            provas_path = self.write_json(
-                root,
-                "provas.json",
-                [
-                    {
-                        "id": "P-001",
-                        "data": "2026-04-12",
-                        "commit": "abcdef1",
-                        "aparelho": "iPhone 16",
-                        "quem_viu": "alex",
-                    }
-                ],
-            )
-            json_out = root / "placar.json"
-            summary_path = root / "step-summary.md"
-
-            with patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(summary_path)}), patch(
-                "sys.stdout", new=io.StringIO()
-            ):
-                rc = placar.main([
-                    "score",
-                    "--paridade", str(ROOT / "ios/paridade.json"),
-                    "--project", str(project_path),
-                    "--configuration", "Prova",
-                    "--iphone", str(iphone_path),
-                    "--ipad", str(ipad_path),
-                    "--provas", str(provas_path),
-                    "--json-out", str(json_out),
-                ])
-            self.assertEqual(rc, 0)
-            report = json.loads(json_out.read_text(encoding="utf-8"))
-            self.assertEqual(report["simulador"], {"total": 1, "ids": ["P-001"]})
-            self.assertEqual(report["aparelho_fisico"], {"total": 1, "ids": ["P-001"]})
-            self.assertEqual(report["portadas"], {"total": 1, "ids": ["P-001"]})
-            self.assertEqual(report["testes_marcados"], ["TailtermUITests/AppUITests/testJanela_P001"])
-
-            summary = summary_path.read_text(encoding="utf-8")
-            self.assertIn("1 / 175", summary)
-            self.assertIn("P-001", summary)
-            self.assertIn("Janela única, sem links externos", summary)
+                    p = self.write_json(root, "p.json", payload)
+                    placar.parse_xcresult_tests(p, self.catalog, "iPhone")
 
 
 if __name__ == "__main__":

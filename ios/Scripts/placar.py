@@ -1,9 +1,9 @@
 """Placar automático das funções portadas para iPhone e iPad.
 
 Lê o catálogo de funções (`ios/paridade.json`), a definição do projeto
-(`ios/project.yml`), os resultados do `xcresulttool get test-results tests`
-por aparelho e o registro opcional de provas em aparelho físico
-(`ios/provas-aparelho.json`).
+(`ios/project.yml`), a lista de diferenças permitidas (`ios/Scripts/prova-settings.tsv`),
+os resultados do `xcresulttool get test-results tests` por aparelho e o registro
+opcional de provas em aparelho físico (`ios/provas-aparelho.json`).
 """
 
 import argparse
@@ -13,13 +13,14 @@ import json
 import os
 from pathlib import Path
 import re
+import subprocess
 import sys
 import yaml
 
 
 PROOF_SCHEME = "TailtermProva"
 PROOF_CONFIGURATION = "Prova"
-UI_TEST_TARGET = "TailtermUITests"
+DEFAULT_ALLOWLIST = Path(__file__).with_name("prova-settings.tsv")
 
 ID_PATTERN = re.compile(r"^P-\d{3}$")
 DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -40,6 +41,27 @@ NON_PASSING_CHILD_TYPES = frozenset({"Failure Message", "Expected Failure"})
 RUN_CHILD_TYPES = frozenset({"Repetition", "Test Case Run", "Arguments"})
 FORBIDDEN_CONDITION_KEYS = ("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "GCC_PREPROCESSOR_DEFINITIONS")
 FORBIDDEN_CONDITION_TOKENS = re.compile(r"\b(?:TAILTERMTEST|DEBUG)\b")
+
+PROVA_RULE_VALUES = {
+    "identity": ("tech.intrador.tailterm", "tech.intrador.tailterm.prova"),
+    "name": ("Tailterm", "Tailterm Prova"),
+    "simulator": (None, "iphonesimulator"),
+}
+
+PHYSICAL_DEVICE_PATTERN = re.compile(r"\b(?:iPhone|iPad)\b", re.I)
+SIMULATOR_DEVICE_PATTERN = re.compile(
+    r"\b(?:simulador|simulator|iphonesimulator|simctl|emulador|emulator|virtual)\b",
+    re.I,
+)
+ALLOWED_VERIFIER_ROLES = frozenset({"responsável", "proprietário", "mantenedor", "equipe"})
+
+REGEX_PRECEDING_CHARS = frozenset("=([{,:;?!&|+-*<>~^\n")
+REGEX_PRECEDING_KEYWORDS = frozenset({"return", "case", "in", "where", "try", "await", "throw"})
+RAW_FUNC_DECL_RE = re.compile(
+    r"(?:^|\{)[ \t]*(?:@\w+(?:\([^)]*\))?[ \t]+)*"
+    r"(?:(?:private|fileprivate|internal|public|open|override|final)[ \t]+)*"
+    r"func[ \t]+(test\w*)[ \t]*\("
+)
 
 
 class PlacarError(ValueError):
@@ -76,7 +98,72 @@ def load_paridade(path: Path) -> dict[str, str]:
     return catalog
 
 
-def load_provas(path: Path | None, valid_ids: set[str] | dict[str, str]) -> list[dict[str, str]]:
+def _commit_in_history(repo_root: Path, commit: str) -> bool:
+    try:
+        obj_type = subprocess.run(
+            ["git", "-C", str(repo_root), "cat-file", "-t", commit],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        if obj_type.returncode != 0 or obj_type.stdout.strip() != "commit":
+            return False
+        ancestor = subprocess.run(
+            ["git", "-C", str(repo_root), "merge-base", "--is-ancestor", commit, "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+        return ancestor.returncode == 0
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise PlacarError(f"Não foi possível consultar o histórico Git em {repo_root}: {exc}") from exc
+
+
+def _resolve_repo_root(hint: Path | None) -> Path | None:
+    if hint is None:
+        return None
+    start = hint if hint.is_dir() else hint.parent
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(start), "rev-parse", "--show-toplevel"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    return Path(result.stdout.strip())
+
+
+def _resolve_head_commit(repo_root: Path | None) -> str | None:
+    if repo_root is None:
+        return None
+    try:
+        result = subprocess.run(
+            ["git", "-C", str(repo_root), "rev-parse", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=15,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    sha = result.stdout.strip()
+    return sha if result.returncode == 0 and COMMIT_PATTERN.fullmatch(sha) else None
+
+
+def load_provas(
+    path: Path | None,
+    valid_ids: set[str] | dict[str, str],
+    *,
+    repo_root: Path | None = None,
+    today: datetime.date | None = None,
+) -> list[dict[str, str]]:
     """Carrega e valida o registro opcional de provas em aparelho físico."""
     if path is None:
         return []
@@ -87,6 +174,7 @@ def load_provas(path: Path | None, valid_ids: set[str] | dict[str, str]) -> list
     if not isinstance(raw, list):
         raise PlacarError(f"Arquivo de provas {path} deve ser uma lista JSON")
     required_keys = {"id", "data", "commit", "aparelho", "quem_viu"}
+    reference_today = today if today is not None else datetime.date.today()
     records: list[dict[str, str]] = []
     for index, item in enumerate(raw):
         if not isinstance(item, dict) or set(item.keys()) != required_keys:
@@ -101,22 +189,45 @@ def load_provas(path: Path | None, valid_ids: set[str] | dict[str, str]) -> list
         if not isinstance(date_str, str) or not DATE_PATTERN.fullmatch(date_str):
             raise PlacarError(f"Data inválida em {path} (registro {index}): {date_str!r}")
         try:
-            datetime.date.fromisoformat(date_str)
+            proof_date = datetime.date.fromisoformat(date_str)
         except ValueError as exc:
             raise PlacarError(f"Data inexistente em {path} (registro {index}): {date_str!r}") from exc
+        if proof_date > reference_today:
+            raise PlacarError(f"Data futura em {path} (registro {index}): {date_str!r}")
         commit = item["commit"]
         if not isinstance(commit, str) or not COMMIT_PATTERN.fullmatch(commit):
             raise PlacarError(f"Commit inválido em {path} (registro {index}): {commit!r}")
-        for field in ("aparelho", "quem_viu"):
-            value = item[field]
-            if not isinstance(value, str) or not value.strip():
-                raise PlacarError(f"Campo '{field}' vazio em {path} (registro {index})")
+        if repo_root is not None and not _commit_in_history(repo_root, commit):
+            raise PlacarError(
+                f"Commit fora do histórico em {path} (registro {index}): {commit}"
+            )
+
+        aparelho = item["aparelho"]
+        if not isinstance(aparelho, str) or not aparelho.strip():
+            raise PlacarError(f"Campo 'aparelho' vazio em {path} (registro {index})")
+        aparelho = aparelho.strip()
+        if SIMULATOR_DEVICE_PATTERN.search(aparelho) or not PHYSICAL_DEVICE_PATTERN.search(aparelho):
+            raise PlacarError(
+                f"Campo 'aparelho' deve indicar iPhone ou iPad físico em {path} "
+                f"(registro {index}): {aparelho!r}"
+            )
+
+        quem_viu = item["quem_viu"]
+        if not isinstance(quem_viu, str) or not quem_viu.strip():
+            raise PlacarError(f"Campo 'quem_viu' vazio em {path} (registro {index})")
+        quem_viu = quem_viu.strip()
+        if quem_viu.lower() not in ALLOWED_VERIFIER_ROLES:
+            raise PlacarError(
+                f"Campo 'quem_viu' deve indicar um papel ({', '.join(sorted(ALLOWED_VERIFIER_ROLES))}), "
+                f"nunca nome de pessoa em {path} (registro {index}): {quem_viu!r}"
+            )
+
         records.append({
             "id": func_id,
             "data": date_str,
             "commit": commit,
-            "aparelho": item["aparelho"].strip(),
-            "quem_viu": item["quem_viu"].strip(),
+            "aparelho": aparelho,
+            "quem_viu": quem_viu,
         })
     return records
 
@@ -133,6 +244,30 @@ def load_project(path: Path) -> dict:
     if not isinstance(targets, dict) or not isinstance(targets.get("Tailterm"), dict):
         raise PlacarError(f"Alvo Tailterm ausente em {path}")
     return data
+
+
+def load_prova_allowlist(path: Path | None = None) -> dict[str, str]:
+    """Lê `ios/Scripts/prova-settings.tsv` e devolve o mapa ajuste -> regra."""
+    manifest = path if path is not None else DEFAULT_ALLOWLIST
+    try:
+        lines = manifest.read_text(encoding="utf-8").splitlines()
+    except (OSError, UnicodeDecodeError) as exc:
+        raise PlacarError(f"Não foi possível ler a lista de diferenças {manifest}: {exc}") from exc
+    allowed: dict[str, str] = {}
+    valid_rules = {"config", *PROVA_RULE_VALUES}
+    for lineno, line in enumerate(lines, start=1):
+        if not line.strip():
+            continue
+        parts = line.split("\t")
+        if len(parts) != 3:
+            raise PlacarError(f"Linha {lineno} inválida em {manifest}")
+        key, rule, reason = parts
+        if not key.strip() or not reason.strip() or key in allowed or rule not in valid_rules:
+            raise PlacarError(f"Entrada inválida em {manifest} (linha {lineno}): {key!r}")
+        allowed[key] = rule
+    if not allowed:
+        raise PlacarError(f"Lista de diferenças vazia em {manifest}")
+    return allowed
 
 
 def _contains_forbidden_conditions(settings: object) -> bool:
@@ -175,42 +310,149 @@ def _base_section(settings: object) -> dict:
     return base
 
 
-def check_proof_project(project: dict) -> tuple[bool, str | None]:
-    """Verifica se o projeto declara o esquema `TailtermProva` com configuração `Prova` igual à Release."""
+def has_proof_scheme(project: dict) -> bool:
     schemes = project.get("schemes")
-    if not isinstance(schemes, dict) or not isinstance(schemes.get(PROOF_SCHEME), dict):
+    return isinstance(schemes, dict) and PROOF_SCHEME in schemes
+
+
+def proof_scheme_test_targets(project: dict) -> list[str]:
+    """Lê e valida os alvos de teste declarados no esquema `TailtermProva`."""
+    schemes = project.get("schemes")
+    if not isinstance(schemes, dict) or PROOF_SCHEME not in schemes:
+        return []
+    scheme = schemes[PROOF_SCHEME]
+    if not isinstance(scheme, dict):
+        raise PlacarError(f"Esquema {PROOF_SCHEME} inválido no projeto")
+    test_action = scheme.get("test")
+    if not isinstance(test_action, dict):
+        raise PlacarError(f"Ação test ausente no esquema {PROOF_SCHEME}")
+    raw_targets = test_action.get("targets")
+    if not isinstance(raw_targets, list) or not raw_targets:
+        raise PlacarError(f"Esquema {PROOF_SCHEME} não declara alvos de teste")
+
+    all_targets = project.get("targets") or {}
+    resolved: list[str] = []
+    for entry in raw_targets:
+        if isinstance(entry, str):
+            target_name = entry
+        elif isinstance(entry, dict) and isinstance(entry.get("name"), str):
+            if entry.get("enabled") is False:
+                continue
+            target_name = entry["name"]
+        else:
+            raise PlacarError(f"Alvo de teste inválido no esquema {PROOF_SCHEME}: {entry!r}")
+        target_cfg = all_targets.get(target_name)
+        if not isinstance(target_cfg, dict):
+            raise PlacarError(f"Alvo {target_name} do esquema {PROOF_SCHEME} não existe em targets")
+        if target_cfg.get("type") != "bundle.ui-testing":
+            raise PlacarError(
+                f"Alvo {target_name} no esquema {PROOF_SCHEME} não é bundle.ui-testing"
+            )
+        if target_name not in resolved:
+            resolved.append(target_name)
+    if not resolved:
+        raise PlacarError(f"Esquema {PROOF_SCHEME} não possui alvos de teste ativos")
+    return resolved
+
+
+def _check_allowed_differences(
+    base_settings: dict,
+    release_overrides: dict,
+    prova_overrides: dict,
+    allowed: dict[str, str],
+    scope_label: str,
+) -> None:
+    release_effective = {**base_settings, **release_overrides}
+    prova_effective = {**base_settings, **prova_overrides}
+    for key in sorted(release_effective.keys() | prova_effective.keys()):
+        left = release_effective.get(key)
+        right = prova_effective.get(key)
+        if left == right:
+            continue
+        rule = allowed.get(key)
+        if rule not in PROVA_RULE_VALUES:
+            raise PlacarError(
+                f"Configuração {PROOF_CONFIGURATION} difere de Release em ajuste fora da lista "
+                f"({scope_label}): {key}"
+            )
+        expected_left, expected_right = PROVA_RULE_VALUES[rule]
+        if expected_left is not None and left != expected_left:
+            raise PlacarError(
+                f"Ajuste {key} em Release difere do esperado ({expected_left!r}): {left!r}"
+            )
+        if right != expected_right:
+            raise PlacarError(
+                f"Ajuste {key} em {PROOF_CONFIGURATION} difere do esperado "
+                f"({expected_right!r}): {right!r}"
+            )
+
+
+def check_proof_project(
+    project: dict,
+    allowlist_path: Path | None = None,
+) -> tuple[bool, str | None]:
+    """Verifica o esquema `TailtermProva` e a configuração `Prova`.
+
+    Esquema ausente retorna `(False, motivo)` para publicar 0 sem pedir Mac.
+    Esquema presente que não qualifica levanta `PlacarError`.
+    """
+    schemes = project.get("schemes")
+    if schemes is None:
+        return False, f"Esquema {PROOF_SCHEME} ausente no projeto"
+    if not isinstance(schemes, dict):
+        raise PlacarError("Seção schemes inválida no projeto")
+    if PROOF_SCHEME not in schemes:
         return False, f"Esquema {PROOF_SCHEME} ausente no projeto"
 
     scheme = schemes[PROOF_SCHEME]
-    for action_name in ("test", "run"):
-        action = scheme.get(action_name)
-        if isinstance(action, dict) and "config" in action:
-            if action["config"] != PROOF_CONFIGURATION:
-                return (
-                    False,
-                    f"Esquema {PROOF_SCHEME} ({action_name}) usa configuração "
-                    f"{action['config']!r} em vez de {PROOF_CONFIGURATION}",
-                )
+    if not isinstance(scheme, dict):
+        raise PlacarError(f"Esquema {PROOF_SCHEME} inválido no projeto")
+
+    test_action = scheme.get("test")
+    if not isinstance(test_action, dict) or test_action.get("config") != PROOF_CONFIGURATION:
+        raise PlacarError(
+            f"Esquema {PROOF_SCHEME} deve executar testes na configuração {PROOF_CONFIGURATION}"
+        )
+    run_action = scheme.get("run")
+    if isinstance(run_action, dict) and "config" in run_action and run_action["config"] != PROOF_CONFIGURATION:
+        raise PlacarError(
+            f"Esquema {PROOF_SCHEME} (run) usa configuração {run_action['config']!r} "
+            f"em vez de {PROOF_CONFIGURATION}"
+        )
+
+    proof_scheme_test_targets(project)
 
     configs = project.get("configs")
     if not isinstance(configs, dict) or PROOF_CONFIGURATION not in configs:
-        return False, f"Configuração {PROOF_CONFIGURATION} ausente no projeto"
+        raise PlacarError(f"Configuração {PROOF_CONFIGURATION} ausente no projeto")
 
     proof_type = configs.get(PROOF_CONFIGURATION)
     if not isinstance(proof_type, str) or proof_type.lower() != "release":
-        return False, f"Configuração {PROOF_CONFIGURATION} não é do tipo release no projeto"
+        raise PlacarError(f"Configuração {PROOF_CONFIGURATION} não é do tipo release no projeto")
 
     release_type = configs.get("Release", "release")
     if not isinstance(release_type, str) or release_type.lower() != "release":
-        return False, "Configuração Release não é do tipo release no projeto"
+        raise PlacarError("Configuração Release não é do tipo release no projeto")
+
+    allowed = load_prova_allowlist(allowlist_path)
 
     root_settings = project.get("settings")
     app_settings = project["targets"]["Tailterm"].get("settings")
 
-    if _config_section(root_settings, PROOF_CONFIGURATION) != _config_section(root_settings, "Release"):
-        return False, f"Configuração {PROOF_CONFIGURATION} difere de Release nas definições do projeto"
-    if _config_section(app_settings, PROOF_CONFIGURATION) != _config_section(app_settings, "Release"):
-        return False, f"Configuração {PROOF_CONFIGURATION} difere de Release no alvo Tailterm"
+    _check_allowed_differences(
+        _base_section(root_settings),
+        _config_section(root_settings, "Release"),
+        _config_section(root_settings, PROOF_CONFIGURATION),
+        allowed,
+        "projeto",
+    )
+    _check_allowed_differences(
+        _base_section(app_settings),
+        _config_section(app_settings, "Release"),
+        _config_section(app_settings, PROOF_CONFIGURATION),
+        allowed,
+        "alvo Tailterm",
+    )
 
     for section in (
         _base_section(root_settings),
@@ -219,18 +461,24 @@ def check_proof_project(project: dict) -> tuple[bool, str | None]:
         _config_section(app_settings, PROOF_CONFIGURATION),
     ):
         if _contains_forbidden_conditions(section):
-            return False, f"Configuração {PROOF_CONFIGURATION} ativa condições de depuração ou teste"
+            raise PlacarError(
+                f"Configuração {PROOF_CONFIGURATION} ativa condições de depuração ou teste"
+            )
 
     return True, None
 
 
-def configuration_qualifies(project: dict, configuration: str | None) -> tuple[bool, str | None]:
-    """Só a configuração `Prova`, declarada igual à Release no projeto com esquema `TailtermProva`, conta."""
+def configuration_qualifies(
+    project: dict,
+    configuration: str | None,
+    allowlist_path: Path | None = None,
+) -> tuple[bool, str | None]:
+    """Só a configuração `Prova`, declarada no esquema `TailtermProva`, conta."""
     if not isinstance(configuration, str) or not configuration.strip():
         raise PlacarError("Configuração de build obrigatória para apurar resultados do simulador")
     if configuration != PROOF_CONFIGURATION:
         return False, f"Configuração {configuration} não conta no placar (apenas {PROOF_CONFIGURATION} conta)"
-    return check_proof_project(project)
+    return check_proof_project(project, allowlist_path=allowlist_path)
 
 
 def parse_tags(method_name: str, valid_ids: set[str] | dict[str, str]) -> tuple[str, ...]:
@@ -250,74 +498,181 @@ def parse_tags(method_name: str, valid_ids: set[str] | dict[str, str]) -> tuple[
     return ()
 
 
-def _strip_swift_comments_and_strings(text: str) -> str:
-    """Remove comentários e literais Swift mantendo quebras de linha para localizar classes e métodos."""
-    out: list[str] = []
-    i = 0
+def _can_start_bare_regex(text: str, pos: int) -> bool:
+    j = pos - 1
+    while j >= 0 and text[j] in " \t":
+        j -= 1
+    if j < 0:
+        return True
+    ch = text[j]
+    if ch in REGEX_PRECEDING_CHARS:
+        return True
+    if ch.isalpha() or ch == "_":
+        end = j + 1
+        while j >= 0 and (text[j].isalnum() or text[j] == "_"):
+            j -= 1
+        return text[j + 1:end] in REGEX_PRECEDING_KEYWORDS
+    return False
+
+
+def _consume_bare_regex(text: str, pos: int) -> int | None:
+    """Tenta consumir literal regex Swift `/.../` em uma linha; devolve novo índice ou None."""
     n = len(text)
-    while i < n:
-        ch = text[i]
-        # Line comment
-        if ch == "/" and i + 1 < n and text[i + 1] == "/":
-            i += 2
-            while i < n and text[i] != "\n":
-                i += 1
+    if pos + 1 >= n or text[pos] != "/" or text[pos + 1] in ("/", "*", " ", "\t", "\n", "\r"):
+        return None
+    if not _can_start_bare_regex(text, pos):
+        return None
+    j = pos + 1
+    in_class = False
+    while j < n and text[j] not in ("\n", "\r"):
+        ch = text[j]
+        if ch == "\\":
+            j += 2
             continue
-        # Block comment (supports Swift nesting)
-        if ch == "/" and i + 1 < n and text[i + 1] == "*":
-            depth = 1
-            i += 2
-            while i < n and depth > 0:
-                if text[i] == "/" and i + 1 < n and text[i + 1] == "*":
-                    depth += 1
-                    i += 2
-                elif text[i] == "*" and i + 1 < n and text[i + 1] == "/":
-                    depth -= 1
-                    i += 2
-                else:
-                    if text[i] == "\n":
-                        out.append("\n")
+        if ch == "[" and not in_class:
+            in_class = True
+        elif ch == "]" and in_class:
+            in_class = False
+        elif ch == "/" and not in_class:
+            return j + 1
+        j += 1
+    return None
+
+
+def _strip_swift_comments_and_strings(text: str) -> str:
+    """Remove comentários, literais de string (com interpolação) e literais regex Swift."""
+    n = len(text)
+
+    def scan(i: int, stop_at_rparen: bool) -> tuple[str, int]:
+        out: list[str] = []
+        paren_depth = 0
+        while i < n:
+            ch = text[i]
+            if stop_at_rparen:
+                if ch == "(":
+                    paren_depth += 1
+                elif ch == ")":
+                    if paren_depth == 0:
+                        return "".join(out), i + 1
+                    paren_depth -= 1
+
+            # Line comment
+            if ch == "/" and i + 1 < n and text[i + 1] == "/":
+                i += 2
+                while i < n and text[i] != "\n":
                     i += 1
-            out.append(" ")
-            continue
-        # Raw or regular string literal (#*"..."#* or #*"""..."""#*)
-        if ch == "#" or ch == '"':
-            hashes = 0
-            j = i
-            while j < n and text[j] == "#":
-                hashes += 1
-                j += 1
-            if j < n and text[j] == '"':
-                triple = text[j:j + 3] == '"""'
-                delim = '"""' if triple else '"'
-                j += len(delim)
-                end_seq = delim + ("#" * hashes)
-                while j < n:
-                    if text[j] == "\\" and hashes == 0 and not triple:
-                        j += 2
-                        continue
-                    if text.startswith(end_seq, j):
-                        j += len(end_seq)
-                        break
-                    if text[j] == "\n":
-                        out.append("\n")
-                    j += 1
-                out.append(" ")
-                i = j
                 continue
-        out.append(ch)
-        i += 1
-    return "".join(out)
+
+            # Nested block comment
+            if ch == "/" and i + 1 < n and text[i + 1] == "*":
+                depth = 1
+                i += 2
+                while i < n and depth > 0:
+                    if text[i] == "/" and i + 1 < n and text[i + 1] == "*":
+                        depth += 1
+                        i += 2
+                    elif text[i] == "*" and i + 1 < n and text[i + 1] == "/":
+                        depth -= 1
+                        i += 2
+                    else:
+                        if text[i] == "\n":
+                            out.append("\n")
+                        i += 1
+                out.append(" ")
+                continue
+
+            # Extended regex literal (#/.../#) or raw/regular string literal
+            if ch == "#" or ch == '"':
+                hashes = 0
+                j = i
+                while j < n and text[j] == "#":
+                    hashes += 1
+                    j += 1
+                if hashes > 0 and j < n and text[j] == "/":
+                    j += 1
+                    end_regex = "/" + ("#" * hashes)
+                    while j < n:
+                        if text.startswith(end_regex, j):
+                            j += len(end_regex)
+                            break
+                        if text[j] == "\n":
+                            out.append("\n")
+                        j += 1
+                    out.append(" ")
+                    i = j
+                    continue
+                if j < n and text[j] == '"':
+                    triple = text[j:j + 3] == '"""'
+                    delim = '"""' if triple else '"'
+                    j += len(delim)
+                    end_seq = delim + ("#" * hashes)
+                    interp_seq = "\\" + ("#" * hashes) + "("
+                    while j < n:
+                        if text.startswith(interp_seq, j):
+                            inner, j = scan(j + len(interp_seq), stop_at_rparen=True)
+                            out.append("\n" * inner.count("\n"))
+                            continue
+                        if text[j] == "\\" and hashes == 0 and j + 1 < n:
+                            j += 2
+                            continue
+                        if text.startswith(end_seq, j):
+                            j += len(end_seq)
+                            break
+                        if text[j] == "\n":
+                            out.append("\n")
+                        j += 1
+                    out.append(" ")
+                    i = j
+                    continue
+
+            # Bare Swift regex literal (/.../)
+            if ch == "/":
+                after_regex = _consume_bare_regex(text, i)
+                if after_regex is not None:
+                    out.append(" ")
+                    i = after_regex
+                    continue
+
+            out.append(ch)
+            i += 1
+        return "".join(out), i
+
+    cleaned, _ = scan(0, stop_at_rparen=False)
+    return cleaned
 
 
-def ui_test_source_files(project_path: Path, project: dict) -> list[Path]:
-    """Resolve os arquivos `.swift` do alvo `TailtermUITests` definidos no projeto."""
-    target = project["targets"].get(UI_TEST_TARGET)
+def _simple_tagged_methods(text: str, valid_ids: set[str] | dict[str, str]) -> set[str]:
+    """Busca simples por declarações `func test…_PNNN` para impedir que sintaxe Swift esconda testes."""
+    found: set[str] = set()
+    in_block_comment = False
+    for line in text.splitlines():
+        stripped = line.lstrip()
+        if in_block_comment:
+            if "*/" in stripped:
+                in_block_comment = False
+            continue
+        if stripped.startswith("//"):
+            continue
+        if stripped.startswith("/*"):
+            if "*/" not in stripped[2:]:
+                in_block_comment = True
+            continue
+        for match in RAW_FUNC_DECL_RE.finditer(line):
+            method_name = match.group(1)
+            tags = parse_tags(method_name, valid_ids)
+            if tags:
+                found.add(method_name)
+    return found
+
+
+def target_source_files(project_path: Path, project: dict, target_name: str) -> list[Path]:
+    """Resolve os arquivos `.swift` de um alvo definido no projeto."""
+    target = project["targets"].get(target_name)
     if not isinstance(target, dict):
-        raise PlacarError(f"Alvo {UI_TEST_TARGET} ausente em {project_path}")
+        raise PlacarError(f"Alvo {target_name} ausente em {project_path}")
     sources = target.get("sources")
     if not isinstance(sources, list):
-        raise PlacarError(f"Fontes de {UI_TEST_TARGET} ausentes em {project_path}")
+        raise PlacarError(f"Fontes de {target_name} ausentes em {project_path}")
     base_dir = project_path.parent
     files: list[Path] = []
     seen: set[Path] = set()
@@ -328,17 +683,17 @@ def ui_test_source_files(project_path: Path, project: dict) -> list[Path]:
             rel_path = entry["path"]
             raw_excludes = entry.get("excludes") or []
             if not isinstance(raw_excludes, list):
-                raise PlacarError(f"Exclusões inválidas em {UI_TEST_TARGET}")
+                raise PlacarError(f"Exclusões inválidas em {target_name}")
             excludes = tuple(str(e) for e in raw_excludes)
         else:
-            raise PlacarError(f"Entrada de fonte inválida em {UI_TEST_TARGET}: {entry!r}")
+            raise PlacarError(f"Entrada de fonte inválida em {target_name}: {entry!r}")
         resolved = base_dir / rel_path
         if resolved.is_file():
             candidates = [resolved] if resolved.suffix == ".swift" else []
         elif resolved.is_dir():
             candidates = sorted(p for p in resolved.rglob("*.swift") if p.is_file())
         else:
-            raise PlacarError(f"Caminho de teste de tela não encontrado: {resolved}")
+            raise PlacarError(f"Caminho de teste não encontrado: {resolved}")
         for candidate in candidates:
             rel_to_entry = candidate.relative_to(resolved).as_posix() if resolved.is_dir() else candidate.name
             if any(rel_to_entry == ex or rel_to_entry.startswith(ex.rstrip("/") + "/") for ex in excludes):
@@ -349,8 +704,11 @@ def ui_test_source_files(project_path: Path, project: dict) -> list[Path]:
     return sorted(files)
 
 
-def scan_ui_tests(source_files: list[Path], valid_ids: set[str] | dict[str, str]) -> dict[str, tuple[str, ...]]:
-    """Encontra todos os testes de tela marcados nos arquivos Swift e valida cada marca."""
+def scan_ui_tests(
+    source_files: list[Path],
+    valid_ids: set[str] | dict[str, str],
+) -> dict[str, tuple[str, ...]]:
+    """Encontra todos os testes marcados nos arquivos Swift, conferindo com busca simples."""
     token_re = re.compile(
         r"\b(?:class\s+(?!(?:func|var|let)\b)|extension\s+)(\w+)\b"
         r"|\b((?:(?:private|fileprivate|internal|public|open)\s+)*)func\s+(test\w*)\s*\("
@@ -363,10 +721,13 @@ def scan_ui_tests(source_files: list[Path], valid_ids: set[str] | dict[str, str]
             text = path.read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError) as exc:
             raise PlacarError(f"Não foi possível ler {path}: {exc}") from exc
+
+        expected_methods = _simple_tagged_methods(text, valid_ids)
         cleaned = _strip_swift_comments_and_strings(text)
         depth = 0
         type_stack: list[tuple[str, int]] = []
         pending_type: str | None = None
+        found_in_file: set[str] = set()
 
         for match in token_re.finditer(cleaned):
             type_name, modifiers, method_name, brace = match.groups()
@@ -381,10 +742,14 @@ def scan_ui_tests(source_files: list[Path], valid_ids: set[str] | dict[str, str]
                 while type_stack and type_stack[-1][1] == depth:
                     type_stack.pop()
                 depth = max(0, depth - 1)
-            elif method_name is not None and type_stack:
-                current_class = type_stack[-1][0]
+            elif method_name is not None:
                 tags = parse_tags(method_name, valid_ids)
                 if tags:
+                    if not type_stack:
+                        raise PlacarError(
+                            f"Método marcado fora de uma classe em {path}: {method_name}"
+                        )
+                    current_class = type_stack[-1][0]
                     if re.search(r"\b(?:private|fileprivate)\b", modifiers or ""):
                         raise PlacarError(
                             f"Método marcado {current_class}/{method_name} não pode ser privado"
@@ -393,6 +758,54 @@ def scan_ui_tests(source_files: list[Path], valid_ids: set[str] | dict[str, str]
                     if key in marked:
                         raise PlacarError(f"Método de teste duplicado nos fontes: {key}")
                     marked[key] = tags
+                    found_in_file.add(method_name)
+
+        missing = expected_methods - found_in_file
+        if missing:
+            raise PlacarError(
+                f"Método(s) marcado(s) não capturado(s) pelo analisador em {path}: "
+                + ", ".join(sorted(missing))
+            )
+
+    return dict(sorted(marked.items()))
+
+
+def scan_project_tests(
+    project_path: Path,
+    project: dict,
+    valid_ids: set[str] | dict[str, str],
+) -> dict[str, tuple[str, ...]]:
+    """Varre os alvos de teste do esquema `TailtermProva` e rejeita marcas em outros alvos."""
+    scheme_present = has_proof_scheme(project)
+    scheme_targets = proof_scheme_test_targets(project) if scheme_present else []
+
+    marked: dict[str, tuple[str, ...]] = {}
+    scheme_files: set[Path] = set()
+    for target_name in scheme_targets:
+        files = target_source_files(project_path, project, target_name)
+        scheme_files.update(files)
+        found = scan_ui_tests(files, valid_ids)
+        for class_and_method, tags in found.items():
+            full_key = f"{target_name}/{class_and_method}"
+            if full_key in marked:
+                raise PlacarError(f"Método de teste duplicado no esquema {PROOF_SCHEME}: {full_key}")
+            marked[full_key] = tags
+
+    all_targets = project.get("targets") or {}
+    for target_name, target_cfg in sorted(all_targets.items()):
+        if target_name in scheme_targets or not isinstance(target_cfg, dict):
+            continue
+        if target_cfg.get("type") not in ("bundle.ui-testing", "bundle.unit-test"):
+            continue
+        files = [f for f in target_source_files(project_path, project, target_name) if f not in scheme_files]
+        if not files:
+            continue
+        outside = scan_ui_tests(files, valid_ids)
+        if outside and scheme_present:
+            names = ", ".join(f"{target_name}/{k}" for k in sorted(outside))
+            raise PlacarError(
+                f"Teste marcado no alvo {target_name}, fora do esquema {PROOF_SCHEME}: {names}"
+            )
 
     return dict(sorted(marked.items()))
 
@@ -419,29 +832,59 @@ def _has_non_passing_child(node: dict) -> bool:
 
 
 def _validate_devices(devices: object, expected_family: str | None, source_label: str) -> None:
-    if devices is None:
+    if expected_family not in ("iPhone", "iPad"):
+        if devices is not None and not isinstance(devices, list):
+            raise PlacarError(f"Campo 'devices' inválido em {source_label}")
         return
-    if not isinstance(devices, list):
-        raise PlacarError(f"Campo 'devices' inválido em {source_label}")
-    if expected_family not in ("iPhone", "iPad") or not devices:
-        return
+    if not isinstance(devices, list) or not devices:
+        raise PlacarError(
+            f"Campo 'devices' ausente ou vazio em {source_label}; esperado {expected_family}"
+        )
     opposite = "iPad" if expected_family == "iPhone" else "iPhone"
     for entry in devices:
         if not isinstance(entry, dict):
             raise PlacarError(f"Entrada de aparelho inválida em {source_label}")
         fields = " ".join(
             str(entry.get(k, "")) for k in ("modelName", "deviceName", "deviceType")
-        )
-        if opposite.lower() in fields.lower() and expected_family.lower() not in fields.lower():
+        ).lower()
+        has_expected = expected_family.lower() in fields
+        has_opposite = opposite.lower() in fields
+        if not has_expected or has_opposite:
             raise PlacarError(
-                f"Resultado de {source_label} pertence a {opposite}, mas era esperado {expected_family}"
+                f"Resultado de {source_label} não corresponde à família esperada {expected_family}"
             )
+
+
+def load_result_metadata(path: Path, expected_family: str) -> dict[str, str]:
+    """Lê e valida os metadados de execução (commit, execucao, aparelho) de um resultado."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise PlacarError(f"Metadados ilegíveis em {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise PlacarError(f"Metadados inválidos em {path}")
+    commit = data.get("commit")
+    if not isinstance(commit, str) or not COMMIT_PATTERN.fullmatch(commit):
+        raise PlacarError(f"Commit ausente ou inválido em {path}: {commit!r}")
+    aparelho = data.get("aparelho")
+    if aparelho != expected_family:
+        raise PlacarError(
+            f"Metadados em {path} são do aparelho {aparelho!r}, esperado {expected_family!r}"
+        )
+    execucao = data.get("execucao")
+    if execucao is not None and (not isinstance(execucao, str) or not execucao.strip()):
+        raise PlacarError(f"Número de execução inválido em {path}: {execucao!r}")
+    result = {"commit": commit, "aparelho": aparelho}
+    if execucao is not None:
+        result["execucao"] = execucao.strip()
+    return result
 
 
 def parse_xcresult_tests(
     path: Path,
     valid_ids: set[str] | dict[str, str],
     expected_family: str | None = None,
+    allowed_targets: set[str] | list[str] | None = None,
 ) -> dict[str, TestOutcome]:
     """Lê e valida o JSON de `xcresulttool get test-results tests` para um aparelho."""
     try:
@@ -453,9 +896,15 @@ def parse_xcresult_tests(
 
     _validate_devices(data.get("devices"), expected_family, str(path))
 
+    allowed_set = set(allowed_targets) if allowed_targets is not None else None
     outcomes: dict[str, TestOutcome] = {}
 
-    def walk(nodes: list, in_ui_bundle: bool, suite_name: str | None) -> None:
+    def walk(
+        nodes: list,
+        bundle_type: str | None,
+        bundle_name: str | None,
+        suite_name: str | None,
+    ) -> None:
         for node in nodes:
             if not isinstance(node, dict):
                 raise PlacarError(f"Nó de teste inválido em {path}")
@@ -468,13 +917,12 @@ def parse_xcresult_tests(
             if children is not None and not isinstance(children, list):
                 raise PlacarError(f"Campo 'children' inválido em {path}")
 
-            next_ui = in_ui_bundle
+            next_bundle_type = bundle_type
+            next_bundle_name = bundle_name
             next_suite = suite_name
-            if node_type == "UI test bundle":
-                next_ui = True
-                next_suite = None
-            elif node_type == "Unit test bundle":
-                next_ui = False
+            if node_type in ("UI test bundle", "Unit test bundle"):
+                next_bundle_type = node_type
+                next_bundle_name = name[:-7] if name.endswith(".xctest") else name
                 next_suite = None
             elif node_type == "Test Suite":
                 next_suite = name
@@ -486,8 +934,18 @@ def parse_xcresult_tests(
                         f"Status de teste ilegível para {name!r} em {path}: {result!r}"
                     )
                 non_passing_child = _has_non_passing_child(node)
-                if next_ui:
-                    method_name = name[:-2] if name.endswith("()") else name
+                method_name = name[:-2] if name.endswith("()") else name
+                tags = parse_tags(method_name, valid_ids)
+                if tags:
+                    if next_bundle_type != "UI test bundle" or not next_bundle_name:
+                        raise PlacarError(
+                            f"Teste marcado fora de um alvo de interface em {path}: {name!r}"
+                        )
+                    if allowed_set is not None and next_bundle_name not in allowed_set:
+                        raise PlacarError(
+                            f"Teste marcado no alvo {next_bundle_name}, fora do esquema "
+                            f"{PROOF_SCHEME}, em {path}: {name!r}"
+                        )
                     derived_suite = next_suite
                     node_id = node.get("nodeIdentifier")
                     if node_id is not None and not isinstance(node_id, str):
@@ -496,24 +954,48 @@ def parse_xcresult_tests(
                         derived_suite = node_id.split("/", 1)[0]
                     if not derived_suite:
                         raise PlacarError(f"Teste de tela sem suíte em {path}: {name!r}")
-                    tags = parse_tags(method_name, valid_ids)
-                    if tags:
-                        key = f"{derived_suite}/{method_name}"
-                        passed = (result == "Passed") and not non_passing_child
-                        if key in outcomes:
-                            outcomes[key] = TestOutcome(
-                                tags=tags,
-                                passed=outcomes[key].passed and passed,
-                            )
-                        else:
-                            outcomes[key] = TestOutcome(tags=tags, passed=passed)
+                    key = f"{next_bundle_name}/{derived_suite}/{method_name}"
+                    passed = (result == "Passed") and not non_passing_child
+                    if key in outcomes:
+                        outcomes[key] = TestOutcome(
+                            tags=tags,
+                            passed=outcomes[key].passed and passed,
+                        )
+                    else:
+                        outcomes[key] = TestOutcome(tags=tags, passed=passed)
                 continue
 
             if children:
-                walk(children, next_ui, next_suite)
+                walk(children, next_bundle_type, next_bundle_name, next_suite)
 
-    walk(data["testNodes"], in_ui_bundle=False, suite_name=None)
+    walk(data["testNodes"], bundle_type=None, bundle_name=None, suite_name=None)
     return outcomes
+
+
+def verify_result_commits(
+    expected_commit: str | None,
+    iphone_commit: str | None,
+    ipad_commit: str | None,
+) -> str | None:
+    """Garante que os resultados de iPhone e iPad pertencem ao mesmo commit."""
+    for label, sha in (("esperado", expected_commit), ("iPhone", iphone_commit), ("iPad", ipad_commit)):
+        if sha is not None and not COMMIT_PATTERN.fullmatch(sha):
+            raise PlacarError(f"Commit inválido ({label}): {sha!r}")
+    if iphone_commit and ipad_commit and iphone_commit != ipad_commit:
+        raise PlacarError(
+            f"Resultados de iPhone ({iphone_commit}) e iPad ({ipad_commit}) pertencem a commits diferentes"
+        )
+    resolved = expected_commit or iphone_commit or ipad_commit
+    if expected_commit:
+        if iphone_commit and iphone_commit != expected_commit:
+            raise PlacarError(
+                f"Resultado do iPhone ({iphone_commit}) difere do commit esperado ({expected_commit})"
+            )
+        if ipad_commit and ipad_commit != expected_commit:
+            raise PlacarError(
+                f"Resultado do iPad ({ipad_commit}) difere do commit esperado ({expected_commit})"
+            )
+    return resolved
 
 
 def compute_score(
@@ -525,6 +1007,9 @@ def compute_score(
     provas: list[dict[str, str]],
     source_marked: dict[str, tuple[str, ...]] | None = None,
     skip_reason: str | None = None,
+    allowlist_path: Path | None = None,
+    commit: str | None = None,
+    execucao: str | None = None,
 ) -> dict:
     """Apura o placar por coluna a partir dos resultados validados."""
     device_ids = sorted({entry["id"] for entry in provas})
@@ -535,7 +1020,11 @@ def compute_score(
         sim_ids: list[str] = []
         marked_keys = sorted(source_marked.keys()) if source_marked else []
     else:
-        config_counts, motivo = configuration_qualifies(project, configuration)
+        config_counts, motivo = configuration_qualifies(
+            project,
+            configuration,
+            allowlist_path=allowlist_path,
+        )
         iphone_map = iphone_results or {}
         ipad_map = ipad_results or {}
 
@@ -570,6 +1059,8 @@ def compute_score(
     portadas_ids = sorted(set(sim_ids) & set(device_ids))
     return {
         "total_funcoes": len(catalog),
+        "commit": commit,
+        "execucao": execucao,
         "esquema": PROOF_SCHEME,
         "configuracao": configuration,
         "simulador_elegivel": config_counts,
@@ -586,7 +1077,7 @@ def compute_score(
             "total": len(portadas_ids),
             "ids": portadas_ids,
         },
-        "testes_marcados": [f"{UI_TEST_TARGET}/{key}" for key in marked_keys],
+        "testes_marcados": marked_keys,
     }
 
 
@@ -597,15 +1088,23 @@ def format_markdown(report: dict, catalog: dict[str, str]) -> str:
     def fmt_ids(ids: list[str]) -> str:
         return ", ".join(ids) if ids else "—"
 
-    lines = [
-        "### Placar iOS (iPhone e iPad)",
-        "",
+    lines = ["### Placar iOS (iPhone e iPad)", ""]
+
+    meta_parts = []
+    if report.get("commit"):
+        meta_parts.append(f"Commit: `{report['commit']}`")
+    if report.get("execucao"):
+        meta_parts.append(f"Execução: `{report['execucao']}`")
+    if meta_parts:
+        lines.extend([" · ".join(meta_parts), ""])
+
+    lines.extend([
         "| Coluna | Total | Funções |",
         "|---|---:|---|",
         f"| Simulador (iPhone e iPad) | {report['simulador']['total']} / {total} | {fmt_ids(report['simulador']['ids'])} |",
         f"| Aparelho físico | {report['aparelho_fisico']['total']} / {total} | {fmt_ids(report['aparelho_fisico']['ids'])} |",
         f"| Portadas (simulador e aparelho) | {report['portadas']['total']} / {total} | {fmt_ids(report['portadas']['ids'])} |",
-    ]
+    ])
 
     if report["motivo_simulador"]:
         lines.extend(["", report["motivo_simulador"] + "."])
@@ -654,14 +1153,24 @@ def _write_outputs(
 
 
 def run_plan(args: argparse.Namespace) -> int:
-    catalog = load_paridade(Path(args.paridade))
-    provas = load_provas(Path(args.provas) if args.provas else None, catalog)
+    paridade_path = Path(args.paridade)
     project_path = Path(args.project)
-    project = load_project(project_path)
-    source_files = ui_test_source_files(project_path, project)
-    marked = scan_ui_tests(source_files, catalog)
+    repo_root = Path(args.repo_root) if args.repo_root else _resolve_repo_root(project_path)
+    allowlist_path = Path(args.allowlist) if args.allowlist else None
 
-    proof_ok, proof_reason = check_proof_project(project)
+    catalog = load_paridade(paridade_path)
+    provas = load_provas(
+        Path(args.provas) if args.provas else None,
+        catalog,
+        repo_root=repo_root,
+    )
+    project = load_project(project_path)
+    proof_ok, proof_reason = check_proof_project(project, allowlist_path=allowlist_path)
+    marked = scan_project_tests(project_path, project, catalog)
+
+    commit = args.commit or os.environ.get("GITHUB_SHA") or _resolve_head_commit(repo_root)
+    execucao = args.execucao or os.environ.get("GITHUB_RUN_ID")
+
     if not proof_ok:
         run_mac = False
         reason = f"{proof_reason}; nenhum Mac foi solicitado"
@@ -672,7 +1181,7 @@ def run_plan(args: argparse.Namespace) -> int:
         run_mac = True
         reason = None
 
-    only_testing = [f"{UI_TEST_TARGET}/{key}" for key in marked]
+    only_testing = list(marked.keys())
     if args.tests_out:
         tests_path = Path(args.tests_out)
         tests_path.parent.mkdir(parents=True, exist_ok=True)
@@ -695,6 +1204,9 @@ def run_plan(args: argparse.Namespace) -> int:
             provas=provas,
             source_marked=marked,
             skip_reason=reason,
+            allowlist_path=allowlist_path,
+            commit=commit,
+            execucao=execucao,
         )
         markdown = format_markdown(report, catalog)
         _write_outputs(
@@ -714,23 +1226,65 @@ def run_plan(args: argparse.Namespace) -> int:
 def run_score(args: argparse.Namespace) -> int:
     if not args.iphone and not args.ipad:
         raise PlacarError("Informe ao menos um resultado de aparelho (--iphone ou --ipad)")
-    catalog = load_paridade(Path(args.paridade))
-    provas = load_provas(Path(args.provas) if args.provas else None, catalog)
+    if args.iphone and args.ipad and Path(args.iphone).resolve() == Path(args.ipad).resolve():
+        raise PlacarError("Os caminhos de iPhone e iPad apontam para o mesmo arquivo")
+
     project_path = Path(args.project)
+    repo_root = Path(args.repo_root) if args.repo_root else _resolve_repo_root(project_path)
+    allowlist_path = Path(args.allowlist) if args.allowlist else None
+
+    catalog = load_paridade(Path(args.paridade))
+    provas = load_provas(
+        Path(args.provas) if args.provas else None,
+        catalog,
+        repo_root=repo_root,
+    )
     project = load_project(project_path)
+
+    allowed_targets: set[str] | None = None
+    if has_proof_scheme(project):
+        allowed_targets = set(proof_scheme_test_targets(project))
 
     source_marked: dict[str, tuple[str, ...]] | None = None
     if args.scan_project_tests:
-        source_files = ui_test_source_files(project_path, project)
-        source_marked = scan_ui_tests(source_files, catalog)
+        source_marked = scan_project_tests(project_path, project, catalog)
+
+    iphone_meta = load_result_metadata(Path(args.iphone_meta), "iPhone") if args.iphone_meta else None
+    ipad_meta = load_result_metadata(Path(args.ipad_meta), "iPad") if args.ipad_meta else None
+
+    expected_commit = args.commit or os.environ.get("GITHUB_SHA")
+    commit = verify_result_commits(
+        expected_commit,
+        iphone_meta["commit"] if iphone_meta else None,
+        ipad_meta["commit"] if ipad_meta else None,
+    )
+    if commit is None:
+        commit = _resolve_head_commit(repo_root)
+
+    execucao = (
+        args.execucao
+        or os.environ.get("GITHUB_RUN_ID")
+        or (iphone_meta.get("execucao") if iphone_meta else None)
+        or (ipad_meta.get("execucao") if ipad_meta else None)
+    )
 
     iphone_results = (
-        parse_xcresult_tests(Path(args.iphone), catalog, expected_family="iPhone")
+        parse_xcresult_tests(
+            Path(args.iphone),
+            catalog,
+            expected_family="iPhone",
+            allowed_targets=allowed_targets,
+        )
         if args.iphone
         else None
     )
     ipad_results = (
-        parse_xcresult_tests(Path(args.ipad), catalog, expected_family="iPad")
+        parse_xcresult_tests(
+            Path(args.ipad),
+            catalog,
+            expected_family="iPad",
+            allowed_targets=allowed_targets,
+        )
         if args.ipad
         else None
     )
@@ -743,6 +1297,9 @@ def run_score(args: argparse.Namespace) -> int:
         ipad_results=ipad_results,
         provas=provas,
         source_marked=source_marked,
+        allowlist_path=allowlist_path,
+        commit=commit,
+        execucao=execucao,
     )
     markdown = format_markdown(report, catalog)
     _write_outputs(
@@ -761,7 +1318,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan = sub.add_parser("plan", help="Conta testes marcados e decide se aciona o Mac.")
     p_plan.add_argument("--paridade", required=True, help="Caminho para ios/paridade.json")
     p_plan.add_argument("--project", required=True, help="Caminho para ios/project.yml")
+    p_plan.add_argument("--allowlist", help="Caminho opcional para prova-settings.tsv")
     p_plan.add_argument("--provas", help="Caminho opcional para ios/provas-aparelho.json")
+    p_plan.add_argument("--repo-root", help="Raiz do repositório Git para validar commits")
+    p_plan.add_argument("--commit", help="SHA do commit em execução")
+    p_plan.add_argument("--execucao", help="Número da execução no CI")
     p_plan.add_argument("--json-out", help="Arquivo de saída JSON quando não aciona o Mac")
     p_plan.add_argument("--summary-out", help="Arquivo de saída Markdown (padrão: GITHUB_STEP_SUMMARY)")
     p_plan.add_argument("--tests-out", help="Arquivo de saída com a lista de testes para -only-testing")
@@ -770,14 +1331,20 @@ def build_parser() -> argparse.ArgumentParser:
     p_score = sub.add_parser("score", help="Apura o placar a partir dos resultados por aparelho.")
     p_score.add_argument("--paridade", required=True, help="Caminho para ios/paridade.json")
     p_score.add_argument("--project", required=True, help="Caminho para ios/project.yml")
+    p_score.add_argument("--allowlist", help="Caminho opcional para prova-settings.tsv")
     p_score.add_argument("--configuration", required=True, help="Configuração do build executada")
     p_score.add_argument("--iphone", help="JSON do xcresulttool para iPhone")
     p_score.add_argument("--ipad", help="JSON do xcresulttool para iPad")
+    p_score.add_argument("--iphone-meta", help="Metadados de commit/execução do resultado do iPhone")
+    p_score.add_argument("--ipad-meta", help="Metadados de commit/execução do resultado do iPad")
+    p_score.add_argument("--commit", help="SHA do commit em execução")
+    p_score.add_argument("--execucao", help="Número da execução no CI")
     p_score.add_argument("--provas", help="Caminho opcional para ios/provas-aparelho.json")
+    p_score.add_argument("--repo-root", help="Raiz do repositório Git para validar commits")
     p_score.add_argument(
         "--scan-project-tests",
         action="store_true",
-        help="Inclui todos os métodos marcados nos fontes de TailtermUITests como obrigatórios",
+        help="Inclui todos os métodos marcados nos alvos do esquema TailtermProva como obrigatórios",
     )
     p_score.add_argument("--json-out", help="Arquivo de saída JSON")
     p_score.add_argument("--summary-out", help="Arquivo de saída Markdown (padrão: GITHUB_STEP_SUMMARY)")
