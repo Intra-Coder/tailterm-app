@@ -144,7 +144,23 @@ da confiança. O adaptador em memória só existe nos testes.
 3. Em consulta, `verifySeed` usa a única função de pergunta da janela de origem.
    A primeira Seed requer toque mesmo com identidade manual. Após recusa,
    `retry: true` só cabe na ação explícita de tentar novamente. A consulta
-   exige que a gravação tenha terminado. Acesso conserva o bilhete na tentativa,
+   exige que a gravação tenha terminado. Depois de reler a confiança e logo antes
+   de começar a gravação da primeira Seed, Machines confere a janela, o cancelamento,
+   a revisão da lista de Seeds e se a consulta ainda está no prazo. Se o prazo
+   venceu, devolve `cancelled` sem guardar a chave nem exigir um pedido explícito
+   para perguntar de novo. O chamador conserva a causa do fim da consulta.
+   Depois do sim, a primeira releitura confere a confiança para emitir o
+   consentimento. Se a janela fechar ou a busca for cancelada durante essa
+   leitura, o consumo do consentimento recusa a operação e Machines mantém a
+   exigência de um novo pedido explícito (`retry: true`). A segunda releitura
+   acontece depois de consumir o consentimento. Se a janela fechar ou a busca
+   for cancelada nessa leitura, a conferência antes da gravação recusa a
+   operação e libera a próxima busca para perguntar de novo. Nos dois casos
+   a chave fica sem gravação.
+   Uma gravação iniciada no prazo termina e a confirmação devolve sucesso quando
+   o armazenamento confirma a chave, mesmo que o prazo vença nesse intervalo. O prazo da consulta
+   não vale para a confirmação independente de identidade ou de Seed.
+   Acesso conserva o bilhete na tentativa,
    cria `DiscoveryCandidate` apenas com o JSON do mesmo enlace e chama `commit`.
    Em erro, cancelamento ou resposta inválida, chama `invalidate`. O pacote
    valida a estrutura, a associação com o bilhete e a Seed. Só Acesso pode
@@ -1223,7 +1239,7 @@ Todo ponto do pacote com essa forma, e o que o protege de uma janela atrasada.
 | `removeManualMark` | A folha aberta | Só a adição manual que a folha mostrou, na mesma identidade |
 | `requestReplacement`, `replaceIdentity` | `drafts`, `ask` | Publicação, versão, época e prévia iguais. Grava sem suspender |
 | `Settlement` durante essa gravação | A gravação, em outra thread | `writing`: quem lê não encerra a troca. Opções salvas nesse instante são da máquina antiga e saem com ela |
-| `verifySeed` | Login, pergunta | Época, geração, versão dos pins e `search`, conferido ao entrar e depois da pergunta. Já encerrada ao entrar, a busca não grava a chave da Seed. Encerrada durante a pergunta, ainda grava a chave aceita da Seed perguntada, e só dela, mas não recebe bilhete |
+| `verifySeed` | Login, pergunta | Época, geração, versão dos pins e `search`. Depois da releitura, a gravação da primeira Seed só começa se a janela estiver ativa, a tarefa não estiver cancelada, a preferência de Seeds tiver a mesma revisão e a consulta ainda estiver no prazo. Um vínculo novo ainda pode retirar o bilhete sem descartar a chave aceita |
 | `commit` | Consulta | Bilhete gasto uma vez, versão da Seed, ordem da resposta. Vínculo e remoção anulam os bilhetes |
 | `requestSeedConfirmation`, `requestIdentityConfirmation`, `acceptIfUnpinned` | Pergunta | Época, versão e chave conferidas depois da resposta. A remoção cancela a pergunta |
 | `requestReset`, `reset` | Pergunta | Mesma evidência e geração, sem suspender até a troca |
