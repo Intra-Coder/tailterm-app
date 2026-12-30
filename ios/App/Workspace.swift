@@ -131,7 +131,8 @@ final class WorkspaceNavigation {
             select(.files(fromSession ? .max : 1, fromSession: fromSession))
             return files
         }
-        guard let next = FilePresentation(machine, services: services) else { return nil }
+        guard files?.model.backFromFile() != true,
+              let next = FilePresentation(machine, services: services) else { return nil }
         closeFiles()
         files = next
         var example = false
@@ -191,7 +192,10 @@ final class WorkspaceNavigation {
     @discardableResult
     func select(_ page: Page, keepingFiles: Bool = false) -> String? {
         let returning = page == .machines ? files?.row : nil
-        if !page.showsFiles && !(page == .connection && keepingFiles) { closeFiles() }
+        if !page.showsFiles && !(page == .connection && keepingFiles) {
+            if files?.model.backFromFile() == true { return nil }
+            closeFiles()
+        }
         if page != .connection && page.back != .connection { connection.leave() }
         workspace.show(page)
         return returning

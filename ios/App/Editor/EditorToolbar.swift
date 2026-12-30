@@ -111,7 +111,7 @@ struct EditorToolbar: View {
     }
 
     private var saveButton: some View {
-        let canSave = session.state?.canSave == true && !session.verifying
+        let canSave = session.actions.savingAvailable && session.state?.canSave == true && !session.verifying
         return Button { session.save() } label: {
             Text("Salvar")
                 .fontWeight(.semibold)
@@ -134,7 +134,9 @@ struct EditorToolbar: View {
             if let text = state?.memory?.text ?? state?.text {
                 Button("Copiar todo o texto") { copy(text) }
             }
-            if state?.canPreview == true {
+            if session.hasFilesPreview && state?.text != nil && !session.filesPreviewVisible {
+                Button("Prévia") { session.togglePreview() }.accessibilityIdentifier("editor.preview")
+            } else if state?.canPreview == true && !session.hasFilesPreview {
                 Button(state?.previewing == true ? "Editar" : "Visualizar") { session.togglePreview() }
             }
             if state?.canDiscardRecovered == true {
@@ -154,6 +156,7 @@ struct EditorToolbar: View {
     }
 
     private var saveHint: String {
+        if !session.actions.savingAvailable { return "Salvar na Máquina está indisponível." }
         if session.pending { return "Indisponível. Verifique o último salvamento antes." }
         if session.state?.identityMismatch == true { return "Indisponível nesta visita." }
         if session.state?.choice != nil { return "Indisponível. Escolha uma cópia antes." }

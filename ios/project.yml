@@ -214,6 +214,10 @@ schemes:
             - EditorUITests/testTypingInvalidatesAChoiceAndKeepsBothCopies
             - EditorUITests/testUnconfirmedSaveStaysVisibleWhileEditing
             - EditorUITests/testUnreadableAndUncheckedDraftsOfferCopyWhenLeaving
+            - FilesIntegrationUITests/testChangedIdentityEndsTheFileAndKeepsTheDraft
+            - FilesIntegrationUITests/testDownloadAfterDropUsesTheNewConnection
+            - FilesIntegrationUITests/testEditorKeepsTextAcrossPlacementAndAsksBeforeBack
+            - FilesIntegrationUITests/testOpeningFromRowsLinksAndPath
             - FilesUITests/testApprovalResumesAndCancellationLeaves
             - FilesUITests/testChoosingTheMachineIsLeftToTheOwner
             - FilesUITests/testFilesWidths

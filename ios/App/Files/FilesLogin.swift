@@ -12,6 +12,7 @@ final class FilesLogin {
     private var location: ConnectionIdentity
     private var opening: UUID?
     private weak var visit: SFTPVisit?
+    private let content: FilesContent?
     private var removalObserver: TrustObservation?
     private let access: any Access
     private let user: @MainActor (Machine) -> String
@@ -19,10 +20,12 @@ final class FilesLogin {
     private let reopening: @MainActor (Machine) async -> Reopening
 
     init(machine: Machine, access: any Access, user: @escaping @MainActor (Machine) -> String = { $0.loginUser },
-         reopening: @escaping @MainActor (Machine) async -> Reopening = { .open($0) }, trust: TrustStore? = nil) {
+         reopening: @escaping @MainActor (Machine) async -> Reopening = { .open($0) }, trust: TrustStore? = nil, content: FilesContent? = nil) {
         location = ConnectionIdentity(machine)
         self.access = access
         self.user = user
+        self.content = content
+        content?.identityChanged = { [weak self] in await self?.invalidateIdentity() }
         self.reopening = reopening
         removalObserver = trust?.observe { [weak self] event in
             guard case .removed(let id) = event else { return }
@@ -34,6 +37,16 @@ final class FilesLogin {
     }
 
     isolated deinit { removalObserver?.cancel() }
+
+    private func invalidateIdentity() async {
+        await visit?.invalidateIdentity()
+    }
+
+    private func notifyInvalidIdentity(_ cause: AccessError) async {
+        if cause.openVisitEnd == .identityMismatch || cause.openVisitEnd == .machineRemoved {
+            await content?.invalidateIdentity()
+        }
+    }
 
     func follow(_ rows: [Machine]) { location.follow(rows) }
 
@@ -52,6 +65,7 @@ final class FilesLogin {
         func refuse(_ cause: AccessError) async -> Result<any RemoteFiles, VisitEnd> {
             await window.fileLogin(location.machine, attempt: attempt) {}.finish()
             window.filesEnded(cause, attempt: attempt, wasOpen: false)
+            await notifyInvalidIdentity(cause)
             return .failure(cause.visitEnd)
         }
         switch answer {
@@ -71,6 +85,7 @@ final class FilesLogin {
             await login.finish()
             let approving = window.approval != nil
             window.filesEnded(error, attempt: attempt, wasOpen: false)
+            await notifyInvalidIdentity(error)
             return .failure(error == .dropped && !approving ? .unreachable : error.visitEnd)
         }
         await login.finish()
@@ -87,8 +102,21 @@ final class FilesLogin {
                 await channels.close()
                 return .failure(.cancelled)
             }
-            let remote = SFTPVisit(channels) { [weak window] cause in
+            let remote = SFTPVisit(channels) { [weak window, weak content] cause in
                 await window?.filesEnded(cause, attempt: attempt, wasOpen: true)
+                await content?.ended(channels, reason: cause.openVisitEnd)
+            }
+            if let content, !(await content.install(channels)) {
+                if Task.isCancelled || opening != attempt {
+                    await remote.close()
+                    return .failure(.cancelled)
+                }
+                await remote.invalidateIdentity(channels.link.key.display)
+                return .failure(.identityMismatch)
+            }
+            guard !Task.isCancelled, opening == attempt else {
+                await remote.close()
+                return .failure(.cancelled)
             }
             visit = remote
             await recentList?.opened(machine)
@@ -96,6 +124,7 @@ final class FilesLogin {
         } catch {
             await link.close()
             window.filesEnded(error, attempt: attempt, wasOpen: true)
+            await notifyInvalidIdentity(error)
             return .failure(error.visitEnd)
         }
     }
@@ -109,10 +138,12 @@ struct FilePresentation {
     init?(_ machine: Machine, services: MachineServices) {
         guard machine.mark != nil, let access = services.access,
               let target = Target(machine, user: services.user(machine)) else { return nil }
-        let login = FilesLogin(machine: machine, access: access, user: services.user, reopening: services.reopening, trust: services.trust)
+        let content = services.sample ? nil : FilesContent(trust: services.trust, device: services.files.device, scene: UUID())
+        let login = FilesLogin(machine: machine, access: access, user: services.user, reopening: services.reopening,
+                               trust: services.trust, content: content)
         login.recentList = services.list
         self.login = login
-        model = FilesModel(target: target, onChoice: { login.window.restoreFilesNotice() }) { _, report in
+        model = FilesModel(target: target, content: content, onChoice: { login.window.restoreFilesNotice() }) { _, report in
             await login.open(report: report)
         }
     }

@@ -2,11 +2,12 @@ import Access
 import FileBrowser
 import FileListing
 import Foundation
+import Machines
 
 extension AccessError {
     var visitEnd: VisitEnd {
         switch self {
-        case .hostKeyMismatch, .trust(.mismatch): .identityMismatch
+        case .hostKeyMismatch, .identityReplaced, .trust(.mismatch): .identityMismatch
         case .machineRemoved: .machineRemoved
         case .chooseMachine: .chooseMachine
         case .sftpUnavailable, .channelRefused, .channelEnded: .sftpUnavailable
@@ -15,7 +16,7 @@ extension AccessError {
         case .unreachable, .vpnOff, .outsideTailnet: .unreachable
         case .cancelled, .declined, .unanswered, .trustWithdrawn, .trust(.declined), .trust(.cancelled): .cancelled
         case .loginRefused, .policyDenied, .unknownLoginUser, .trust, .identityRequired, .wrongPurpose: .refused
-        case .identityReplaced, .dropped: .dropped
+        case .dropped: .dropped
         }
     }
 
@@ -38,10 +39,10 @@ actor SFTPVisit: RemoteFiles {
     private func finish(_ cause: AccessError) async -> VisitEnd {
         if let ending { return await ending.value }
         let task = Task { [notify, channels] in
+            // The surfaces may wait for a read to release its handle.
+            async let closing: Void = channels.close()
             await notify(cause)
-            // A subsystem can fail while SSH is still alive. Wake every
-            // outstanding request and the idle observer with this same cause.
-            await channels.close()
+            await closing
             return cause.openVisitEnd
         }
         ending = task
@@ -58,7 +59,12 @@ actor SFTPVisit: RemoteFiles {
 
     func removed() async { _ = await finish(.machineRemoved) }
 
-    func close() async { await channels.close() }
+    func invalidateIdentity(_ received: HostKey? = nil) async { _ = await finish(.hostKeyMismatch(received)) }
+
+    func close() async {
+        await channels.close()
+        _ = await end()
+    }
 
     private func call<T: Sendable>(_ operation: @Sendable (FileChannels) async throws(FileChannelError) -> T)
         async throws(FileError) -> T {

@@ -52,6 +52,9 @@ struct MachineServices: Sendable {
         #if DEBUG
         let args = composition.arguments
         #if TAILTERMTEST && targetEnvironment(simulator)
+        if args.contains("-test-files-server"), let fixture = TestComposition.access(trust: trust) {
+            return (false, TestServer.list, fixture, nil)
+        }
         if enabled, args.contains("-sample-query"), composition.example != nil,
            !args.contains("-sample-release"), !args.contains("-login-off") {
             network = TestComposition.queryAccess(trust: trust)

@@ -21,27 +21,27 @@ struct FilesView: View {
     private var palette: WorkspacePalette { scheme == .dark ? .dark : .light }
     private var state: BrowserState { model.state }
     private var name: String { model.target.machine.label }
-    private var nativeBack: Bool { stack && state.backLeavesVisit }
+    private var nativeBack: Bool { stack && state.backLeavesVisit && model.content?.hasForegroundFile != true }
+    private var fileOnTop: Bool { model.content?.hasForegroundFile == true }
 
     var body: some View {
-        GeometryReader { area in
-            if login.elsewhere != nil {
-                ConnectionView(window: login, retry: {}, back: cancel, options: {}, machines: machines,
-                               show: { ConnectionScenes.shared.showAsker(of: login) })
-            } else if login.approval != nil && (area.size.height < 420 || typeSize.isAccessibilitySize || state.folder == nil) {
-                approval
+        Group {
+            if let content = model.content {
+                FilesSurfaces(content: content, model: model, login: login,
+                              returnedToFolder: { focused = lastRow }) { folder }
             } else {
-                visit
+                folder
             }
         }
         .foregroundStyle(palette.color(.onSurface))
         .background(Color("Surface"))
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(!nativeBack)
+        .toolbarVisibility(fileOnTop ? .hidden : .visible, for: .navigationBar)
         .toolbar { controls }
         .accessibilityAction(.escape, back)
         .simultaneousGesture(DragGesture(minimumDistance: 12).onEnded { drag in
-            guard stack, !nativeBack, drag.startLocation.x < 22, drag.translation.width >= 72,
+            guard stack, !fileOnTop, !nativeBack, drag.startLocation.x < 22, drag.translation.width >= 72,
                   drag.translation.width > abs(drag.translation.height) * 2 else { return }
             back()
         }, including: nativeBack ? .subviews : .all)
@@ -54,6 +54,19 @@ struct FilesView: View {
         }
         .onChange(of: model.details?.id) { _, id in
             if id == nil, login.sheet == nil { focused = lastRow }
+        }
+    }
+
+    private var folder: some View {
+        GeometryReader { area in
+            if login.elsewhere != nil {
+                ConnectionView(window: login, retry: {}, back: cancel, options: {}, machines: machines,
+                               show: { ConnectionScenes.shared.showAsker(of: login) })
+            } else if login.approval != nil && (area.size.height < 420 || typeSize.isAccessibilitySize || state.folder == nil) {
+                approval
+            } else {
+                visit
+            }
         }
     }
 
@@ -71,6 +84,12 @@ struct FilesView: View {
                 Text("Conectando a \(name)…").padding(.vertical, 8)
             }
             if let notice { strip(notice) }
+            if let message = model.content?.returnNotice {
+                Text(verbatim: message)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .accessibilityIdentifier("files-return-notice")
+            }
             if let folder = state.folder {
                 FolderRows(model: model, folder: folder, palette: palette, focus: $focused) { row in
                     lastRow = row.entry.name
@@ -92,6 +111,7 @@ struct FilesView: View {
     }
 
     private func back() {
+        if model.backFromFile() { return }
         if state.backLeavesVisit { close() } else { model.send(.back) }
     }
 

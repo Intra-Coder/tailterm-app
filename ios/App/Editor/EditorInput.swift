@@ -92,7 +92,7 @@ final class EditorInput: NSObject, UITextViewDelegate {
 
     // Undo, dictation and marked input can arrive without a matching delegate
     // proposal. Find the changed run on scalar boundaries, not Character boundaries.
-    private nonisolated static func difference(from old: String, to new: String) -> (range: Range<Int>, text: String)? {
+    nonisolated static func difference(from old: String, to new: String) -> (range: Range<Int>, text: String)? {
         let left = old.unicodeScalars
         let right = new.unicodeScalars
         var a = left.startIndex

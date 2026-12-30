@@ -101,10 +101,11 @@ func main() {
 		}})
 	}
 	ports := map[string]int{
-		"open":     listen(&behaviour{keys: []ssh.Signer{home}, login: open}),
-		"shell":    listen(&behaviour{keys: []ssh.Signer{home}, login: open, shell: true}),
-		"changing": listen(&behaviour{keys: []ssh.Signer{home, other}, login: open}),
-		"refused":  listen(&behaviour{keys: []ssh.Signer{home}, login: refuse("")}),
+		"open":           listen(&behaviour{keys: []ssh.Signer{home}, login: open}),
+		"shell":          listen(&behaviour{keys: []ssh.Signer{home}, login: open, shell: true}),
+		"changing":       listen(&behaviour{keys: []ssh.Signer{home, other}, login: open}),
+		"files-changing": listen(&behaviour{keys: []ssh.Signer{home, other}, login: open}),
+		"refused":        listen(&behaviour{keys: []ssh.Signer{home}, login: refuse("")}),
 		// Texts of Tailscale SSH, from its public code.
 		"policy": listen(&behaviour{keys: []ssh.Signer{home},
 			login: refuse("tailscale: tailnet policy does not permit you to SSH to this node\n")}),
@@ -115,6 +116,7 @@ func main() {
 		"grant":         signal(func() { approvals.decide(true) }),
 		"deny":          signal(func() { approvals.decide(false) }),
 		"down":          down(),
+		"cut-files":     signal(cutFileConnections),
 	}
 	statusPorts(ports, home, other)
 	if err := json.NewEncoder(os.Stdout).Encode(ports); err != nil {
@@ -231,6 +233,10 @@ func session(ch ssh.Channel, requests <-chan *ssh.Request, server *ssh.ServerCon
 			if fileRequest(r, ch, requests, server) {
 				return
 			}
+		case "exec":
+			if publicationRequest(r, ch, server) {
+				return
+			}
 		case "shell":
 			r.Reply(true, nil)
 			go func() {
@@ -268,6 +274,49 @@ func fileRequest(r *ssh.Request, ch ssh.Channel, requests <-chan *ssh.Request, s
 	}
 	r.Reply(true, nil)
 	go ssh.DiscardRequests(requests)
+	fileConnections.Lock()
+	fileConnections.active[server] = struct{}{}
+	fileConnections.Unlock()
+	defer func() {
+		fileConnections.Lock()
+		delete(fileConnections.active, server)
+		fileConnections.Unlock()
+	}()
 	serveFiles(ch, server.Close)
 	return true
+}
+
+var fileConnections = struct {
+	sync.Mutex
+	active map[*ssh.ServerConn]struct{}
+}{active: make(map[*ssh.ServerConn]struct{})}
+
+func cutFileConnections() {
+	fileConnections.Lock()
+	active := make([]*ssh.ServerConn, 0, len(fileConnections.active))
+	for connection := range fileConnections.active {
+		active = append(active, connection)
+	}
+	fileConnections.Unlock()
+	for _, connection := range active {
+		_ = connection.Close()
+	}
+}
+
+func publicationRequest(r *ssh.Request, ch ssh.Channel, server *ssh.ServerConn) bool {
+	var request struct{ Command string }
+	if ssh.Unmarshal(r.Payload, &request) == nil {
+		if status, drop, recognized := publishExample(request.Command); recognized {
+			r.Reply(true, nil)
+			if drop {
+				_ = server.Close()
+			} else {
+				ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{status}))
+				_ = ch.Close()
+			}
+			return true
+		}
+	}
+	r.Reply(false, nil)
+	return false
 }

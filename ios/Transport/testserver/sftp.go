@@ -33,6 +33,8 @@ func (i item) Mode() fs.FileMode  { return i.mode }
 func (i item) ModTime() time.Time { return time.Unix(1760000000, 0) }
 func (i item) IsDir() bool        { return i.mode.IsDir() }
 func (i item) Sys() any           { return nil }
+func (i item) Uid() uint32        { return 1000 }
+func (i item) Gid() uint32        { return 1000 }
 
 var tree = []item{
 	{"/", directory, ""},
@@ -75,8 +77,6 @@ func serveFiles(ch ssh.Channel, drop func() error) {
 	server.Serve()
 }
 
-func (files) Filewrite(*sftp.Request) (io.WriterAt, error) { return nil, sftp.ErrSSHFxPermissionDenied }
-func (files) Filecmd(*sftp.Request) error                  { return sftp.ErrSSHFxPermissionDenied }
 func (files) RealPath(name string) (string, error) {
 	if path.IsAbs(name) {
 		return path.Clean(name), nil
@@ -84,6 +84,9 @@ func (files) RealPath(name string) (string, error) {
 	return path.Join(home, name), nil
 }
 func lookup(name string) (item, error) {
+	if file, ok := workspaceEntry(name); ok {
+		return file, nil
+	}
 	for _, i := range tree {
 		if i.name == name {
 			return i, nil
@@ -91,7 +94,7 @@ func lookup(name string) (item, error) {
 	}
 	return item{}, fs.ErrNotExist
 }
-func (files) Fileread(r *sftp.Request) (io.ReaderAt, error) {
+func (f files) Fileread(r *sftp.Request) (io.ReaderAt, error) {
 	i, err := lookup(r.Filepath)
 	if err != nil {
 		return nil, err
@@ -99,7 +102,11 @@ func (files) Fileread(r *sftp.Request) (io.ReaderAt, error) {
 	if !i.mode.IsRegular() {
 		return nil, sftp.ErrSSHFxPermissionDenied
 	}
-	return strings.NewReader(i.data), nil
+	reader := strings.NewReader(i.data)
+	if i.name == examples+"/Queda.png" {
+		return droppedDownload{reader, f.drop}, nil
+	}
+	return reader, nil
 }
 func (files) Readlink(name string) (string, error) {
 	i, err := lookup(name)
@@ -149,7 +156,7 @@ func (f files) Filelist(r *sftp.Request) (sftp.ListerAt, error) {
 	if i.name == "/demo/Interrompida" && !interrupted.Swap(true) {
 		return entries{[]fs.FileInfo{item{"Parcial.txt", 0444, ""}}, f.drop}, nil
 	}
-	var result entries
+	result := entries{rows: workspaceChildren(i.name)}
 	for _, child := range tree {
 		if child.name != i.name && path.Dir(child.name) == i.name {
 			result.rows = append(result.rows, child)

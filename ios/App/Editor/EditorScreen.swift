@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 
 struct EditorScreen: View {
     let session: EditorSession
+    var filesPreview: ((String) -> AnyView)? = nil
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var typeSize
     @Environment(\.verticalSizeClass) private var verticalSize
@@ -63,11 +64,15 @@ struct EditorScreen: View {
                                 .accessibilityHidden(hidden)
                         }
                         if let input = session.input {
+                            let previewing = state.previewing || session.filesPreviewVisible
                             EditorInputHost(input: input, compact: landscape)
-                                .opacity(state.previewing ? 0 : 1)
-                                .accessibilityHidden(state.previewing)
+                                .opacity(previewing ? 0 : 1)
+                                .allowsHitTesting(!previewing)
+                                .accessibilityHidden(previewing)
                                 .overlay {
-                                    if state.previewing, let text = state.text {
+                                    if session.filesPreviewVisible, let text = state.text, let filesPreview {
+                                        filesPreview(text)
+                                    } else if state.previewing, let text = state.text {
                                         ScrollView {
                                             Text((try? AttributedString(markdown: text)) ?? AttributedString(text))
                                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -250,7 +255,7 @@ struct EditorScreen: View {
                 copyAction(state)
             }
             action(text.safe) { session.dismiss() }
-            if state.canSaveAndClose, !session.verifying {
+            if session.actions.savingAvailable, state.canSaveAndClose, !session.verifying {
                 answer("Salvar e fechar", .saveAndClose, question)
             }
             answer(text.exit, .leave, question, role: question.loss.editorText ? .destructive : nil)

@@ -51,6 +51,10 @@ func words(conn net.Conn, ch ssh.Channel, requests <-chan *ssh.Request, server *
 			if fileRequest(r, ch, requests, server) {
 				return
 			}
+		case "exec":
+			if publicationRequest(r, ch, server) {
+				return
+			}
 		case "shell":
 			r.Reply(true, nil)
 			go shell(conn, ch, about)

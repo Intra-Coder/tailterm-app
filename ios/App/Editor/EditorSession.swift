@@ -25,6 +25,7 @@ final class EditorSession {
         var verify: ((PendingRef) async -> Verification)?
         var reservation: () -> Reservation? = { nil }
         var interrupted: () -> Bool = { false }
+        var savingAvailable = true
     }
 
     enum Verification: Equatable {
@@ -63,6 +64,11 @@ final class EditorSession {
     private(set) var saveAndCloseRefused = false
     private(set) var typed = false
     private(set) var finished = false
+    private var endingFilesVisit = false
+    private var keptOnForcedExit = false
+    private(set) var filesPreviewVisible = false
+    let hasFilesPreview: Bool
+    var previewPosition = 0
     var noticeCollapsed = false
     var choosing = false
     var conflictVisible = true
@@ -75,9 +81,11 @@ final class EditorSession {
     @ObservationIgnored private var verifyID: UUID?
     @ObservationIgnored private var flushTask: Task<Void, Never>?
 
-    init(file: File, visit: EditorVisit, actions: Actions) {
+    init(file: File, visit: EditorVisit, actions: Actions, startsInPreview: Bool = false) {
         self.file = file
         self.actions = actions
+        hasFilesPreview = startsInPreview
+        filesPreviewVisible = startsInPreview
         switch visit.begin(path: file.path, destination: file.destination, listedSize: file.size, scene: file.scene) {
         case .opened(let editor):
             self.editor = editor
@@ -150,9 +158,18 @@ final class EditorSession {
             if next.saveError == .conflict { conflictVisible = true }
         }
         if next.choice == nil || next.choice == .deferred { choosing = false }
+        if hasFilesPreview, let before = state?.text, let after = next.text,
+           !before.utf8.elementsEqual(after.utf8), let change = EditorInput.difference(from: before, to: after) {
+            if previewPosition >= change.range.upperBound {
+                previewPosition += change.text.utf16.count - change.range.count
+            } else if previewPosition >= change.range.lowerBound {
+                previewPosition = change.range.lowerBound
+            }
+        }
         state = next
         reservation = actions.reservation()
         if !fromInput { input?.display(next) }
+        if endingFilesVisit { input?.view.isEditable = false }
         if savingToClose, !answering, !next.closingAfterSave {
             savingToClose = false
             if next.prompt == nil && next.saveError == nil && !next.identityMismatch { close() }
@@ -175,7 +192,7 @@ final class EditorSession {
                 ? "\(file.name) foi salvo\nUma cópia do seu texto ficou neste aparelho. Ela será conferida quando você abrir o arquivo de novo."
                 : "Uma cópia de \(file.name) ficou neste aparelho."
         case .unknown?: notice = "Pode ter ficado uma cópia de \(file.name) neste aparelho."
-        case .none?, nil: notice = nil
+        case .none?, nil: notice = keptOnForcedExit ? "Uma cópia de \(file.name) ficou neste aparelho." : nil
         }
         actions.closed(notice)
     }
@@ -219,7 +236,7 @@ final class EditorSession {
 
     func save(retry: Bool = false) {
         refresh()
-        guard (state?.canSave == true || retry), !verifying else {
+        guard actions.savingAvailable, (state?.canSave == true || retry), !verifying else {
             if state?.dirty == true { actionRefused = true }
             return
         }
@@ -238,7 +255,28 @@ final class EditorSession {
     }
     func cancelReading() { run { await $0.cancelReading() } }
     func discardRecovered() { run { await $0.requestDiscardRecovered() } }
-    func togglePreview() { run { await $0.togglePreview() } }
+    func togglePreview() {
+        if hasFilesPreview {
+            if !filesPreviewVisible { input?.view.resignFirstResponder() }
+            filesPreviewVisible.toggle()
+        } else {
+            run { await $0.togglePreview() }
+        }
+    }
+
+    func endFilesVisit() {
+        guard !finished, !endingFilesVisit, let editor else { return }
+        endingFilesVisit = true
+        input?.view.isEditable = false
+        input?.view.resignFirstResponder()
+        // Keep this buffer alive while its protected journal is being flushed.
+        Task { [self] in
+            await editor.inactive()
+            keptOnForcedExit = editor.assumeIsolated { $0.state.durable && $0.state.dirty }
+            await editor.endVisit()
+            refresh()
+        }
+    }
 
     func showChoices() {
         choiceChanged = nil

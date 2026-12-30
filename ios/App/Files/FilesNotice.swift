@@ -35,8 +35,9 @@ struct FilesNotice: Equatable {
             text = "Reconecte para continuar."
             action = .reconnect("Reconectar")
         } else if cause == .identityReplaced {
-            title = "A identidade de \(machine) foi substituída. Reconecte para usar a nova identidade."
-            action = .reconnect("Reconectar")
+            title = "A identidade de \(machine) foi substituída."
+            text = "Feche esta visita e escolha a Máquina de novo."
+            action = .close
         } else if let ending {
             title = ending.title
             text = ending.text

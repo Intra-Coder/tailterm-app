@@ -208,7 +208,7 @@ struct WorkspaceView: View {
     }
 
     private func panels(_ page: Page, layout: Placement) -> some View {
-        let beside = layout.files == .besideTerminal
+        let beside = layout.files == .besideTerminal && visibleFiles?.model.content?.expanded != true
         let showing = layout.sidebar == .overlay(open: true)
         return HStack(spacing: 0) {
             if layout.sidebar == .fixed {
@@ -262,6 +262,7 @@ struct WorkspaceView: View {
     }
 
     private func backFromStack(to page: Page) {
+        if visibleFiles?.model.backFromFile() == true { return }
         if let model = visibleFiles?.model, !model.state.backLeavesVisit {
             model.send(.back)
         } else {
