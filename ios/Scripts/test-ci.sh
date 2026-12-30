@@ -93,7 +93,7 @@ for clip, count in [("navigation", 0), ("add", 2)]:
     # A clip nobody marks, or that two files mark, cannot restrict the run.
     original = dict(ui_selection.TEXT)
     for path in owners(clip):
-        ui_selection.TEXT[path] = original[path].replace('"tailterm-navigation-"', "computed")
+        ui_selection.TEXT[path] = original[path].replace('clip: String = "navigation"', 'clip: String = computed')
     if count == 2:
         ui_selection.TEXT["ios/UITests/WorkspaceUITests.swift"] += '"add-start"'
     assert len(owners(clip)) == count
@@ -111,14 +111,67 @@ for name in by_class:
 print("Draft, ready, main, shared support, missing classes and diff failure passed")
 PYTEST
 
+sandbox=$(mktemp -d "${TMPDIR:-/tmp}/tailterm-test.XXXXXXXX")
+trap 'rm -rf -- "$sandbox"' EXIT
+test_clip_markers() {
+    cat > "$sandbox/main.swift" <<'SWIFT'
+import Foundation
+
+try ClipRecording.mark(
+    CommandLine.arguments[1],
+    directory: URL(fileURLWithPath: CommandLine.arguments[2]),
+    startTimeout: Double(CommandLine.arguments[3])!
+)
+SWIFT
+    "$@" -swift-version 6 ../UITests/ClipRecording.swift "$sandbox/main.swift" -o "$sandbox/clip-markers"
+    python3 -B - "$sandbox" <<'PYTEST'
+import os
+from pathlib import Path
+import subprocess
+import sys
+import time
+
+root = Path(sys.argv[1])
+for case in ("inactive", "unselected", "ready", "unavailable", "timeout", "stop"):
+    directory = root / case
+    directory.mkdir()
+    env = dict(os.environ)
+    env.pop("TAILTERM_CLIPS", None)
+    if case != "inactive":
+        env["TAILTERM_CLIPS"] = "connect" if case == "unselected" else "add"
+    phase = "stop" if case == "stop" else "start"
+    wait = "0.2" if case == "timeout" else "10"
+    with subprocess.Popen([root / "clip-markers", "add-" + phase, directory, wait], env=env) as test:
+        try:
+            if case in ("ready", "unavailable"):
+                deadline = time.monotonic() + 8
+                while not (directory / "tailterm-add-start").is_file():
+                    assert test.poll() is None and time.monotonic() < deadline, case
+                    time.sleep(0.02)
+                (directory / f"tailterm-add-{case}").touch()
+            assert test.wait(timeout=12) == 0, case
+        finally:
+            if test.poll() is None:
+                test.kill()
+    expected = {
+        "ready": {"tailterm-add-start", "tailterm-add-ready"},
+        "unavailable": {"tailterm-add-start", "tailterm-add-unavailable"},
+        "timeout": {"tailterm-add-start", "tailterm-add-unavailable"},
+        "stop": {"tailterm-add-stop"},
+    }
+    assert {file.name for file in directory.iterdir()} == expected.get(case, set()), case
+print("Clip marker wait, timeout and inactive recordings passed")
+PYTEST
+}
+
 # Run the real check and EXIT trap in isolation. No Apple tools, network or signing.
 if [[ $(uname) != Linux ]]; then
     # Linux runs this script without AppKit, see test_sheets.py.
     xcrun swiftc -typecheck contact-sheets.swift
+    test_clip_markers xcrun swiftc
     exit 0
 fi
-sandbox=$(mktemp -d "${TMPDIR:-/tmp}/tailterm-test.XXXXXXXX")
-trap 'rm -rf -- "$sandbox"' EXIT
+if command -v swiftc >/dev/null; then test_clip_markers swiftc; fi
 mkdir -p "$sandbox/bin" "$sandbox/ios/Scripts"
 cp ./*.sh ./*.py "$sandbox/ios/Scripts/"
 cp -R ../{UITests,AppTests,App} "$sandbox/ios/"
@@ -128,9 +181,22 @@ for manifest in ../Packages/*/Package.swift ../Packages/Drafts/Tests/DraftsTests
 done
 cd "$sandbox/ios/Scripts"
 printf '#!/bin/bash\nexit 0\n' > test-ci.sh
-printf '#!/bin/bash\nexit 0\n' > test-code.sh
-# Prova's own checks run separately from the Debug server and cache scenarios here.
-printf 'prova() { return 0; }\n' > prova.sh
+mv test-code.sh test-code-real.sh
+cat > test-code.sh <<'SH'
+#!/bin/bash
+if [[ $2 == absent ]]; then exec "$(dirname "$0")/test-code-real.sh" "$@"; fi
+SH
+chmod +x test-code.sh
+# Record Prova's phases without invoking Apple tools in the Debug server scenarios.
+cat > prova.sh <<'SH'
+prova_device_settings() { echo device-settings >> "$TAILTERM_WORK_ROOT/prova"; }
+prova_shared_checks() { echo shared-checks >> "$TAILTERM_WORK_ROOT/prova"; }
+prova_transport() { return 0; }
+prova() {
+    echo "$1" >> "$TAILTERM_WORK_ROOT/prova"
+    if [[ $scenario == prova-failure && $1 == iPhone ]]; then return 67; fi
+}
+SH
 printf 'raise SystemExit(0)\n' > prova.py
 cat > transport.sh <<'SH'
 #!/bin/bash
@@ -141,6 +207,7 @@ SH
 cat >> project.sh <<'SH'
 generate() {
     export check_pid=$$ work
+    cd "$work"
     build=(xcodebuild)
 }
 SH
@@ -154,7 +221,7 @@ if [[ $1 == -version ]]; then echo Xcode; exit 0; fi
 if [[ ${!#} != test ]]; then
     app="$work/DerivedData/Build/Products/Release-iphoneos/Tailterm.app"
     mkdir -p "$app"
-    printf %s tech.intrador.tailterm.device > "$app/Tailterm"
+    printf '%s\n' tech.intrador.tailterm.device tailterm.local/transport.NewConnection TransportDialer > "$app/Tailterm"
     if [[ $scenario == testStorage-* ]]; then printf %s "${scenario#testStorage-}" >> "$app/Tailterm"; fi
     exit 0
 fi
@@ -167,6 +234,7 @@ for arg in "$@"; do
 done
 echo "$family${runs:- all} | ${TAILTERM_CLIPS:-direct}" >> "$TAILTERM_WORK_ROOT/tests"
 case "$scenario" in
+    ci-recordings) ;;
     ci-video)
         echo "Test Suite 'MachineUITests' started at 12."
         echo "Test Case '-[TailtermUITests.MachineUITests testMachinePreferencesSurviveRelaunch]' passed (0.2 seconds)."
@@ -203,13 +271,32 @@ runner="$TAILTERM_WORK_ROOT/runner-$family/tmp"
 mkdir -p "$runner"
 if [[ $scenario == unmarked ]]; then marks=""; fi
 for clip in $marks; do
-    if [[ -z ${TAILTERM_CLIPS:-} ]]; then echo "No recorder for $clip" >&2; exit 3; fi
+    if [[ ,${TEST_RUNNER_TAILTERM_CLIPS:-}, != *",$clip,"* ]]; then echo "No recorder for $clip" >&2; exit 3; fi
+    if [[ $scenario == recorder-missed ]]; then touch "$runner/tailterm-$clip-stop"; fi
     touch "$runner/tailterm-$clip-start"
-    for _ in {1..100}; do [[ -e $runner/$clip.recording ]] && break; sleep 0.05; done
-    [[ -e $runner/$clip.recording ]] || { echo "$clip was not recorded" >&2; exit 3; }
-    touch "$runner/tailterm-$clip-stop"
-    for _ in {1..100}; do [[ -e $runner/$clip.done ]] && break; sleep 0.05; done
+    for _ in {1..100}; do
+        [[ -e $runner/tailterm-$clip-ready || -e $runner/tailterm-$clip-unavailable ]] && break
+        sleep 0.05
+    done
+    if [[ ! -e $runner/tailterm-$clip-unavailable ]]; then
+        [[ -e $runner/tailterm-$clip-ready && -e $runner/$clip.announced ]] || exit 3
+        if [[ $scenario != recorder-long ]]; then touch "$runner/tailterm-$clip-stop"; fi
+        for _ in {1..100}; do
+            [[ -e $runner/$clip.done || -e $runner/tailterm-$clip-unavailable ]] && break
+            sleep 0.05
+        done
+        [[ -e $runner/$clip.done || -e $runner/tailterm-$clip-unavailable ]] || exit 3
+    fi
 done
+if [[ $scenario == ci-recordings ]]; then
+    echo "Test Suite 'MachineUITests' started at 12."
+    echo "Test Case '-[TailtermUITests.MachineUITests testMachinePreferencesSurviveRelaunch]' passed (0.2 seconds)."
+    echo "Test Suite 'MachineUITests' passed at 12."
+    echo "Test Suite 'ManualNoticeUITests' started at 12."
+    echo "Test Case '-[TailtermUITests.ManualNoticeUITests testAddingIsOfferedOnlyWhenItWorks]' passed (0.2 seconds)."
+    echo "Test Suite 'ManualNoticeUITests' passed at 12."
+fi
+touch "$TAILTERM_WORK_ROOT/build-complete"
 SH
 cat > "$sandbox/bin/xcrun" <<'SH'
 #!/bin/bash
@@ -235,6 +322,14 @@ case "$1 $2" in
         rm device ;;
     'simctl bootstatus'|'simctl status_bar') ;;
     'simctl get_app_container')
+        case ${scenario:-} in
+            recorder-retry|recorder-exit|recorder-missing)
+                if [[ $scenario != recorder-retry || ! -e lookup.pid ]]; then
+                    echo "$$" > lookup.pid
+                    if [[ $scenario != recorder-retry ]]; then echo lookup > lookup; fi
+                    exec python3 -c 'import signal; signal.alarm(10); signal.pause()'
+                fi ;;
+        esac
         runner="$PWD/runner-iPhone"
         if [[ $3 == "$pad" ]]; then runner="$PWD/runner-iPad"; fi
         echo "$runner" ;;
@@ -244,10 +339,7 @@ case "$1 $2" in
         # Like simctl without --force. The first family leaves its raw clips behind.
         if [[ -e ${!#} ]]; then echo "Recording already exists" >&2; exit 1; fi
         clip=$(basename "${!#}" .mp4)
-        trap 'echo "$clip" > "${!#}"; touch "$runner/$clip.done"; exit 0' INT
-        touch "$runner/$clip.recording"
-        for _ in {1..200}; do sleep 0.05; done
-        exit 1 ;;
+        exec python3 -B "$record_video" "$runner" "$clip" "${!#}" ;;
     'swift '*contact-sheets.swift) echo "$4" >> sheets ;;
     'xcresulttool export')
         if [[ $scenario == lost-iPhone && ${!#} == *iPhone ]]; then exit 1; fi
@@ -264,6 +356,40 @@ case "$1 $2" in
     *) exit 2 ;;
 esac
 SH
+export record_video="$sandbox/record-video.py"
+cat > "$record_video" <<'PYFAKE'
+import os
+from pathlib import Path
+import signal
+import sys
+
+runner = Path(sys.argv[1])
+clip = sys.argv[2]
+movie = Path(sys.argv[3])
+scenario = os.environ["scenario"]
+
+def stop(*_):
+    if scenario != "recorder-no-file":
+        movie.write_text(clip + "\n")
+        (runner / f"{clip}.done").touch()
+    sys.exit(0)
+
+signal.signal(signal.SIGINT, stop)
+signal.alarm(12)
+with Path("recording-pids").open("a") as pids:
+    print(os.getpid(), file=pids)
+print("Note: No display specified", flush=True, file=sys.stderr)
+if scenario == "ci-recordings" and clip == "keys":
+    sys.exit(1)
+if scenario == "recorder-stop-timeout":
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+if scenario != "recorder-open":
+    (runner / f"{clip}.announced").touch()
+    print("Recording started", flush=True, file=sys.stderr)
+while True:
+    signal.pause()
+PYFAKE
 cat > "$sandbox/bin/git" <<'SH'
 #!/bin/bash
 if [[ $1 == ls-files ]]; then exec /usr/bin/find ios -type f -print0; fi
@@ -279,6 +405,105 @@ if [[ $scenario == draft-count-iPhone && $1 == */iPhone ]]; then exit 19; fi
 exec /usr/bin/find "$@"
 SH
 chmod +x "$sandbox/bin/"*
+
+# Exercise the recorder with real child processes and fake simulator tools.
+python3 -B - <<'PYTEST'
+import os
+from pathlib import Path
+import runpy
+import signal
+import time
+from unittest.mock import Mock, patch
+
+def recorder_deadline(*_):
+    raise TimeoutError("Recorder tests exceeded 20 seconds")
+
+signal.signal(signal.SIGALRM, recorder_deadline)
+signal.alarm(20)
+
+record = runpy.run_path("record-ipad.py")["record"]
+record.__globals__["LOOKUP_TIMEOUT"] = 0.5
+root = Path(os.environ["TAILTERM_WORK_ROOT"]).parent
+os.environ["TAILTERM_CLIPS"] = "add"
+
+def prepare(case):
+    work = root / case
+    work.mkdir()
+    (work / "results").mkdir()
+    os.chdir(work)
+    os.environ.update(scenario=case, TAILTERM_WORK_ROOT=str(work))
+
+def record_clip(command):
+    record(os.environ["phone"], Path("results"), ["add"], command)
+
+def expect_recording_error(command, message=None):
+    with patch("builtins.print") as output:
+        try:
+            record_clip(command)
+        except SystemExit as error:
+            assert error.code == 1, error.code
+        else:
+            raise AssertionError("A missing recording must fail the job")
+    output.assert_any_call("Missing recordings: ['add']", flush=True)
+    if message:
+        output.assert_any_call("add: " + message, flush=True)
+    assert not Path("results/add.mp4").exists()
+
+def assert_reaped(pid):
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return
+    raise AssertionError(f"Child process still exists: {pid}")
+
+prepare("recorder-retry")
+record_clip(["xcodebuild", "-only-testing:TailtermUITests/MachineUITests", "test"])
+assert Path("results/add.mp4").read_text() == "add\n"
+assert_reaped(int(Path("lookup.pid").read_text()))
+
+prepare("recorder-exit")
+os.mkfifo("lookup")
+# The wait must wake on build exit. Replace only the recorder's clock so
+# subprocess can still use its own timed waits.
+clock = Mock(wraps=time)
+clock.sleep.side_effect = AssertionError("Recorder paused instead of waiting for xcodebuild")
+with patch.dict(record.__globals__, time=clock):
+    try:
+        record_clip(["bash", "-c", 'read -r < lookup && exit 42'])
+    except SystemExit as error:
+        assert error.code == 42, error.code
+    else:
+        raise AssertionError("Expected the xcodebuild exit code")
+assert_reaped(int(Path("lookup.pid").read_text()))
+
+prepare("recorder-missing")
+os.mkfifo("lookup")
+expect_recording_error(["bash", "-c", 'read -r < lookup'])
+assert_reaped(int(Path("lookup.pid").read_text()))
+
+record.__globals__.update(START_TIMEOUT=1, STOP_TIMEOUT=0.5, TERMINATE_TIMEOUT=0.5)
+for case, message, ready in [
+    ("missed", "Missed the recording window", False),
+    ("long", "Recording window exceeded 0 seconds", True),
+    ("no-file", "Simulator video recording failed", True),
+    ("open", "Simulator video recording did not start", False),
+    ("stop-timeout", "Simulator video recording did not stop", True),
+]:
+    prepare(f"recorder-{case}")
+    record.__globals__["LIMIT"] = 0 if case == "long" else 90
+    expect_recording_error(["xcodebuild", "-only-testing:TailtermUITests/MachineUITests", "test"], message)
+    markers = Path("runner-iPhone/tmp")
+    assert Path("build-complete").is_file(), case
+    assert (markers / "tailterm-add-ready").is_file() == ready, case
+    assert (markers / "tailterm-add-unavailable").is_file(), case
+    if case != "missed":
+        for pid in Path("recording-pids").read_text().splitlines():
+            assert_reaped(int(pid))
+
+signal.alarm(0)
+print("Recorder startup, lookup retry, build exit, missing, missed, long and stop timeout passed")
+PYTEST
+
 export GITHUB_EVENT_NAME=pull_request UI_BASE UI_HEAD UI_DRAFT
 UI_BASE=$(printf '%040d' 1)
 UI_HEAD=$(printf '%040d' 2)
@@ -292,7 +517,7 @@ protection="$hosted TailtermUITests/ProtectionUITests"
 phone_videos="iPhone-connect add remove reset unmark" pad_videos="iPad-connect keys navigation seeds taken windows"
 phone_clips=add,connect,reset,unmark,remove
 complete="iPhone all | $phone_clips"$'\n'"iPad all | navigation,keys,seeds,connect,windows,taken"
-for scenario in testStorage-{TrustMemory,DiskTrustFixture,SimulatorProbe,TAILTERM_PROTECTION_TEST,test.tailterm.fixture.} draft draft-workspace draft-machine draft-both draft-connection draft-windows draft-protection draft-shared success unmarked few-iPhone few-iPad fails-iPhone fails-iPad lost-iPhone export-iPhone draft-count-iPhone signal-export failure cancelled killed creating retry; do
+for scenario in testStorage-{TrustMemory,InMemoryTrustStorage,DiskTrustFixture,SimulatorProbe,TAILTERM_PROTECTION_TEST,test.tailterm.fixture.} draft draft-workspace draft-machine draft-both draft-connection draft-windows draft-protection draft-shared success prova-failure unmarked few-iPhone few-iPad fails-iPhone fails-iPad lost-iPhone export-iPhone draft-count-iPhone signal-export failure cancelled killed creating retry; do
     UI_DRAFT=false
     if [[ $scenario == draft* ]]; then UI_DRAFT=true; fi
     changed=WorkspaceUITests
@@ -323,18 +548,25 @@ for scenario in testStorage-{TrustMemory,DiskTrustFixture,SimulatorProbe,TAILTER
     export scenario changed
     rm -rf -- "$TAILTERM_WORK_ROOT"
     mkdir "$TAILTERM_WORK_ROOT"
+    if [[ $scenario == prova-failure ]]; then export GITHUB_STEP_SUMMARY="$sandbox/prova-summary"; fi
     status=0
     ./check.sh "$TAILTERM_WORK_ROOT/results" > "$sandbox/log" 2>&1 || status=$?
     case $scenario in
         testStorage-*)
             [[ $status == 1 ]]
-            grep -q 'Unexpected test storage in Release' "$sandbox/log"
+            grep -q 'Unexpected test storage or test runner' "$sandbox/log"
             test ! -e "$TAILTERM_WORK_ROOT/device"
             continue ;;
         draft-count-iPhone) expected=19 ;;
         export-iPhone) expected=17 ;;
         signal-export) expected=143 ;;
         draft*|success) expected=0 ;;
+        prova-failure)
+            expected=67
+            grep -q 'Prova falhou · tela e pacote · iPhone' "$GITHUB_STEP_SUMMARY"
+            test -f "$TAILTERM_WORK_ROOT/results/debug-ok"
+            printf '%s\n' device-settings iPhone iPad shared-checks | diff -u - "$TAILTERM_WORK_ROOT/prova"
+            unset GITHUB_STEP_SUMMARY ;;
         killed|creating) expected=137 ;;
         unmarked|few-*) expected=1 ;;
         fails-*|lost-*) expected=65 ;;
@@ -359,7 +591,7 @@ for scenario in testStorage-{TrustMemory,DiskTrustFixture,SimulatorProbe,TAILTER
     case $scenario in
         *-iPhone) blamed=iPhone ;;
         *-iPad) blamed=iPad ;;
-        draft*|success|cancelled|killed|creating|signal-export) blamed="" sheets="" ;;
+        draft*|success|prova-failure|cancelled|killed|creating|signal-export) blamed="" sheets="" ;;
     esac
     diff -u <(if [[ -n $blamed ]]; then echo "::error::Failed on: $blamed"; fi) <(grep '^::error::Failed on' "$sandbox/log" || true)
     diff -u <(if [[ -n $sheets ]]; then echo "$sheets"; fi) <(cat "$TAILTERM_WORK_ROOT/sheets" 2>/dev/null || true)
@@ -428,21 +660,28 @@ if not plan["supported"]:
     assert all(not (out / "rest" / ("arguments-" + f)).read_text() for f in mac.RECORDINGS)
     print("New inventory: unfiltered scheme, no receipts")
     raise SystemExit(0)
-for name in ("ManualNoticeUITests", "MachineUITests", "mixed"):
+for name in ("ManualNoticeUITests", "MachineUITests", "mixed", "recordings"):
     omit = {"iPad/ManualNoticeUITests", "iPad/EndedShellTests"} if name == "mixed" else {"iPad/" + name}
+    if name == "recordings":
+        omit = {"Debug", "iPad/ManualNoticeUITests", "iPad/MachineUITests"}
     mac.save(out / name, os.environ["GITHUB_REF"], {
         "passes": {n: [key, "123"] for n, key in plan["keys"].items() if n not in omit},
         "failures": [],
     })
 PYTEST
 [[ -e $sandbox/ManualNoticeUITests ]] || exit 0
-for scenario in ci-class ci-incomplete ci-xcode ci-video ci-few ci-export ci-sheets ci-success; do
+for scenario in ci-class ci-incomplete ci-xcode ci-video ci-recordings ci-few ci-export ci-sheets ci-success; do
     suite=ManualNoticeUITests
     recording=direct
     if [[ $scenario == ci-video ]]; then suite=MachineUITests; recording=keys,seeds; fi
     seed=$suite
     extra=""
     if [[ $scenario == ci-class || $scenario == ci-incomplete ]]; then seed=mixed; extra="TailtermTests/EndedShellTests "; fi
+    if [[ $scenario == ci-recordings ]]; then
+        seed=recordings
+        extra="TailtermUITests/MachineUITests "
+        recording=keys,seeds
+    fi
     cp "$sandbox/$seed" "$MAC_RESULTS"
     rm -rf -- "$TAILTERM_WORK_ROOT"
     mkdir "$TAILTERM_WORK_ROOT"
@@ -452,7 +691,7 @@ for scenario in ci-class ci-incomplete ci-xcode ci-video ci-few ci-export ci-she
     expected=0
     case $scenario in
         ci-xcode|ci-class|ci-incomplete) expected=65 ;;
-        ci-few|ci-video) expected=1 ;;
+        ci-few|ci-video|ci-recordings) expected=1 ;;
         ci-export) expected=17 ;;
     esac
     if [[ $status != "$expected" ]]; then cat "$sandbox/log"; exit 1; fi
@@ -465,6 +704,20 @@ for scenario in ci-class ci-incomplete ci-xcode ci-video ci-few ci-export ci-she
         test ! -e "$results/rest/ok-iPad"
     fi
     if [[ $scenario == ci-success ]]; then touch "$results/rest/sheets-ok-iPad"; fi
+    if [[ $scenario == ci-recordings ]]; then
+        grep -Fq "Missing recordings: ['keys']" "$sandbox/log"
+        test -f "$TAILTERM_WORK_ROOT/build-complete"
+        test -f "$results/rest/iPad/0.png"
+        test -s "$results/rest/seeds.mp4"
+        test ! -e "$results/rest/keys.mp4"
+        test -f "$results/rest/partial-iPad"
+        test -f "$results/rest/ok-iPad"
+        test -f "$results/debug-ok"
+        {
+            python3 -B -c 'from mac_results import media_for; print(*media_for("iPad", ["ManualNoticeUITests"]), sep="\n")'
+            echo seeds.mp4
+        } > "$results/rest/printed-iPad"
+    fi
     if [[ $scenario == ci-class ]]; then
         test -f "$results/rest/partial-iPad"
         python3 -B -c 'from mac_results import media_for; print(*media_for("iPad", ["ManualNoticeUITests"]), sep="\n")' > "$results/rest/printed-iPad"
@@ -481,6 +734,10 @@ for scenario in ci-class ci-incomplete ci-xcode ci-video ci-few ci-export ci-she
     if [[ $scenario == ci-success ]]; then
         test ! -e "$sandbox/$scenario/first"
         test ! -e "$sandbox/$scenario/rest"
+    elif [[ $scenario == ci-recordings ]]; then
+        [[ $(cat "$sandbox/$scenario/first/arguments-iPad") == "-only-testing:TailtermUITests/MachineUITests" ]]
+        test ! -e "$sandbox/$scenario/rest"
+        test ! -e "$sandbox/$scenario/debug"
     elif [[ $scenario == ci-class ]]; then
         [[ $(cat "$sandbox/$scenario/first/arguments-iPad") == "-only-testing:TailtermTests/EndedShellTests" ]]
         test ! -e "$sandbox/$scenario/rest"
@@ -488,4 +745,24 @@ for scenario in ci-class ci-incomplete ci-xcode ci-video ci-few ci-export ci-she
         grep -qx -- "-only-testing:TailtermUITests/$suite" "$sandbox/$scenario/"*/arguments-iPad
     fi
     echo "Mac receipts passed: $scenario"
+done
+
+# With all class results warm, each part 1 still runs Prova, and part 2 never does.
+for family in iPhone iPad; do
+    rm -rf -- "$TAILTERM_WORK_ROOT"
+    mkdir "$TAILTERM_WORK_ROOT"
+    results="$TAILTERM_WORK_ROOT/results"
+    MAC_PART=1 MAC_CLASSES=Debug,Prova,Release ./check.sh "$results" "$family" > "$sandbox/log" 2>&1 ||
+        { cat "$sandbox/log"; exit 1; }
+    test -f "$results/prova-ok"
+    [[ ! -e $results/first && ! -e $results/rest && ! -e $TAILTERM_WORK_ROOT/tests ]]
+    if [[ $family == iPhone ]]; then
+        printf '%s\n' device-settings iPhone shared-checks | diff -u - "$TAILTERM_WORK_ROOT/prova"
+    else
+        printf '%s\n' iPad | diff -u - "$TAILTERM_WORK_ROOT/prova"
+    fi
+    rm -f "$TAILTERM_WORK_ROOT/prova"
+    MAC_PART=2 MAC_CLASSES=ManualNoticeUITests ./check.sh "$TAILTERM_WORK_ROOT/part-two" "$family" \
+        > "$sandbox/log" 2>&1 || { cat "$sandbox/log"; exit 1; }
+    test ! -e "$TAILTERM_WORK_ROOT/prova"
 done
