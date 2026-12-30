@@ -16,6 +16,29 @@ import WorkspaceLayout
     }
 }
 
+/// "Ver máquinas" always ends with the list in view. Only the stack has to leave the Session for that.
+@Test func seeingTheListKeepsTheSessionBesideIt() {
+    func metrics(_ width: Double, compact: Bool = false) -> WindowMetrics {
+        WindowMetrics(width: width, height: 1000, cellAdvance: 7, sidebarWidth: 280, panelWidth: 360, compact: compact)
+    }
+    let session = Route.session(42), stack = metrics(400, compact: true), narrow = metrics(834), wide = metrics(1366)
+    let fromSession = Route.files(visit: 1, origin: .session(42)), fromList = Route.files(visit: 1, origin: .machines)
+    let cases: [(Route, WindowMetrics, Route, Placement.Sidebar)] = [
+        (session, stack, .machines, .stack), (session, narrow, .machines, .overlay(open: true)), (session, wide, .machines, .fixed),
+        (fromList, stack, .machines, .stack), (fromList, narrow, .machines, .overlay(open: true)), (fromList, wide, .machines, .fixed),
+        (fromSession, stack, .machines, .stack), (fromSession, narrow, session, .overlay(open: true)), (fromSession, wide, session, .fixed),
+    ]
+    for (start, size, route, sidebar) in cases {
+        var window = Workspace(route: start)
+        window.closeSidebar()
+        window.route = window.list(window.arrange(size).sidebar)
+        window.closeSidebar()
+        window.openSidebar()
+        #expect(window.route == route)
+        #expect(window.arrange(size).sidebar == sidebar)
+    }
+}
+
 @Test func backRechecksAtRelease() {
     var window = Workspace(route: .files(visit: 1, origin: .session(42)))
     let start = window.route

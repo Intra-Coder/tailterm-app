@@ -65,6 +65,7 @@ func (g *gate) decide(granted bool) {
 type behaviour struct {
 	keys   []ssh.Signer // the first connection gets the first key, all others the last
 	login  func(banner func(string), gone <-chan struct{}) error
+	shell  bool // answers words, instead of an echo
 	served int
 	mu     sync.Mutex
 }
@@ -94,6 +95,7 @@ func main() {
 	}
 	ports := map[string]int{
 		"open":     listen(&behaviour{keys: []ssh.Signer{home}, login: open}),
+		"shell":    listen(&behaviour{keys: []ssh.Signer{home}, login: open, shell: true}),
 		"changing": listen(&behaviour{keys: []ssh.Signer{home, other}, login: open}),
 		"refused":  listen(&behaviour{keys: []ssh.Signer{home}, login: refuse("")}),
 		// Texts of Tailscale SSH, from its public code.
@@ -205,17 +207,25 @@ func serve(raw net.Conn, b *behaviour) {
 		if err != nil {
 			return
 		}
-		go session(ch, asked)
+		if b.shell {
+			go words(conn, ch, asked, server)
+		} else {
+			go session(ch, asked, server)
+		}
 	}
 }
 
-// session echoes what a shell receives, until a Ctrl-D. The connection outlives the
-// shell. No command ever runs on this computer.
-func session(ch ssh.Channel, requests <-chan *ssh.Request) {
+// A shell ends at Ctrl-D without closing SSH. The SFTP fixture can close SSH
+// during a listing. No command ever runs on this computer.
+func session(ch ssh.Channel, requests <-chan *ssh.Request, server *ssh.ServerConn) {
 	for r := range requests {
 		switch r.Type {
 		case "pty-req", "env", "window-change":
 			r.Reply(true, nil)
+		case "subsystem":
+			if fileRequest(r, ch, requests, server) {
+				return
+			}
 		case "shell":
 			r.Reply(true, nil)
 			go func() {
@@ -243,4 +253,16 @@ func echo(ch ssh.Channel) {
 			return
 		}
 	}
+}
+
+func fileRequest(r *ssh.Request, ch ssh.Channel, requests <-chan *ssh.Request, server *ssh.ServerConn) bool {
+	var request struct{ Name string }
+	if ssh.Unmarshal(r.Payload, &request) != nil || request.Name != "sftp" || server.User() == "sem-sftp" {
+		r.Reply(false, nil)
+		return false
+	}
+	r.Reply(true, nil)
+	go ssh.DiscardRequests(requests)
+	serveFiles(ch, server.Close)
+	return true
 }

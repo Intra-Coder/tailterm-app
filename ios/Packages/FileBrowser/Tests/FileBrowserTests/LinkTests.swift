@@ -144,3 +144,36 @@ func cancelLinkWalk(held: Call) async throws {
     #expect(await remote.calls.last == held)
     #expect(await browser.state.phase == .closed)
 }
+
+/// Only the failing read learns of the end. The visit cannot close this transport
+/// until the task group has cancelled the sibling that is waiting for its answer.
+private actor InterruptedLinks: RemoteFiles {
+    var waiting = false
+    var cancelled = false
+    let done = Gate()
+    func realpath(_ input: RemotePath) -> RemotePath { path("/") }
+    func list(_ input: RemotePath) -> [Entry] { [link("a"), link("b")] }
+    func stat(_ input: RemotePath, follow: Bool) -> Entry { link("link") }
+    func readLink(_ input: RemotePath) async throws(FileError) -> RemotePath {
+        if input == path("/a") {
+            waiting = true
+            do { try await Task.sleep(for: .seconds(3)) }
+            catch { cancelled = true }
+            throw .failed
+        }
+        while !waiting { await Task.yield() }
+        throw .ended(.dropped)
+    }
+    func end() async -> VisitEnd { await done.wait(); return .dropped }
+    func close() async { await done.release() }
+}
+
+@Test func terminalLinkReadCancelsItsSibling() async {
+    let remote = InterruptedLinks()
+    let browser = Browser(machine: 7) { _, _ in .success(remote) }
+    await browser.send(.start)
+    #expect(await remote.cancelled)
+    #expect(await browser.state.phase == .ended(.dropped))
+    #expect(await browser.state.entries.isEmpty)
+    await browser.send(.close)
+}

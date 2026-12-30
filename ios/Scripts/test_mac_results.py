@@ -39,7 +39,7 @@ class Results(unittest.TestCase):
         changed = self.changed(path, defect)
         self.assertIn("WorkspaceTests", changed)
         self.assertIn("Release", changed)
-        self.assertNotIn("BridgeTests", changed)
+        self.assertNotIn("ConnectionTests", changed)
         self.assertIn("BridgeTests", self.changed("ios/Packages/Access/Sources/Access/Access.swift"))
 
     def test_shared_and_unknown(self):

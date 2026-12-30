@@ -14,7 +14,13 @@ public protocol RemoteFiles: AnyObject, Sendable {
 }
 
 public enum VisitEnd: Error, Equatable, Sendable {
-    case unreachable, dropped, identityMismatch, sftpUnavailable, refused, approvalDenied, approvalExpired, cancelled
+    case unreachable, dropped, identityMismatch, machineRemoved, refused, approvalDenied, approvalExpired, cancelled
+    /// Only the owner can say which Machine this is. Another visit starts from the list.
+    case chooseMachine
+    /// The Machine did not open SFTP. Trying again would not change that.
+    case sftpUnavailable
+    /// SFTP had opened and ended during the visit. It can be opened again.
+    case sftpLost
 }
 
 public enum VisitWait: Sendable { case approval, vpn }
@@ -112,7 +118,7 @@ public struct BrowserState: Equatable, Sendable {
 
     public var canReconnect: Bool {
         guard case .ended(let reason) = phase else { return false }
-        return reason != .identityMismatch && reason != .sftpUnavailable
+        return ![.identityMismatch, .machineRemoved, .chooseMachine, .sftpUnavailable].contains(reason)
     }
 
     /// The last element is current. Every segment is an absolute byte path.

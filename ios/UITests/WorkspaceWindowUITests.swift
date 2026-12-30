@@ -84,7 +84,7 @@ final class WorkspaceWindowUITests: XCTestCase {
         let trust = front("identity-trust")
         shot("passed")
         trust.tap()
-        expect("Conectado a aurora")
+        XCTAssertTrue(front("session-terminal").exists)
         try mark("stop")
     }
 

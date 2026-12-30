@@ -59,6 +59,8 @@ public enum AccessError: Error, Equatable {
     case trustWithdrawn
     /// These two end an open connection. Nothing else that happens to the trust does.
     case machineRemoved, identityReplaced
+    /// Only the app says this: its list has another Machine that may be the one asked for. Nothing was dialled.
+    case chooseMachine
     /// Remote screen only. The owner confirms the identity outside the visit.
     case identityRequired(IdentityGap)
     case loginRefused, policyDenied, unknownLoginUser
@@ -112,6 +114,7 @@ extension AccessError: CustomStringConvertible, CustomDebugStringConvertible, Cu
         case .trustWithdrawn: "trustWithdrawn"
         case .machineRemoved: "machineRemoved"
         case .identityReplaced: "identityReplaced"
+        case .chooseMachine: "chooseMachine"
         case .identityRequired(let gap): "identityRequired(\(gap))"
         case .loginRefused: "loginRefused"
         case .policyDenied: "policyDenied"
