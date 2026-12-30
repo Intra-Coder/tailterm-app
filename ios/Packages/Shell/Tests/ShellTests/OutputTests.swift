@@ -34,7 +34,7 @@ func observe(_ chunks: [[UInt8]]) async -> Observed {
         case .output(let data):
             result.output += data
             result.chunks.append(data)
-        case .copy(let text):
+        case .copy(let text, _):
             result.copies.append(text)
             result.positions.append(result.output.count)
         case .ended(let reason):

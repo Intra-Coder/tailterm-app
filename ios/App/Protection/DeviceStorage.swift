@@ -450,21 +450,54 @@ final class DeviceStorage: TrustStorage, DraftStatusProviding, Sendable {
 
     struct Cache: MachineCacheStorage {
         let storage: DeviceStorage
+        private static let invalidated = "cache-invalidated"
+
         // The archive tells Machines apart by full name and refuses a repeated one.
         func load() throws -> MachineCache? {
-            let bytes: Data? = try storage.readLocal("cache")
-            return try bytes.map(MachineArchive.decode)
+            try storage.lock.withLock { _ in
+                let files = try storage.contents()
+                if files.contains(Self.invalidated) {
+                    // The preceding process may have stopped before confirming the marker.
+                    try DurableFile.synchronize(storage.root, directory: true)
+                    return nil
+                }
+                guard files.contains("cache") else { return nil }
+                let bytes = try Data(contentsOf: storage.url("cache"))
+                guard let clear = try storage.open(bytes, name: "cache") else { throw StorageFailure.load }
+                return try MachineArchive.decode(JSONDecoder().decode(Data.self, from: clear))
+            }
         }
+
         func save(_ value: MachineCache) throws {
-            try storage.saveLocal(MachineArchive.encode(value), name: "cache")
+            try storage.lock.withLock { _ in
+                try storage.writeLocal(MachineArchive.encode(value), name: "cache")
+                try clearInvalidation()
+            }
         }
+
         func remove() throws {
             try storage.lock.withLock { _ in
-                if try storage.contents().contains("cache") {
-                    try FileManager.default.removeItem(at: storage.url("cache"))
+                let files = try storage.contents()
+                for name in ["cache", Self.invalidated] where files.contains(name) {
+                    try storage.present()
+                    try FileManager.default.removeItem(at: storage.url(name))
                 }
                 try DurableFile.synchronize(storage.root, directory: true)
             }
+        }
+
+        func invalidate() throws {
+            try storage.lock.withLock { _ in
+                _ = try storage.contents()
+                try storage.swap(Data(), at: Self.invalidated)
+            }
+        }
+
+        private func clearInvalidation() throws {
+            guard try storage.contents().contains(Self.invalidated) else { return }
+            try storage.present()
+            try FileManager.default.removeItem(at: storage.url(Self.invalidated))
+            try DurableFile.synchronize(storage.root, directory: true)
         }
     }
 
@@ -474,14 +507,6 @@ final class DeviceStorage: TrustStorage, DraftStatusProviding, Sendable {
             return try AES.GCM.open(AES.GCM.SealedBox(combined: bytes), using: SymmetricKey(data: material),
                                     authenticating: Data(name.utf8))
         } catch CryptoKitError.authenticationFailure { return nil }
-    }
-
-    private func readLocal<Value: Decodable & Sendable>(_ name: String) throws -> Value? {
-        try lock.withLock { _ in
-            guard try contents().contains(name) else { return nil }
-            guard let clear = try open(Data(contentsOf: url(name)), name: name) else { throw StorageFailure.load }
-            return try JSONDecoder().decode(Value.self, from: clear)
-        }
     }
 
     private func saveLocal<Value: Encodable & Sendable>(_ value: Value, name: String) throws {

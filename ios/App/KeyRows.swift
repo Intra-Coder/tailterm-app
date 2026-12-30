@@ -118,7 +118,7 @@ private extension ExtraKey {
     }
 }
 
-private extension KeyCap {
+extension KeyCap {
     var symbol: String {
         switch self {
         case .escape: "Esc"

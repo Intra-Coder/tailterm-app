@@ -23,14 +23,38 @@ def runner_tmp(device):
         return Path(result.stdout.strip()) / "tmp"
 
 
+def report_stop(device, markers):
+    """A UI test failed and left the app as it was. Print where its main thread is, once."""
+    marker = markers / "tailterm-failed"
+    if not marker.is_file():
+        return
+    marker.unlink()
+    jobs = subprocess.run(["xcrun", "simctl", "spawn", device, "launchctl", "list"],
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=15).stdout
+    pid = next((line.split()[0] for line in jobs.splitlines()
+                if "UIKitApplication:tech.intrador.tailterm.teste[" in line and line.split()[0].isdigit()), None)
+    if not pid:
+        return print("The app is not running", flush=True)
+    text = subprocess.run(["sample", pid, "2", "-mayDie"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          text=True, timeout=60).stdout
+    graph = text.partition("Call graph:")[2].partition("Total number in stack")[0].splitlines()
+    print("Where the app is after the failure:")
+    print("\n".join(line[:220] for line in graph[:140]), flush=True)
+
+
 def record(device, destination, clips, command):
     pending = set(clips)
     recorder = markers = None
     build = subprocess.Popen(command)
     try:
-        while build.poll() is None and pending:
+        while build.poll() is None:
             if not markers or not markers.is_dir():
                 markers = runner_tmp(device)
+            if markers:
+                try:
+                    report_stop(device, markers)
+                except (OSError, subprocess.SubprocessError) as problem:
+                    print("No report:", type(problem).__name__, flush=True)
             if markers and not recorder:
                 for clip in pending:
                     if not (markers / f"tailterm-{clip}-start").is_file():

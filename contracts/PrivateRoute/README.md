@@ -237,7 +237,7 @@ verde antes e depois e a falha do teste escolhido com o defeito ativo.
 | 8 | `cancelDialAndLateChannelCannotAffectRetry` |
 | 9 | `visitBindsPortMachineAndAttemptOnce`, `check-client.sh`, segundo consumidor em `aRekeyOutranksADropThroughoutTheVisit` |
 | 10 | `TestRouteOpenSSH`, `TestRouteEnd`, diálogo separado no motor Swift |
-| 11 e 12 | `check-client.sh` no CI inspeciona o app quando presente e avisa quando falta `ios/project.yml`. Revisão deste contrato |
+| 11 e 12 | `check-client.sh` no CI inspeciona o app quando presente e avisa quando falta `ios/project.yml`. Aceita a menção aos dublês `AccessTesting` só nas fontes de `TailtermTests`; cada recusa roda contra uma cópia alterada. Revisão deste contrato |
 | P1 | `blockedIOCannotKeepAnAbandonedLoginAlive`, `anUnclaimedLinkReleasesAllWatchers` |
 | P2-1 e P2-2 | `refusedPasswordFollowedByEOF`, `refusedPasswordFollowedByADrop`, `eofWithoutAPasswordResultIsALoss`, `cancellationAndDeadlineKeepTheirOriginInEveryPhase`, `releaseAfterDeadlineKeepsTheOriginalFailure`, `rekeyBeforeChannelConfirmationOutranksTheAlarm` |
 | Junção com o motor | `retainedVisitReasonsOnlyExplainGenericFailures`, `aQueuedResponseCanBeRevokedBeforeItsTurn`, `rejectionPrecedesBlockedSSHRelease` e [RL1 a RL8](../RemoteScreen/README.md) |

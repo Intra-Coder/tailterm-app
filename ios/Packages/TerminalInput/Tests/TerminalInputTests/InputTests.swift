@@ -32,6 +32,7 @@ func transmitted(_ session: TerminalSession, bracketed: Bool = false) async -> S
         let previous = bytes.withLock { $0.count }
         await session.transmitNext(whenReady: { true }, bracketed: { bracketed }) { write in
             if case .bytes(let data) = write { bytes.withLock { $0 += data } }
+            InputPeriod.current?.left()
         }
         if bytes.withLock({ $0.count }) == previous { break }
     }

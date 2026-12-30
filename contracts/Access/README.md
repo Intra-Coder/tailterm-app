@@ -50,8 +50,7 @@ aviso que ainda esperava a vez não chega depois disso (`aWaitingPageNeverComesA
 - **Guardar a janela entregue em `ui`.** `decidingElsewhere` traz só a `scene`. A composição guarda qual
   janela deu cada `scene`, para oferecer "Mostrar". Se quem perguntava sai, o aviso chega de novo com a
   `scene` de quem pergunta agora.
-- **Janela fechada durante a pergunta da primeira Seed.** Se a folha fecha sem que a tarefa da consulta
-  seja cancelada, `confirmSeed` responde `false`.
+- **Janela fechada durante a pergunta da primeira Seed.** A dona cancela a busca por identificador e cena. Não há transferência da pergunta.
 
 ### Testes de quem consome
 
@@ -96,7 +95,7 @@ endereços e segue os eventos. Os tipos gerados se chamam `Transport…`, por is
   endereços da tailnet são discados, em ordem, a cada 250 ms ou antes por falha. Os perdedores fecham
   antes do primeiro byte de SSH, e depois dele não há outro endereço. A porta 22 é do transporte.
 - **Prazos.** Mais 30 s até a primeira chave. O tempo da pessoa não conta. Na consulta à Seed, 30 s
-  valem para tudo menos a pergunta, inclusive a Aprovação. Na Tela remota cada TCP tem até 15 s.
+  cobrem resolução, SSH, conferência, comando e publicação. Pergunta e Aprovação pausam esse prazo. Na Tela remota cada TCP tem até 15 s.
   [PrivateRoute](../PrivateRoute/README.md) aplica um único teto externo de 30 s até o fim da
   negociação RFB, substituindo nessa visita os dois alarmes de nome e primeira chave.
   Para isso recebe o relógio de Access e o início e fim da espera de Aprovação
@@ -106,7 +105,7 @@ endereços e segue os eventos. Os tipos gerados se chamam `Transport…`, por is
   resposta é gravada por Machines antes de seguir para o login. Falha ao gravar encerra sem login.
   O transporte percebe a queda com a pergunta aberta: a folha fecha e a resposta não grava nada.
   A resposta de uma tentativa que já acabou também não vale para as outras janelas: a próxima é perguntada.
-- **Aprovação.** A primeira URL válida sai na hora. Outra, diferente, só se o login seguir retido por
+- **Aprovação.** A primeira URL válida sai na hora. Na consulta, há uma única página por busca. Nos demais logins, outra URL diferente só aparece se o login seguir retido por
   1 s. Aviso anterior à chave não é lido. Uma janela lenta, ou que nunca volta, não atrasa login nenhum:
   `progress` e `approval` são chamados em ordem, numa thread fora da principal e das tarefas do Swift.
 - **Recusas do Tailscale.** Ele escreve um aviso e fecha, sem recusar o login. São reconhecidos só os
@@ -185,8 +184,7 @@ suspensão entre os dois.
 | Publicar a resposta da Seed | `TrustStore.commit`, antes da primeira mudança |
 | Entregar o enlace | `LoginAttempt.handOver` |
 
-- O prazo da consulta corre também enquanto Machines confere a chave. Só para com a pergunta da primeira Seed aberta, e volta
-  a correr com a resposta. Nos outros logins, o prazo até a primeira chave termina quando ela chega.
+- O prazo da consulta corre também enquanto Machines confere a chave. A pergunta da primeira Seed e a Aprovação suspendem o relógio de rede. Cada uma tem teto de 30 minutos. Nos outros logins, o prazo até a primeira chave termina quando ela chega.
 - Publicada a tempo, a resposta da Seed é sucesso, mesmo que o prazo vença durante a gravação.
 - A chave divergente é comparada mesmo com a tentativa encerrada ou cancelada, e vence a causa registrada.
 - **O que sobra.** Uma queda que o transporte ainda não leu do sistema, ou que acontece depois da conferência e antes de a
@@ -219,24 +217,30 @@ A tela passa `retry` quando a pessoa toca em Tentar de novo.
 
 ## Lista de Máquinas
 
-`SSHAccess.listQuery(ui:)` é a consulta que `MachineList.shared(stores:query:)` recebe. A closure `ui`
-informa a janela que pediu a lista e se a pessoa escolheu tentar de novo. O texto volta só depois da
-gravação. Chave trocada vira `TrustError.mismatch`: a lista guarda o aviso e segue para a próxima Seed.
-Recusa ou silêncio param a busca. Falha de rede segue para a próxima, inclusive uma queda com a pergunta
-da primeira Seed aberta: ela não conta como recusa, e a próxima Seed pode perguntar.
+`SSHAccess.listQuery()` recebe um `SeedRequest` de Machines. A janela entregue pela composição
+deve implementar `AccessUI` e ter a cena do contexto. Sem essa correspondência não há login.
+A entrega da pergunta gasta o pedido de repetição mesmo se a janela enfileirar a folha.
+Depois de recusa, silêncio, queda ou cancelamento com a pergunta aberta, só outra ação explícita
+permite perguntar. Antes da entrega, um fim preserva a decisão anterior.
 
-**Condição para a fatia Consulta real.** Hoje Aprovação expirada ou negada, política, login recusado e
-usuário inexistente viram `nil`, como a queda com a pergunta da primeira Seed aberta, cujo texto já existe em
-`ConnectionEnding`: a busca segue sem dizer o motivo e pode abrir uma segunda página de
-Aprovação. Antes de ligar a lista, essa fatia precisa levar o motivo por Máquina até a lista e, depois
-de uma Aprovação não concluída, parar à espera de um toque.
+A primeira URL válida marca a espera antes de avisar a janela. A confirmação de login encerra
+a espera. Cada espera usa um teto próprio de 30 minutos, inclusive se o alarme atrasar.
+No teto, a pergunta fica sem resposta ou a Aprovação expira. O saldo dos 30 segundos volta
+a correr com a resposta. Só a consulta usa o prazo estendido da primeira chave no transporte.
 
-Também ficam para ela, ou para a tela:
+O resultado distingue ausência de endereços (inclusive sem rede), erro do resolvedor, endereço
+fora da tailnet, ausência de rota VPN, falta de resposta, chave ilegível ou diferente, recusa,
+silêncio, interrupção, política, usuário inexistente, login recusado, Aprovação negada, expirada
+ou interrompida e erros de confiança, inclusive resposta inválida. A chave confirmada em uma
+gravação que atravessa o fim do login continua confirmada mesmo sem a lista.
 
-- Falta um teste com barreira entre `recheck` e `handOver`, para a causa que `handOver` devolve.
-- Silêncio na pergunta vira `declined` na lista: o texto deve ser neutro, sem afirmar que a pessoa recusou.
-- `hostKeyMismatch(nil)`, a chave ilegível, some da lista sem aviso.
-- Nome que não resolve vira `unreachable`: o texto deve pedir para conferir o nome.
+Em Arquivos, cada abertura SFTP tem seu próprio cancelamento. O transporte libera a chamada
+e descarta um canal tardio sem fechar o enlace. Uma queda termina o canal com a causa da
+conexão. Antes da entrega de um enlace, uma remoção que sucede a última conferência ainda
+encerra o login com `trustWithdrawn`.
+
+As provas de integração estão em `SearchTests.swift` e `FileOpeningTests.swift`, nas suítes
+`SeedTests` e `ChannelEndTests`.
 
 ## Mapa
 

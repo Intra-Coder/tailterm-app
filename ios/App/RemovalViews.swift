@@ -140,7 +140,7 @@ extension MachineServices {
     @MainActor func removal(of id: MachineID) -> MachineRemoval {
         let device = files.device, trust = trust
         return MachineRemoval(id, list: list, drafts: { await RemovalDrafts.read($0, device: device, trust: trust) },
-                              sessions: { ConnectionScenes.shared.sessions(on: id) })
+                              sessions: { Sessions.shared.open(on: id) })
     }
 
     @MainActor func canRemove(_ machine: Machine) async -> Bool {

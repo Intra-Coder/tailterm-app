@@ -27,10 +27,10 @@ final class BridgeTests: XCTestCase {
     }
 
     /// Connects, logs in and answers the first question.
-    private static func start(_ machine: String, trusted: Bool = true) throws -> any SSHConnection {
+    private static func start(_ machine: String, trusted: Bool = true, user: String = "demo") throws -> any SSHConnection {
         let connection = try open(machine)
         try connection.connect()
-        try connection.login(user: "demo")
+        try connection.login(user: user)
         guard case .hostKey(let key, let question, let rekey) = connection.next() else {
             throw Unexpected.event
         }
@@ -81,9 +81,9 @@ final class BridgeTests: XCTestCase {
 
     func testRefusedChannelsNameTheirCause() async throws {
         try await alone {
-            let connection = try Self.start("aurora")
+            let connection = try Self.start("aurora", user: "sem-sftp")
             XCTAssertEqual(connection.next(), .loggedIn)
-            // The test server runs no command and has no files.
+            // This login has no SFTP. The server runs no command.
             XCTAssertEqual(try connection.run(Array("true".utf8)).read(), .ended(.commandRefused))
             Self.assertThrows(.filesUnavailable) { _ = try connection.openFiles() }
             Self.assertThrows(.wrongState) { _ = try connection.openLoopback() }

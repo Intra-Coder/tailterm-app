@@ -20,7 +20,7 @@ as do conjunto cooperativo do Swift. Construir somente `TransportConnection`, co
    algoritmos. Não aceita nada.
 3. `connect()` abre o TCP e não envia byte. Access disputa endereços aqui (R02).
 4. `login(user)` e depois `next()` em laço:
-   - `hostKey`: responder com `answer(question, trusted)`. Sem resposta em 5 min, ou em 5 s
+   - `hostKey`: responder com `answer(question, trusted)`. Sem resposta em 5 min (31 min de proteção externa com `seedQuery()` antes de conectar, para Access aplicar os 30 min desde a entrega), ou em 5 s
      na renegociação, a conexão fecha. O tempo da pergunta não conta nos 30 s de rede.
      Se a conexão cai com a pergunta aberta, `ended` chega com `dropped`, e `answer` falha com essa causa.
    - `banner`: texto da Máquina, na ordem. Access procura nele a URL de Aprovação.
@@ -29,6 +29,8 @@ as do conjunto cooperativo do Swift. Construir somente `TransportConnection`, co
 
    Manter `next()` em laço até `ended`, porque a pergunta da renegociação chega por ele.
 5. `openTerminal`, `run`, `openFiles`, ou `openLoopback` quando há `forwardPort`.
+   Para cancelar uma abertura SFTP isoladamente, criar `fileOpening()`, chamar `start()` uma vez
+   e usar `cancel()` nessa abertura. A conexão e os outros canais seguem disponíveis.
 
 `probe()` prova vida na retomada. O transporte também prova sozinho, a cada 15 s, e encerra após
 10 s sem nenhum byte recebido.

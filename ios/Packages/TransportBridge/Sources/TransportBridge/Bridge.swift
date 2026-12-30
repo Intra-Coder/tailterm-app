@@ -91,7 +91,8 @@ private final class BridgedConnection: SSHConnection, @unchecked Sendable {
         try bridged { BridgedChannel(try go.run(Data(command))) }
     }
     func openLoopback() throws(SSHCode) -> any SSHChannel { try bridged { BridgedChannel(try go.openLoopback()) } }
-    func openFiles() throws(SSHCode) -> any SSHFiles { try bridged { BridgedFiles(try go.openFiles()) } }
+    func seedQuery() { go.seedQuery() }
+    func fileOpening() -> any SSHFileOpening { BridgedOpening(go.fileOpening()) }
 
     func close() {
         Blocking.check()
@@ -112,6 +113,16 @@ private final class BridgedChannel: SSHChannel, @unchecked Sendable {
     func write(_ bytes: [UInt8]) throws(SSHCode) { try bridged { try go.write(Data(bytes)) } }
     func resize(columns: Int32, rows: Int32) throws(SSHCode) { try bridged { try go.resize(columns, rows: rows) } }
     func close() { go.close() }
+}
+
+private final class BridgedOpening: SSHFileOpening, @unchecked Sendable {
+    private let go: TransportFileOpening?
+    init(_ go: TransportFileOpening?) { self.go = go }
+    func cancel() { go?.cancel() }
+    func start() throws(SSHCode) -> any SSHFiles {
+        guard let go else { throw .internal }
+        return try bridged { BridgedFiles(try go.start()) }
+    }
 }
 
 private final class BridgedFiles: SSHFiles, @unchecked Sendable {
