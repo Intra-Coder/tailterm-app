@@ -568,9 +568,11 @@ final class ConnectionUITests: XCTestCase {
     }
 
     @MainActor
-    private func startListApproval(theme: String = "light", flags: [String] = []) {
+    @discardableResult
+    private func startListApproval(theme: String = "light", flags: [String] = []) -> CGFloat {
         launch(theme: theme, flags: ["-sample-query", "-sample-approvals"] + flags)
         expectSheet("Confirmar a identidade de acorn")
+        let identityHeight = app.staticTexts["sheet-title"].firstMatch.frame.height
         let key = app.descendants(matching: .any)["fingerprint"].firstMatch
         XCTAssertTrue(key.waitForExistence(timeout: 8))
         XCTAssertFalse((key.value as? String ?? "").isEmpty)
@@ -581,6 +583,7 @@ final class ConnectionUITests: XCTestCase {
         XCTAssertEqual(heading.label, "acorn pede sua aprovação")
         XCTAssertLessThan(heading.frame.maxY, app.buttons["approval-page-close"].firstMatch.frame.midY)
         if !pad { XCTAssertEqual(app.sheets.count, 0) }
+        return identityHeight
     }
 
     @MainActor
@@ -599,14 +602,17 @@ final class ConnectionUITests: XCTestCase {
         let title = app.staticTexts["search-approval-title"].firstMatch
         var standardHeight: CGFloat = 0
         var standardPageHeight: CGFloat = 0
+        var standardIdentityHeight: CGFloat = 0
         for variant in (pad ? ["ipad-sidebar"] : ["iphone-light", "iphone-dark", "iphone-AX5"]) {
             let large = variant == "iphone-AX5"
-            startListApproval(theme: variant == "iphone-dark" ? "dark" : "light",
-                              flags: large ? ["-large-sample"] : [])
+            let identityHeight = startListApproval(theme: variant == "iphone-dark" ? "dark" : "light",
+                                                   flags: large ? ["-large-sample"] : [])
             let pageHeight = app.staticTexts["approval-heading"].firstMatch.frame.height
             if large {
+                XCTAssertGreaterThan(identityHeight, standardIdentityHeight)
                 XCTAssertGreaterThan(pageHeight, standardPageHeight)
             } else {
+                standardIdentityHeight = identityHeight
                 standardPageHeight = pageHeight
             }
             try TestSignal.send("list-grant")
