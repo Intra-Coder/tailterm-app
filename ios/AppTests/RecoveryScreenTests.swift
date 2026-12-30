@@ -317,11 +317,11 @@ struct RecoveryScreenTests {
             await done
             return question
         }
-        #expect(await asked()?.message.contains("rascunhos continuam") == true)
+        #expect(await asked()?.message.contains("eles continuam neste aparelho") == true)
 
         let good = try Data(contentsOf: files[0])
         try good.prefix(good.count - 1).write(to: files[0])
-        #expect(await asked()?.message.contains("rascunhos continuam") == false)
+        #expect(await asked()?.message.contains("eles continuam neste aparelho") == false)
         #expect(app.device.draftStatus == .unavailableNow)
         try good.write(to: files[0])
         #expect(app.device.draftStatus == .intact)
@@ -351,7 +351,7 @@ struct RecoveryScreenTests {
         let question = await answer(reset, true)
         await asked
         #expect(question?.drafts == .unavailableNow)
-        #expect(question?.message.contains("rascunhos continuam") == false)
+        #expect(question?.message.contains("eles continuam neste aparelho") == false)
         #expect(try Data(contentsOf: folder) == Data([7]))
     }
 
@@ -874,7 +874,7 @@ struct RecoveryScreenTests {
             let machine = try #require(MachineID("nas.tail1234.ts.net"))
             let cache = DeviceStorage.Cache(storage: app.device)
             let disk = DiskDesk()
-            let oldAnswer = #"{"Self":{},"Peer":{"0":{"DNSName":"nas.tail1234.ts.net.","OS":"linux","Online":true,"TailscaleIPs":["100.64.0.21"]}}}"#
+            let oldAnswer = #"{"Self":{},"Peer":{"0":{"DNSName":"nas.tail1234.ts.net.","OS":"linux","Online":true,"TailscaleIPs":["100.64.0.21"],"sshHostKeys":["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"]}}}"#
             let online = MachineList(stores: app.composition.files.machines(trust: app.trust), clock: Date.init,
                                      query: { _ in oldAnswer })
             try await online.addManual(machine.name)

@@ -102,7 +102,7 @@ private func comes(_ condition: () -> Bool) async -> Bool {
         folder.release()
         await second.value
         #expect(readings == 1)
-        #expect(!folder.late.load(ordering: .relaxed))
+        #expect(folder.late.load(ordering: .relaxed) == false)
     }
 
     /// "Tentar de novo" with a slow disk shows the progress, runs once and tells why it failed.
