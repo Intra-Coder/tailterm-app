@@ -30,6 +30,7 @@ MODULES.update({
     "InputPromiseTests": APP, "ListGalleryTests": APP, "SessionGalleryTests": APP, "SessionLoginTests": APP,
     "SessionRowTests": APP, "SessionTableTests": APP, "SessionTests": APP, "SessionWindowsTests": APP,
     "SeedQuestionTests": APP,
+    "SystemResolverTests": APP,
     "SeedQuestionSheetTests": APP,
     "ListAskerTests": APP,
     "WorkspaceTests": "WorkspaceLayout Machines Access TransportBridge FileBrowser FileListing Drafts KeySettings",
