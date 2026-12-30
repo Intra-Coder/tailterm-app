@@ -256,6 +256,8 @@ NOT_APPLICABLE = {
     ("iPhone", "WorkspaceWindowUITests", "testTheQuestionIsShownAndPassesOn"),
     ("iPhone", "WorkspaceWindowUITests", "testTheWindowWithAnEditHearsAboutTheRemoval"),
     ("iPad", "RemovalUITests", "testBothWaysOutOfTheList"),
+    ("iPhone", "ConnectionUITests", "testTrustInAThirdOfTheWindow"),
+    ("iPhone", "FilesUITests", "testChoosingFromTheSidebarKeepsTheSession"),
 }
 
 
@@ -611,6 +613,12 @@ def xcode_version():
     return subprocess.check_output(["xcodebuild", "-version"], text=True, timeout=60).strip()
 
 
+def commit():
+    """The commit that CI names. A run by hand on one Mac asks Git."""
+    return os.environ.get("GITHUB_SHA") or subprocess.check_output(
+        ["git", "rev-parse", "HEAD"], cwd=ROOT, text=True, timeout=60).strip()
+
+
 def note(line):
     print(line, flush=True)
     if path := os.environ.get("GITHUB_STEP_SUMMARY"):
@@ -628,7 +636,7 @@ def pack(work, folder, built_in):
     contents = ["testserver", "DerivedData/Build/Products"]
     archive = folder / ARCHIVE
     subprocess.run(["tar", "-czf", str(archive), "-C", str(work), *contents], check=True, timeout=600)
-    manifest = {"sha": os.environ["GITHUB_SHA"], "xcode": xcode_version(), "hash": file_hash(archive)}
+    manifest = {"sha": commit(), "xcode": xcode_version(), "hash": file_hash(archive)}
     (folder / MANIFEST).write_text(json.dumps(manifest))
     note(f"Pacote de testes: produtos {megabytes(work / contents[1])}, servidor {megabytes(work / contents[0])}, "
          f"arquivo {megabytes(archive)}. Compilação em {built_in} s, empacotamento em "
@@ -648,7 +656,7 @@ def unpack(folder, expected, work):
         sha, xcode, value = manifest["sha"], manifest["xcode"], manifest["hash"]
     except (OSError, ValueError, KeyError, TypeError):
         return None, "não há pacote"
-    if sha != os.environ["GITHUB_SHA"]:
+    if sha != commit():
         raise ForeignPackage(f"O pacote é do commit {sha}, não deste")
     if xcode != xcode_version():
         return None, "o pacote é de outra versão do Xcode"
@@ -742,6 +750,14 @@ def failed_classes(text):
     failed = re.findall(r"^Test Suite '(\w+)' failed\b", text, re.M)
     failed += re.findall(r"^Test Case '-\[\w+\.(\w+) \w+\]' failed\b", text, re.M)
     return set(failed) | swift_failures(text.replace("\u200b", ""))
+
+
+def executed_tests(summary):
+    """Tests that ran, by the summary of a result bundle. Xcode may leave out the counts that are zero."""
+    result = json.loads(summary)
+    if "passedTests" in result or "failedTests" in result:
+        return sum(int(result.get(name, 0)) for name in ("passedTests", "failedTests", "expectedFailures"))
+    return int(result.get("totalTestCount", 0)) - int(result.get("skippedTests", 0))
 
 
 def failed_batch(folder, family):
@@ -869,6 +885,10 @@ if __name__ == "__main__":
     if sys.argv[1] == "unpack":
         folder, work, output = map(Path, sys.argv[2:])
         sys.exit(use_package(folder, work, output))
+    if sys.argv[1] == "executed":
+        count = executed_tests(sys.stdin.read())
+        print(f"Testes executados: {count}")
+        sys.exit(0 if count > 0 else "Nenhum teste foi executado")
     if sys.argv[1] == "split":
         folder = Path(sys.argv[2])
         records = {family: receipts(folder, family, os.environ.get("MAC_SCOPE_" + family) or os.environ["GITHUB_REF"])

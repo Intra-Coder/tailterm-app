@@ -14,7 +14,7 @@ else
     touch "$output/release" "$output/prova"
 fi
 selection=$(cat "$output/ui-classes")
-env -u FAMILY -u MAC_SCOPE -u MAC_CLASSES -u MAC_PART "$ios/Scripts/test-ci.sh"
+env -u FAMILY -u MAC_SCOPE -u MAC_CLASSES -u MAC_PART -u PACKAGE_DIR -u PACKAGE_HASH "$ios/Scripts/test-ci.sh"
 python3 "$ios/Scripts/simulator-owner.py" list
 families=(iPhone iPad)
 shared_clips=(connect files files-retry session)

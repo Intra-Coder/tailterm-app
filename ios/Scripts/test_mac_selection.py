@@ -297,11 +297,11 @@ targets:
         types = workflow[True]["pull_request"]["types"]
         self.assertEqual(set(types), {"opened", "synchronize", "reopened", "labeled", "ready_for_review"})
 
-        def evaluate(expression, event, action="", draft=False, labels=(), label=""):
+        def evaluate(expression, event, action="", draft=False, labels=(), label="", needs=()):
             """The value of a GitHub expression made of comparisons, !, && and || over the event."""
-            text = " ".join(expression.split()).removeprefix("${{").removesuffix("}}")
+            text = " ".join(expression.split()).removeprefix("${{").removesuffix("}}").replace("always()", "True")
             text = text.replace("contains(github.event.pull_request.labels.*.name, 'ios-full')", str("ios-full" in labels))
-            for name, value in [("github.event.pull_request.draft", draft), ("github.event.label.name", label),
+            for name, value in [*needs, ("github.event.pull_request.draft", draft), ("github.event.label.name", label),
                                 ("github.event_name", event), ("github.event.action", action)]:
                 text = text.replace(name, repr(value))
             text = re.sub(r"!(?!=)", " not ", text.replace("&&", " and ").replace("||", " or "))
@@ -340,6 +340,17 @@ targets:
         self.assertIn("github.event.label.name != 'ios-full' && github.run_id", workflow["concurrency"]["group"])
 
         self.assertIn("needs.directory.outputs.macs == 'true'", jobs["simulator"]["if"])
+        # `macos` runs and fails on such a draft: a skipped required check counts as approved.
+        for case, context, macs, mac_needed in [
+            ("draft", dict(event=pr, action="synchronize", draft=True), "false", "true"),
+            ("draft marked ready", dict(event=pr, action="ready_for_review"), "true", "true"),
+            ("label added", dict(event=pr, action="labeled", draft=True, label="ios-full", labels=["ios-full"]), "true", "true"),
+            ("main", dict(event="push"), "true", "false"),
+        ]:
+            with self.subTest(case):
+                needs = [("needs.directory.outputs.macs", macs), ("needs.directory.outputs.mac", mac_needed),
+                         ("needs.directory.result", "success")]
+                self.assertTrue(evaluate(jobs["macos"]["if"], needs=needs, **context))
         step = jobs["macos"]["steps"][0]["run"]
 
         def macos(directory_result, macs, simulator):
@@ -382,6 +393,12 @@ targets:
         self.assertIn("build", macos["needs"])
         self.assertNotIn("needs.build.result", macos["steps"][0]["run"])
         self.assertEqual(macos["steps"][-1]["env"]["PACKAGE_HASH"], "${{ needs.build.outputs.hash }}")
+
+    def test_the_checks_of_the_scripts_do_not_see_the_package_of_the_job(self):
+        check = Path(__file__).with_name("check.sh").read_text()
+        line, = [line for line in check.splitlines() if line.startswith("env -u") and "test-ci.sh" in line]
+        for name in ("PACKAGE_DIR", "PACKAGE_HASH", "MAC_CLASSES", "MAC_PART"):
+            self.assertIn(f"-u {name} ", line)
 
     def test_history_passes_over_a_run_that_asked_for_no_mac(self):
         env = dict(GITHUB_RUN_ID="300", GITHUB_RUN_ATTEMPT="1", GITHUB_HEAD_REF="feature", FAMILY="iPhone")
