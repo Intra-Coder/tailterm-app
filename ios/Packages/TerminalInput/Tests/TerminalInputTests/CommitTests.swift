@@ -116,8 +116,8 @@ private let sixLines = "1\n2\n3\n4\n5\n6"
     #expect(f.input.selection == nil)
     await f.input.drain()
     f.input.select(.line)
-    f.input.send(.dictation("blocked"))
-    #expect(f.input.selection != nil)
+    f.input.send(.dictation("behind the question"))
+    #expect(f.input.selection == nil)
     if let request = f.input.pending { f.input.send(.answer(request, false)) }
     for event in [InputEvent.paste(.selection, "ls"), .dictation("ls")] {
         f.input.select(.word)
@@ -197,6 +197,10 @@ private final class PausedSession: Session {
         await pause(.paste)
         try await session.paste(value, lease: lease)
     }
+    func nextTerminalDelivery() async -> TerminalDelivery? {
+        await next().map(TerminalDelivery.event)
+    }
+
     func next() async -> SessionEvent? { await session.next() }
     func write(_ key: KeyStroke, lease: Lease) async throws(InputError) {
         await pause(.write)

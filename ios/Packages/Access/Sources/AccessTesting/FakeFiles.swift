@@ -2,6 +2,10 @@ import Access
 import Foundation
 import Synchronization
 
+/// The mark of these doubles. `ios/Scripts/check.sh` refuses a Release app that has this name, which
+/// comes with the folder or with this file. The compiler keeps the name of a public type even when nothing uses it.
+public enum TailtermAccessDoubles {}
+
 /// The folders and files of a fake Machine. The parents of a path exist without being declared.
 public final class FakeFiles: Sendable {
     public enum Node: Sendable, Equatable { case folder, file([UInt8]), link([UInt8]) }
@@ -78,6 +82,7 @@ private final class Visit: SSHFiles {
 
     func realPath(_ name: [UInt8]) throws(SSHCode) -> [UInt8] {
         if let ended = connection.ended { throw ended }
+        try tree.check(name)
         if name == Array(".".utf8) { return tree.home }
         return name.first == 47 ? name : tree.home + [47] + name
     }

@@ -1,4 +1,8 @@
 name: Tailterm
+configs:
+  Debug: debug
+  Release: release
+  Prova: release
 options:
   minimumXcodeGenVersion: 2.49.1
   developmentLanguage: pt-BR
@@ -24,10 +28,16 @@ packages:
     path: Packages/KeySettings
   FileListing:
     path: Packages/FileListing
+  FileBrowser:
+    path: Packages/FileBrowser
   Access:
     path: Packages/Access
   TransportBridge:
     path: Packages/TransportBridge
+  Shell:
+    path: Packages/Shell
+  TerminalInput:
+    path: Packages/TerminalInput
 targets:
   Tailterm:
     type: application
@@ -49,6 +59,11 @@ targets:
           TAILTERM_DISPLAY_NAME: Tailterm teste
           # Only here do the test server and the test storage exist. Neither a device nor Release has it.
           "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator*]": $(inherited) TAILTERMTEST
+        Prova:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) PROVA
+          PRODUCT_BUNDLE_IDENTIFIER: tech.intrador.tailterm.prova
+          TAILTERM_DISPLAY_NAME: Tailterm Prova
+          SUPPORTED_PLATFORMS: iphonesimulator
     info:
       path: Generated/Info.plist
       properties:
@@ -78,23 +93,33 @@ targets:
       - package: Drafts
       - package: KeySettings
       - package: FileListing
+      - package: FileBrowser
       - package: Access
       - package: TransportBridge
+      - package: Shell
+      - package: TerminalInput
     scheme:
       testTargets: [TailtermTests, TailtermUITests]
   TailtermTests:
     type: bundle.unit-test
     platform: iOS
+    # Compile the shared doubles only in the hosted test bundle. Linking
+    # them as a second package product makes Xcode split Access into
+    # a dynamic framework that cannot link Directory.Seed.loginUser.
     sources:
       - path: AppTests
-        excludes: [ProtectionInterruption.swift]
+        excludes: [ProtectionInterruption.swift, Prova]
       - path: Packages/Machines/Tests/MachinesTests/TrustAdapterContract.swift
       - path: Packages/Drafts/Tests/DraftsTests/PlatformTests.swift
       - UITests/TestSignal.swift
+      - Packages/Access/Sources/AccessTesting
     settings:
-      PRODUCT_BUNDLE_IDENTIFIER: tech.intrador.tailterm.tests
-      "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator*]": $(inherited) TAILTERMTEST
-      GENERATE_INFOPLIST_FILE: YES
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: tech.intrador.tailterm.tests
+        GENERATE_INFOPLIST_FILE: YES
+      configs:
+        Debug:
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator*]": $(inherited) TAILTERMTEST
     dependencies:
       - target: Tailterm
   TailtermUITests:
@@ -106,3 +131,110 @@ targets:
       GENERATE_INFOPLIST_FILE: YES
     dependencies:
       - target: Tailterm
+  TailtermProvaUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [AppTests/Prova]
+    settings:
+      PRODUCT_BUNDLE_IDENTIFIER: tech.intrador.tailterm.prova.uitests
+      GENERATE_INFOPLIST_FILE: YES
+    dependencies:
+      - target: Tailterm
+schemes:
+  TailtermProva:
+    build:
+      targets:
+        Tailterm: [run, test]
+        TailtermProvaUITests: [test]
+        TailtermUITests: [test]
+    run:
+      config: Prova
+    test:
+      config: Prova
+      targets:
+        - TailtermProvaUITests
+        - name: TailtermUITests
+          skippedTests:
+            - ConnectionUITests/testFailedListApprovalShowsItsAddressUntilCancellation
+            - ConnectionUITests/testConcurrentApprovalsOnPhoneOrActivationAcrossWindowsOnPad
+            - ConnectionUITests/testListApprovalBesideAnOpenSessionOrInPhoneSizes
+            - ConnectionUITests/testSessionAndSearchApprovalsSurviveBackgroundAndCancelIndependently
+            - ConnectionUITests/testSettingsDismissalPresentsTheQueuedQuestion
+            - ConnectionUITests/testRefuseThenPullToAskAgain
+            - TerminalSelectionUITests/testProgramReceivesReplies
+            - TerminalSelectionUITests/testSelectionMenusAndSharing
+            - ConnectionUITests/testApprovalIsGrantedOrCancelled
+            - ConnectionUITests/testChangedIdentityHasNoWayPast
+            - ConnectionUITests/testChoosingTheMachineIsLeftToTheOwner
+            - ConnectionUITests/testCleanSearchOpensTheReportedMachine
+            - ConnectionUITests/testDisconnectClearsTheSelectedMachineInTheSidebar
+            - ConnectionUITests/testSearchApprovalTurnedAndResizedLeavesRoomForTheNextQuestion
+            - ConnectionUITests/testEachRefusalSaysWhy
+            - ConnectionUITests/testLargestTextReachesEveryButton
+            - ConnectionUITests/testNoRowIsTheCurrentOneWhileInDoubt
+            - ConnectionUITests/testOnlyTheTrustButtonTrusts
+            - ConnectionUITests/testReleaseSaysThatLoginIsNotAvailable
+            - ConnectionUITests/testSeedQuestionButtonsAnswerByTouch
+            - ConnectionUITests/testSeedQuestionReturnLeavesTheQuestionOpen
+            - ConnectionUITests/testTrustInAThirdOfTheWindow
+            - ConnectionUITests/testTrustLoginAndDisconnect
+            - FilesUITests/testApprovalResumesAndCancellationLeaves
+            - FilesUITests/testChoosingFromTheSidebarKeepsTheSession
+            - FilesUITests/testChoosingTheMachineIsLeftToTheOwner
+            - FilesUITests/testFilesWidths
+            - FilesUITests/testJumpHiddenLinksFailuresAndReconnect
+            - FilesUITests/testLargestApprovalShowsThatTheTextContinues
+            - FilesUITests/testNoRowIsTheCurrentOneWhileInDoubt
+            - FilesUITests/testProtectionNoticeBesideAnOpenFolder
+            - FilesUITests/testRotationAndEmptyFolders
+            - FilesUITests/testSiblingReadsWakeThroughRealBridge
+            - FilesUITests/testSwitchingToSessionKeepsTheOpenFolder
+            - FilesUITests/testTheFolderBelowTheNoticeScrolls
+            - FilesUITests/testVisitAndBack
+            - HomonymUITests/testAddingARepeatedShortNameAsksFirst
+            - HomonymUITests/testAddingAnAddressOfTheListAsksFirst
+            - HomonymUITests/testIdentityShowsTheWholeName
+            - HomonymUITests/testRowsAndOptionsTellThemApart
+            - HomonymUITests/testRowsThatDoNotConnectSayWhy
+            - HomonymUITests/testTheLongestNameFits
+            - ListStateUITests/testLargestTextAndDarkForms
+            - ListStateUITests/testListStatesAndRecovery
+            - ListStateUITests/testResizeWhileSearching
+            - MachineUITests/testMachinePreferencesSurviveRelaunch
+            - ManualNoticeUITests/testAddingIsOfferedOnlyWhenItWorks
+            - PreferenceFailureUITests/testANameOfDigitsNeedsTheRest
+            - PreferenceFailureUITests/testOptionsOfAMachineThatLeftSaveNothing
+            - PreferenceFailureUITests/testRejectedOptionsKeepTheDraft
+            - PreferenceFailureUITests/testSeedRepairConflictKeepsDraftOrOpensCurrentList
+            - ProtectionInterruption/testReopenAtEachCommitBoundary
+            - ProtectionUITests/testOtherStatesAndSizes
+            - ProtectionUITests/testResetKeepsTheAddedMachines
+            - RemovalUITests/testARemovalElsewhereSaysThatTheEditWasNotSaved
+            - RemovalUITests/testASearchThatNamesItCancels
+            - RemovalUITests/testASeedLeavesTheSeedsFirst
+            - RemovalUITests/testAnEditOutlivesTheRowTakenOutElsewhere
+            - RemovalUITests/testBothWaysOutOfTheList
+            - RemovalUITests/testRemoverAsksAndRemoves
+            - RemovalUITests/testTheLongestNameFits
+            - RemovalUITests/testTheManualMarkGoes
+            - RemovalUITests/testTheTitleComesBackAfterTheLastRow
+            - RemovalUITests/testWhatWasTypedOutlivesTheRow
+            - RemovalUITests/testWithoutAnEditOptionsClosesByItself
+            - SessionTabsUITests/testApprovalCancellationAndSuccessfulExitReturnToMachines
+            - SessionTabsUITests/testCloseGivesWayToTheNextTab
+            - SessionTabsUITests/testFailedLoginRetainsTabAndResumesFromRecent
+            - SessionTabsUITests/testFilesKeepTheFolderWhenTheTerminalCloses
+            - SessionTabsUITests/testHiddenDropAndDisconnectAllPreserveTheFailure
+            - SessionTabsUITests/testNewTabsAndAccessibleNamesInBothThemes
+            - SessionTabsUITests/testSlowPasteStaysWithItsTerminal
+            - SessionTabsUITests/testTmuxTabClosesWithoutAWarning
+            - SessionUITests/testAddressNoticeIsReachedAtTheLargestText
+            - SessionUITests/testCommandHistoryTurnAndEnds
+            - SessionUITests/testKeysCopyPasteAndReturn
+            - SessionUITests/testNewSessionUsesAnotherTerminalAndRecentResumesIt
+            - SessionUITests/testReconnectAgainAndAgain
+            - SessionUITests/testTheKeyboardOfTheIPadLeavesTheExtraKeysWhole
+            - WorkspaceUITests/testDesignWidths
+            - WorkspaceUITests/testNavigationAndAppearance
+            - WorkspaceWindowUITests/testTheQuestionIsShownAndPassesOn
+            - WorkspaceWindowUITests/testTheWindowWithAnEditHearsAboutTheRemoval

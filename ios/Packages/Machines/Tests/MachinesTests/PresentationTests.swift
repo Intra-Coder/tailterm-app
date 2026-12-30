@@ -32,6 +32,7 @@ struct PresentationTests {
         #expect(first.content(for: nine) == .matches("MÁc", [nine.machines[0], nine.machines[8]]))
         first.search("joão")
         #expect(first.content(for: nine) == .matches("joão", [nine.machines[8]]))
+        #expect(first.finds(nine.machines[8]) && !first.finds(nine.machines[0]) && MachineBrowser().finds(nine.machines[0]))
         first.search(" nowhere ")
         #expect(first.content(for: nine) == .matches("nowhere", []))
         #expect(second.query == nil)

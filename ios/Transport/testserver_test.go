@@ -40,11 +40,17 @@ func TestTestServer(t *testing.T) {
 		check(t, c.Answer(event.Question, true))
 		return c, string(event.Data)
 	}
-	signal := func(name string) {
+	answered := func(name string) bool {
 		conn, err := net.Dial("tcp4", fmt.Sprintf("127.0.0.1:%d", ports[name]))
 		check(t, err)
-		conn.Close()
+		defer conn.Close()
+		check(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+		var reply [1]byte
+		_, err = conn.Read(reply[:])
+		check(t, err)
+		return reply[0] == 1
 	}
+	signal := func(name string) { answered(name) }
 	t.Run("open", func(t *testing.T) {
 		c, _ := begin(t, "open")
 		equal(t, next(t, c).Kind, EventLoggedIn)
@@ -61,6 +67,46 @@ func TestTestServer(t *testing.T) {
 		fails(t, ch.Write([]byte("tarde")), EndEOF)
 		fails(t, ch.Resize(100, 30), EndEOF)
 		check(t, c.Probe())
+	})
+	t.Run("shell", func(t *testing.T) {
+		c, _ := begin(t, "shell")
+		equal(t, next(t, c).Kind, EventLoggedIn)
+		ch, err := c.OpenTerminal(nil, 80, 24)
+		check(t, err)
+		// It answers in pieces, so read until the text is there.
+		says := func(wanted string) string {
+			t.Helper()
+			var all string
+			for !strings.Contains(all, wanted) {
+				output := soon(t, "Read", ch.Read)
+				if output.Ended {
+					t.Fatalf("ended with %q before %q in %q", output.End, wanted, all)
+				}
+				all += string(output.Data)
+			}
+			return all
+		}
+		says(":~$ ")
+		check(t, ch.Resize(100, 40))
+		// The server takes the size and the text on different goroutines.
+		for size := ""; !strings.Contains(size, "xterm-256color truecolor 100x40"); {
+			check(t, ch.Write([]byte("tamanho\r")))
+			size = says(":~$ ")
+		}
+		check(t, ch.Write([]byte("aviso\r")))
+		says("disco quase cheio")
+		check(t, ch.Write([]byte("\x1b[200~um\rdois\x1b[201~")))
+		says("[colado: 2 linhas]")
+		check(t, ch.Write([]byte("sair 7\r")))
+		stdout, stderr, last := collect(t, ch)
+		equal(t, strings.HasSuffix(stdout, "última saída\r\n"), true)
+		equal(t, stderr, "último erro\r\n")
+		equal(t, last.Status, 7)
+		dropped, err := c.OpenTerminal(nil, 80, 24)
+		check(t, err)
+		check(t, dropped.Write([]byte("cair\r")))
+		_, _, last = collect(t, dropped)
+		equal(t, last.End, CodeDropped)
 	})
 	t.Run("changing", func(t *testing.T) {
 		_, first := begin(t, "changing")
@@ -91,6 +137,41 @@ func TestTestServer(t *testing.T) {
 			equal(t, event.Kind, kind)
 		})
 	}
+	t.Run("repeated list approval", func(t *testing.T) {
+		search, _ := begin(t, "list-approval")
+		equal(t, strings.Contains(string(next(t, search).Data), "/a/1234abcd"), true)
+		equal(t, answered("list-grant"), true)
+		equal(t, next(t, search).Kind, EventBanner)
+		equal(t, next(t, search).Kind, EventLoggedIn)
+		search.Close()
+		session, _ := begin(t, "approval")
+		equal(t, strings.Contains(string(next(t, session).Data), "/a/exemplo"), true)
+		equal(t, answered("list-grant"), false)
+		equal(t, answered("grant"), true)
+		equal(t, next(t, session).Kind, EventBanner)
+		equal(t, next(t, session).Kind, EventLoggedIn)
+	})
+	t.Run("independent approvals", func(t *testing.T) {
+		for _, denied := range []string{"", "list-"} {
+			session, _ := begin(t, "approval")
+			search, _ := begin(t, "list-approval")
+			equal(t, strings.Contains(string(next(t, session).Data), "/a/exemplo"), true)
+			equal(t, strings.Contains(string(next(t, search).Data), "/a/1234abcd"), true)
+			other, waiting, refused := "list-", search, session
+			if denied == "list-" {
+				other, waiting, refused = "", session, search
+			}
+			signal(denied + "deny")
+			equal(t, next(t, refused).Kind, EventEnded)
+			signal(other + "grant")
+			event := next(t, waiting)
+			if event.Kind == EventBanner {
+				event = next(t, waiting)
+			}
+			equal(t, event.Kind, EventLoggedIn)
+			waiting.Close()
+		}
+	})
 	t.Run("down", func(t *testing.T) {
 		c, err := NewTestConnection(ports["down"], 0)
 		check(t, err)
@@ -104,6 +185,7 @@ func TestTestServer(t *testing.T) {
 		_, err := NewConnection("127.0.0.1", 0) // the product's way in did not change
 		check(t, err)
 	})
+	t.Run("status", func(t *testing.T) { testStatus(t, ports, begin, signal) })
 	t.Run("only-loopback", func(t *testing.T) {
 		addresses, err := net.InterfaceAddrs()
 		check(t, err)

@@ -117,7 +117,7 @@ final class ManualNoticeUITests: XCTestCase {
         }
 
         // What Release says when a Machine is tapped.
-        launch("-sample-release")
+        launch("-sample-release", "-login-off")
         tap("machine")
         check("Esta versão ainda não consegue conferir a identidade das máquinas.")
         shot("unavailable")

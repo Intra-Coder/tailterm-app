@@ -32,13 +32,28 @@ public enum EndReason: Sendable, Equatable {
 }
 
 public enum SessionEvent: Sendable, Equatable {
-    case output([UInt8]), copy(String), ended(EndReason)
+    case output([UInt8])
+    /// Shell gives every copy its origin. Without one it is never written by itself.
+    case copy(String, CopyOrigin? = nil)
+    case ended(EndReason)
 }
 
-public enum InputError: Error { case stale, closed, invalidGrid }
+public enum InputError: Error {
+    /// The Lease is no longer this one: another window has the Session.
+    case stale
+    /// The Lease is good. The question or the paste was already used, or is from another moment.
+    case spent
+    case closed, invalidGrid
+}
 
 public struct KeyStroke: Sendable {
     let bytes: [UInt8]
+    let reply: TerminalReply?
+
+    init(bytes: [UInt8], reply: TerminalReply? = nil) {
+        self.bytes = bytes
+        self.reply = reply
+    }
     public static let enter = KeyStroke(bytes: [13])
     public static let escape = KeyStroke(bytes: [27])
     public static let tab = KeyStroke(bytes: [9])
@@ -82,6 +97,7 @@ public protocol Session: Sendable {
     /// the Session goes on and its output stays for the next reader. After all
     /// output comes `.ended`, again on every later call, so stop reading there.
     func next() async -> SessionEvent?
+    func nextTerminalDelivery() async -> TerminalDelivery?
     func write(_ key: KeyStroke, lease: Lease) async throws(InputError)
     func resize(_ size: Grid, lease: Lease) async throws(InputError)
     func preparePaste(_ text: String, lease: Lease) async throws(InputError) -> PasteDecision
