@@ -670,8 +670,8 @@ func newsBeforeTheFirstWordOutlivesAnOlderReading(_ reading: String) async throw
 }
 
 /// The send changed the file and left the device. Its answer is still to come.
-private func answerStillToCome(_ lab: Lab, _ gate: Gate) async throws -> Task<Void, Never> {
-    let first = try await lab.open()
+private func answerStillToCome(_ lab: Lab, _ gate: Gate, opening file: Data = path) async throws -> Task<Void, Never> {
+    let first = try await lab.open(file, target: path)
     await first.type("sent")
     await lab.machine.saving(response: gate)
     let saving = Task {
@@ -956,7 +956,8 @@ func copyOutlivesAFirstReadingOlderThanTheSend(_ way: String) async throws {
     #expect(try await lab.draft(alias)?.edit.text == "original")
 }
 
-/// An unreadable copy may be the one that the send removes when it ends.
+/// Both questions warn that the copies could not be checked because the content
+/// read failed before the editor could count the copy, regardless of the send.
 @Test(.timeLimit(.minutes(1)), arguments: [false, true])
 func unreadableCopyBeingSentIsNotPromised(sending: Bool) async throws {
     let lab = try await Lab(), gate = Gate()
@@ -984,7 +985,40 @@ func unreadableCopyBeingSentIsNotPromised(sending: Bool) async throws {
     lab.disk.keys.withLock { $0.content[1] = .available(contentKey) }
     await gate.resume()
     await saving?.value
+    #expect(await lab.machine.saves.count == (sending ? 1 : 0))
     if !sending { #expect(try await lab.store.copies(lab.scope, path: path).count == 1) }
+}
+
+/// The later editor had no local copy at opening. Its inventory sees a
+/// record with unreadable content while the earlier send still awaits an answer.
+@Test(.timeLimit(.minutes(1))) func inventoryDoesNotPromiseUnreadableCopyDuringSend() async throws {
+    let lab = try await Lab(), response = Gate()
+    let saving = try await answerStillToCome(lab, response, opening: alias)
+    let editor = try await lab.open()
+    let newContentKey = Data(repeating: 10, count: 32)
+    lab.disk.keys.withLock {
+        $0.content[2] = .available(newContentKey)
+        $0.activeContent = 2
+    }
+    let opening = try await lab.store.load(lab.scope, path: path)
+    let hidden = Edit(text: "hidden", crlf: false, finalNewline: true, base: version("sent\n"), revision: 3)
+    try await lab.store.store(hidden, generation: opening.generation)
+    lab.disk.keys.withLock { $0.content[2] = .unavailableNow }
+
+    await editor.type("memory")
+    await editor.save()
+    await editor.requestClose()
+    let asking = await editor.state
+    #expect(asking.unreadable.map(\.reason) == [.unavailableNow])
+    #expect(!asking.copiesUnchecked)
+    #expect(asking.question?.loss.editorText == true)
+    #expect(asking.question?.keepsCopies == false)
+    #expect(await lab.machine.saves.count == 1)
+
+    lab.disk.keys.withLock { $0.content[2] = .available(newContentKey) }
+    await response.resume()
+    await saving.value
+    #expect(try await lab.draft()?.edit.text == "hidden")
 }
 
 /// The Machine gains the line break that the person typed and loses it again,

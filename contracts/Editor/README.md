@@ -100,13 +100,14 @@ O Editor só apaga ou substitui uma cópia que esta edição gravou ou que a pes
 
 Qualquer outra cópia encontrada numa releitura vai para `copies`, sem alterar o disco, e o Editor fica sem autorização até a escolha. Em Drafts, `discard` exige a origem e a revisão da cópia, além da abertura. Se a segunda de duas gravações seguidas falhar e a primeira tiver chegado sem confirmação, o conteúdo não coincide com a última entregue. O Editor então conserva a cópia e pergunta.
 
-Se a exclusão falhar, o Editor relê o disco. `durable` só continua verdadeiro se a cópia ainda estiver lá. Se ela saiu e só a confirmação falhou, a próxima gravação ou a saída sem escolha guarda o texto de novo.
+Se a exclusão falhar, o Editor relê o disco. `durable` só continua verdadeiro se a releitura confirmar a cópia. Se ela saiu e só a confirmação falhou, a próxima gravação ou a saída sem escolha guarda o texto de novo.
 
-Concluir um envio apaga a cópia que ele publicou, e só Drafts sabe disso. Enquanto há um envio em curso, sem resposta ou recusado, a lembrança do Editor não prova que a cópia existe. Toda gravação confere o aparelho antes, com `DraftStore.holds`. O que a conferência encontra decide:
+Concluir um envio apaga a cópia que ele publicou, e só Drafts sabe disso. Enquanto há um envio em curso, sem resposta ou recusado, a lembrança do Editor não prova que a cópia existe. Antes de gravar, o Editor confere a cópia e, quando necessário, consulta `DraftStore.holds` para saber se o registro ainda existe. O que a conferência encontra decide:
 
 | No aparelho | O Editor | Teste |
 |---|---|---|
-| A cópia está lá, ou só está escondida pela falta da chave | Continua contando com ela. | `copyHiddenByAMissingKeyIsStillThere` |
+| A cópia foi lida e corresponde à edição | Continua contando com ela. | `copyCountsAgainAfterALockedCheck` |
+| Registro identificado no inventário com conteúdo ilegível, inclusive por falta da chave | Não promete a cópia ao sair. Avisa que não foi possível conferir o aparelho. O registro ilegível fica preservado. | `missingContentKeyWarnsBeforeLeavingAndPreservesCopy` |
 | A cópia saiu | Grava de novo o texto que ainda precisa dela, com a versão enviada como base. | `leavingDuringASendKeepsRetypedText`, `unconfirmedSettlementStoresTheTextAgain`, `mismatchAfterASendKeepsTheText` |
 | Só a cópia que o envio publica, com o mesmo texto redigitado depois de ele sair | Não conta com ela: o envio a apaga ao concluir. Grava outra. Enquanto não consegue, sair avisa que o texto se perde. Numa disputa vale o mesmo para a cópia com envio não confirmado. | `leavingDoesNotCountTheCopyTheSendWillTake`, `leavingDoesNotCountTheCopyOfAnEarlierSend`, `disputeDoesNotCountTheCopyTheCheckWillTake` |
 | Não dá para ler, com o aparelho bloqueado ou o disco falhando | Deixa de contar com ela até conseguir ler. `durable` e `keepsCopies` ficam falsos, `draftError` diz a causa e sair avisa que o texto se perde. | `leavingDuringASendSaysWhatItCannotSee`, `copyLeftUnseenIsCountedAgain`, `copyCountsAgainAfterALockedCheck`, `consumedCopyFoundAfterALockGivesItsBase`, `unansweredWriteMayHaveReplacedTheCopy` |
@@ -234,6 +235,14 @@ Para **Abrir** o outro caminho de `unconfirmedSaveElsewhere`, chamar `requestClo
 
 #### Cópia ilegível
 
+Com a chave de índice disponível e a chave do conteúdo perdida, Drafts ainda vincula a cópia ao arquivo no inventário. A cópia bloqueia Salvar e **Tentar de novo** repete a leitura sem desbloquear Salvar enquanto a chave continuar perdida e a cópia estiver no aparelho (`lossAndRecovery`).
+
+A integração da tela do Editor deve oferecer:
+
+- Fora do conflito, com `canDiscardUnreadable` verdadeiro, mostrar no editor “Há uma cópia não salva deste arquivo que não pode ser lida. Tente de novo ou descarte essa cópia em Ajustes.” e o botão **Tentar de novo**, que chama `retryDraft()`.
+- Manter **Copiar todo o texto** disponível sempre que `copiesUnchecked` for verdadeiro.
+- Permitir acessar Ajustes preservando o texto aberto. Se o acesso exigir fechar o editor, orientar a pessoa a copiar todo o texto antes de fechar.
+
 | Situação | Texto | Ações |
 |---|---|---|
 | Recarregar e Sobrescrever presos, `canDiscardUnreadable` verdadeiro | “{arquivo} mudou em {máquina}” / “Há uma cópia não salva deste arquivo que não pode ser lida. Antes de escolher a versão, tente de novo ou descarte essa cópia em Ajustes.” | **Tentar de novo**, que chama `retryDraft()` / **Continuar editando** |
@@ -359,7 +368,7 @@ Continuar editando chama `dismiss()`. Sair e Sair sem guardar chamam `discardAnd
 - `cancelReading()` interrompe só a leitura, com o texto e a cópia intactos.
 - Depois de um envio sem resposta, até o texto desfeito precisa estar guardado para sair sem pergunta, porque a Máquina pode já não ter esse texto.
 - Um leitor que ignora o cancelamento não mantém o editor fechado, nem o texto, na memória.
-- Com cópias em disputa e nada digitado, fecha sem pergunta. Com texto que só está na memória, pergunta. `leavingKeepsCopies` diz que sair não apaga nenhuma cópia e que ao menos uma continua no aparelho. A cópia que um envio em curso vai apagar ao concluir não conta (`keepsCopiesIsNotTheCopyBeingSent`), nem a cópia ilegível deste arquivo enquanto houver envio em curso, porque pode ser ela (`unreadableCopyBeingSentIsNotPromised`). A tela usa então “Sair sem guardar” em vez de “Descartar”. Vale para cópias em disputa, cópia ilegível e salvamento não confirmado.
+- Com cópias em disputa e nada digitado, fecha sem pergunta. Com texto que só está na memória, pergunta. `leavingKeepsCopies` diz que sair não apaga nenhuma cópia e que ao menos uma continua no aparelho. A cópia que um envio em curso vai apagar ao concluir não conta (`keepsCopiesIsNotTheCopyBeingSent`). Se o Editor não conseguiu ler o conteúdo da cópia, inclusive quando o inventário identifica o registro sem a chave do conteúdo, a pergunta avisa que não foi possível conferir as cópias. Esse aviso vale com ou sem envio em curso (`unreadableCopyBeingSentIsNotPromised`). Enquanto outra abertura espera a resposta de um envio, o inventário sozinho também não permite prometer a cópia que encontrou ilegível (`inventoryDoesNotPromiseUnreadableCopyDuringSend`). A tela usa então “Sair sem guardar” em vez de “Descartar”. Vale para cópias em disputa, cópia ilegível e salvamento não confirmado.
 - Escolher a linha por `question.loss.editorText`, e não por `durable`. O texto pode estar em uma cópia e `durable` ser falso. Se `loss.editorText` for falso, sair não perde o texto e a tela não pode dizer que perde. Para cada estado vale uma linha só (`everyQuestionToLeaveHasOneRow`, e as sequências do verificador em toda pergunta de sair que alcançam). “Em envio” quer dizer `status == .saving`, ou `pending` não vazio com `leavingKeepsCopies` falso. “Outra Máquina” quer dizer `identityMismatch` verdadeiro com `durable` falso:
 
 | Estado | Texto | Ações |
@@ -373,7 +382,7 @@ Continuar editando chama `dismiss()`. Sair e Sair sem guardar chamam `discardAnd
 | `loss.editorText` verdadeiro, sem ser outra Máquina, `leavingKeepsCopies` falso e `copiesUnchecked` falso. Inclui o envio confirmado com texto novo e disco cheio | “Sair sem guardar este texto?” / “O texto em edição se perde.” | **Continuar editando** / **Sair sem guardar**, em vermelho |
 
 - Com `identityMismatch` verdadeiro e `durable` falso, mostrar também no editor, junto do aviso de identidade: “Não foi possível confirmar que seu texto está guardado. Copie-o antes de fechar.” / **Copiar todo o texto**.
-- `state.copiesUnchecked` diz que a última consulta ao aparelho falhou e ninguém sabe quais cópias ele tem. Disco cheio não basta, porque ainda dá para ler (`uncheckedDeviceIsNotAnEmptyOne`).
+- `state.copiesUnchecked` indica que não foi possível conferir as cópias. O inventário ainda pode identificar um registro cujo conteúdo não pôde ser lido. Disco cheio não basta, porque ainda dá para ler (`uncheckedDeviceIsNotAnEmptyOne`).
 
 - `state.remainder` diz, depois de `discardAndClose(_:)` ou de um Salvar e fechar que guardou uma cópia, o que ficou: `none`, `stored` ou `unknown`. O Editor relê o aparelho antes de responder, porque um envio pode ter publicado o texto e consumido a cópia. A tela usa os textos abaixo.
 
@@ -499,7 +508,7 @@ O Editor não altera a identidade da Máquina nem os índices de Drafts. Os pont
 | Cada pergunta de sair tem uma linha só na tabela de Fechar | `everyQuestionToLeaveHasOneRow`, `closingOnceMoreAfterSaveAndClose` e as sequências |
 | A quebra de linha no fim também espera o envio de outra abertura | `finalLineBreakWaitsForAnotherSend` |
 | Com outro envio sem resposta, conferir não muda nenhum byte do rascunho, e o formato lido espera o fim do envio | `readFormatWaitsForAnotherSend` |
-| Sair não promete uma cópia ilegível que o envio pode apagar | `unreadableCopyBeingSentIsNotPromised` |
+| Sair avisa que a cópia não pôde ser conferida, com ou sem envio, e o inventário sozinho não permite prometê-la enquanto outro envio ainda espera resposta | `unreadableCopyBeingSentIsNotPromised`, `inventoryDoesNotPromiseUnreadableCopyDuringSend` |
 | O aviso de um envio concluído sem leitura em curso protege o texto desfeito | `newsWithoutAReadingKeepsUndoneText` |
 | O texto desfeito sobrevive a um envio concluído por outra parte e a uma gravação sem confirmação sobre uma cópia posterior | `undoneTextOutlivesASendSomeoneElseSettled`, `unansweredWriteMayHaveReplacedALaterCopy` |
 | A cópia volta a contar depois do bloqueio, o envio consumido dá a base, a ação que não pôde enviar pergunta de novo, mudanças de identidade e de cópias são ditas e uma leitura sem resposta conserva o texto desfeito | `copyCountsAgainAfterALockedCheck`, `consumedCopyFoundAfterALockGivesItsBase`, `anActionThatCouldNotSendAsksAgain`, `changedIdentityIsAChange`, `changedCopiesComeBeforeTheIdentity`, `undoneDuringAReadingThatBringsNothingKeepsACopy` |

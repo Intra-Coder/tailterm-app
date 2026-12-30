@@ -541,7 +541,7 @@ func mismatchAfterASendKeepsUndoneText(late: Bool, asking: Bool) async throws {
     await saving.value
 }
 
-@Test func copyHiddenByAMissingKeyIsStillThere() async throws {
+@Test func missingContentKeyWarnsBeforeLeavingAndPreservesCopy() async throws {
     let lab = try await Lab()
     let editor = try await lab.open()
     await editor.type("mine")
