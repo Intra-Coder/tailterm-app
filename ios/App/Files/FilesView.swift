@@ -10,6 +10,10 @@ struct FilesView: View {
     let stack: Bool
     let close: () -> Void
     let machines: () -> Void
+    var address: AddressNotice?
+    private func cancel() {
+        if state.backLeavesVisit { close() } else { model.send(.cancelWait) }
+    }
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var typeSize
     @AccessibilityFocusState private var focused: [UInt8]?
@@ -22,7 +26,7 @@ struct FilesView: View {
     var body: some View {
         GeometryReader { area in
             if login.elsewhere != nil {
-                ConnectionView(window: login, retry: {}, back: close, options: {}, machines: machines,
+                ConnectionView(window: login, retry: {}, back: cancel, options: {}, machines: machines,
                                show: { ConnectionScenes.shared.showAsker(of: login) })
             } else if login.approval != nil && (area.size.height < 420 || typeSize.isAccessibilitySize || state.folder == nil) {
                 approval
@@ -77,7 +81,7 @@ struct FilesView: View {
                 VStack(spacing: 16) {
                     ProgressView().controlSize(.large)
                     Text("Conectando a \(name)…")
-                    Button("Cancelar", action: close).frame(minHeight: 44)
+                    Button("Cancelar", action: cancel).frame(minHeight: 44)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Spacer(minLength: 0)
@@ -119,7 +123,7 @@ struct FilesView: View {
     private var notice: FilesNotice? {
         var ending: ConnectionEnding?
         if case .ended(let end) = login.phase { ending = end }
-        return FilesNotice(state, machine: name, cause: login.filesCause, ending: ending)
+        return FilesNotice(state, machine: name, cause: login.filesCause, ending: address?.ending ?? ending)
     }
 
     private func strip(_ notice: FilesNotice) -> some View {
@@ -128,7 +132,7 @@ struct FilesView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(notice.title).font(notice.target == nil && notice.text == nil ? .body : .body.bold())
                     if let target = notice.target { NameLabel(target, color: palette.color(.onSurface)) }
-                    if let text = notice.text { Text(text) }
+                    if let text = notice.text { Text(address?.display(text) ?? text) }
                 }
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -147,9 +151,18 @@ struct FilesView: View {
             case .close:
                 action("Fechar", perform: close).accessibilityIdentifier("files-end-close")
             case .machines:
-                WideButton(title: "Ver máquinas", perform: machines)
-                    .buttonStyle(.borderedProminent).foregroundStyle(palette.color(.onPrimary))
-                    .accessibilityIdentifier("files-machines").layoutPriority(1)
+                if let address, let connect = address.connect {
+                    WideButton(title: address.display(address.title), perform: connect)
+                        .buttonStyle(.borderedProminent).foregroundStyle(palette.color(.onPrimary))
+                        .accessibilityLabel(address.title + " em Arquivos")
+                        .accessibilityIdentifier("files-address").layoutPriority(1)
+                    WideButton(title: "Ver máquinas", perform: machines)
+                        .buttonStyle(.bordered).accessibilityIdentifier("files-machines").layoutPriority(1)
+                } else {
+                    WideButton(title: "Ver máquinas", perform: machines)
+                        .buttonStyle(.borderedProminent).foregroundStyle(palette.color(.onPrimary))
+                        .accessibilityIdentifier("files-machines").layoutPriority(1)
+                }
             case nil: EmptyView()
             }
         }

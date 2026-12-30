@@ -38,6 +38,7 @@ public actor FileBrowser<Machine: Sendable> {
     private var monitor: Task<Void, Never>?
     private var closing: Task<Void, Never>?
     private var operation: Task<FileIntent?, Never>?
+    private var reopeningChoice = false
     private var generation = 0
     private var request: Request?
     private var retry: Request?
@@ -64,7 +65,7 @@ public actor FileBrowser<Machine: Sendable> {
 
     /// The gesture preview and the actual event use the same decision.
     private var back: Back {
-        if opening { return state.folder == nil ? .leave : .cancelWait }
+        if opening { return state.folder == nil && !reopeningChoice ? .leave : .cancelWait }
         if state.field != nil { return .dismissPath }
         guard let step = history.last else { return .leave }
         switch state.phase {
@@ -207,7 +208,18 @@ public actor FileBrowser<Machine: Sendable> {
         publish()
     }
 
+    /// Only this attempt has an explicit destination. Further retries use the normal opener.
+    public func reopen(using chosen: @escaping Open) async {
+        guard state.phase == .ended(.chooseMachine) else { return }
+        _ = await run(currentFolder, chosen: chosen)
+    }
+
     private func cancelWait() async {
+        if reopeningChoice {
+            // Let the opener close its login UI and return to the same notice.
+            operation?.cancel()
+            return
+        }
         if state.folder == nil {
             await leave()
         } else {
@@ -220,6 +232,7 @@ public actor FileBrowser<Machine: Sendable> {
     }
 
     private func cancel() {
+        reopeningChoice = false
         generation += 1
         operation?.cancel()
         request = nil
@@ -251,13 +264,14 @@ public actor FileBrowser<Machine: Sendable> {
 
     /// Invalidate immediately, but drain even a cancelled predecessor before
     /// asking the same transport for more work. This also serializes reconnects.
-    private func run(_ proposed: Request, replay: Bool = false) async -> FileIntent? {
+    private func run(_ proposed: Request, replay: Bool = false, chosen: Open? = nil) async -> FileIntent? {
         let opening = files == nil
         let next = Request(target: proposed.target, mode: proposed.mode,
                            showHidden: replay ? proposed.showHidden : state.showHidden)
         state.showHidden = next.showHidden
         let previous = operation
         cancel()
+        reopeningChoice = chosen != nil
         let id = generation
         let keepFailure = next.mode == .lookupHome && retry?.typed == false
         if !keepFailure { retry = nil }
@@ -272,16 +286,22 @@ public actor FileBrowser<Machine: Sendable> {
             if opening {
                 await closing?.value
                 guard id == generation else { return nil }
-                let result = await open(machine) { [weak self] wait in
+                let result = await (chosen ?? open)(machine) { [weak self] wait in
                     await self?.waiting(wait, id: id)
                 }
                 guard id == generation else {
                     if case .success(let late) = result { await late.close() }
                     return nil
                 }
+                if chosen != nil && Task.isCancelled {
+                    await terminate(.chooseMachine)
+                    if case .success(let late) = result { await late.close() }
+                    return nil
+                }
+                reopeningChoice = false
                 switch result {
                 case .failure(let reason):
-                    await terminate(reason)
+                    await terminate(chosen == nil ? reason : .chooseMachine)
                     return nil
                 case .success(let remote):
                     files = remote

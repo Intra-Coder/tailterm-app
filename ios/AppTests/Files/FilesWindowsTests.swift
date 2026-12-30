@@ -328,17 +328,61 @@ private struct FileWindowResolver: AddressResolver {
         try await app.until("Choice") { files.model.state.phase == .ended(.chooseMachine) }
         #expect(app.transport.connections.count == 1)
         #expect(files.login.window.isInDoubt)
+        let connect = try #require(app.navigation.notice(in: files.login.window, rows: rows, services: app.services)?.connect)
+        let folder = files.model.state.folder
+        app.transport.script.login = { $0.present(FakeKey.b) }
+        connect()
+        try await app.until("Refused on this visit") { files.login.window.sheet != nil && files.login.window.isInDoubt }
+        guard case .mismatch(let mismatch) = files.login.window.sheet else { throw AccessError.cancelled }
+        _ = app.navigation.dismissMismatch(mismatch, in: files.login.window, terminalBesideFiles: false)
+        #expect(app.navigation.visibleFiles?.model === files.model)
+        #expect(files.model.state.folder == folder)
+        #expect(app.liveLinks == 0)
+        app.transport.script.login = { $0.present(FakeKey.a) }
+        let retry = try #require(app.navigation.notice(in: files.login.window, rows: rows, services: app.services)?.connect)
+        retry()
+        try await app.until("Same visit") { files.model.state.phase == .ready }
+        #expect(files.model.state.folder == folder)
+        app.transport.connections.last?.end(.dropped)
+        try await app.until("Another drop") { files.model.state.phase == .ended(.dropped) }
+        await files.model.perform(.reconnect)
+        try await app.until("Choose again") { files.model.state.phase == .ended(.chooseMachine) }
+        let before = app.transport.connections.count
+        #expect(before == 3)
         let chosen = try #require(app.navigation.browse(address, services: app.services))
         #expect(chosen.model !== files.model)
         try await app.until("Address login") { chosen.model.state.phase == .ready }
         #expect(chosen.model.target.machine == address.id)
-        #expect(app.transport.connections.count == 2)
+        #expect(app.transport.connections.count == before + 1)
         app.transport.connections.last?.end(.dropped)
         try await app.until("Dropped again") { chosen.model.state.phase == .ended(.dropped) }
         app.transport.script.login = { $0.present(FakeKey.b) }
         let changed = try #require(app.navigation.browse(address, services: app.services))
         #expect(changed.model !== chosen.model)
         try await app.until("Changed key refused") { changed.model.state.phase == .ended(.identityMismatch) }
+        #expect(app.liveLinks == 0)
+    }
+
+    @MainActor @Test func addressButtonAsksAboutAnUnsavedKey() async throws {
+        let answer = #"{"Self":{},"Peer":{"a":{"OS":"linux","DNSName":"birch.example.ts.net.","TailscaleIPs":["100.64.0.11"],"Online":true,"sshHostKeys":["x"]}}}"#
+        let app = FileWorkspace(answer: answer)
+        let row = try await app.machine("100.64.0.11")
+        await app.services.list.refresh()
+        let rows = await app.services.list.state.machines
+        let window = app.navigation.connection
+        defer { window.leave(); app.navigation.closeFiles() }
+        window.connect(row, user: "demo", access: nil)
+        window.retry(user: app.services.user, access: app.services.access, reopening: app.services.reopening)
+        try await app.until("Choice") { window.isInDoubt }
+        #expect(app.transport.connections.isEmpty)
+        let connect = try #require(app.navigation.notice(in: window, rows: rows, services: app.services)?.connect)
+        connect()
+        try await app.until("First key") { window.sheet != nil }
+        guard case .question(let question) = window.sheet else { throw AccessError.cancelled }
+        #expect(question.machine == row.name)
+        window.refuse(question)
+        try await app.until("Declined") { window.isInDoubt }
+        #expect(window.session == nil)
         #expect(app.liveLinks == 0)
     }
 

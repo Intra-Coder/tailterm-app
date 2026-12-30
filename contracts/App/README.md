@@ -200,33 +200,47 @@ Opções. Sem ela, o usuário volta ao padrão e a Máquina indica que desconhec
 Sessão e Arquivos conservam a última edição legível das Opções da mesma marca, inclusive
 quando a lista se atualiza com o enlace aberto.
 
-Pedir escolha não inicia conexão. Tocar na linha do próprio endereço já é uma escolha,
-inclusive após o aviso ou uma queda. Sessão e Arquivos usam a identidade, o usuário e a
-marca daquela linha. Se já existe uma Sessão, o toque volta a ela, mesmo encerrada,
-com a última saída à vista. Reconectar pede outra abertura. Quando o app pede uma escolha,
-o pedido vale também para a Sessão encerrada daquele endereço e daquela marca, mesmo
-se o aviso veio de Arquivos ou de Tentar de novo na página de falha. Ver máquinas leva
-o pedido à lista. Tocar na linha do endereço inicia o login e consome o pedido. Sair da
-escolha sem conectar também encerra o pedido daquela janela. Se o login falhar ou for
-cancelado, a linha volta a mostrar a última saída até que haja outro pedido de escolha.
-O VoiceOver anuncia “Voltar a” quando o toque mostra a Sessão e “Conectar a”
-quando inicia um login. Em Arquivos, o toque mantém uma visita ativa e abre outra se a
-visita pelo endereço já terminou. O Acesso
-continua perguntando pela primeira chave e recusando uma diferente da salva.
-A escolha vale só para a tentativa daquele toque. Reconectar, reabrir após o bloqueio
-e qualquer nova tentativa sem tocar na linha seguem a tabela. Atualizar a lista nunca
-transfere uma conexão para outra identidade.
+Pedir escolha não inicia conexão. Tocar na linha de uma Sessão volta sempre a ela,
+mesmo encerrada, com a última saída à vista. O VoiceOver anuncia “Voltar a”. Sem
+Sessão, a linha do endereço inicia um login e anuncia “Conectar a”. Em Arquivos,
+o toque mantém uma visita ativa e abre outra se a visita pelo endereço já terminou.
+Nenhuma linha guarda um pedido. Sair pela barra, pelo gesto ou por Ver máquinas
+não muda o efeito do próximo toque.
 
-“Pede para escolher” tem causa própria, `AccessError.chooseMachine`, que só o app
-produz. Em Arquivos e na conexão o aviso é o mesmo: “Escolha a máquina na lista”
+Reconectar, Tentar de novo, reabrir após o bloqueio e qualquer reabertura sem
+escolha explícita seguem a tabela. Atualizar a lista nunca transfere uma conexão
+para outra identidade. “Pede para escolher” tem causa própria, `AccessError.chooseMachine`,
+que só o app produz. Para nomes, a página e a faixa dizem “Escolha a máquina na lista”
 e “O Tailterm não conseguiu confirmar qual delas é {máquina} e não se conectou.”,
-com o nome completo na tailnet ou, sem ele, o nome curto. Para endereço, o texto é
-“Para conectar a {endereço}, toque na linha desse endereço, se disponível. Para conectar
-pelo nome, toque na linha com o nome completo.” A única ação
-é Ver máquinas, que leva à lista e abre a lateral recolhida do iPad. Se Arquivos
-veio de uma Sessão, ela continua aberta: ao lado da lista no iPad e fora da vista
-na pilha, onde a lista é outra página. Nada conecta antes de a pessoa tocar numa
-Máquina. Se o aviso de proteção ocupa o lugar da lista, Ver máquinas leva a ele. Enquanto o
+com o nome completo na tailnet ou, sem ele, o nome curto.
+
+Quando um nome completo aparece no endereço, a página de falha dá lugar ao aviso,
+sem Tentar de novo. Na Sessão encerrada ele fica sob a saída. Em Arquivos, na faixa
+sobre a pasta. Cada painel do iPad atua só na própria conexão.
+
+- Com a linha do endereço, o título é “Escolha como conectar”. O texto é “Um nome da
+  lista tem agora o endereço {endereço}. Pode ser outra máquina, e o Tailterm não se
+  conectou.” Só a Sessão encerrada acrescenta “Conectar abre um terminal novo e apaga
+  a saída desta tela.” A ação principal é “Conectar a {endereço}”, seguida de
+  “Ver máquinas” com contorno. Em Arquivos o VoiceOver acrescenta “em Arquivos”
+  ao nome da primeira ação. Nem ⌘R nem Return acionam Conectar.
+- Sem a linha do endereço, mas com o nome, o título é “Escolha a máquina na lista”.
+  O texto é “O endereço {endereço} não aparece mais na lista. Para conectar, escolha
+  pelo nome.” Só há Ver máquinas, como ação principal. Sem os dois, vale o aviso de
+  máquina ausente.
+
+Conectar confere a linha de novo. Se ela saiu, o aviso muda e é anunciado sem
+conectar. A tentativa usa a identidade, o usuário e a marca atuais da linha do
+endereço. O Acesso pergunta pela primeira chave e recusa uma diferente da salva.
+Falhar ou cancelar devolve o mesmo aviso, quantas vezes for preciso. A última
+saída só sai quando o terminal novo abre. Só uma Sessão fica viva para a linha.
+
+Com letra maior, os botões ficam empilhados à vista e o texto rola. O endereço
+pode mudar de linha nos separadores. Na página, o foco vai ao título com o texto.
+Na Sessão e em Arquivos, o aviso é anunciado uma vez, sem mover o foco.
+Ver máquinas leva à lista e abre a lateral recolhida do iPad. Se Arquivos veio
+de uma Sessão, ela continua aberta ao lado da lista no iPad e fora da vista
+na pilha, onde a lista é outra página. Se o aviso de proteção ocupa o lugar da lista, Ver máquinas leva a ele. Enquanto o
 aviso de escolha está na janela, nenhuma linha da lista aparece como atual. Ver máquinas fecha
 a busca, que poderia esconder uma homônima, e pede o foco do VoiceOver para o título da lista ou
 do aviso de proteção, nunca para uma linha: qual delas é a certa só a pessoa sabe. O

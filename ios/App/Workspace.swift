@@ -118,8 +118,6 @@ final class WorkspaceNavigation {
     @discardableResult
     func browse(_ machine: Machine, services: MachineServices) -> FilePresentation? {
         guard machine.mark != nil else { return nil }
-        connection.addressChoice = nil
-        SessionRow(machine).endedAddress?.addressChoices.removeAll()
         let fromSession = connection.session?.isOf(machine) == true
         if let files, files.canResume(on: machine) {
             select(.files(fromSession ? .max : 1, fromSession: fromSession))
@@ -144,11 +142,32 @@ final class WorkspaceNavigation {
         self.files = nil
     }
 
-    /// Ver máquinas keeps the request on the list even when the originating visit closes.
-    func showChoices(_ page: Page) {
-        let choice = (visibleFiles?.login.window ?? connection).addressChoice
-        select(page)
-        connection.addressChoice = choice
+    /// Opening the sidebar from the terminal leaves the adjacent visit where it is.
+    func seeMachines(from window: ConnectionWindow, sidebar: Placement.Sidebar) {
+        if sidebar == .stack || window !== connection || visibleFiles == nil {
+            select(Page(route: workspace.list(sidebar)))
+        }
+        workspace.openSidebar()
+    }
+
+    func notice(in window: ConnectionWindow, rows: [Machine], services: MachineServices) -> AddressNotice? {
+        guard services.access != nil, window.isInDoubt, let machine = window.machine, let attempt = window.attemptID else { return nil }
+        return AddressNotice(machine, rows: rows) { [weak self, weak window] in
+            Task { @MainActor in
+                let current = await services.list.state.machines
+                guard let self, let window, window.isCurrent(attempt), window.isInDoubt else { return }
+                guard let row = current.first(where: { $0.id == machine.id && $0.mark != nil }) else {
+                    if let notice = AddressNotice(machine, rows: current, connect: {}) { window.updateNotice(notice.ending) }
+                    return
+                }
+                if window === self.connection {
+                    window.connect(row, user: services.user(row), access: services.access, trust: services.trust,
+                                   again: true, replacing: window.session, fromNotice: true)
+                } else if let files = self.visibleFiles, window === files.login.window {
+                    files.reopen(row)
+                }
+            }
+        }
     }
 
     /// The caller can keep the visit when switching to the same Machine's Session.
@@ -167,9 +186,9 @@ final class WorkspaceNavigation {
                          terminalBesideFiles: Bool) -> String? {
         guard window.dismissMismatch(mismatch) else { return nil }
         if window === connection {
-            if mismatch.wasOpen || terminalBesideFiles { return nil }
+            if window.isInDoubt || mismatch.wasOpen || terminalBesideFiles { return nil }
         } else if visibleFiles?.login.window === window {
-            if visibleFiles?.model.state.folder != nil { return nil }
+            if window.isInDoubt || visibleFiles?.model.state.folder != nil { return nil }
         } else {
             if files?.login.window === window { closeFiles() }
             return nil

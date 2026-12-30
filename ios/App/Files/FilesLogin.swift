@@ -38,12 +38,14 @@ final class FilesLogin {
 
     func isFor(_ row: Machine) -> Bool { location.matches(row) }
 
-    func open(report: @escaping @Sendable (VisitWait?) async -> Void) async -> Result<any RemoteFiles, VisitEnd> {
+    func open(address: Machine? = nil, report: @escaping @Sendable (VisitWait?) async -> Void) async -> Result<any RemoteFiles, VisitEnd> {
         let attempt = UUID()
         // Only the first attempt belongs to the tap. Access checks the mark of that exact row.
         let chosen = opening == nil && location.opened.id?.isAddress == true && location.opened.mark != nil
         opening = attempt
-        let answer: Reopening = chosen ? .open(location.opened) : await reopening(location.machine)
+        let answer: Reopening
+        if let address { answer = .open(address) }
+        else { answer = chosen ? .open(location.opened) : await reopening(location.machine) }
         guard !Task.isCancelled, opening == attempt else { return .failure(.cancelled) }
         func refuse(_ cause: AccessError) async -> Result<any RemoteFiles, VisitEnd> {
             await window.fileLogin(location.machine, attempt: attempt) {}.finish()
@@ -104,7 +106,13 @@ struct FilePresentation {
               let target = Target(machine, user: services.user(machine)) else { return nil }
         let login = FilesLogin(machine: machine, access: access, user: services.user, reopening: services.reopening, trust: services.trust)
         self.login = login
-        model = FilesModel(target: target) { _, report in await login.open(report: report) }
+        model = FilesModel(target: target, onChoice: { login.window.restoreFilesNotice() }) { _, report in
+            await login.open(report: report)
+        }
+    }
+
+    func reopen(_ row: Machine) {
+        model.reopen { [login] _, report in await login.open(address: row, report: report) }
     }
 
     func isFor(_ machine: Machine) -> Bool {

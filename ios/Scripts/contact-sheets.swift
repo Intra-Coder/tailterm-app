@@ -239,6 +239,10 @@ for family in ["iPhone", "iPad"] {
     if !batched || includes("ConnectionGalleryTests") {
         screens += ["gallery-large-policy", "gallery-large-elsewhere", "gallery-large-choose"]
         for theme in ["light", "dark"] {
+            let panes = family == "iPad" ? ["failure", "beside"] : ["failure", "session", "files"]
+            for variant in ["regular", "largest", "missing"] {
+                screens += panes.map { "gallery-address-" + theme + "-" + variant + "-" + $0 }
+            }
             for name in ["vpn", "unreachable", "outside", "login", "policy", "user", "declined", "unanswered", "denied",
                          "expired", "approval-dropped", "question-dropped", "seed-question-dropped", "dropped", "removed", "replaced", "closed", "connecting", "question",
                          "mismatch-login", "mismatch-open", "elsewhere", "page-failed", "unreadable", "unverified", "unsaved",

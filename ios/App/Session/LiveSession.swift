@@ -25,8 +25,6 @@ final class LiveSession: Identifiable {
     let machine: Machine
     let input: TerminalInput
     private(set) var state = State.open
-    /// Each window can withdraw its own question. One tap answers all of them.
-    var addressChoices: Set<UUID> = []
     /// Over with nothing left to show: the owner disconnected, or the shell left with zero.
     private(set) var isClosed = false
     /// The window that has it.

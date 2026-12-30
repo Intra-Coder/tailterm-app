@@ -9,6 +9,32 @@ private actor Attempts {
     func recordCancellation() { cancelled = true }
 }
 
+@Test func explicitOpeningDoesNotOutliveItsNotice() async throws {
+    let gate = Gate(), late = MachineDouble()
+    let browser = Browser(machine: 7) { _, _ in .failure(.chooseMachine) }
+    await browser.send(.start)
+    await browser.reopen { _, _ in .failure(.unreachable) }
+    #expect(await browser.state.phase == .ended(.chooseMachine))
+    let pending = Task {
+        await browser.reopen { _, _ in
+            await gate.wait()
+            return .success(late)
+        }
+    }
+    try await eventually { await gate.entered }
+    #expect(await !browser.state.backLeavesVisit)
+    await browser.send(.cancelWait)
+    await gate.release()
+    await pending.value
+    #expect(await late.closes == 1)
+    #expect(await late.calls.isEmpty)
+    #expect(await browser.state.phase == .ended(.chooseMachine))
+    let remote = MachineDouble()
+    await browser.reopen { _, _ in .success(remote) }
+    #expect(await browser.state.phase == .ready)
+    await browser.send(.close)
+}
+
 @Test func lateOpening() async throws {
     let gate = Gate()
     let remote = MachineDouble()

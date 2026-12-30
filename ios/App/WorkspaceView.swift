@@ -108,6 +108,11 @@ struct WorkspaceView: View {
     private var openRow: String? { visibleFiles?.row ?? connection.session?.identity.rowID ?? connection.machine?.rowID }
     private var openWindow: ConnectionWindow { visibleFiles?.login.window ?? connection }
 
+    private func notice(_ window: ConnectionWindow) -> AddressNotice? {
+        guard let services = machinesWindow.services, let rows = machinesWindow.state?.machines else { return nil }
+        return navigation.notice(in: window, rows: rows, services: services)
+    }
+
     private func retry() {
         guard let services = machinesWindow.services else { return }
         connection.retry(user: services.user, access: services.access, trust: services.trust,
@@ -183,10 +188,9 @@ struct WorkspaceView: View {
     }
 
     /// Nothing connects: the owner picks the Machine there.
-    private func seeMachines(_ sidebar: Placement.Sidebar) {
-        navigation.showChoices(Page(route: workspace.list(sidebar)))
+    private func seeMachines(_ sidebar: Placement.Sidebar, from window: ConnectionWindow) {
+        navigation.seeMachines(from: window, sidebar: sidebar)
         machinesWindow.choose()
-        workspace.openSidebar()
         // In the stack the page still has to slide away.
         if sidebar != .stack { machinesWindow.arrive() }
     }
@@ -241,19 +245,19 @@ struct WorkspaceView: View {
                 .background(Color("Surface"))
         case .connection:
             let back = {
-                if connection.refusal != nil { seeMachines(sidebar) }
+                if connection.refusal != nil { seeMachines(sidebar, from: connection) }
                 else { select(.machines) }
             }
             let options = { machinesWindow.sheet = connection.machine.map(PreferencePage.options) }
-            if let live = connection.session {
+            if let live = connection.session ?? connection.previousOutput {
                 SessionScreen(live: live, window: connection, keys: machinesWindow.services?.keys,
                               covered: isCovered, retry: retry, back: back, options: hasOptions ? options : nil,
-                              disconnect: { navigation.disconnect(live) })
+                              disconnect: { navigation.disconnect(live) }, address: notice(connection))
                     .id(live.id)
             } else {
                 ConnectionView(window: connection, retry: retry, back: back, options: options,
-                               machines: { seeMachines(sidebar) },
-                               show: { ConnectionScenes.shared.showAsker(of: connection) })
+                               machines: { seeMachines(sidebar, from: connection) },
+                               show: { ConnectionScenes.shared.showAsker(of: connection) }, address: notice(connection))
             }
         #if DEBUG
         case .session(let id):
@@ -274,7 +278,7 @@ struct WorkspaceView: View {
                 FilesView(model: files.model, login: files.login.window, stack: sidebar == .stack,
                           close: {
                               if navigation.files?.model === files.model { select(destination.back) }
-                          }, machines: { seeMachines(sidebar) })
+                          }, machines: { seeMachines(sidebar, from: files.login.window) }, address: notice(files.login.window))
                     .id(files.model.id)
             } else {
                 #if DEBUG

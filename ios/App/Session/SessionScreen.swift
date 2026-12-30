@@ -17,6 +17,8 @@ struct SessionScreen: View {
     /// nil when its Machine is not in the list.
     let options: (() -> Void)?
     var disconnect: (() -> Void)? = nil
+    var address: AddressNotice?
+    private var refusal: ConnectionEnding? { address?.ending ?? window.refusal }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var row = KeyPreferences.Selection()
     @State private var keyboard = CGFloat(0)
@@ -58,18 +60,20 @@ struct SessionScreen: View {
             cover()
         }
         .onChange(of: live.state, initial: true) { _, state in
-            guard case .ended(let ending) = state else { return }
+            guard window.refusal == nil, case .ended(let ending) = state else { return }
             if ending.identity != nil, live.holder == window.id { window.showIdentity() }
             else { say(ending) }
         }
-        .onChange(of: window.refusal) { _, refusal in if let refusal { say(.refused(refusal)) } }
+        .onChange(of: refusal, initial: true) { _, refusal in
+            if let refusal { say(.refused(refusal), output: address?.connect != nil) }
+        }
     }
 
     /// The sheet may have been here before the Session, and the alert opens some time after its question.
     private func cover() { if live.holder == window.id { live.isCovered = covered || question != nil } }
 
-    private func say(_ ending: SessionEnding) {
-        var words = AttributedString(ending.title + ". " + ending.text)
+    private func say(_ ending: SessionEnding, output: Bool = false) {
+        var words = AttributedString(ending.title + ". " + ending.text + (output ? " " + AddressNotice.output : ""))
         words.accessibilitySpeechAnnouncementPriority = .high
         AccessibilityNotification.Announcement(words).post()
     }
@@ -94,8 +98,12 @@ struct SessionScreen: View {
                 TerminalSurface(live: live, window: window.id, letter: letter, covered: banners)
                     .overlay(alignment: .bottomTrailing) { end }
                     .overlay(alignment: .top) { notice }
-                if let refusal = window.refusal {
-                    EndingPanel(ending: .refused(refusal), limit: space.size.height * 0.6, list: back)
+                if window.connectingAddress {
+                    ConnectionView(window: window, retry: {}, back: back, options: {}, machines: back,
+                                   show: { ConnectionScenes.shared.showAsker(of: window) })
+                        .frame(maxHeight: space.size.height * 0.6)
+                } else if let refusal {
+                    EndingPanel(ending: .refused(refusal), limit: space.size.height * 0.6, list: back, address: address)
                 } else if case .ended(let ending) = live.state {
                     EndingPanel(ending: ending, limit: space.size.height * 0.6, retry: retry, close: close, details: { window.showIdentity() })
                 } else if showsKeys {
@@ -296,6 +304,8 @@ private struct EndingPanel: View {
     var close: () -> Void = {}
     /// Reconectar found no Machine for sure, and the list is where to go on.
     var list: (() -> Void)?
+    var address: AddressNotice?
+    @Environment(\.dynamicTypeSize) private var size
     var details: () -> Void = {}
     @State private var height = CGFloat(0)
     @State private var bottom = CGFloat(0)
@@ -304,9 +314,15 @@ private struct EndingPanel: View {
         VStack(spacing: 0) {
             words
             // Always in sight, however large the text.
-            ViewThatFits(in: .horizontal) {
-                HStack { buttons }
-                VStack { buttons }
+            Group {
+                if size.isAccessibilitySize {
+                    VStack { buttons }
+                } else {
+                    ViewThatFits(in: .horizontal) {
+                        HStack { buttons }
+                        VStack { buttons }
+                    }
+                }
             }
             .frame(maxWidth: 640)
             .padding(.horizontal, 16).padding(.vertical, 12)
@@ -322,8 +338,11 @@ private struct EndingPanel: View {
             VStack(alignment: .leading, spacing: 8) {
                 Label(ending.title, systemImage: ending.symbol).font(.headline)
                     .accessibilityAddTraits(.isHeader).accessibilityIdentifier("ending-title")
-                Text(verbatim: ending.text).font(.subheadline).accessibilityIdentifier("ending-text")
-                if ending.reconnects {
+                Text(verbatim: address?.display(ending.text) ?? ending.text)
+                    .font(.subheadline).accessibilityLabel(ending.text).accessibilityIdentifier("ending-text")
+                if address?.connect != nil {
+                    Text(AddressNotice.output).font(.subheadline).foregroundStyle(Color(SessionScheme.muted))
+                } else if ending.reconnects {
                     Text("Reconectar abre um terminal novo e apaga a saída desta tela.")
                         .font(.subheadline).foregroundStyle(Color(SessionScheme.muted))
                 }
@@ -339,7 +358,15 @@ private struct EndingPanel: View {
     }
 
     @ViewBuilder private var buttons: some View {
-        if let list { WideButton(title: "Ver máquinas", perform: list).mainAction().accessibilityIdentifier("session-list") } else { ends }
+        if let list {
+            if let address, let connect = address.connect {
+                WideButton(title: address.display(address.title), perform: connect).mainAction()
+                    .accessibilityLabel(address.title).accessibilityIdentifier("session-address")
+                WideButton(title: "Ver máquinas", perform: list).buttonStyle(.bordered).accessibilityIdentifier("session-list")
+            } else {
+                WideButton(title: "Ver máquinas", perform: list).mainAction().accessibilityIdentifier("session-list")
+            }
+        } else { ends }
     }
 
     @ViewBuilder private var ends: some View {

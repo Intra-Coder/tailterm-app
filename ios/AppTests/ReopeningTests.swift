@@ -87,6 +87,16 @@ private struct World: Sendable {
     }
 }
 
+/// The gallery uses the same list, login and navigation as the reopening scenarios.
+@MainActor func addressGallery() async -> MachineServices {
+    let app = Reopened()
+    app.world = World(added: ["100.64.0.1"], reported: ["acorn.example.ts.net"], address: "100.64.0.1")
+    app.access.failure = nil
+    app.access.transport.script.files = FakeFiles(home: "/demo")
+    await app.services.list.refresh()
+    return app.services
+}
+
 /// What the window does: who it dials and what it says.
 private struct Outcome: Equatable, CustomStringConvertible {
     var login: String?
@@ -205,7 +215,8 @@ private let terminalAddress = "100.64.0.21"
         await app.services.list.refresh()
         let row = try #require(await app.services.list.state.machines.first)
         let terminal = ScriptedTerminal(), live = LiveSession(row, terminal)
-        let window = ConnectionWindow()
+        let navigation = WorkspaceNavigation(.connection)
+        let window = navigation.connection
         Sessions.shared.add(live)
         defer { window.leave(); Sessions.shared.remove(live); live.disconnect() }
         try #require(window.goBack(to: live))
@@ -229,20 +240,27 @@ private let terminalAddress = "100.64.0.21"
         #expect(window.session === live)
         #expect(app.access.calls.isEmpty)
 
+        let absent = try #require(navigation.notice(in: window, rows: await app.services.list.state.machines, services: app.services))
+        #expect(absent.connect == nil)
+        #expect(absent.ending.title == "Escolha a máquina na lista")
+        #expect(AddressNotice(row, rows: [row], connect: {})?.display(address) == "100.\u{200B}64.\u{200B}0.\u{200B}21")
+        #expect(absent.ending.text == "O endereço \(address) não aparece mais na lista. Para conectar, escolha pelo nome.")
+        #expect(AddressNotice(row, rows: [], connect: {})?.ending == .missing(row))
         app.world.added = [address]
         await app.services.list.refresh()
         let picked = try #require(await app.services.list.state.machines.first { $0.id == row.id })
-        window.connect(picked, user: "demo", access: app.access)
+        let button = try #require(navigation.notice(in: window, rows: [picked], services: app.services)?.connect)
+        button()
         while app.access.calls.isEmpty && ContinuousClock.now < deadline { await Task.yield() }
         let id = try #require(picked.id)
         let mark = try #require(picked.mark)
-        #expect(app.access.calls.map(\.0) == [Target(machine: id, loginUser: "demo", mark: mark)])
-        #expect(window.session == nil)
+        #expect(app.access.calls.map(\.0) == [Target(machine: id, loginUser: app.services.user(picked), mark: mark)])
+        #expect((window.session ?? window.previousOutput) === live)
         #expect(Sessions.shared.has(live))
     }
 
     @MainActor @Test(arguments: [true, false])
-    func theAddressReturnsToTheOutputUnlessChoosing(_ cancelled: Bool) async throws {
+    func theAddressAlwaysReturnsToTheOutput(_ cancelled: Bool) async throws {
         let app = Reopened(), address = cancelled ? "100.64.0.9" : "100.64.0.10"
         app.world = World(added: [address])
         await app.services.list.refresh()
@@ -288,125 +306,180 @@ private let terminalAddress = "100.64.0.21"
         await app.services.list.refresh()
         reconnect()
         try await wait { window.isInDoubt }
-        navigation.showChoices(.machines)
-        #expect(announced().hasPrefix("Conectar a " + address))
-        #expect(app.access.calls.isEmpty)
-        app.access.failure = cancelled ? .cancelled : .loginRefused
-        tap()
-        try await wait { if case .ended = window.phase { return true }; return false }
-        #expect(app.access.calls.count == 1)
-        window.leave()
+        let rows = await app.services.list.state.machines
+        let stale = try #require(navigation.notice(in: window, rows: rows, services: app.services)?.connect)
+        if cancelled { navigation.seeMachines(from: window, sidebar: .stack) }
+        else { navigation.select(.machines) }
         #expect(announced().hasPrefix("Voltar a " + address))
         tap()
-        try #require(window.session === live)
+        stale()
+        #expect(window.session === live)
         #expect(output().contains("demo"))
-        #expect(app.access.calls.count == 1)
+        reconnect()
+        try await wait { window.isInDoubt }
+        #expect(app.access.calls.isEmpty)
+        app.access.failure = cancelled ? .cancelled : .loginRefused
+        for count in 1...3 {
+            let action = try #require(navigation.notice(in: window, rows: rows, services: app.services))
+            #expect(action.title == "Conectar a " + address)
+            let connect = try #require(action.connect)
+            connect()
+            try await wait { app.access.calls.count == count && window.isInDoubt }
+            #expect(window.session === live)
+            #expect(output().contains("demo"))
+            #expect(announced().hasPrefix("Voltar a " + address))
+        }
+        window.leave()
+        tap()
+        #expect(window.session === live)
+        #expect(output().contains("demo"))
+        #expect(app.access.calls.count == 3)
 
         app.world = World(added: [address])
         await app.services.list.refresh()
         reconnect()
-        try await wait { app.access.calls.count == 2 }
+        try await wait { app.access.calls.count == 4 }
         #expect(app.access.calls.last?.0.machine == row.id)
     }
 
     @MainActor @Test(arguments: [true, false])
-    func retryFromTheFailurePageAsksForAnotherTap(_ cancelled: Bool) async throws {
+    func failurePageChecksTheCurrentAddressBeforeEveryLogin(_ cancelled: Bool) async throws {
         let app = Reopened(), address = cancelled ? "100.64.0.2" : "100.64.0.3"
-        app.world = World(added: [address], reported: ["aurora.exemplo.ts.net"], address: address)
-        await app.services.list.refresh()
-        let row = try #require(await app.services.list.state.machines.first { $0.id == MachineID(address) })
-        let terminal = ScriptedTerminal(), old = LiveSession(row, terminal)
-        let window = ConnectionWindow()
-        Sessions.shared.add(old)
-        defer {
-            if let next = window.session, next !== old { Sessions.shared.remove(next); next.disconnect() }
-            window.leave()
-            Sessions.shared.remove(old)
-            old.disconnect()
-        }
-        try #require(window.goBack(to: old))
-        terminal.end(.dropped)
-        let deadline = ContinuousClock.now + .seconds(8)
-        while !old.hasEnded && ContinuousClock.now < deadline { await Task.yield() }
-        try #require(old.hasEnded)
-        let id = try #require(row.id), mark = try #require(row.mark)
-        let target = Target(machine: id, loginUser: "demo", mark: mark)
-        for attempt in 0...1 {
-            window.retry(user: app.services.user, access: app.access, reopening: app.services.reopening)
-            while !window.isInDoubt && ContinuousClock.now < deadline { await Task.yield() }
-            try #require(window.isInDoubt)
-            #expect(app.access.calls.count == attempt)
-            #expect(SessionRow(row).action(connects: true, demo: false) == "Conectar a")
-            app.access.failure = attempt == 0 ? (cancelled ? .cancelled : .loginRefused) : nil
-            window.connect(row, user: "demo", access: app.access)
-            if attempt == 0 {
-                while window.phase == .connecting && ContinuousClock.now < deadline { await Task.yield() }
-                guard case .ended(let ending) = window.phase else { Issue.record("Missing failure page"); return }
-                #expect(ending.retry == "Tentar de novo")
-                #expect(window.session == nil)
-                #expect(SessionRow(row).returnsTo === old)
-            }
-        }
-        while window.phase == .connecting && ContinuousClock.now < deadline { await Task.yield() }
-        #expect(app.access.calls.map(\.0) == [target, target])
-        let next = try #require(window.session)
-        #expect(next !== old)
-        #expect(!next.hasEnded)
-        #expect(!Sessions.shared.has(old))
-    }
-
-    @MainActor @Test func filesAskOnlyForTheEndedSessionOfThatRegistration() async throws {
-        let app = Reopened(), address = "100.64.0.5"
         app.world = World(added: [address], reported: ["aurora.exemplo.ts.net"], address: address)
         await app.services.list.refresh()
         let rows = await app.services.list.state.machines
         let row = try #require(rows.first { $0.id == MachineID(address) })
         let named = try #require(rows.first { $0.magicDNSName != nil })
-        let terminal = ScriptedTerminal(), old = LiveSession(row, terminal)
-        let navigation = WorkspaceNavigation(.machines)
-        Sessions.shared.add(old)
+        var old = row
+        old.mark = IdentityMark(epoch: nil, all: 0, own: 1)
+        let navigation = WorkspaceNavigation(.connection)
+        let window = navigation.connection
+        defer {
+            if let live = window.session { Sessions.shared.remove(live); live.disconnect() }
+            window.leave()
+        }
+        func wait(_ done: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(8)
+            while !done() && ContinuousClock.now < deadline { await Task.yield() }
+            try #require(done())
+        }
+        func button() throws -> () -> Void {
+            try #require(navigation.notice(in: window, rows: [old, named], services: app.services)?.connect)
+        }
+        window.connect(old, user: "demo", access: app.access)
+        try await wait { window.phase != .connecting }
+        guard case .ended(let failure) = window.phase else { throw StorageFailure.load }
+        #expect(failure.retry == "Tentar de novo")
+        window.retry(user: app.services.user, access: app.access, reopening: app.services.reopening)
+        try await wait { window.isInDoubt }
+        let stale = try button()
+        app.world.added = []
+        await app.services.list.refresh()
+        stale()
+        try await wait { if case .ended(let end) = window.phase { return end.title == "Escolha a máquina na lista" }; return false }
+        #expect(app.access.calls.count == 1)
+        #expect(navigation.notice(in: window, rows: [named], services: app.services)?.connect == nil)
+        app.world.added = [address]
+        await app.services.list.refresh()
+        let target = try #require(Target(row, user: app.services.user(row)))
+        app.access.failure = cancelled ? .cancelled : .loginRefused
+        for count in 2...4 {
+            try button()()
+            try await wait { app.access.calls.count == count && window.isInDoubt }
+            #expect(app.access.calls.last?.0 == target)
+            #expect(window.session == nil)
+        }
+        let other = WorkspaceNavigation(.connection)
+        defer { other.connection.leave() }
+        other.connection.connect(old, user: "demo", access: nil)
+        other.connection.retry(user: app.services.user, access: app.access, reopening: app.services.reopening)
+        try await wait { other.connection.isInDoubt }
+        let parallel = try #require(other.notice(in: other.connection, rows: rows, services: app.services)?.connect)
+        app.access.failure = nil
+        try button()()
+        parallel()
+        try await wait { window.session != nil && other.connection.session != nil }
+        #expect(window.session === other.connection.session)
+        let next = try #require(window.session)
+        #expect(next.machine.mark == row.mark)
+        #expect(!next.hasEnded)
+        #expect(!next.isOf(named))
+        #expect(Sessions.shared.open(on: try #require(row.id)) == 1)
+    }
+
+    @MainActor @Test func sideBySideNoticesActOnlyInTheirOwnPane() async throws {
+        let app = Reopened(), address = "100.64.0.5"
+        app.world = World(added: [address], reported: ["aurora.exemplo.ts.net"], address: address)
+        await app.services.list.refresh()
+        let rows = await app.services.list.state.machines
+        let row = try #require(rows.first { $0.id == MachineID(address) })
+        var old = row
+        old.mark = IdentityMark(epoch: nil, all: 0, own: 1)
+        let terminal = ScriptedTerminal(), live = LiveSession(old, terminal)
+        let navigation = WorkspaceNavigation(.connection)
+        let window = navigation.connection
+        Sessions.shared.add(live)
         defer {
             navigation.closeFiles()
-            navigation.connection.leave()
-            Sessions.shared.remove(old)
-            old.disconnect()
+            if let next = window.session, next !== live { Sessions.shared.remove(next); next.disconnect() }
+            window.leave()
+            Sessions.shared.remove(live)
+            live.disconnect()
         }
+        func wait(_ done: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(8)
+            while !done() && ContinuousClock.now < deadline { await Task.yield() }
+            try #require(done())
+        }
+        try #require(window.goBack(to: live))
         terminal.end(.dropped)
-        let deadline = ContinuousClock.now + .seconds(8)
-        while !old.hasEnded && ContinuousClock.now < deadline { await Task.yield() }
-        try #require(old.hasEnded)
-        var changed = row
-        changed.mark = IdentityMark(epoch: nil, all: 0, own: 1)
-        let files = try #require(navigation.browse(row, services: app.services))
-        while files.model.state.phase != .ended(.unreachable) && ContinuousClock.now < deadline { await Task.yield() }
-        try #require(files.model.state.canReconnect)
+        try await wait { live.hasEnded }
+        window.retry(user: app.services.user, access: app.access, reopening: app.services.reopening)
+        try await wait { window.isInDoubt }
+        let files = try #require(navigation.browse(old, services: app.services))
+        try await wait { files.model.state.canReconnect }
         await files.model.perform(.reconnect)
-        while !files.login.window.isInDoubt && ContinuousClock.now < deadline { await Task.yield() }
-        try #require(files.login.window.isInDoubt)
-        #expect(SessionRow(row).returnsTo == nil)
-        #expect(SessionRow(changed).returnsTo === old)
-        navigation.showChoices(.machines)
-        #expect(SessionRow(row).returnsTo == nil)
-        navigation.connection.connect(named, user: "demo", access: nil)
-        #expect(SessionRow(row).returnsTo === old)
+        let login = files.login.window
+        try await wait { login.isInDoubt && files.model.state.phase == .ended(.chooseMachine) }
         #expect(app.access.calls.count == 1)
-
-        let other = FilesLogin(machine: changed, access: app.access, reopening: app.services.reopening)
-        _ = await other.open { _ in }
-        _ = await other.open { _ in }
-        #expect(other.window.isInDoubt)
-        #expect(SessionRow(row).returnsTo === old)
-        let same = FilesLogin(machine: row, access: app.access, reopening: app.services.reopening)
-        _ = await same.open { _ in }
-        _ = await same.open { _ in }
-        #expect(SessionRow(row).returnsTo == nil)
-        let second = FilesLogin(machine: row, access: app.access, reopening: app.services.reopening)
-        _ = await second.open { _ in }
-        _ = await second.open { _ in }
-        same.window.leave()
-        #expect(SessionRow(row).returnsTo == nil)
-        second.window.leave()
-        #expect(SessionRow(row).returnsTo === old)
+        for count in 2...4 {
+            app.access.failure = count == 3 ? .cancelled : .loginRefused
+            let connect = try #require(navigation.notice(in: login, rows: rows, services: app.services)?.connect)
+            connect()
+            try await wait { app.access.calls.count == count && login.isInDoubt && files.model.state.phase == .ended(.chooseMachine) }
+            #expect(window.session === live)
+            #expect(window.isInDoubt)
+            #expect(app.access.calls.last?.1 == .files)
+            #expect(app.access.calls.last?.0 == Target(row, user: app.services.user(row)))
+        }
+        app.access.failure = nil
+        app.access.transport.script.trusted = { _ in }
+        let cancelFiles = try #require(navigation.notice(in: login, rows: rows, services: app.services)?.connect)
+        cancelFiles()
+        try await wait { files.model.busyOpening && app.access.calls.count == 5 }
+        await files.model.perform(.cancelWait)
+        try await wait { login.isInDoubt && files.model.state.phase == .ended(.chooseMachine) }
+        #expect(navigation.notice(in: login, rows: rows, services: app.services)?.connect != nil)
+        navigation.seeMachines(from: window, sidebar: .fixed)
+        #expect(navigation.visibleFiles?.model === files.model)
+        #expect(login.isInDoubt)
+        navigation.seeMachines(from: login, sidebar: .fixed)
+        #expect(navigation.visibleFiles == nil)
+        #expect(SessionRow(row).action(connects: true, demo: false) == "Voltar a")
+        let cancelSession = try #require(navigation.notice(in: window, rows: rows, services: app.services)?.connect)
+        cancelSession()
+        try await wait { window.connectingAddress && app.access.calls.count == 6 }
+        #expect(window.previousOutput === live)
+        window.cancelAddressLogin()
+        #expect(window.session === live)
+        app.access.transport.script.trusted = { $0.emit(.loggedIn) }
+        let connect = try #require(navigation.notice(in: window, rows: rows, services: app.services)?.connect)
+        connect()
+        try await wait { window.session != nil && window.session !== live }
+        #expect(window.session?.machine.mark == row.mark)
+        #expect(!Sessions.shared.has(live))
+        #expect(app.access.calls.last?.1 == .session)
+        #expect(Sessions.shared.open(on: try #require(row.id)) == 1)
     }
 
     @MainActor @Test(arguments: [true, false]) func aTapChoosesOnlyTheAddressRowOnce(_ inFiles: Bool) async throws {
@@ -576,10 +649,11 @@ private let terminalAddress = "100.64.0.21"
         while window.phase == .connecting, ContinuousClock.now < deadline { await Task.yield() }
         guard case .ended(let ending) = window.phase else { throw StorageFailure.load }
         let text = added == "100.64.0.1"
-            ? "Para conectar a 100.64.0.1, toque na linha desse endereço, se disponível. Para conectar pelo nome, toque na linha com o nome completo."
+            ? "Um nome da lista tem agora o endereço 100.64.0.1. Pode ser outra máquina, e o Tailterm não se conectou."
             : "O Tailterm não conseguiu confirmar qual delas é \(shown) e não se conectou."
-        #expect(ending == ConnectionEnding(title: "Escolha a máquina na lista", text: text, retry: nil, second: .machines))
-        #expect(ending.spoken == "Escolha a máquina na lista. " + text)
+        let title = added == "100.64.0.1" ? "Escolha como conectar" : "Escolha a máquina na lista"
+        #expect(ending == ConnectionEnding(title: title, text: text, retry: nil, second: .machines))
+        #expect(ending.spoken == title + ". " + text)
         // The list beside it marks no row.
         #expect(window.isInDoubt)
         window.connect(machine, user: "demo", access: nil)
