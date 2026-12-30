@@ -351,7 +351,7 @@ struct RecoveryScreenTests {
         let question = await answer(reset, true)
         await asked
         #expect(question?.drafts == .unavailableNow)
-        #expect(question?.message.contains("rascunhos continuam") == false)
+        #expect(question?.message.contains("eles continuam neste aparelho") == false)
         #expect(try Data(contentsOf: folder) == Data([7]))
     }
 
