@@ -47,10 +47,21 @@ enum RemovalText {
         "Não é possível remover \(name) agora, porque o Tailterm não consegue verificar todos os rascunhos dela."
     }
 
-    /// In "A identidade de … mudou". nil when nothing in the app helps yet.
-    static func reinstalled(reported: Bool, canRemove: Bool) -> String? {
-        if canRemove { return "Se você a reinstalou, remova-a e adicione de novo." }
-        return reported ? "Se você a reinstalou, atualize a lista. O Tailterm vai mostrar a nova identidade para você conferir." : nil
+    /// The place of a Machine among the Seeds.
+    enum SeedStanding: Equatable { case notOne, oneOfMany, only }
+
+    /// In "A identidade de … mudou": the one thing to do in this case. nil when nothing in the app helps.
+    /// A Seed cannot confirm its own new identity, and leaves the Seeds before Remover.
+    static func reinstalled(seed: SeedStanding = .notOne, reported: Bool, canRemove: Bool) -> String? {
+        let check = "O Tailterm vai mostrar a nova identidade para você conferir."
+        switch seed {
+        case .oneOfMany: return "Se você a reinstalou, atualize a lista por outra máquina de consulta. " + check
+        case .only:
+            return "Se você a reinstalou, configure uma segunda máquina de consulta. Sem outra, o Tailterm não tem como confirmar a identidade nova desta."
+        case .notOne:
+            if canRemove { return "Se você a reinstalou, remova-a e adicione de novo." }
+            return reported ? "Se você a reinstalou, atualize a lista. " + check : nil
+        }
     }
 
     // MARK: Remover, its sheet

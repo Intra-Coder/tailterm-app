@@ -396,6 +396,16 @@ private final class Names: RecoverableNames {
         #expect(RemovalText.reinstalled(reported: false, canRemove: false) == nil)
     }
 
+    /// One orientation for each case. A Seed never confirms its own new identity, whatever else it is.
+    @Test func theOrientationOfAChangedIdentityFollowsTheSeeds() {
+        for (reported, canRemove) in [(true, false), (false, true), (false, false)] {
+            #expect(RemovalText.reinstalled(seed: .oneOfMany, reported: reported, canRemove: canRemove)
+                == "Se você a reinstalou, atualize a lista por outra máquina de consulta. O Tailterm vai mostrar a nova identidade para você conferir.")
+            #expect(RemovalText.reinstalled(seed: .only, reported: reported, canRemove: canRemove)
+                == "Se você a reinstalou, configure uma segunda máquina de consulta. Sem outra, o Tailterm não tem como confirmar a identidade nova desta.")
+        }
+    }
+
     /// The mark left without confirmation, and another window added the name again.
     @Test func anUnconfirmedMarkNeverTakesTheNextOne() async throws {
         let d = try await Desk(), r = d.removal!

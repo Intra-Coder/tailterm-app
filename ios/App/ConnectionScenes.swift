@@ -75,6 +75,7 @@ final class ConnectionScenes {
     /// until Access says who asks next.
     func showAsker(of connection: ConnectionWindow) {
         guard let asker = connection.elsewhere else { return }
+        if searches[asker] != nil || entries[asker]?.scene != nil { connection.showingAsker() }
         if searches[asker] != nil {
             return showSearch(asker) { [weak connection] in connection?.failedToShow(asker) }
         }

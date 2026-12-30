@@ -337,6 +337,10 @@ final class ConnectionUITests: XCTestCase {
         launch()
         tap("row-brisa")
         expectSheet("Confirmar a identidade de brisa")
+        let fingerprint = app.descendants(matching: .any)["fingerprint"].firstMatch
+        XCTAssertTrue(fingerprint.waitForExistence(timeout: 5))
+        let trusted = fingerprint.value as? String ?? ""
+        XCTAssertFalse(trusted.isEmpty)
         Thread.sleep(forTimeInterval: 1)
         tap("identity-trust")
         expectTerminal()
@@ -345,8 +349,33 @@ final class ConnectionUITests: XCTestCase {
         let close = app.buttons["mismatch-close"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 12))
         expectSheet("A identidade de brisa mudou")
-        XCTAssertFalse(app.buttons["identity-trust"].exists)
+        let saved = app.descendants(matching: .any)["saved-fingerprint"].firstMatch
+        XCTAssertTrue(saved.waitForExistence(timeout: 8))
+        XCTAssertEqual(saved.label, "Salva neste aparelho")
+        XCTAssertEqual(saved.value as? String, trusted)
+        XCTAssertEqual(fingerprint.label, "Recebida agora")
+        XCTAssertNotEqual(fingerprint.value as? String, trusted)
+        XCTAssertLessThan(saved.frame.minY, fingerprint.frame.minY)
+        let reinstalled = app.staticTexts["mismatch-reinstalled"].firstMatch
+        XCTAssertTrue(reinstalled.waitForExistence(timeout: 8))
+        XCTAssertEqual(reinstalled.label, "Se você a reinstalou, atualize a lista. O Tailterm vai mostrar a nova identidade para você conferir.")
+        func expectNoWayPast(line: UInt = #line) {
+            XCTAssertFalse(app.buttons["identity-trust"].exists, line: line)
+            for word in ["Confiar", "Continuar", "Substituir", "Redefinir"] {
+                let offered = app.buttons.matching(NSPredicate(format: "label CONTAINS[c] %@", word))
+                XCTAssertEqual(offered.count, 0, word, line: line)
+            }
+        }
+        expectNoWayPast()
         shot("mismatch")
+        // Out of the app and back, as after locking the device: the sheet stays and nothing connects by itself.
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+        app.activate()
+        XCTAssertTrue(close.waitForExistence(timeout: 10))
+        expectSheet("A identidade de brisa mudou")
+        XCTAssertFalse(terminal.exists)
+        expectNoWayPast()
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
         XCTAssertFalse(terminal.exists)

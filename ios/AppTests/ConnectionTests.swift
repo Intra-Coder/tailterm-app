@@ -22,6 +22,7 @@ final class ConnectionTests: XCTestCase {
         XCTAssertEqual(ending(.dropped, approving: true).title, "A conexão caiu durante a aprovação")
         for (asking, text) in [
             (ConnectionEnding.Asking.session, "A identidade não foi salva. A máquina pode encerrar a espera após alguns minutos. Conecte de novo e responda logo."),
+            (.elsewhere, "A identidade não foi salva. A máquina pode encerrar a espera após alguns minutos. Conecte de novo e responda logo, aqui ou na outra janela."),
             (.firstSeed, "A lista não foi buscada. Conecte de novo e responda logo."),
         ] {
             XCTAssertEqual(ending(.dropped, asking: asking), ConnectionEnding(
@@ -42,6 +43,15 @@ final class ConnectionTests: XCTestCase {
             XCTAssertNotEqual(ending(error, wasOpen: true).title, "A conexão com aurora caiu")
             XCTAssertFalse(ending(error, wasOpen: true).text?.contains("rede") ?? true)
         }
+        // "A conexão foi encerrada." only after a connection was open.
+        for error in [AccessError.machineRemoved, .identityReplaced] {
+            XCTAssertEqual(ending(error, wasOpen: true).text?.hasPrefix("A conexão foi encerrada."), true)
+            XCTAssertEqual(ending(error).text?.hasPrefix("O Tailterm não se conectou."), true)
+            XCTAssertEqual(ending(error).title, ending(error, wasOpen: true).title)
+        }
+        XCTAssertNil(ending(.machineRemoved).retry)
+        XCTAssertEqual(ending(.identityReplaced).text, "O Tailterm não se conectou. Tente de novo para usar a nova identidade.")
+        XCTAssertEqual(ending(.identityReplaced).retry, "Tentar de novo")
         // Only the terminal ended. The connection was still up.
         for open in [false, true] {
             let ended = ending(.channelEnded, wasOpen: open)

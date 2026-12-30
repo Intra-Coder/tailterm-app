@@ -43,9 +43,6 @@ struct ConnectionView: View {
                 AccessibilityNotification.Announcement(spoken).post()
             }
         }
-        .onChange(of: window.showFailed) { _, failed in
-            if failed { AccessibilityNotification.Announcement(Self.showFailed).post() }
-        }
     }
 
     static let showFailed = "Não foi possível mostrar a outra janela."

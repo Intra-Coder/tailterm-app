@@ -3,6 +3,7 @@ import Foundation
 import Machines
 import Observation
 import Shell
+import SwiftUI
 
 /// The Session shown in a row and what a tap on that row will do.
 @MainActor
@@ -59,6 +60,12 @@ final class ConnectionWindow {
     /// The window that asks about the identity this one waits for. It changes if that window leaves.
     private(set) var elsewhere: UUID?
     private(set) var showFailed = false
+    /// Says to VoiceOver what did not work, over what it was reading.
+    @ObservationIgnored var announce: @MainActor (String) -> Void = {
+        var text = AttributedString($0)
+        text.accessibilitySpeechAnnouncementPriority = .high
+        AccessibilityNotification.Announcement(text).post()
+    }
     private(set) var sheet: Sheet?
     private(set) var filesCause: AccessError?
     /// The list has something that may or may not be this Machine, and only the owner can say.
@@ -367,9 +374,14 @@ final class ConnectionWindow {
         showFailed = false
     }
 
-    /// The system did not bring that window to the front.
+    /// Mostrar tries again: the notice of the last failure leaves until this one is known.
+    func showingAsker() { showFailed = false }
+
+    /// The system did not bring that window to the front. Each time is announced.
     func failedToShow(_ scene: UUID) {
-        if elsewhere == scene { showFailed = true }
+        guard elsewhere == scene else { return }
+        showFailed = true
+        announce(ConnectionView.showFailed)
     }
 
     // MARK: Approval
@@ -404,7 +416,7 @@ final class ConnectionWindow {
         guard attempt == current, let machine else { return }
         let approving = approval != nil
         // The question was open here, or in the window that this one waits for.
-        let asking: ConnectionEnding.Asking? = (unanswered || elsewhere != nil) && unsaved ? .session : nil
+        let asking: ConnectionEnding.Asking? = !unsaved ? nil : unanswered ? .session : elsewhere != nil ? .elsewhere : nil
         // Access has already given up on a question that is still here.
         closeQuestion()
         wait(for: nil)

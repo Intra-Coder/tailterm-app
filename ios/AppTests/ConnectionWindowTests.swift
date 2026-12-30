@@ -95,8 +95,12 @@ final class ConnectionWindowTests: XCTestCase {
     /// Mostrar leads to `elsewhere`.
     func testWaitingWindowsFollowTheQuestion() async throws {
         let all = try await windows(3)
+        let first = try XCTUnwrap(all[0].question)
         all[0].leave()
         try await until("the second one asks") { all[1].question != nil }
+        // A new question is a new sheet, which counts its own half second.
+        XCTAssertNotEqual(all[1].question?.id, first.id)
+        XCTAssertEqual(all[1].question?.key, first.key)
         try await until("the third one follows") { all[2].elsewhere == all[1].scene }
         XCTAssertNil(all[2].question)
         all[1].trust(try XCTUnwrap(all[1].question))
@@ -126,10 +130,18 @@ final class ConnectionWindowTests: XCTestCase {
 
     func testOnlyTheWindowThatDidNotComeForwardSaysSo() async throws {
         let all = try await windows(2)
+        var said: [String] = []
+        all[1].announce = { said.append($0) }
         all[1].failedToShow(UUID())
+        XCTAssertFalse(all[1].showFailed)
+        XCTAssertEqual(said, [])
+        all[1].failedToShow(all[0].scene)
+        XCTAssertTrue(all[1].showFailed)
+        all[1].showingAsker()
         XCTAssertFalse(all[1].showFailed)
         all[1].failedToShow(all[0].scene)
         XCTAssertTrue(all[1].showFailed)
+        XCTAssertEqual(said, Array(repeating: ConnectionView.showFailed, count: 2))
         all[0].leave()
         try await until("the question passes on") { all[1].question != nil }
         XCTAssertFalse(all[1].showFailed)

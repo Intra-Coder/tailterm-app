@@ -46,6 +46,24 @@ final class ConnectionScenesTests: XCTestCase {
         XCTAssertEqual(ConnectionView.showFailed, "Não foi possível mostrar a outra janela.")
     }
 
+    /// On each touch that fails, the notice leaves, comes back and is announced.
+    func testEachFailedMostrarIsSaidAgain() throws {
+        let scenes = ConnectionScenes()
+        let waiting = ConnectionWindow(example: Machine(manual: "aurora"), phase: .connecting, elsewhere: true)
+        var said: [String] = [], shownWhileTrying: [Bool] = []
+        waiting.announce = { said.append($0) }
+        let entry = ConnectionScenes.SearchEntry(scene: ObjectIdentifier(try scene()), activate: { failed in
+            shownWhileTrying.append(waiting.showFailed)
+            failed()
+        }, close: {})
+        scenes.keep(entry, for: try XCTUnwrap(waiting.elsewhere))
+        scenes.showAsker(of: waiting)
+        scenes.showAsker(of: waiting)
+        XCTAssertEqual(shownWhileTrying, [false, false])
+        XCTAssertTrue(waiting.showFailed)
+        XCTAssertEqual(said, Array(repeating: "Não foi possível mostrar a outra janela.", count: 2))
+    }
+
     func testAClosedWindowLeavesItsPage() throws {
         let scenes = ConnectionScenes()
         let window = ConnectionWindow(example: Machine(manual: "aurora"), phase: .connecting)

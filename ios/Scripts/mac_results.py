@@ -23,6 +23,7 @@ MODULES.update({
     "BridgeTests": APP, "ConnectionTests": "Access FileBrowser",
     "ConnectionScenesTests": APP, "ConnectionWindowTests": APP, "EndedShellTests": APP,
     "QuestionDropTests": APP, "PreferenceTests": APP,
+    "IdentityMismatchTests": APP,
     # Files logs in, reads the list and shares the storage of the app, so each one needs all of it.
     "ReopeningTests": APP, "FilesAccessTests": APP, "FilesBridgeTests": APP, "FilesCompositionTests": APP,
     "FilesGalleryTests": APP, "FilesLoginTests": APP, "FilesNoticeTests": APP, "FilesWindowsTests": APP,

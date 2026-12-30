@@ -55,32 +55,69 @@ struct IdentityQuestionSheet: View {
 
 /// Another key than the trusted one. There is no way past it here.
 struct IdentityMismatchSheet: View {
+    /// What the sheet reads from the device about the Machine.
+    struct Facts: Equatable {
+        /// The keys of the saved trust. Empty when there is none to read.
+        var saved: [HostKey] = []
+        var reinstalled: String?
+    }
+
     let mismatch: ConnectionWindow.Mismatch
     var names: MachineNames?
     /// What the list says now. It may take Remover away with the sheet open.
     var list: MachineListState?
     /// Whether Options offers Remover for it.
     var removable: () async -> Bool = { false }
+    /// For an example, which reads nothing.
+    var example: Facts?
     let close: () -> Void
-    @State private var canRemove = false
+    @State private var read = Facts()
+
+    private var facts: Facts { example ?? read }
 
     var body: some View {
         DecisionSheet(title: "A identidade de \(mismatch.machine.name) mudou",
                       machine: MachineText(mismatch.machine, among: names).identity, warning: true, escape: close) {
             Text((mismatch.wasOpen ? "A conexão foi encerrada." : "A conexão foi recusada antes de entrar.")
                 + " Pode ser outra máquina no lugar dela.")
-            if let text = RemovalText.reinstalled(reported: mismatch.machine.status != .unknown, canRemove: canRemove) {
+            if let text = facts.reinstalled {
                 Text(text).accessibilityIdentifier("mismatch-reinstalled")
             }
-            if let key = mismatch.key { Fingerprint(label: "Impressão digital recebida", key: key) }
+            ForEach(facts.saved, id: \.self) { key in
+                Fingerprint(label: "Salva neste aparelho", key: key, id: "saved-fingerprint")
+            }
+            if let key = mismatch.key { Fingerprint(label: "Recebida agora", key: key) }
         } safe: {
             WideButton(title: "Fechar", perform: close)
                 .keyboardShortcut(.cancelAction).accessibilityIdentifier("mismatch-close")
         } action: {}
         .task(id: list) {
-            let now = await removable()
-            if !Task.isCancelled { canRemove = now }
+            guard example == nil else { return }
+            let canRemove = await removable()
+            let services = await MachineServices.process.value
+            let now = await Self.facts(mismatch, canRemove: canRemove, trust: services.trust)
+            if !Task.isCancelled { read = now }
         }
+    }
+
+    /// A trust that cannot be read has no saved key to show. When it cannot be told whether the Machine
+    /// is a Seed, no orientation is given.
+    static func facts(_ mismatch: ConnectionWindow.Mismatch, canRemove: Bool, trust: TrustStore) async -> Facts {
+        guard let id = mismatch.machine.id else { return Facts() }
+        var facts = Facts()
+        if case .present(let record) = await trust.state() {
+            // The one comparable with the received key comes first.
+            facts.saved = (record.pins[id] ?? [:]).keys.map(\.display).sorted {
+                ($0.algorithm == mismatch.key?.algorithm ? 0 : 1, $0.fingerprint)
+                    < ($1.algorithm == mismatch.key?.algorithm ? 0 : 1, $1.fingerprint)
+            }
+        }
+        if let removal = try? await trust.removal(of: id) {
+            let seed: RemovalText.SeedStanding = removal.seed.map { $0.isOnlySeed ? .only : .oneOfMany } ?? .notOne
+            facts.reinstalled = RemovalText.reinstalled(seed: seed, reported: mismatch.machine.status != .unknown,
+                                                        canRemove: canRemove)
+        }
+        return facts
     }
 }
 
@@ -234,6 +271,8 @@ struct MachineIdentity: View {
 struct Fingerprint: View {
     let label: String
     let key: HostKey
+    /// Two of them in one sheet have to be told apart.
+    var id = "fingerprint"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -243,10 +282,10 @@ struct Fingerprint: View {
                 .accessibilityValue(key.fingerprint)
                 .accessibilityAction(named: "Soletrar", spell)
                 .accessibilityAction(named: "Copiar", copy)
-                .accessibilityIdentifier("fingerprint")
+                .accessibilityIdentifier(id)
             Button("Copiar", systemImage: "doc.on.doc", action: copy)
                 .buttonStyle(.borderless).frame(minHeight: 44)
-                .accessibilityIdentifier("copy-fingerprint")
+                .accessibilityIdentifier("copy-" + id)
             Text("Chave \(key.kind)").font(.subheadline)
         }
     }

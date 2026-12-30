@@ -11,6 +11,8 @@ struct ConnectionEnding: Equatable {
     /// Nothing else may say so.
     enum Asking: Equatable {
         case session
+        /// Another window was asking, and this one waited for its answer.
+        case elsewhere
         /// The first Machine asked for the list, on the page of Machines.
         case firstSeed
     }
@@ -93,13 +95,18 @@ struct ConnectionEnding: Equatable {
         case .dropped where asking != nil:
             return Self(title: "A conexão caiu durante a confirmação",
                         text: asking == .firstSeed ? "A lista não foi buscada. Conecte de novo e responda logo."
-                            : "A identidade não foi salva. A máquina pode encerrar a espera após alguns minutos. Conecte de novo e responda logo.",
+                            : "A identidade não foi salva. A máquina pode encerrar a espera após alguns minutos. Conecte de novo e responda logo"
+                                + (asking == .elsewhere ? ", aqui ou na outra janela." : "."),
                         retry: "Conectar de novo")
         case .machineRemoved:
-            return Self(title: "\(machine) foi removida", text: "A conexão foi encerrada.", retry: nil)
+            return Self(title: "\(machine) foi removida",
+                        text: wasOpen ? "A conexão foi encerrada." : "O Tailterm não se conectou.", retry: nil)
         case .identityReplaced:
-            return Self(title: "A identidade de \(machine) foi trocada", text: "A conexão foi encerrada. Reconecte para usar a nova identidade.",
-                        retry: "Reconectar")
+            let title = "A identidade de \(machine) foi trocada"
+            guard wasOpen else {
+                return Self(title: title, text: "O Tailterm não se conectou. Tente de novo para usar a nova identidade.")
+            }
+            return Self(title: title, text: "A conexão foi encerrada. Reconecte para usar a nova identidade.", retry: "Reconectar")
         case .trustWithdrawn, .trust(.stale):
             return Self(title: "A confiança em \(machine) mudou durante a conexão", text: "\(notIn) Tente de novo.")
         case .trust(.unavailableNow):

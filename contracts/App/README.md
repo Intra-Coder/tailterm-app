@@ -208,18 +208,34 @@ teste. Esses nomes só existem com `TAILTERMTEST`, e `test-code.sh` os procura n
   `ConnectionScenes` encerra a tentativa quando o sistema desliga a janela.
 - A janela que espera a resposta de outra mostra "Responda na outra janela", com Mostrar e
   Cancelar. Mostrar segue `elsewhere`, a janela que pergunta agora. Nunca responde nem cria
-  janela: se a outra fechou, nada abre, e se o sistema recusar, a página diz.
+  janela: se a outra fechou, nada abre, e se o sistema recusar, a página diz. A cada toque que
+  falha, o aviso sai, volta e é anunciado.
 - Tentar de novo segue a regra de [reabertura](#reabrir-a-mesma-máquina).
 - Fechar a página de Aprovação não cancela o login. O painel permite reabri-la. O aviso
   atrasado de uma página não fecha a seguinte. Só a
   URL aceita por Access abre, e nunca vai a log.
-- Na identidade trocada não há como prosseguir. Uma linha sem marca de identidade
-  pede que a pessoa atualize a lista.
+- Na identidade trocada não há como prosseguir: a folha nunca oferece continuar, substituir nem
+  redefinir. Uma linha sem marca de identidade pede que a pessoa atualize a lista.
+- A folha "A identidade de {máquina} mudou" diz se a conexão foi recusada antes de entrar ou encerrada.
+  Mostra "Salva neste aparelho", com a chave da confiança gravada para aquela Máquina, antes de
+  "Recebida agora". Sem chave salva legível, só a recebida. A orientação é uma, a do caso:
+
+  | Caso | Orientação |
+  | --- | --- |
+  | Máquina da lista | "Se você a reinstalou, atualize a lista. O Tailterm vai mostrar a nova identidade para você conferir." |
+  | Adicionada à mão que a consulta não informa com identidade | "Se você a reinstalou, remova-a e adicione de novo." |
+  | Máquina de consulta, havendo outra | "Se você a reinstalou, atualize a lista por outra máquina de consulta. O Tailterm vai mostrar a nova identidade para você conferir." |
+  | Única máquina de consulta | "Se você a reinstalou, configure uma segunda máquina de consulta. Sem outra, o Tailterm não tem como confirmar a identidade nova desta." |
+
+  Sem poder ler as máquinas de consulta, ou quando nada no app resolve, não há orientação.
+- "A conexão foi encerrada." só aparece depois de uma conexão aberta. Antes disso, a página de uma Máquina
+  removida ou com a identidade trocada diz "O Tailterm não se conectou."
 - As duas folhas de identidade têm o nome curto no título e o DNS completo logo abaixo, ou "Conecta por" e o que foi
   digitado (HM6).
 - Se a conexão cai com a pergunta da identidade aberta e sem toque, nesta janela ou na outra
   por quem ela espera, a página diz que a identidade não foi salva, e só quando o registro lido naquele instante confirma
-  isso. Depois de um toque, com a identidade já salva por outra janela
+  isso. A janela que esperava a resposta de outra termina com "Conecte de novo e responda logo, aqui ou
+  na outra janela." Depois de um toque, com a identidade já salva por outra janela
   ou pela lista, ou com o registro ilegível, vale o texto comum de queda. A decisão fica em `ConnectionEnding` e
   `ConnectionWindow`. A consulta registra o motivo da interrupção em `SearchStop`.
 
@@ -227,7 +243,7 @@ teste. Esses nomes só existem com `TAILTERMTEST`, e `test-code.sh` os procura n
 | --- | --- | --- | --- |
 | P-042 | 6 | `testEachRefusalSaysWhy` (fora do ar), `testEndingsSayWhatHappenedAndWhatToDo`, `testEveryPageDrawsInBothThemes` | VPN desligada e endereço fora da tailnet têm só texto e desenho aqui. A decisão é de [Access](../Access/README.md), e a rede real fica para o aparelho |
 | P-045 | 1.3 | `testTrustLoginAndDisconnect`, `testOnlyTheTrustButtonTrusts`, `testFingerprintKeepsEveryCharacterInGroups`, `ConnectionWindowTests` (várias janelas), `QuestionDropTests`, `ConnectionScenesTests`. Só no iPad: `testTheQuestionIsShownAndPassesOn`, com duas janelas reais | Gravação durável e VoiceOver no aparelho. Esc e Enter num teclado físico: o XCTest só entrega ⌘. ao app, que recusa como o Esc |
-| P-046 | 1.3, 11.3 | `testChangedIdentityHasNoWayPast` | Falta mostrar a identidade esperada. A orientação de remover e adicionar de novo depende de Remover e tem de existir antes de o login ser ligado em Release. A das máquinas de consulta depende da consulta real |
+| P-046 | 1.3, 11.3 | `testChangedIdentityHasNoWayPast`, `IdentityMismatchTests`, `theOrientationOfAChangedIdentityFollowsTheSeeds`, `testEveryPageDrawsInBothThemes` | A volta depois de bloquear é provada saindo do app. O bloqueio real, no aparelho |
 | P-047 | 6 | `testEachRefusalSaysWhy` (login e política) | Usuário inexistente tem só texto e desenho |
 | P-048 | 1.4, 11.6 | `testApprovalIsGrantedOrCancelled` | A página do Tailscale e os outros apps, no aparelho. O teste usa uma página local |
 | P-049 | 1.4, 11.6 | `testApprovalIsGrantedOrCancelled` (recusada) | Troca de link e prazos ficam provados em Access. Expirada e queda têm só texto e desenho |

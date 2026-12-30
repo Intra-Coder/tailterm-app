@@ -34,6 +34,10 @@ final class QuestionDropTests: XCTestCase {
     /// Asks, or waits for the window that does, unless told not to, and ends as Access does: the question goes away before the cause comes.
     private final class Dropping: Access {
         private let state = Mutex((asks: true, dropped: false))
+        /// What the window answered to the question.
+        let answers = Mutex<[Bool]>([])
+        /// The login asks for Approval, on an example address, instead of anything about identity.
+        let approval = Mutex<ApprovalURL?>(nil)
         let key: HostKey
         let elsewhere: UUID?
         init(_ key: HostKey, elsewhere: UUID? = nil) {
@@ -45,8 +49,12 @@ final class QuestionDropTests: XCTestCase {
 
         func connect(_ target: Target, purpose: LoginPurpose, ui: any AccessUI) async throws(AccessError) -> AuthenticatedLink {
             let question = Task { [key, elsewhere] in
+                if let url = approval.withLock({ $0 }) { return ui.approval(url, attempt: AttemptID()) }
                 if let elsewhere { return ui.progress(.decidingElsewhere(scene: elsewhere), attempt: AttemptID()) }
-                if state.withLock({ $0.asks }) { _ = await ui.confirm(key, for: target.machine, attempt: AttemptID()) }
+                if state.withLock({ $0.asks }) {
+                    let trusted = await ui.confirm(key, for: target.machine, attempt: AttemptID())
+                    answers.withLock { $0.append(trusted) }
+                }
             }
             while !state.withLock({ $0.dropped }) { await Task.yield() }
             question.cancel()
@@ -58,6 +66,7 @@ final class QuestionDropTests: XCTestCase {
 
     private let key = HostKeyBlob(openSSH: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f")!
     private let unsaved = ConnectionEnding.failed(.dropped, machine: "aurora", asking: .session)
+    private let waited = ConnectionEnding.failed(.dropped, machine: "aurora", asking: .elsewhere)
     private let dropped = ConnectionEnding.failed(.dropped, machine: "aurora")
 
     private func makeTrust(_ storage: Storage = Storage()) throws -> TrustStore {
@@ -110,6 +119,33 @@ final class QuestionDropTests: XCTestCase {
         XCTAssertEqual(second, dropped)
     }
 
+    /// The sheet was taken back, and a touch that was on its way finds no question.
+    func testALateTouchOnTheRetiredSheetAnswersNothing() async throws {
+        let window = ConnectionWindow(), access = Dropping(key.display), trust = try makeTrust()
+        start(window, access, trust)
+        let question = try await question(of: window)
+        access.drop()
+        let ending = try await ending(of: window)
+        window.trust(question)
+        XCTAssertEqual(access.answers.withLock { $0 }, [false])
+        XCTAssertNil(window.sheet)
+        XCTAssertEqual(window.phase, .ended(ending))
+        XCTAssertEqual(ending, unsaved)
+    }
+
+    func testADropDuringApprovalSaysSo() async throws {
+        let window = ConnectionWindow(), access = Dropping(key.display)
+        access.approval.withLock { $0 = ApprovalURL("https://login.tailscale.com/a/exemplo".utf8) }
+        start(window, access, try makeTrust())
+        let limit = ContinuousClock.now + .seconds(10)
+        while window.approval == nil, .now < limit { try await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertNotNil(window.approval)
+        access.drop()
+        let ending = try await ending(of: window)
+        XCTAssertEqual(ending, .failed(.dropped, machine: "aurora", approving: true))
+        XCTAssertNil(window.sheet)
+    }
+
     /// The tap may have saved it.
     func testAfterATapItIsAnyOtherDrop() async throws {
         let window = ConnectionWindow(), access = Dropping(key.display)
@@ -131,8 +167,8 @@ final class QuestionDropTests: XCTestCase {
         XCTAssertEqual(ending, dropped)
     }
 
-    /// Nobody answered in the other window either.
-    func testAWindowThatWaitsForAnotherSaysTheSame() async throws {
+    /// Nobody answered in the other window either, and the answer may be given in either one.
+    func testAWindowThatWaitsForAnotherSaysWhereToAnswer() async throws {
         for saved in [false, true] {
             let scene = UUID(), window = ConnectionWindow(), access = Dropping(key.display, elsewhere: scene), trust = try makeTrust()
             start(window, access, trust)
@@ -142,7 +178,7 @@ final class QuestionDropTests: XCTestCase {
             if saved { try await save(trust) }
             access.drop()
             let ending = try await ending(of: window)
-            XCTAssertEqual(ending, saved ? dropped : unsaved)
+            XCTAssertEqual(ending, saved ? dropped : waited)
         }
     }
 
