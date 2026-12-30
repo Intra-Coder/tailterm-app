@@ -1,0 +1,155 @@
+import Machines
+import SwiftUI
+import WorkspaceLayout
+
+/// The page of a connection. Session replaces what it shows while the connection is open.
+struct ConnectionView: View {
+    let window: ConnectionWindow
+    let retry: () -> Void
+    let back: () -> Void
+    let options: () -> Void
+    /// Brings the window that asks to the front.
+    let show: () -> Void
+    @Environment(\.colorScheme) private var scheme
+    @AccessibilityFocusState private var titleFocused: Bool
+    private var palette: WorkspacePalette { scheme == .dark ? .dark : .light }
+    private var name: String { window.machine?.name ?? "" }
+
+    var body: some View {
+        GeometryReader { space in
+            ScrollView { page.frame(maxWidth: .infinity, minHeight: space.size.height) }
+                // Each state starts at its top, however long the last one was.
+                .id(title)
+        }
+        .foregroundStyle(palette.color(.onSurface))
+        .background(Color("Surface"))
+        .safeAreaInset(edge: .bottom) { buttons }
+        .navigationTitle(name)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbarBackground(Color("Surface"), for: .navigationBar)
+        .toolbarBackground(.visible, for: .navigationBar)
+        .onChange(of: title) { _, value in
+            if case .ended = window.phase { titleFocused = true }
+            else {
+                // Both, once: another window that takes over the question changes neither.
+                let spoken = window.elsewhere == nil ? value : [value, text].compactMap(\.self).joined(separator: ". ")
+                AccessibilityNotification.Announcement(spoken).post()
+            }
+        }
+        .onChange(of: window.showFailed) { _, failed in
+            if failed { AccessibilityNotification.Announcement(Self.showFailed).post() }
+        }
+    }
+
+    private static let showFailed = "Não foi possível mostrar a outra janela."
+
+    private var page: some View {
+        VStack(spacing: 12) {
+            symbol
+                .font(.largeTitle).foregroundStyle(palette.color(.onSurfaceVariant))
+                .frame(minHeight: 44).accessibilityHidden(true)
+            Text(verbatim: title)
+                .font(.title2.bold()).accessibilityAddTraits(.isHeader)
+                .accessibilityFocused($titleFocused)
+                .accessibilityIdentifier("connection-title")
+            if let text {
+                Text(verbatim: text).font(.body).foregroundStyle(palette.color(.onSurfaceVariant))
+                    .accessibilityIdentifier("connection-text")
+            }
+            if window.pageFailed, let address = window.approval?.text {
+                Text(verbatim: address).font(.body.monospaced()).textSelection(.enabled)
+                    .accessibilityIdentifier("approval-address")
+            }
+            if window.showFailed {
+                Text(Self.showFailed).font(.body).foregroundStyle(palette.color(.onSurfaceVariant))
+                    .accessibilityIdentifier("show-failed")
+            }
+        }
+        .multilineTextAlignment(.center)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: 540).padding(24)
+    }
+
+    @ViewBuilder private var symbol: some View {
+        switch window.phase {
+        case .connecting where window.elsewhere != nil: Image(systemName: "macwindow.on.rectangle")
+        case .connecting where window.approval == nil: ProgressView().controlSize(.large)
+        case .connecting: Image(systemName: "person.badge.key")
+        case .open: Image(systemName: "checkmark.circle")
+        case .unavailable: Image(systemName: "lock")
+        case .ended: Image(systemName: "xmark.circle")
+        }
+    }
+
+    private var title: String {
+        switch window.phase {
+        case .unavailable: "Entrar em \(name) ainda não está disponível"
+        case .connecting where window.elsewhere != nil: "Responda na outra janela"
+        case .connecting where window.pageFailed: "Não foi possível abrir a página"
+        case .connecting where window.approval != nil: "\(name) pede sua aprovação"
+        case .connecting: "Conectando a \(name)…"
+        case .open: "Conectado a \(name)"
+        case .ended(let ending): ending.title
+        }
+    }
+
+    private var text: String? {
+        switch window.phase {
+        case .unavailable: "Esta versão ainda não consegue conferir a identidade das máquinas."
+        case .connecting where window.elsewhere != nil:
+            "Diga lá se você confia em \(name). A resposta vale para esta janela também."
+        case .connecting where window.pageFailed: "Abra este endereço em outro aparelho:"
+        case .connecting where window.approval != nil:
+            "Entre no Tailscale e aprove o acesso. A conexão continua sozinha. Pode levar até 30 minutos."
+        case .connecting: nil
+        case .open: "O terminal ainda não está disponível nesta versão."
+        case .ended(let ending): ending.text
+        }
+    }
+
+    @ViewBuilder private var buttons: some View {
+        VStack(spacing: 8) {
+            switch window.phase {
+            case .unavailable: action("Opções da máquina", "connection-options", options)
+            case .connecting where window.elsewhere != nil:
+                action("Mostrar", "connection-show", prominent: true, show)
+                action("Cancelar", "connection-cancel", back)
+            case .connecting where window.approval != nil:
+                action(window.pageFailed ? "Tentar abrir" : "Abrir página", "approval-open", prominent: true) { window.openPage() }
+                action("Cancelar", "connection-cancel", back)
+            case .connecting: action("Cancelar", "connection-cancel", back)
+            case .open: action("Desconectar", "disconnect") { window.disconnect() }
+            case .ended(let ending):
+                if let text = ending.retry { action(text, "connection-retry", prominent: true, retry) }
+                switch ending.second {
+                case .back: action("Voltar", "connection-back", back)
+                case .options: action("Opções da máquina", "connection-options", options)
+                }
+            }
+        }
+        .frame(maxWidth: 540).padding(.horizontal, 24).padding(.vertical, 12)
+        .frame(maxWidth: .infinity)
+        .background(Color("Surface"))
+    }
+
+    @ViewBuilder
+    private func action(_ title: String, _ id: String, prominent: Bool = false, _ perform: @escaping () -> Void) -> some View {
+        if prominent {
+            WideButton(title: title, perform: perform).buttonStyle(.borderedProminent)
+                .foregroundStyle(palette.color(.onPrimary)).accessibilityIdentifier(id)
+        } else {
+            WideButton(title: title, perform: perform).buttonStyle(.bordered).accessibilityIdentifier(id)
+        }
+    }
+}
+
+/// The full width of the column, and as many lines as the text needs.
+struct WideButton: View {
+    let title: String
+    let perform: () -> Void
+    var body: some View {
+        Button(action: perform) {
+            Text(title).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, minHeight: 32)
+        }
+    }
+}

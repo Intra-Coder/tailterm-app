@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The Session notification's small icon: the paths of ic_launcher_foreground.xml, whose middle
+    60 dp fill this viewport, since no launcher mask clips a small icon. Android draws small icons
+    by their alpha alone, so the colour never shows.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <group
+        android:scaleX="0.4"
+        android:scaleY="0.4"
+        android:translateX="-9.6"
+        android:translateY="-9.6">
+        <path
+            android:pathData="M34,37L51,50L34,63"
+            android:strokeWidth="8"
+            android:strokeColor="#FF000000"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M44,73H63C75,73 78,60 69,56"
+            android:strokeWidth="8"
+            android:strokeColor="#FF000000"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

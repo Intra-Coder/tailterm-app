@@ -1,0 +1,21 @@
+heading	# Um\n\n## Dois\n\n### Três\n\n#### Quatro\n\n##### Cinco\n\n###### Seis
+style	*um* **dois** ~~três~~ `<img>`
+list	3. três\n4. quatro\n\n- [x] sim\n- [ ] não\n- sem
+quote	> texto
+alerts	> [!NOTE]\n> a\n\n> [!TIP]\n> b\n\n> [!IMPORTANT]\n> c\n\n> [!WARNING]\n> d\n\n> [!CAUTION]\n> e
+unknown	> [!OTHER]\n> texto
+table	|A|B|C|\n|:---|:---:|---:|\n|![a](x.png)|b|\n|1|2|3|4|
+code	```sh\n\techo ok\n\n\tfim\n```
+htmlBlock	<div>\n[link](ssh:bad) ![alt](bad.png) https://bad.test\n</div>
+htmlComment	antes<!-- ![x](bad.png) -->depois
+htmlBreak	|A|B|\n|---|---|\n|a<br>b|c|
+htmlDetails	<details>\n<summary>título</summary>\n![x](bad.png)\n</details>
+htmlImage	antes<img src="https://bad.test/f.png">depois
+htmlAnchor	antes<a href="https://bad.test">texto</a>depois
+htmlUnclosed	<div>\n![x](bad.png)
+htmlInline	<b>texto</b> &amp;amp;
+htmlCode	`<img src="a.png">`\n\n```\n<b>texto</b>\n```
+written	[x](ssh:lab) [y](../file)
+reference	[a][*b] c*\n\n[*b]: ssh:lab
+automatic	<https://example.com/a%20b> <a@example.com> https://example.com/x
+linked	[![*mapa*](<um mapa.png>)](tel:+55)

@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An empty folder, with the tail of the mark inside.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="187dp"
+    android:height="119dp"
+    android:viewportWidth="220"
+    android:viewportHeight="140">
+    <path
+        android:fillColor="@color/art_fill"
+        android:pathData="M58,104V38a9,9 0 0 1 9,-9H93L105,42H153a9,9 0 0 1 9,9V104a9,9 0 0 1 -9,9H67a9,9 0 0 1 -9,-9Z"
+        android:strokeWidth="5"
+        android:strokeColor="@color/art_line"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M94,88H116C128,88 131,74 121,70"
+        android:strokeWidth="5"
+        android:strokeColor="@color/art_accent"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

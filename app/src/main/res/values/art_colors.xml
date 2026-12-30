@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tailterm's mark and its launcher tile, as the owner approved them. They are the app's
+         identity: the same in both modes, and independent of the terminal's palette. -->
+    <color name="art_mark_chevron">#F4F4EE</color>
+    <color name="art_mark_tail">#98C379</color>
+    <color name="art_tile_top">#222932</color>
+    <color name="art_tile_bottom">#0D1015</color>
+
+    <!-- The mark on the launch screen, whose background follows the mode: the illustrations' colours
+         here, the mark's own in values-night/art_colors.xml. -->
+    <color name="art_splash_chevron">#30363D</color>
+    <color name="art_splash_tail">#3E7D3B</color>
+
+    <!-- The illustrations of screens without content (the other art_ drawables); their dark mode is
+         in values-night/art_colors.xml. In order: outlines, parts absent or still to come, the
+         tail, and the inside of a shape. -->
+    <color name="art_line">#30363D</color>
+    <color name="art_soft">#C9CCC4</color>
+    <color name="art_accent">#3E7D3B</color>
+    <color name="art_fill">#EFF0EA</color>
+</resources>

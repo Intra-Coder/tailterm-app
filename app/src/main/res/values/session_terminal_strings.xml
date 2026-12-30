@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The terminal's extra keys and menu, and the host key prompt. -->
+<resources>
+    <string name="session_host_key_accept">Confiar e conectar</string>
+    <string name="session_key_dash">-</string>
+    <string name="session_key_home">Home</string>
+    <string name="session_key_end">End</string>
+    <string name="session_key_page_up">PgUp</string>
+    <string name="session_key_page_down">PgDn</string>
+    <string name="session_key_dash_label">Hífen</string>
+    <string name="session_key_home_label">Home (início)</string>
+    <string name="session_key_end_label">End (fim)</string>
+    <string name="session_key_page_up_label">Page Up (página acima)</string>
+    <string name="session_key_page_down_label">Page Down (página abaixo)</string>
+    <string name="session_key_latched">Travada para a próxima tecla</string>
+    <string name="session_key_not_latched">Solta</string>
+    <string name="session_font_size">Fonte</string>
+    <string name="session_font_size_value">Tamanho %1$d</string>
+    <string name="session_font_smaller">A−</string>
+    <string name="session_font_larger">A+</string>
+    <string name="session_font_smaller_label">Diminuir a fonte</string>
+    <string name="session_font_larger_label">Aumentar a fonte</string>
+    <string name="session_back_to_end">Ir para o fim da saída</string>
+    <string name="session_back_to_end_new_output">Há saída nova</string>
+    <string name="session_copy_screen">Copiar tela</string>
+    <string name="session_copy_screen_done">Tela copiada</string>
+    <string name="session_copy_screen_empty">A tela está vazia. Nada foi copiado.</string>
+    <string name="session_copy_screen_selecting">Há um texto selecionado. Copie ou feche a seleção antes de copiar a tela.</string>
+</resources>

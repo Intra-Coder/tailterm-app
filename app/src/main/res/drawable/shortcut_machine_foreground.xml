@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The Machine of art_no_machines.xml, in the launcher mark's colours: a screen with the prompt and
+    its tail, at half size in the middle of the 108 dp adaptive viewport, inside the 66 dp safe zone.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.5"
+        android:scaleY="0.5"
+        android:translateX="-1"
+        android:translateY="13">
+        <path
+            android:pathData="M77,44H143A11,11 0 0 1 154,55V93A11,11 0 0 1 143,104H77A11,11 0 0 1 66,93V55A11,11 0 0 1 77,44Z"
+            android:strokeWidth="5"
+            android:strokeColor="@color/art_mark_chevron"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M84,62L96,72L84,82"
+            android:strokeWidth="5"
+            android:strokeColor="@color/art_mark_chevron"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M104,86H120C130,86 132,75 124,72"
+            android:strokeWidth="5"
+            android:strokeColor="@color/art_mark_tail"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+        <path
+            android:pathData="M94,120H126"
+            android:strokeWidth="5"
+            android:strokeColor="@color/art_mark_chevron"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round" />
+    </group>
+</vector>

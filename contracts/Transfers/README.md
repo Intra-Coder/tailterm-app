@@ -1,0 +1,142 @@
+# Transferir durante uma visita
+
+Fatia Linux de alto risco. [Transfers](../../ios/Packages/Transfers) consome a intenção de [FileBrowser](../FileBrowser) e caminhos em bytes de [FileListing](../FileListing). Não abre conexões, não resolve links e não registra nomes, caminhos, dados ou mensagens livres de erro.
+
+## Composição
+
+1. Na abertura do app, fora da thread da tela, criar **um** `TransferCache(in:privacy:)` no diretório privado de caches existente. Compartilhá-lo entre visitas. A inicialização só retorna depois da limpeza de `remote-files`, inclusive cópias de entregas antigas. Não recriar o cache ao girar, reabrir a lista ou criar outra janela. A raiz é fornecida pelo app e deve ser estável. A limpeza usa descritores, remove links sem segui-los e recusa um link na própria raiz. O app observa `cleanupChanges` e consulta `cleanupWarning`. Uma falha ao apagar não impede novos downloads. Nunca usar uma raiz insegura ou sem proteção.
+2. Criar um ator `Transfers` por visita. Observar `states()`, que começa no estado atual e só guarda a última atualização para cada assinante. Usar `attempt` e `phase` para anúncios. Consultar `state` também na montagem. `source` recebe o **destino físico em bytes**, nunca o texto mostrado. A cada tentativa, criar um leitor preguiçoso a partir do enlace **atual**. Sem enlace, a primeira leitura falha imediatamente com `.ended(.dropped)`, sem discar ou aguardar reconexão. Cada leitura retorna um bloco não vazio em ordem ou `.end` confirmado, ou lança `FileError`. O primeiro pedido pode abrir o canal. `close()` deve interromper inclusive abertura ou leitura pendente, liberar o canal e só então retornar. O fim do enlace também precisa liberar um `close()` pendente. Até lá, a próxima leitura principal espera e uma prévia conserva sua vaga. A janela e a confirmação de fim pertencem ao transporte.
+3. Enviar `.open(intent)` para imagem ou PDF. Texto vai ao Editor. A tela de Arquivos mostra o aviso de tipo não suportado. O estado mantém o nome da entrada tocada, recebido e total. Para cada evento, aguardar seu retorno para considerar a limpeza concluída. Aceitar novos eventos enquanto outro aguarda. Se `handlesBack`, Cancelar, Voltar e fechar o visualizador enviam `.dismiss` e consomem o gesto. Não enviar o mesmo Voltar à pasta. Sair da visita envia `.close`. Encaminhar o fim do enlace ativo por `.ended`, inclusive durante uma leitura suspensa. Informar o `.ended` do enlace antigo **antes** de disponibilizar o novo. Não reenviar fins de enlaces antigos. Cancelar e trocar de arquivo registram a escolha ao chegar, mesmo enquanto a tentativa anterior encerra. Uma queda nessa janela preserva o cancelamento, a saída ou a falha do novo arquivo. Se a falha já estava visível, manter a causa e a opção de repetição originais. A repetição ainda consulta o enlace.
+4. `.retry` recomeça no byte zero do mesmo destino. Após queda, a repetição pede à composição um `reconnect` idempotente. Se FileBrowser já reconectou, devolver sucesso sem discar novamente. Caso contrário, a composição informa `.approval`, `.vpn` ou `nil` e só devolve sucesso com o novo enlace disponível. Ao cancelar a tarefa, interromper a abertura da visita e esperar a liberação. A composição não muda a pasta. Divergência de identidade na reconexão, na origem principal, em prévia ou no observador bloqueia a visita mesmo depois de cancelar ou trocar o pedido. Só essa falha atravessa tentativas. Chamar `identityChanged` uma vez para encerrar o enlace e o navegador, sem rediscagem. Após `.close`, manter a visita fechada, sem callback. A composição mostra a impressão recebida de Access.
+5. O estado de visualização persiste. Consumir `takeOpening()` uma vez para o visualizador interno. A URL é privada. Se o visualizador não estiver disponível, enviar `.unavailable(opening)` para apagar o arquivo e oferecer repetição. Só a ação Compartilhar do PDF pede `sharePDF(opening)` com a abertura que a originou. Sair ou trocar de arquivo invalida essa autorização imediatamente. Entregar ao sistema apenas o arquivo de `PDFDelivery`, com tipo `application/pdf`, nome sugerido saneado e leitura apenas. Nunca conceder a pasta ou a URL do visualizador. O nome sugerido é metadado. A cópia tem outro UUID e sobrevive ao fechamento do visualizador. Ao terminar ou cancelar a folha, chamar `finish(delivery)`, inclusive se a apresentação falhar. Se o processo morrer, vale a limpeza da próxima abertura.
+6. Passar a `preview(_:)` somente destinos já resolvidos na mesma Máquina. Validar referências externas, ambíguas e codificadas em Preview, antes da resolução. Cada leitura aceita até 64 MiB somando todos os blocos, qualquer que seja o tamanho anunciado. Até quatro leituras simultâneas compartilham as vagas. O principal é independente. Chamadas para o mesmo destino compartilham a tarefa e a URL no documento. Ao fechar ou trocar de documento, aguardar `cancelPreviews()` e descartar as URLs emprestadas.
+
+   Uma queda interrompe os pedidos pendentes. As URLs **já entregues** continuam legíveis no documento, inclusive após reconexão. Repetir um destino sem entrega consulta a origem atual, mesmo com PDF aberto. Sem enlace, a chamada falha com `.dropped` e permite outra tentativa. A prévia nunca disca nem envia `.ended` por queda de uma leitura individual. A composição informa o fim do enlace conforme o item 3.
+
+   Cada lote preserva o motivo que interrompeu suas chamadas. Um pedido novo durante a limpeza aguarda o lote anterior. Se um segundo evento o interromper, recebe o motivo desse segundo evento. Uma URL entregue já encerrou a chamada com sucesso, portanto nunca recebe um erro retroativo. A coluna final indica o destino da cópia.
+
+   | Motivo | Na fila | Lendo | Esperando limpeza | Já entregue |
+   | --- | --- | --- | --- | --- |
+   | Queda do enlace | `.dropped` (M) | `.dropped` (M, P) | `.dropped` (L) | Mantém a URL (M, L, R, P) |
+   | Troca ou fechamento do documento | `.cancelled` (M) | `.cancelled` (M) | `.cancelled` (L) | Apaga (M, L) |
+   | `cancelPreviews()` | `.cancelled` (M, V) | `.cancelled` (M) | `.cancelled` (L) | Apaga (M, L) |
+   | `.close` da visita | `.cancelled` (M) | `.cancelled` (M, C) | `.cancelled` (L) | Apaga (M, L, R) |
+   | Identidade divergente | `.identityMismatch` (M) | `.identityMismatch` (M, I) | `.identityMismatch` (L) | Apaga (M, L) |
+   | Espera de VPN no principal | Continua na fila (F) | Continua lendo (F) | Continua esperando (F) | Mantém a URL (F) |
+   | Erro do próprio arquivo | Impossível antes de obter vaga | Erro tipado da origem ou do cache (F, T) | Impossível antes de abrir o arquivo | Impossível, a chamada terminou. Erro de outro arquivo mantém a URL (F) |
+
+   VPN é um aviso de espera da reconexão. Se a perda de VPN encerrar o enlace com `.dropped`, aplica-se a linha de queda. Um erro de arquivo como `.missing`, `.permission`, `.download`, `.noSpace` ou `.tooLarge` afeta só aquele destino. Uma divergência detectada pela origem também encerra a visita, salvo se a visita já foi fechada.
+
+   Provas Linux em [PreviewEnd.swift](../../ios/Packages/Transfers/Tests/TransfersTests/PreviewEnd.swift) e [Reconnection.swift](../../ios/Packages/Transfers/Tests/TransfersTests/Reconnection.swift). Em `cancelBatch`, **M** é `previewEndMatrix` (quatro leituras, duas na fila e uma entrega, com queda nas duas ordens), **L** é `previewAcrossCleanup`, **V** é `grantAcrossBatches`, **P** é `previewMainDrop`, **C** é `previewIdentityAfterClose` e **F** é `vpnAndFileErrors`. Em `previewPool`, **R** é `previewAfterBrowserReconnect`. Em `mismatchEndsVisit`, **I** é `previewEndsVisit`. **T** é `previewLimit`.
+
+O adaptador obrigatório `FilePrivacy` aplica proteção completa e exclusão de backup à pasta e ao parcial antes do primeiro byte. Falha impede publicação. No Linux, o duplo observa as chamadas. O app precisa conferir os atributos no aparelho. A gravação usa pasta 0700, arquivo exclusivo 0600, UUID.part, sincronização e renomeação na mesma pasta para UUID com sufixo permitido. O original nunca compõe o caminho local.
+
+## Texto e apresentação
+
+Referências Android em [DownloadProgress.kt](../../app/src/main/kotlin/tech/intrador/tailterm/files/DownloadProgress.kt), [RemoteFilesErrorText.kt](../../app/src/main/kotlin/tech/intrador/tailterm/files/RemoteFilesErrorText.kt), [PdfOpener.kt](../../app/src/main/kotlin/tech/intrador/tailterm/files/PdfOpener.kt) e [strings.xml](../../app/src/main/res/values/strings.xml). A tela localiza cada estado e usa `ReadableSize` em B, KiB ou MiB. Em falha, prefixar com “{nome}: ”. Usar `viewer` para escolher a mensagem mesmo se o nome for um link sem extensão.
+
+| Estado | Texto e ação |
+| --- | --- |
+| Inativo ou fechado | Navegador ou saída da visita, sem superfície de download |
+| Baixando | “Baixando…”, nome, “{recebido} de {total}” e barra determinada. Com total nulo, só recebido e barra indeterminada. Um único “Cancelar”. Ao igualar o total, a barra cheia ainda indica download. Ao ultrapassá-lo, o total some até a próxima tentativa. Se terminar menor, ajustar o total conhecido ao recebido. |
+| Cancelando | Manter o quadro com Cancelar indisponível. Após 1 s mostrar “Cancelando…”. Na troca, o estado já identifica o novo pedido. Manter o nome anterior no quadro de cancelamento ou omitir o nome se não houver quadro anterior. Ao desistir, voltar à pasta assim que o parcial sair. |
+| Reconexão | “Conectando a {máquina}…” e “Cancelar” |
+| Aprovação | Painel de Aprovação de Arquivos, “Abrir” e “Cancelar”. A página e o prazo ficam em Access. |
+| VPN | “A VPN do Tailscale está desligada.”, “Ligar”, “Aguardando a conexão do Tailscale…” e “Cancelar” |
+| Sumiu | “Este arquivo não existe mais.” |
+| Permissão | “O usuário de login não tem permissão para ler este arquivo.” |
+| Queda | “A conexão caiu durante o download. Reconecte e tente de novo.” |
+| Falha | “Não foi possível baixar a imagem.” ou “Não foi possível baixar o PDF.” |
+| Sem espaço | “Falta espaço neste aparelho. Libere espaço e tente de novo.” |
+| Baixou, mas não abre | “Imagem indisponível” ou “Não foi possível abrir este arquivo.” |
+| Reconexão recusada | A visita informa o motivo de Access, incluindo Aprovação negada ou expirada, Máquina inacessível e falta de SFTP. |
+| Falha na entrega | “Não foi possível preparar o PDF para compartilhar.”, “Tentar de novo” e “Fechar”. Manter o PDF aberto. |
+| Erro recuperável | “Tentar de novo” e “Fechar” |
+| Identidade trocada | “a chave da máquina não confere com a esperada e a conexão foi recusada.” Folha de identidade da seção 11.3, só “Fechar”. |
+| Aviso de limpeza | “Uma cópia temporária ficou neste aparelho” / “O Tailterm vai tentar apagá-la de novo.” / “Apagar agora” e “Fechar”. A faixa pertence ao app. “Apagar agora” chama `retryCleanup()` fora da thread da tela. |
+| Imagem | Nome e Voltar, fundo preto. Apagar ao fechar. |
+| PDF | Nome e “Compartilhar”. Avisar “O aplicativo de destino pode manter uma cópia.” No iOS o PDF abre internamente. O Android usa “Abrir com” e, sem leitor, “Nenhum aplicativo instalado consegue abrir PDF. Instale um leitor de PDF e tente de novo.” e “OK”. |
+| Tipo sem visualizador | “Tipo não suportado”, nome, “Tamanho: {tamanho}” quando conhecido, “O Tailterm abre textos (.md, .txt), imagens (.png, .jpg, .jpeg, .gif, .webp) e PDF.” e “OK” |
+
+## Design da seção 17
+
+| Regra | Decisão e prova Linux |
+| --- | --- |
+| TR1 | Zero, ausente e extrapolado ficam desconhecidos. O Android limita a barra mas pode exibir “12 de 10”. Aqui `latestOnly` não permite esse texto. |
+| TR2 | Chegar ao total não confirma o fim. `unknownAndShrinking`, `progressAndConfirmedEnd`. |
+| TR3 | O último estado substitui progresso pendente. Um bloco não altera a tentativa ou a fase. `latestOnly`. |
+| TR4 | Cancelar mantém a fase até limpar e consome novas solicitações. `waitsAndBack`, `lastBlock`. |
+| TR5 | A origem pode ficar retida em `close`. O parcial já foi descartado quando a pasta volta. O próximo nome aparece, mas a leitura espera o fechamento e ainda aceita Cancelar. `stuckCloseAndSameTap`, `replaceAndCancel`. Uma prévia presa em fechamento mantém sua vaga, sem prender a saída da visita. `cannotShareWhileLeaving`. |
+| TR6 | Ao repetir, o novo estado separa reconexão, Aprovação e VPN. O Android mostra “Baixando…” com zero. `waitsAndBack`. |
+| TR7 | `handlesBack` cobre visualizador, falha, preparação, espera e download, antes da navegação. `openSurvivesDrop`, `visitReasonAndRetry`, `stuckCloseAndSameTap`. |
+| TR8 | Outro toque no mesmo destino durante a leitura não recomeça. `sameTap`. |
+| TR9 | `canRetry` distingue falhas recuperáveis de fim por divergência ou ausência de SFTP. Divergência tardia também encerra a visita, salvo após saída. `visitReasonAndRetry`, `mismatchEndsVisit`. |
+| TR10 | `.failed(.visit(reason))` preserva a causa da tentativa de reconexão. Repetir usa o destino da última escolha e reaproveita o enlace do navegador. `visitReasonAndRetry`, `lastBlock`, `errorsAndRetry`. |
+| TR11 | Falha local genérica ou de abertura permite repetir. `failClosed`, `unavailableAndStaleViewer`. |
+| TR12 | `TransferFailure.message(for:)` distingue espaço, tipo e erro. Prefixo e causas da visita ficam na apresentação. `visitReasonAndRetry`. |
+| TR13 | `.ready` permite consumir a abertura. Em `.viewing`, `opened` preserva o arquivo no redimensionamento. `latestOnly`, `viewers`. |
+| TR14 | Queda mantém o visualizador e permite novas prévias após reconexão. `previewPool`, `cancelBatch`. Identidade trocada, saída e troca apagam a cópia interna. `openSurvivesDrop`, `selectiveDelivery`, `unavailableAndStaleViewer`. |
+| TR15 | `sharing` indica preparação e entrega. Reter o ator até o retorno da folha. A entrega em curso sobrevive a fechar o PDF ou a visita. `selectiveDelivery`, `cannotShareWhileLeaving`. |
+| TR16 | A falha de compartilhar conserva o PDF e admite outro pedido. `retrySharingLink`. |
+| TR17 | Um link “atual” leva ao PDF por `FileIntent.action`. O nome sugerido é “atual.pdf”. `retrySharingLink`. |
+| TR18 | Uma só faixa por app. Repetir a limpeza não remove arquivos em uso. Quando a pasta volta a estar disponível, a próxima tentativa verifica de novo as proteções. `appCleanup`, `cleanOnlyOwnedDirectory`. |
+| TR19 | Somente `viewImage` e `openPDF` iniciam leitura. `rejectOtherActions`. |
+
+### Pendências da tela
+
+- TV1. iPhone em tela cheia, iPad no painel de Arquivos com terminal visível. Folha no iPhone, âncora no botão do iPad, inclusive em janela estreita ou após giro.
+- TV2. Imagem sobre preto com pinça, toque duplo, GIF animado e contraste medido. Girar e redimensionar sem fechar, reabrir ou baixar de novo.
+- TV3. VoiceOver anuncia uma vez início com nome, espera, falha com causa, cancelamento concluído e aviso de limpeza. No foco, a barra informa o valor ou os bytes recebidos se desconhecido.
+- TV4. Foco no título ao abrir e na linha original ao fechar. O gesto de sair equivale a Voltar.
+- TV5. Truncar no meio preservando extensão, nome inteiro no VoiceOver e Cancelar visível com texto grande.
+- TV6. Com Reduzir Movimento, manter a barra indeterminada parada.
+
+## Mapa de aceitação
+
+[Testes Linux](../../ios/Packages/Transfers/Tests/TransfersTests). A coluna final é pendência de integração e dispositivo.
+
+| ID | Prova Linux | Mac e aparelho |
+| --- | --- | --- |
+| P-135 | `progressAndConfirmedEnd`, `unknownAndShrinking` exercitam blocos curtos e fim explícito | Adaptador SFTP, 32 KiB, janela 1–16, lentidão e velocidade real |
+| P-136 · R14, T24 | `privatePublication`, `failClosed`, `cleanOnlyOwnedDirectory`, `killedProcess`, `previewLimit`, `previewPool`, `cancelBatch` | Conferir proteção e exclusão de backup reais, reiniciar app e conferir cache. Preview valida referências. |
+| P-137 | `replaceAndCancel`, `progressAndConfirmedEnd`, `unknownAndShrinking` | Barra, nome, tamanhos e VoiceOver |
+| P-138 · T24 | `lastBlock`, `replaceAndCancel`, `killedProcess` com SIGKILL após criação, escrita, sincronização e troca | Gesto Voltar, interrupção de canal real e fechamento de janela |
+| P-139 · T10 | `errorsAndRetry`, `mismatchEndsVisit`, `failClosed`, `lastBlock` | Renegociação SSH, impressão e encerramento de todos os canais, disco cheio |
+| P-140 | `waitsAndBack` | Aprovação e VPN reais, retorno do navegador sem perder a pasta |
+| P-141 | `viewers` | PNG, JPG/JPEG, GIF animado, WebP, zoom, pinça e deslocamento |
+| P-142 · R14 | `selectiveDelivery`, `cannotShareWhileLeaving`, `unavailableAndStaleViewer` | Abrir PDF internamente e conferir destinatário, nome, concessão e âncora no iPad |
+| P-143 | `unavailableAndStaleViewer`, `viewers`, `selectiveDelivery`, `progressAndConfirmedEnd` | Redesenho e falha do visualizador com Tentar de novo ou Fechar |
+
+`noPrivateOutput` executa em processo filho uma transferência com erro e procura marcadores sintéticos de nome, pasta e conteúdo em stdout e stderr. Conferir também os logs dos adaptadores na integração.
+
+## Regressão
+
+Executar no Linux, com Swift 6.2.4 e uma pasta de trabalho gravável.
+
+```sh
+swift test --package-path ios/Packages/Transfers --scratch-path "$TMPDIR/build" -j 2 -Xswiftc -warnings-as-errors
+python3 contracts/Transfers/mutations.py "$TMPDIR/build"
+python3 ios/Packages/Transfers/Tests/review_mutations.py "$TMPDIR/build"
+```
+
+As 37 mutações originais e as 19 da primeira revisão permanecem. A segunda revisão acrescenta 15, entre elas os quatro defeitos plantados do parecer. `previewEndMatrix` detecta a fila sem despertar, `grantAcrossBatches` verifica a devolução da vaga e `staleMainResults` em `mismatchEndsVisit` detecta tanto o arquivo pronto abandonado como a divergência tratada após fechar. `visitReasonAndRetry` preserva a falha exibida quando o enlace cai depois.
+
+Cada script executa o controle verde, recompila um arquivo por defeito em cópias temporárias independentes e exige falha do teste correspondente. Reutiliza os objetos dos testes e termina com o controle verde. Erro de compilação ou timeout não conta como detecção.
+
+Em revisão anterior, com a saída da visita bloqueada no fechamento de uma prévia, a ação Compartilhar ainda criava uma entrega que sobrava na pasta. A prova reproduziu as duas falhas. A visita agora invalida o visualizador antes de aguardar a limpeza. O teste `cannotShareWhileLeaving` exige cancelamento e pasta vazia.
+
+O caso de encolhimento até zero em `unknownAndShrinking` detectou um total zero persistente. O total agora fica desconhecido também no estado pronto. Em `cannotShareWhileLeaving`, a saída só terminava depois do fechamento da origem auxiliar. Agora ela aguarda a limpeza local e a vaga fica reservada até fechar o canal. Em `cleanOnlyOwnedDirectory`, uma pasta insegura que voltava a ficar disponível ainda bloqueava a repetição. `retryCleanup()` refaz a abertura segura e preserva os arquivos vivos.
+
+## Regressões do parecer de revisão anterior
+
+As sondas reproduziram a prévia recusada, a queda que restaurava a escolha anterior e a divergência descartada depois de cancelar. [Reconnection.swift](../../ios/Packages/Transfers/Tests/TransfersTests/Reconnection.swift) exercita as corridas dentro dos testes existentes.
+
+| Critério | Prova Linux |
+| --- | --- |
+| RV1–3 | `previewPool` usa FileBrowser e confere os bytes da nova origem no mesmo destino, em repouso e com PDF aberto. `errorsAndRetry` exercita Cancelar e Abrir sem enlace. |
+| RV4 | `cancelBatch` retém o resultado do lote anterior e verifica entrega, troca de documento e saída durante a limpeza. |
+| RV5 | `previewPool` preserva o PDF e a prévia nova após falha do leitor antigo e queda de outra prévia. |
+| RV6 | `lastBlock` controla as duas ordens de Cancelar, trocar ou sair com queda. Confere nome, visualizador, tentativa e destino repetido. `openSurvivesDrop` e `previewPool` cobrem imagem e PDF. |
+| RV7–8 | `mismatchEndsVisit` confere as duas ordens na reconexão, o leitor principal e a prévia, inclusive durante o fechamento. Um aviso tardio de VPN não substitui a divergência. `errorsAndRetry` descarta sucesso e falha comum substituídos. |
+| RV9 | `errorsAndRetry` conta as aberturas de enlace e confere o destino e os bytes na repetição após o navegador reconectar. |
+| RV10 | 27 testes e mutações originais mais as mutações de revisão. O adaptador real precisa respeitar a ordem de troca do enlace e liberar o fechamento pendente. |

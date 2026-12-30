@@ -1,0 +1,4 @@
+<resources>
+    <string name="session_connecting">Conectando a %1$s…</string>
+    <string name="session_connecting_cancel">Cancelar</string>
+</resources>

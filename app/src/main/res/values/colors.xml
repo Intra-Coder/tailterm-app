@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The window's background before the first frame, and the launch screen's: `surface` of the
+         scheme in core/src/main/kotlin/tech/intrador/tailterm/UiPalette.kt, light here and dark in
+         values-night/colors.xml. When one changes, the other must change with it. -->
+    <color name="app_background">#FAFAF7</color>
+    <!-- Whether the system-bar icons before the first frame are dark. -->
+    <bool name="app_dark_system_bar_icons">true</bool>
+</resources>

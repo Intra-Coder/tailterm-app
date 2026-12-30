@@ -1,0 +1,147 @@
+name: iOS
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+jobs:
+  directory:
+    # Above the time of every package together. Each one has its own limit in test-packages.sh.
+    timeout-minutes: 45
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # Keep the check on every PR. Compare the tested merge with its base.
+      - name: Check for changes to discovery or its contracts
+        id: changes
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Always check the packages on main, independently of the Mac decision.
+          if [[ $GITHUB_EVENT_NAME == pull_request ]] && git cat-file -e "$BASE^{commit}"; then
+            paths=$(git diff --name-only "$BASE" HEAD -- ios contracts core termlib fake-tailscale-ssh .github/workflows/ios.yml)
+            if [[ -z "$paths" ]]; then
+              echo "No iOS or shared contract changes. Skipping Swift."
+              exit 0
+            fi
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - name: Test simulator cleanup under SIGKILL
+        if: steps.changes.outputs.run == 'true'
+        shell: bash
+        run: |
+          docker run --rm --network none --volume "$GITHUB_WORKSPACE:/src:ro" \
+            --workdir /src \
+            python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7 \
+            timeout 240 ios/Scripts/test-ci.sh
+
+      - name: Compare the printed sheets with the extractor
+        if: steps.changes.outputs.run == 'true'
+        shell: bash
+        run: |
+          python3 -B ios/Scripts/test_sheets.py prepare "$RUNNER_TEMP/sheets"
+          docker run --rm --network none --user "$(id -u):$(id -g)" --volume "$GITHUB_WORKSPACE:/src:ro" \
+            --volume "$RUNNER_TEMP/sheets:/sheets" --env HOME=/tmp --workdir /src \
+            swift:6.2.4-noble@sha256:0c3cb5ee1d26d362bed002529027e9eda5389bd67319a2bb0734ede78be6e122 \
+            timeout 120 ios/Scripts/test_sheets.sh /sheets
+          python3 -B ios/Scripts/test_sheets.py check "$RUNNER_TEMP/sheets"
+
+      - name: Check the Kotlin discovery test index
+        if: steps.changes.outputs.run == 'true'
+        shell: bash
+        run: |
+          kotlin=core/src/test/kotlin/tech/intrador/tailterm/MachineDirectoryTest.kt
+          awk -f ios/Scripts/directory-tests.awk "$kotlin" | sort > "$RUNNER_TEMP/kotlin"
+          sed -nE 's/^\| `([a-zA-Z0-9_]+)` \|.*/\1/p' contracts/directory.md | sort > "$RUNNER_TEMP/index"
+          diff -u "$RUNNER_TEMP/kotlin" "$RUNNER_TEMP/index"
+
+      - name: Build and test all Swift packages offline on Linux
+        if: steps.changes.outputs.run == 'true'
+        shell: bash
+        run: |
+          python3 -B ios/Scripts/test_packages.py
+          docker run --rm --network none --volume "$GITHUB_WORKSPACE:/src:ro" \
+            --workdir /src \
+            swift:6.2.4-noble@sha256:0c3cb5ee1d26d362bed002529027e9eda5389bd67319a2bb0734ede78be6e122 \
+            bash -euo pipefail -c '
+              swift --version
+              bash contracts/Preview/verify.sh
+              ios/Scripts/test-packages.sh
+            '
+
+
+  simulator:
+    timeout-minutes: 25
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        family: [iPhone, iPad]
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      FAMILY: ${{ matrix.family }}
+      JOB_FOLDER: simulation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          path: simulation/source
+      - name: Build unsigned and run simulator tests
+        # Leave room for cancellation and cleanup before the 25-minute job cutoff.
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          cd "$GITHUB_WORKSPACE/$JOB_FOLDER/source"
+          export TAILTERM_WORK_ROOT="$GITHUB_WORKSPACE/$JOB_FOLDER"
+          ios/Scripts/check.sh "$TAILTERM_WORK_ROOT/results" "$FAMILY"
+      - name: Remove the reserved simulator and the test server even after cancellation
+        if: always()
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          root="$GITHUB_WORKSPACE/$JOB_FOLDER"
+          # The server already ends with check.sh. Its path is unique to this run.
+          pkill -f -- "$root/.*/testserver" || true
+          if [[ -f "$root/source/ios/Scripts/simulator-owner.py" ]]; then
+            python3 "$root/source/ios/Scripts/simulator-owner.py" clean-job "$root"
+          fi
+      - name: Print bounded JPEG contact sheets from synthetic screens
+        shell: bash
+        run: |
+          cd "$GITHUB_WORKSPACE/$JOB_FOLDER"
+          selection=$(cat results/ui-classes)
+          [[ -n $selection ]] || exit 0
+          xcrun swift source/ios/Scripts/contact-sheets.swift "$PWD/results"
+      - name: Save screenshots and build log
+        id: upload
+        if: always()
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: simulator-${{ matrix.family }}
+          path: ${{ env.JOB_FOLDER }}/results
+          retention-days: 7
+          if-no-files-found: error
+      - name: Report missing artifact
+        if: always() && steps.upload.outcome == 'failure'
+        run: |
+          echo "::warning::Falha no envio do artefato. Consulte as folhas de contato no log do job."
+          echo "O envio do artefato falhou. As folhas de contato das telas sintéticas ficam no log após os testes." >> "$GITHUB_STEP_SUMMARY"
+
+  macos:
+    timeout-minutes: 3
+    if: always()
+    needs: simulator
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.simulator.result }}" = success

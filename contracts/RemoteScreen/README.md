@@ -1,0 +1,224 @@
+# Tela remota · RFB em memória
+
+Fatia de alto risco. Todos os IDs abaixo continuam com aceite pendente.
+Os testes reproduzem as conversas de `core/src/test/kotlin/tech/intrador/tailterm/vnc`
+com uma Máquina simulada. Não há rede, arquivo, sincronização da área de transferência ou UI no motor.
+
+## Fronteira de integração
+
+Produção bloqueada até as provas de R17–R20, inclusive T40–T42.
+O adaptador interno de `RemoteScreen.open` consome uma única vez o `VerifiedLink` de
+[PrivateRoute](../PrivateRoute/README.md), da Máquina e da tentativa sobre o canal
+SSH dedicado para 127.0.0.1 na Máquina. Recebe a perda retida desde a abertura e o
+prazo restante, conecta a vigilância e inicia o motor. A interface interna `RFBLink` recebe um fluxo já aberto. A implementação deve
+ler até o limite pedido (vazio significa EOF), escrever a mensagem inteira sem
+reter o buffer, recusar escritas após invalidação e interromper leituras e
+escritas bloqueadas em `close()`. O callback `lost(RouteAttempt, RouteError)`
+invalida o enlace na origem e chama `linkLost(_:)` no ator daquela tentativa.
+A origem registra `loss` antes de liberar leitura ou escrita e conserva o
+valor após fechar. A consulta deve devolver o estado retido sem esperar por
+rede nem por `close()`. Antes de publicar o fim, o ator consulta esse
+registro e resolve a primeira causa na seguinte ordem.
+
+1. `hostKeyMismatch` conhecido prevalece sobre qualquer outra causa, inclusive
+   antes de iniciar ou quando o aviso chega ao ator durante a consulta de
+   `loss` e a resposta dessa consulta já está desatualizada. Não oferece
+   Reconectar.
+2. Uma perda retida (`routeLost`, `identityReplaced`, `machineRemoved`,
+   `timeout` ou `cancelled`) só substitui uma falha genérica de leitura ou
+   escrita (`dropped`) ou o fim do fluxo antes do primeiro byte (`unreachable`).
+   Vale mesmo quando `linkLost` ainda não chegou ao ator. Máquina removida ou
+   identidade substituída não oferece Reconectar.
+3. Nos demais casos vale o primeiro motivo aceito pelo ator. A perda de
+   rota não substitui saída voluntária, fundo, erro de protocolo, senha
+   recusada, cancelamento, prazo esgotado ou excesso de entrada. Sem perda
+   registrada continuam valendo `dropped` e `unreachable` conforme o fluxo.
+
+Estas regras e RL1 a RL8 começam quando `RemoteScreen.open` anexa o fluxo ao
+motor. Uma perda registrada antes desse instante é a primeira causa da
+tentativa: o motor a recebe ao nascer e nenhuma causa própria a substitui,
+salvo a divergência. Antes da entrega vale [Uma só causa](../PrivateRoute/README.md#uma-só-causa).
+
+Nenhum aviso após a publicação altera ou repete o evento final.
+O motor revoga pixels, apaga os buffers, acorda produtores e publica um
+único `closed` **antes** de chamar `link.close()`. A tarefa de fechamento
+ainda pode estar suspensa quando o consumidor receber o fim. O segundo
+`start()` no mesmo ator é ignorado. Não existe inicializador público nem discagem.
+Abertura de canal e classificação de recusa de porta por código e lista fechada
+pertencem a PrivateRoute/Access. Um erro textual do fluxo já aberto só indica queda.
+
+A tentativa mantém um consumidor de `next()` até `closed`. Depois recebe
+`nil`. Uma tarefa cancelada também recebe `nil` ao abandonar sua espera,
+sem consumir o evento. No motor em memória, a tarefa que iniciou o motor
+continua como dona e o substituto pode começar imediatamente. Na visita
+aberta por `RemoteScreen.open`, o consumidor é dono da visita. Cancelar sua
+espera ou descartar a visita encerra o SSH. O aviso
+de disponibilidade apenas acorda as tarefas. O evento, inclusive
+`passwordRequired`, continua na fila até um consumidor ativo retirá-lo.
+A cena, e não a vista, mantém uma única tarefa de `next()` até `closed`. Uma
+tarefa ligada à vista, como `.task`, terminaria com ela ao girar ou recriar a
+janela e derrubaria a visita como `cancelled`, até com a senha pendente.
+A tentativa deve conservar o estado já retirado ao recriar a vista.
+A UI só deve aceitar senha não vazia em `passwordRequired`, entregar suas unidades
+UTF-16 mutáveis a `SecretBuffer` e limpar o campo em todas as saídas. O pacote
+zera o vetor recebido, a chave de oito bytes, o desafio montado e a resposta.
+O desafio de rede não é secreto. Os fragmentos de leitura e cópias do
+chamador, sistema, transporte e provedor de DES ficam fora dessa garantia.
+O adaptador implementa `writeResponse` separadamente. Enquanto espera espaço
+conserva apenas o objeto revogável. Só quando pronto usa `withBytes` para
+entregar os bytes em uma operação síncrona curta, sem bloquear, reter o
+ponteiro ou guardar uma cópia. O fim revoga essa leitura mesmo com escrita
+e fechamento suspensos. O adaptador da rota só preenche o pacote de 16 bytes
+na vez do escritor de Access, depois de conferir a validade do canal. O
+empréstimo termina antes de chamar a escrita bloqueante. Uma entrega já
+feita ao transporte não é reversível. Uma recusa completa já entregue pelo
+servidor prevalece sobre EOF ou queda genérica logo a seguir. Sem resultado
+completo, a queda continua valendo.
+O relatório de arquitetura abrevia a regra como Latin-1. Como em `VncAuth.kt`,
+vale o byte baixo de cada uma das primeiras oito unidades UTF-16, incluindo
+pares substitutos. O vetor vazio testa a primitiva, mas não libera envio.
+
+`connected` indica inicialização completa. A tela ainda precisa esperar o
+primeiro `frame` para mapear toques. `RemoteInput` só representa as mensagens
+de protocolo. Os pixels são `0xFFRRGGBB` em ordem de linhas. O consumidor
+deve soltar quadros antigos. Em qualquer fim o motor descarta o quadro interno e
+o pendente, retira o acesso aos pixels do último `ScreenFrame` entregue e
+deixa apenas o evento final. Ao recebê-lo, a vista deve liberar suas próprias
+cópias. No fundo real, chamar `background()`. No limite são 32 MiB por matriz, até 64 MiB
+para o quadro em edição e o pendente, mais 32 MiB do quadro exibido.
+Esta é uma conta de pixels, não uma medição no aparelho.
+
+## Admissão de entrada com espera
+
+`await screen.admit(batch)` recebe os valores `RemoteInput` de um evento. Cada
+chamada aguarda a admissão de todo o seu lote. Se o escritor estiver lento,
+a chamada fica suspensa na primeira transição que não cabe. O escritor utiliza
+a vaga liberada para atender o primeiro lote em espera antes de ceder o ator.
+A ordem é a de chegada ao ator. Só há um escritor e até 256 entradas na fila
+RFB. Os lotes suspensos conservam seus próprios dados até a admissão ou o fim.
+A tela usa [ControlAttempt](../RemoteControl/README.md). O emissor da tentativa
+espera a admissão e mantém a ordem. Os callbacks locais continuam atendidos.
+A rotação não cancela esse emissor. Não registrar nem persistir lotes.
+
+`true` indica que o motor terminou de tratar o lote pelas regras de entrada.
+Movimentos ainda podem ser combinados ou descartados, e posições inválidas
+continuam ignoradas. Não é confirmação de escrita nem de recepção pela Máquina.
+`false` indica que não há tentativa ativa ou que o envio não se completou.
+Não reenviar o lote. Parte dele pode ter sido escrita. Cancelar a tarefa de admissão, inclusive já cancelada na entrada ou
+durante a entrega da confirmação, pode encerrar a tentativa como `cancelled`.
+Cancelar enquanto espera espaço sempre encerra a tentativa sem Reconectar para não continuar após uma
+pressão sem soltura. Qualquer fim descarta o restante e libera todos os
+produtores em espera. Para a última soltura antes de sair ou ir ao fundo,
+`admit(batch, waitForSpace: false)` só aceita o lote se puder admiti-lo por
+inteiro de imediato, sem ultrapassar outra chamada. Nunca adiar o fechamento
+para esperar a escrita.
+
+O método original `send` permanece imediato. Continua encerrando por
+`inputOverflow` quando não há como acomodar uma transição sem perder outra.
+Usar a mesma via com espera para toda a entrada de Controle. Não misturar
+produtores de `send` com os de `admit` na mesma tentativa. Os testes originais
+`coalescesOnlyConsecutiveMoves`, `evictsMotionForKeyAndButtonRelease` e
+`saturationAndLossAbortBlockedWrites` conferem a junção de movimentos, a
+preferência por transições e o excesso com as 256 vagas ocupadas em `send`.
+
+`admissionIsFIFOAcrossBatches`, `terminationWakesEveryAdmission` e
+`admissionNeedsConnectionAndRetainsMotionPolicy` exercitam essa fronteira.
+Os dois primeiros ordenam as chamadas no próprio ator com `Task.immediate`
+no Linux e nos SDKs Apple 26.
+
+## Provas da segunda rodada
+
+| Condição | Teste Linux |
+| --- | --- |
+| RL1 · Perda antes de erro ou EOF, no início e depois de exibir uma imagem | `retainedRouteLossBeforeReadFailure` |
+| RL2 · Perda antes de falhar a escrita da resposta de senha ou da entrada conectada | `retainedRouteLossBeforeWriteFailure` |
+| RL3 · Causas próprias preservadas com perda já registrada ou durante o fechamento | `retainedRouteLossKeepsSpecificEnds`, `lateRouteLossKeepsFirstCause` |
+| RL4 · Divergência conhecida prevalece e impede repetir | `retainedMismatchOverridesOtherEnds`, `mismatchReportedBeforePublicationWins`, `mismatchTakesPrecedenceAndCannotRetry` |
+| RL5 · Avisos posteriores à publicação não trocam nem repetem o fim | `delayedLossCannotReplaceOrRepeatEnd` |
+| RL6 · Consumidor recebe a perda de rota com fechamento bloqueado | `terminalPrecedesStalledClose` |
+| RL7 · Erro ou EOF sem perda registrada | `readFailureWithoutRetainedLoss` |
+| RL8 · Ignorar a rota, tratar só queda genérica, adotar qualquer perda ou fechar antes de publicar | [Mutações isoladas](mutations.py) |
+| Identidade substituída, Máquina removida, prazo e cancelamento retidos | `retainedVisitReasonsOnlyExplainGenericFailures` |
+| Todos os pares de causas com a tela aberta, em cada fase | `everyPairOfCausesWithTheScreenOpen` |
+| Entrega do enlace, com a perda antes e depois | `theHandoffIsWhereTheMotorBeginsToDecide` |
+| Recusa com perda de SSH e fechamento preso | `rejectionPrecedesBlockedSSHRelease` |
+| Espera cancelada, consumidor recriado e senha | `cancelledWaitLeavesPasswordForReplacement` |
+| Fim independente do fechamento e limpeza com escrita parada | `terminalPrecedesStalledClose`, `authenticationWipesBeforeTransportReturns` |
+| Relógio de produção sem tráfego | `productionDeadlineInterruptsBlockedRead` |
+| Último pixel Raw ou cabeçalho de atualização vazia após o fim | `readCompletingAfterCloseCannotPublishPixels` |
+
+As provas de precedência usam barreiras no enlace simulado. Ele registra a
+perda antes de liberar uma operação por vez, inclusive quando já há bytes ou
+EOF para entregar. Na escrita conectada a leitura continua presa até fechar.
+Em RL6 o consumidor consulta a fila assim que o enlace entra em `close()`,
+antes de permitir o retorno. Nenhuma dessas provas depende de atraso real.
+
+Rodar `python3 contracts/RemoteScreen/mutations.py RemoteScreen RemoteControl`
+na raiz. O roteiro usa cópias temporárias, exige as suítes verdes antes e
+depois e confere a falha do teste escolhido para cada defeito isolado.
+Erro de compilação ou prazo esgotado não conta como detecção. A prova de
+limpeza só recebe a categoria e o resultado da comparação com zero.
+Faltam no Mac CommonCrypto, o adaptador real e o fechamento do canal
+sob carga. No aparelho verificar ciclo de cena, descarte de cópias e
+miniaturas, troca de consumidor e apresentação única da senha.
+
+## Mapa de aceite
+
+S1 pede capturas dos estados e dos motivos de encerramento. S6 pede que a senha
+não reapareça após falha, rotação, saída ou segundo plano, inclusive na miniatura.
+T31 cobre a parte do prazo e da perda após a abertura, T32 a autenticação e
+T33 os limites, quadros e fila.
+
+| ID | Design | Testes no Linux | Falta em Mac ou aparelho |
+| --- | --- | --- | --- |
+| P-152 | S1 | `versionsAndSecurityStyles`, `refusesOtherSecurityAndMalformedVersions` | Negociação com Compartilhamento de Tela autorizado e avisos sem repetir. |
+| P-153 | S1 | `refusesOtherSecurityAndMalformedVersions`, `versionsAndSecurityStyles` | Confirmar oferta do tipo 2 e títulos de recusa. |
+| P-154 | S1, S6 | `passwordOnlyOnceAfterFullChallenge`, `oneTerminalEventPerAttempt` | Campo mascarado, rotação, saída, fundo, restauração e miniaturas. |
+| P-155 | S6 | `challengeVectors`, `publishedDESBlocks` | Executar os mesmos vetores no SDK Apple, inspecionar memória e logs. |
+| P-156 | S1, S6 | `passwordOnlyOnceAfterFullChallenge`, `inputRequiresCompleteInitialization` | Recusa e repetição com campo novo. |
+| P-157 | S1 | `kotlinFramesAndClientSetup`, `copyOverlapsBothAxes`, `rawChunkAcrossRows` | Confirmar Raw e CopyRect no Mac e cores em iPhone e iPad. |
+| P-158 | S1 | `serverInitLimits`, `rectangleLimitsAndAtomicUpdates`, `everyTruncationIsTerminal`, `seededMalformedStreams` | Erros visíveis e pressão de memória. |
+| P-159 | S1 | `discardBellAndBoundedCutText` | Conferir isolamento da área de transferência no app integrado. |
+| P-160 | S1 | `onlyLatestCompleteFramePending`, `kotlinFramesAndClientSetup` | Medir RAM, cópias do desenho e descarte na perda real. |
+| P-161 | S1 | `inputRequiresCompleteInitialization`, `kotlinFramesAndClientSetup` | Aviso até a primeira imagem, teclado, desconexão e VoiceOver. |
+
+A segunda parte dos critérios finais acrescenta `mismatchTakesPrecedenceAndCannotRetry`
+(antes de iniciar, durante a senha e com imagem), `transportTextCannotClassifyPortOrPolicy`,
+`onlyLatestCompleteFramePending` (sentinela e quadro pendente) e
+`lateSubmissionCannotAnswerAnotherMachine`. A comprovação da causa SSH real e
+da limpeza da imagem renderizada continua pendente.
+
+Transversais a T31–T33, `expiredBudgetNeverStartsRFB`, `remainingBudgetPausesOnlyForPassword`,
+`deadlineInterruptsReadAndWrite`, `lossBeforeStartPreventsVersionReply` e
+`oneTerminalEventPerAttempt` exercitam o relógio e o encerramento.
+`coalescesOnlyConsecutiveMoves`, `evictsMotionForKeyAndButtonRelease` e
+`saturationAndLossAbortBlockedWrites` bloqueiam o escritor. A rota SSH está em
+[PrivateRoute](../PrivateRoute/README.md) e a entrada em
+[RemoteControl](../RemoteControl/README.md). O app segue sem acesso à rota
+até T41 e T42.
+
+## DES e reprodução
+
+A autenticação VNC clássica usa DES em ECB sem preenchimento em dois blocos.
+Isso não cifra a tela. A única chamada fica atrás de `CVNC`, sem copiar código
+de terceiros nem baixar dependências.
+
+- Linux usa a [API EVP de libcrypto](https://docs.openssl.org/3.0/man3/EVP_des_cbc/)
+  do OpenSSL 3, [Apache-2.0](https://github.com/openssl/openssl/blob/openssl-3.0/LICENSE.txt).
+  Liga diretamente a `libcrypto.so.3`. Sem cabeçalhos de desenvolvimento usa
+  declarações de tipos opacos da mesma ABI. `EVP_des_ede_ecb` com as duas chaves
+  iguais produz DES simples e dispensa carregar o provedor legado. A chave
+  repetida e os blocos temporários são limpos após a chamada.
+- iOS usa [CCCrypt de CommonCrypto](https://github.com/apple-oss-distributions/CommonCrypto/blob/main/include/CommonCryptor.h)
+  do sistema. O cabeçalho publicado indica Apple Public Source License 2.0.
+  Compilação e execução no SDK Apple continuam pendentes.
+- [Vetores DES publicados](https://github.com/golang/go/blob/go1.23.0/src/crypto/des/des_test.go)
+  de chave zero, blocos zero e FF. Os demais resultados vêm de
+  `FakeVncServer.kt`, `VncSessionTest.kt` e, para os dois casos Unicode
+  adicionais, de `openssl enc -des-ecb -nopad -provider legacy` com o desafio
+  de 00 a 0f e chaves sintéticas 8246c60000000000 e bc00000000000000.
+
+```sh
+swift test -j 2 --package-path ios/Packages/RemoteScreen \
+  -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
+```

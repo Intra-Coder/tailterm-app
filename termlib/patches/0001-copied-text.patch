@@ -1,0 +1,56 @@
+Copy what was selected: keep the space where a line wrapped and the first line's indentation.
+
+termlib trimmed every row, wrapped ones included, and then the whole text. Blank rows around the
+text and the padding after a line still go. The native library reports a column left empty by a wide
+character that did not fit as a space; before such a character one blank last column is dropped, so
+a real space in exactly that column is lost.
+
+Not reported upstream.
+
+diff --git a/lib/src/main/java/org/connectbot/terminal/SelectionManager.kt b/lib/src/main/java/org/connectbot/terminal/SelectionManager.kt
+index 9730a7b..5d82f38 100644
+--- a/lib/src/main/java/org/connectbot/terminal/SelectionManager.kt
++++ b/lib/src/main/java/org/connectbot/terminal/SelectionManager.kt
+@@ -486,13 +486,16 @@ internal class SelectionManager {
+                 val line = getSnapshotLine(snapshot, row)
+ 
+                 if (line == null) continue
++                // The text goes on in the next row, so a space at the wrap is content, not padding.
++                val continues = row < maxRow && line.softWrapped
++                // A wide character that did not fit leaves the last column empty, which reads as a space.
++                val gap = if (continues && getSnapshotLine(snapshot, row + 1)?.cells?.firstOrNull()?.width == 2) " " else ""
+ 
+                 when (mode) {
+                     SelectionMode.LINE -> {
+-                        // Build line text and trim trailing whitespace.
+-                        val lineText = line.text.trimEnd()
+-                        append(lineText)
+-                        if (row < maxRow && !line.softWrapped) append('\n')
++                        // Trailing whitespace pads the row unless the line continues.
++                        append(if (continues) line.text.removeSuffix(gap) else line.text.trimEnd())
++                        if (row < maxRow && !continues) append('\n')
+                     }
+ 
+                     SelectionMode.CHARACTER, SelectionMode.WORD -> {
+@@ -505,16 +508,16 @@ internal class SelectionManager {
+                             else -> line.cells.size - 1
+                         }
+ 
+-                        // Build line text and trim trailing whitespace
+-                        val lineText = line.cells.text(startCol.coerceIn(0, line.cells.size), (endCol + 1).coerceIn(startCol.coerceIn(0, line.cells.size), line.cells.size)).trimEnd()
+-                        append(lineText)
+-                        if (row < maxRow && !line.softWrapped) append('\n')
++                        val lineText = line.cells.text(startCol.coerceIn(0, line.cells.size), (endCol + 1).coerceIn(startCol.coerceIn(0, line.cells.size), line.cells.size))
++                        // Trailing whitespace pads the row unless the line continues.
++                        append(if (continues) lineText.removeSuffix(gap) else lineText.trimEnd())
++                        if (row < maxRow && !continues) append('\n')
+                     }
+ 
+                     SelectionMode.NONE -> {}
+                 }
+             }
+-        }.trim()
++        }.trimEnd().trimStart('\n') // Blank rows around the text go; its first line keeps its indentation.
+     }
+ 
+     fun isCellSelected(row: Int, col: Int, line: TerminalLine? = null): Boolean {

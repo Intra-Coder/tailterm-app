@@ -1,0 +1,36 @@
+#if TAILTERMTEST && targetEnvironment(simulator)
+@testable import Machines
+import XCTest
+@testable import Tailterm
+
+@MainActor
+final class ConnectionScenesTests: XCTestCase {
+    private func scene() throws -> UIWindowScene {
+        try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+    }
+
+    /// The window that asked was closed. Mostrar opens nothing in its place, and the page stays.
+    func testMostrarNeverCreatesAWindow() async throws {
+        let scenes = ConnectionScenes()
+        let waiting = ConnectionWindow(example: Machine(manual: "aurora"), phase: .connecting, elsewhere: true)
+        scenes.keep(try scene(), for: waiting)
+        let before = UIApplication.shared.openSessions
+        scenes.showAsker(of: waiting)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(UIApplication.shared.openSessions, before)
+        XCTAssertNotNil(waiting.elsewhere)
+        XCTAssertFalse(waiting.showFailed)
+    }
+
+    func testAClosedWindowLeavesItsPage() throws {
+        let scenes = ConnectionScenes()
+        let window = ConnectionWindow(example: Machine(manual: "aurora"), phase: .connecting)
+        let scene = try scene()
+        scenes.keep(scene, for: window)
+        scenes.closed(ObjectIdentifier(self))
+        XCTAssertNotNil(window.machine)
+        scenes.closed(ObjectIdentifier(scene))
+        XCTAssertNil(window.machine)
+    }
+}
+#endif

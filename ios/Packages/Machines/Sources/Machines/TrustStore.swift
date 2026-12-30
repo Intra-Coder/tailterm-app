@@ -1,0 +1,243 @@
+import Foundation
+import Synchronization
+
+/// One writer per process. No suspension between rereading the installation,
+/// checking a binding and replacing the complete record.
+public actor TrustStore {
+    private let queue = DiskQueue("tailterm.trust")
+    public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+    private static let process = Mutex<TrustStore?>(nil)
+
+    public static func shared(
+        storage: any TrustStorage, directory: URL? = nil, manual: any MachineStore<[String]>, cache: any MachineCacheStorage,
+        unlocked: @escaping @Sendable () -> Bool, hasDrafts: @escaping @Sendable () throws -> Bool
+    ) -> TrustStore {
+        process.withLock { owner in
+            if let owner { return owner }
+            let store = TrustStore(adapter: storage, directory: directory, manual: manual, cache: cache, unlocked: unlocked, hasDrafts: hasDrafts)
+            owner = store
+            return store
+        }
+    }
+
+    let cache: DiscoveryCache
+    let manual: any MachineStore<[String]>
+    let checkpoint: @Sendable (ResetCheckpoint) throws -> Void
+    var registrationRevision = UUID()
+    var lastStatus: RecoveryStatus?
+    var recoveryObservers: [UUID: AsyncStream<RecoveryStatus>.Continuation] = [:]
+    var eventObservers: [UUID: AsyncStream<TrustEvent>.Continuation] = [:]
+
+    let storage: any TrustStorage
+    let registrations: MachineRegistrations
+    var generation = UUID()
+    var versions: [MachineID: UUID] = [:]
+    var closed: Set<UUID> = []
+    struct PendingWrite {
+        let expected: Data
+        let changed: Set<MachineID>
+        let release: Set<MachineID>
+        let clearAutomatic: Set<MachineID>
+    }
+    var pendingWrite: PendingWrite?
+    var orphanFailure = false
+    var registrationBarrier = false
+    var needsRefresh: Set<MachineID> = []
+    // A replacement may be published by another Seed while this query is suspended.
+    var nextQuery: UInt64 = 0
+    var latestAnswer: UInt64 = 0
+    var publication: Publication?
+    var failedAutomatic: [MachineID: AutomaticFailure] = [:]
+    var firstQuestion: TrustAttempt?
+    public var pendingSeed: (machine: MachineID, scene: UUID)? {
+        firstQuestion.map { ($0.machine, $0.scene) }
+    }
+
+    var retryRequired = false
+    var questions: [QuestionKey: Question] = [:]
+
+    struct Binding: Equatable {
+        let attempt: TrustAttempt
+        let version: UUID?
+        let key: HostKeyBlob
+    }
+
+    enum Action {
+        case seed(Binding), identity(Binding), query(Binding, UInt64)
+        case replace(TrustAttempt, UUID, UUID?)
+        case reset(UUID, Inspection)
+    }
+
+    struct Grant {
+        let scene: UUID
+        let expires: ContinuousClock.Instant
+        let action: Action
+    }
+    private var grants: [UUID: Grant] = [:]
+
+    package init(
+        adapter: any TrustStorage, directory: URL?, manual: any MachineStore<[String]>,
+        cache: (any MachineCacheStorage)? = nil, unlocked: @escaping @Sendable () -> Bool = { false },
+        hasDrafts: @escaping @Sendable () throws -> Bool,
+        checkpoint: @escaping @Sendable (ResetCheckpoint) throws -> Void = { _ in }
+    ) {
+        self.storage = adapter
+        self.manual = manual
+        self.cache = DiscoveryCache(cache)
+        self.checkpoint = checkpoint
+        registrations = MachineRegistrations(directory: directory, storage: adapter, manual: manual, unlocked: unlocked, hasDrafts: hasDrafts)
+    }
+
+    package init(testing adapter: any TrustStorage, registrations: MachineRegistrations,
+                 manual: any MachineStore<[String]>, cache: (any MachineCacheStorage)? = nil) {
+        storage = adapter
+        self.manual = manual
+        self.cache = DiscoveryCache(cache)
+        self.registrations = registrations
+        checkpoint = { _ in }
+    }
+
+    func read() throws(TrustError) -> TrustSnapshot {
+        switch state() {
+        case .unavailableNow: throw pendingWrite == nil && !registrationBarrier ? .unavailableNow : .published
+        case .corrupt: throw .corrupt
+        case .absent: return TrustSnapshot()
+        case .present(let snapshot): return snapshot
+        }
+    }
+
+    private func reconcile(_ write: PendingWrite, with actual: TrustContainer?) {
+        guard actual?.record == .verified(write.expected) else {
+            // Do not infer publication from an error code alone.
+            needsRefresh.formUnion(write.changed.union(write.release))
+            return
+        }
+        needsRefresh.subtract(write.release)
+        for id in write.clearAutomatic { failedAutomatic[id] = nil }
+    }
+
+    /// The actor holds the writer exclusion throughout replacement, reread
+    /// and reconciliation. The disk version cannot authorize an opening
+    /// until a later operation has completed its directory barrier.
+    func save(_ value: TrustSnapshot, changed: Set<MachineID>, release: Set<MachineID> = [],
+              clearAutomatic: Set<MachineID> = []) throws(TrustError) {
+        var record = value
+        record.needsRefresh = []
+        guard let bytes = try? record.encoded() else { throw .writeFailed }
+        do { try storage.replace(bytes) }
+        catch DurableFile.Failure.published {
+            invalidateOpenings()
+            let pending = PendingWrite(expected: bytes, changed: changed, release: release,
+                                       clearAutomatic: clearAutomatic.union(release))
+            pendingWrite = pending
+            reconcile(pending, with: try? storage.read())
+            _ = announce(.synchronizationPending)
+            throw .published
+        } catch { throw .writeFailed }
+        for id in changed { versions[id] = UUID() }
+    }
+
+    func readAfterBarrier() throws -> TrustContainer {
+        guard let pending = pendingWrite else { return try storage.read() }
+        try storage.synchronize()
+        let current = try storage.read()
+        reconcile(pending, with: current)
+        pendingWrite = nil
+        return current
+    }
+
+    public func begin(for machine: MachineID, scene: UUID) throws(TrustError) -> TrustAttempt {
+        try active(scene)
+        _ = try read()
+        do { try registrations.register([machine]) }
+        catch .published { invalidateOpenings(); throw .published }
+        guard let epoch = try registrations.lookup(machine) else { throw .unavailableNow }
+        return TrustAttempt(machine: machine, epoch: epoch, scene: scene, generation: generation)
+    }
+
+    func active(_ scene: UUID) throws(TrustError) {
+        guard !Task.isCancelled else { throw .cancelled }
+        guard !closed.contains(scene) else { throw .stale }
+    }
+
+    func validate(_ attempt: TrustAttempt) throws(TrustError) {
+        try active(attempt.scene)
+        try validateRegistration(attempt)
+    }
+
+    func validateRegistration(_ attempt: TrustAttempt) throws(TrustError) {
+        guard attempt.generation == generation, try registrations.lookup(attempt.machine) == attempt.epoch else {
+            throw .stale
+        }
+    }
+
+    func current(_ attempt: TrustAttempt) throws(TrustError) -> TrustSnapshot {
+        try validate(attempt)
+        let record = try read()
+        guard !record.blocked(attempt.machine) else { throw .blocked }
+        return record
+    }
+
+    func recheck(_ binding: Binding) throws(TrustError) -> TrustSnapshot {
+        guard versions[binding.attempt.machine] == binding.version else { throw .stale }
+        return try current(binding.attempt)
+    }
+
+    public func origin(of key: HostKeyBlob, for attempt: TrustAttempt) throws(TrustError) -> TrustOrigin? {
+        let record = try current(attempt)
+        guard let pins = record.pins[attempt.machine] else { return nil }
+        guard let origin = pins[key] else { throw .mismatch(key.display) }
+        return origin
+    }
+
+    func issue(_ action: Action, scene: UUID) -> UUID {
+        let now = storage.instant
+        grants = grants.filter { $0.value.expires > now }
+        let id = UUID()
+        grants[id] = Grant(scene: scene, expires: now + .seconds(300), action: action)
+        return id
+    }
+
+    func consume(_ id: UUID) throws(TrustError) -> Action {
+        guard let grant = grants.removeValue(forKey: id), grant.expires > storage.instant else { throw .stale }
+        try active(grant.scene)
+        return grant.action
+    }
+
+    public func invalidate(_ ticket: SeedTicket) { grants[ticket.id] = nil }
+
+    public func close(scene: UUID) {
+        closed.insert(scene)
+        grants = grants.filter { $0.value.scene != scene }
+        if firstQuestion?.scene == scene { firstQuestion = nil }
+        cancelQuestions(scene: scene)
+    }
+
+    func invalidateOpenings() {
+        generation = UUID()
+        grants.removeAll()
+        versions.removeAll()
+        publication = nil
+        firstQuestion = nil
+        retryRequired = false
+        cancelQuestions()
+        emit(.reset)
+    }
+
+    /// The removal coordinator owns cleanup. Invalidate outstanding publications
+    /// too, since an in-flight answer can contain this Machine as a peer.
+    package func invalidateForRemoval(_ attempt: TrustAttempt) throws(TrustError) {
+        try validate(attempt)
+        do { try registrations.remove(attempt) }
+        catch .published { invalidateOpenings(); throw .published }
+        // Removing the epoch does not erase the old pins. Keep a failed
+        // rotation blocked until a valid publication or atomic pin cleanup.
+        versions[attempt.machine] = UUID()
+        grants = grants.filter { if case .query = $0.value.action { false } else { true } }
+        publication = nil
+        if firstQuestion?.machine == attempt.machine { firstQuestion = nil }
+        cancelQuestions(machine: attempt.machine)
+        emit(.removed(attempt.machine))
+    }
+}

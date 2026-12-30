@@ -1,0 +1,8 @@
+<resources>
+    <string name="session_status_connecting">Conectando</string>
+    <string name="session_status_connected">Conectada</string>
+    <string name="session_status_ended">Encerrada</string>
+    <string name="session_close_tab_title">Fechar a aba?</string>
+    <string name="session_close_tab_warning">A sessão em %1$s será encerrada e os comandos em execução podem ser interrompidos.</string>
+    <string name="session_close_tab_cancel">Cancelar</string>
+</resources>

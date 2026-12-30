@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- "Teclas extras" (#59): choosing and ordering the keys under the terminal. -->
+<resources>
+    <string name="extra_keys_settings">Teclas extras</string>
+    <string name="extra_keys_explanation">Escolha as teclas mostradas sob o terminal e arraste para mudar a ordem. Vale para todas as sessões.</string>
+    <string name="extra_keys_more">Mais opções</string>
+    <string name="extra_keys_restore_default">Restaurar padrão</string>
+    <string name="extra_keys_last_shown">Pelo menos uma tecla fica visível</string>
+    <string name="extra_keys_storage_error">Não foi possível salvar as teclas no telefone. Tente de novo.</string>
+    <string name="extra_keys_cap_arrows">←↑↓→</string>
+    <string name="extra_keys_name_escape">Esc</string>
+    <string name="extra_keys_name_ctrl">Ctrl</string>
+    <string name="extra_keys_name_alt">Alt</string>
+    <string name="extra_keys_name_tab">Tab</string>
+    <string name="extra_keys_name_arrows">Setas</string>
+    <string name="extra_keys_name_paste">Colar</string>
+</resources>

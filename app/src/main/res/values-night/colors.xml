@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The dark mode of the window colours in values/colors.xml. -->
+<resources>
+    <color name="app_background">#0D1015</color>
+    <bool name="app_dark_system_bar_icons">false</bool>
+</resources>

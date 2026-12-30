@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The launch screen's icon: the mark of ic_launcher_foreground.xml alone, over the window's plain
+    background, in colours that follow the mode as that background does. An icon without a
+    background of its own is 288 dp and must fit a circle 192 dp wide, 72 of this viewport's 108
+    units: https://developer.android.com/develop/ui/views/launch/splash-screen
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp"
+    android:height="288dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M34,37L51,50L34,63"
+        android:strokeWidth="8"
+        android:strokeColor="@color/art_splash_chevron"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M44,73H63C75,73 78,60 69,56"
+        android:strokeWidth="8"
+        android:strokeColor="@color/art_splash_tail"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

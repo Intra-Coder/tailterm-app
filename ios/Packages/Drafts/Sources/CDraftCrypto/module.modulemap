@@ -1,0 +1,1 @@
+module CDraftCrypto [system] { header "crypto.h" export * }

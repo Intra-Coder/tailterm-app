@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Tailterm's mark, "Cauda", as the owner approved it: the shell prompt whose cursor curls into a
+    tail. Everything, strokes included, stays inside the 66 dp safe zone. ic_launcher_monochrome.xml,
+    ic_notification.xml and art_splash_mark.xml repeat these two paths; change them together.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:pathData="M34,37L51,50L34,63"
+        android:strokeWidth="8"
+        android:strokeColor="@color/art_mark_chevron"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M44,73H63C75,73 78,60 69,56"
+        android:strokeWidth="8"
+        android:strokeColor="@color/art_mark_tail"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

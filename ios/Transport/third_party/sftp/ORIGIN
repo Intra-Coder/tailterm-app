@@ -1,0 +1,6 @@
+# github.com/pkg/sftp, BSD-2-Clause (LICENSE). Read by prepare.sh.
+module=github.com/pkg/sftp
+version=v1.13.13
+origin_sum=h1:lfbNTnT3zEilT8XxmwBBb5sdqJJBTunll5OVNCZPwrs=
+origin_zip=83005cc2156ae435f0ba5b8a4125868467f6f0eab78c53e15b3ab5ee084c7fe5
+patched_tree=d06b04e0ce4d78264da97e3076ba1d1319a761c7e7cbbda40d9dd53d3cd5c248

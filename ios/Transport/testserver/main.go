@@ -1,0 +1,246 @@
+// Command testserver is an SSH server with invented behaviour for the tests of the
+// iOS app. It listens only on 127.0.0.1, on ports the system chooses, with keys
+// that exist only in its memory. It does not use or touch the computer's own SSH.
+//
+// Each port is one behaviour. Their numbers go to standard output as one line of
+// JSON. The server ends when its standard input does, so it cannot outlive whoever
+// started it, even one that was killed.
+package main
+
+import (
+	"bytes"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"io"
+	"log"
+	"net"
+	"os"
+	"sync"
+	"time"
+
+	"golang.org/x/crypto/ssh"
+)
+
+const (
+	lifetime = 40 * time.Minute // if standard input never ends
+	page     = "https://login.tailscale.com/a/exemplo"
+)
+
+// gate holds the logins that wait for an approval.
+type gate struct {
+	mu      sync.Mutex
+	waiting map[chan bool]bool
+}
+
+// enter comes before the banner, so an answer to the banner always finds the login here.
+func (g *gate) enter() chan bool {
+	answer := make(chan bool, 1)
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.waiting[answer] = true
+	return answer
+}
+
+func (g *gate) wait(answer chan bool, gone <-chan struct{}) bool {
+	defer func() { g.mu.Lock(); delete(g.waiting, answer); g.mu.Unlock() }()
+	select {
+	case granted := <-answer:
+		return granted
+	case <-gone:
+		return false
+	}
+}
+
+func (g *gate) decide(granted bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for answer := range g.waiting {
+		answer <- granted
+		delete(g.waiting, answer)
+	}
+}
+
+type behaviour struct {
+	keys   []ssh.Signer // the first connection gets the first key, all others the last
+	login  func(banner func(string), gone <-chan struct{}) error
+	served int
+	mu     sync.Mutex
+}
+
+func (b *behaviour) key() ssh.Signer {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	key := b.keys[min(b.served, len(b.keys)-1)]
+	b.served++
+	return key
+}
+
+func main() {
+	log.SetFlags(0)
+	time.AfterFunc(lifetime, func() { os.Exit(0) })
+	approvals := &gate{waiting: map[chan bool]bool{}}
+	home, other := newKey(), newKey()
+	refusal := errors.New("refused")
+	open := func(func(string), <-chan struct{}) error { return nil }
+	refuse := func(text string) func(func(string), <-chan struct{}) error {
+		return func(banner func(string), _ <-chan struct{}) error {
+			if text != "" {
+				banner(text)
+			}
+			return refusal
+		}
+	}
+	ports := map[string]int{
+		"open":     listen(&behaviour{keys: []ssh.Signer{home}, login: open}),
+		"changing": listen(&behaviour{keys: []ssh.Signer{home, other}, login: open}),
+		"refused":  listen(&behaviour{keys: []ssh.Signer{home}, login: refuse("")}),
+		// Texts of Tailscale SSH, from its public code.
+		"policy": listen(&behaviour{keys: []ssh.Signer{home},
+			login: refuse("tailscale: tailnet policy does not permit you to SSH to this node\n")}),
+		"approval": listen(&behaviour{keys: []ssh.Signer{home}, login: func(banner func(string), gone <-chan struct{}) error {
+			answer := approvals.enter()
+			banner("# Tailscale SSH requires an additional check.\n# To authenticate, visit: " + page + "\n")
+			if !approvals.wait(answer, gone) {
+				return refusal
+			}
+			banner("# Authentication checked with Tailscale SSH.\n")
+			return nil
+		}}),
+		"grant": signal(func() { approvals.decide(true) }),
+		"deny":  signal(func() { approvals.decide(false) }),
+		"down":  down(),
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(ports); err != nil {
+		log.Fatal(err)
+	}
+	io.Copy(io.Discard, os.Stdin)
+}
+
+func newKey() ssh.Signer {
+	_, secret, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		log.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromSigner(secret)
+	if err != nil {
+		log.Fatal(err)
+	}
+	return signer
+}
+
+func accept(each func(net.Conn)) int {
+	l, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		log.Fatal(err)
+	}
+	go func() {
+		for {
+			conn, err := l.Accept()
+			if err != nil {
+				log.Fatal(err)
+			}
+			go each(conn)
+		}
+	}()
+	return l.Addr().(*net.TCPAddr).Port
+}
+
+// signal acts on every connection it receives, with no protocol.
+func signal(act func()) int {
+	return accept(func(conn net.Conn) { act(); conn.Close() })
+}
+
+func listen(b *behaviour) int {
+	return accept(func(conn net.Conn) { defer conn.Close(); serve(conn, b) })
+}
+
+// watched reports when the client leaves, which the login has no other way to see.
+type watched struct {
+	net.Conn
+	once sync.Once
+	gone chan struct{}
+}
+
+func (w *watched) Read(b []byte) (int, error) {
+	n, err := w.Conn.Read(b)
+	if err != nil {
+		w.once.Do(func() { close(w.gone) })
+	}
+	return n, err
+}
+
+func serve(raw net.Conn, b *behaviour) {
+	conn := &watched{Conn: raw, gone: make(chan struct{})}
+	var before ssh.ServerPreAuthConn
+	config := &ssh.ServerConfig{
+		NoClientAuth:        true,
+		PreAuthConnCallback: func(c ssh.ServerPreAuthConn) { before = c },
+		NoClientAuthCallback: func(ssh.ConnMetadata) (*ssh.Permissions, error) {
+			return nil, b.login(func(text string) { before.SendAuthBanner(text) }, conn.gone)
+		},
+		// With no other method to list, x/crypto closes instead of refusing. The app never tries this one.
+		PasswordCallback: func(ssh.ConnMetadata, []byte) (*ssh.Permissions, error) {
+			return nil, errors.New("refused")
+		},
+	}
+	config.AddHostKey(b.key())
+	server, channels, requests, err := ssh.NewServerConn(conn, config)
+	if err != nil {
+		return
+	}
+	defer server.Close()
+	go func() { // keepalives only need an answer
+		for r := range requests {
+			r.Reply(false, nil)
+		}
+	}()
+	for offered := range channels {
+		if offered.ChannelType() != "session" {
+			offered.Reject(ssh.UnknownChannelType, "")
+			continue
+		}
+		ch, asked, err := offered.Accept()
+		if err != nil {
+			return
+		}
+		go session(ch, asked)
+	}
+}
+
+// session echoes what a shell receives, until a Ctrl-D. The connection outlives the
+// shell. No command ever runs on this computer.
+func session(ch ssh.Channel, requests <-chan *ssh.Request) {
+	for r := range requests {
+		switch r.Type {
+		case "pty-req", "env", "window-change":
+			r.Reply(true, nil)
+		case "shell":
+			r.Reply(true, nil)
+			go func() {
+				io.WriteString(ch, "tailterm\r\n")
+				echo(ch)
+				ch.SendRequest("exit-status", false, make([]byte, 4))
+				ch.Close()
+			}()
+		default:
+			r.Reply(false, nil)
+		}
+	}
+}
+
+func echo(ch ssh.Channel) {
+	buffer := make([]byte, 32<<10)
+	for {
+		n, err := ch.Read(buffer)
+		end := bytes.IndexByte(buffer[:n], 4)
+		if end >= 0 {
+			n = end
+		}
+		ch.Write(buffer[:n])
+		if err != nil || end >= 0 {
+			return
+		}
+	}
+}

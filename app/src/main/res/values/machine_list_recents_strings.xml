@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Machine list's recent Machines, search and launcher shortcuts (#57). -->
+<resources>
+    <string name="machines_recent_section">Recentes</string>
+    <!-- %1$d: how many Machines the list has. -->
+    <string name="machines_all_section">Todas as máquinas · %1$d</string>
+    <string name="machines_search_action">Buscar máquina</string>
+    <string name="machines_search_hint">Buscar pelo nome</string>
+    <string name="machines_search_close">Fechar a busca</string>
+    <string name="machines_search_clear">Limpar a busca</string>
+    <string name="machines_search_none">Nenhuma máquina com “%1$s” no nome.</string>
+    <!-- A launcher shortcut's long label: the short one is the Machine's name alone. -->
+    <string name="machine_shortcut_long_label">Abrir sessão em %1$s</string>
+    <!-- A shortcut, pinned or still offered, whose Machine left the list. -->
+    <string name="machine_shortcut_missing">%1$s não está mais na lista de máquinas.</string>
+    <!-- A shortcut tapped while the File browser, a settings screen or a sheet is open: nothing
+         there is closed for it, and the Session opens once the owner leaves it. -->
+    <string name="machine_shortcut_waiting">A sessão em %1$s abre quando você fechar esta tela.</string>
+</resources>

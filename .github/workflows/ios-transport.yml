@@ -1,0 +1,133 @@
+name: iOS transport
+
+on:
+  pull_request:
+  merge_group:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  transport:
+    timeout-minutes: 20
+    # The runner is chosen as in ci.yml.
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        shell: bash
+        working-directory: ios/Transport
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Keep the check on every PR. Compare the tested merge with its base.
+      - name: Check for changes to the transport
+        id: changes
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if [[ $GITHUB_EVENT_NAME == pull_request ]] && git cat-file -e "$BASE^{commit}"; then
+            paths=$(git diff --name-only "$BASE" HEAD -- . ../../contracts/Transport ../../fake-tailscale-ssh \
+              ../../gradle ../../gradlew ../../.github/workflows/ios-transport.yml)
+            if [[ -z "$paths" ]]; then
+              echo 'Transporte dispensado: nada mudou nele, na fixture ou no Gradle.' | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          fi
+          echo "run=true" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.changes.outputs.run == 'true'
+        with:
+          go-version-file: ios/Transport/go.mod
+          cache-dependency-path: ios/Transport/go.sum
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: steps.changes.outputs.run == 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        if: steps.changes.outputs.run == 'true'
+        with:
+          cache-read-only: true
+
+      - name: Install the system tools the runner image lacks
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          missing=()
+          command -v patch > /dev/null || missing+=(patch)
+          python3 -c 'import concurrent.futures' 2> /dev/null || missing+=(python3)
+          command -v gcc > /dev/null || missing+=(gcc libc6-dev)
+          [[ -x /usr/sbin/sshd && -x /usr/lib/openssh/sftp-server ]] || missing+=(openssh-server)
+          if (( ${#missing[@]} )); then
+            sudo apt-get update -qq
+            sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends "${missing[@]}"
+          fi
+          sudo mkdir -p /run/sshd
+          go version; java -version; ssh -V; id
+
+      - name: Build the patched SFTP library from its pinned origin
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          bash prepare.sh --force
+          go mod verify
+          go mod tidy -diff
+
+      - name: Check format, vet and the build for the device
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          unformatted=$(gofmt -l -- *.go)
+          [[ -z $unformatted ]] || { echo "::error::Run gofmt on $unformatted"; exit 1; }
+          go vet ./...
+          go vet -tags tailtermtest ./...
+          CGO_ENABLED=0 GOOS=ios GOARCH=arm64 go build .
+
+      - name: Compare the mobile interface with the contract
+        if: steps.changes.outputs.run == 'true'
+        run: bash interface.sh
+
+      - name: Build the fake Tailscale SSH server
+        if: steps.changes.outputs.run == 'true'
+        run: ../../gradlew -p fixture installDist
+
+      - name: Test with the race detector
+        if: steps.changes.outputs.run == 'true'
+        run: |
+          # sshd refuses root logins here, and the group test needs a second group.
+          run=(env)
+          if (( EUID == 0 )); then
+            groupadd -f transport
+            useradd --create-home --groups transport transport
+            chown -R transport: .
+            run=(setpriv --reuid=transport --regid=transport --init-groups env HOME=/home/transport "PATH=$PATH" "JAVA_HOME=$JAVA_HOME")
+          elif (( $(id -G | wc -w) < 2 )); then
+            sudo groupadd -f transport
+            sudo usermod -aG transport "$(id -un)"
+            run=(sudo -u "$(id -un)" env "PATH=$PATH" "JAVA_HOME=$JAVA_HOME")
+          fi
+          "${run[@]}" go test -race -count=1 -v -timeout 10m . > "$RUNNER_TEMP/tests.log" 2>&1 || failed=1
+          grep -E '^(ok|FAIL|PASS|panic)|^ *--- |DATA RACE|_test\.go:[0-9]+:' "$RUNNER_TEMP/tests.log"
+          if [[ -n ${failed:-} ]]; then tail -n 200 "$RUNNER_TEMP/tests.log"; exit 1; fi
+          if grep -- '--- SKIP' "$RUNNER_TEMP/tests.log"; then echo '::error::No test may be skipped here'; exit 1; fi
+          "${run[@]}" go test -race -count=1 -v -timeout 2m -tags tailtermtest -run '^TestTestServer$' .
+          "${run[@]}" python3 mutations.py
+
+      - name: State what this check does not cover
+        if: always() && steps.changes.outputs.run == 'true'
+        run: |
+          tee -a "$GITHUB_STEP_SUMMARY" <<'EOF'
+          Dispensado aqui, por falta de ambiente:
+          - Mac: XCFramework do gomobile, chamadas a partir de Swift, simulador e shell BSD do script de salvamento.
+          - Aparelho: rede móvel, suspensão e retomada, memória e bateria.
+          - Tailscale SSH real: login, Aprovação e encaminhamento. Aqui há o servidor falso do repositório e um OpenSSH local.
+          EOF

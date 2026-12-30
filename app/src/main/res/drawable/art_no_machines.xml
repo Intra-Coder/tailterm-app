@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    No Machines yet: one Machine with the mark's prompt between two dashed places still to fill.
+    A vector drawable has no dash attribute, so each dash is a segment of its own.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="187dp"
+    android:height="119dp"
+    android:viewportWidth="220"
+    android:viewportHeight="140">
+    <path
+        android:pathData="M29,26L31,26M41,26L43,26M53,26L55,26M65,26L67,26M77,26L78.98,26.22M85.75,32.88L86,34.86M86,44.86L86,46.86M86,56.86L86,58.86M84.16,68.46L82.78,69.9M73.27,72L71.27,72M61.27,72L59.27,72M49.27,72L47.27,72M37.27,72L35.27,72M25.38,71.24L23.65,70.24M20,61.41L20,59.41M20,49.41L20,47.41M20,37.41L20,35.41M24.64,27.13L26.49,26.36"
+        android:strokeWidth="5"
+        android:strokeColor="@color/art_soft"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M143,26L145,26M155,26L157,26M167,26L169,26M179,26L181,26M191,26L192.98,26.22M199.75,32.88L200,34.86M200,44.86L200,46.86M200,56.86L200,58.86M198.16,68.46L196.78,69.9M187.27,72L185.27,72M175.27,72L173.27,72M163.27,72L161.27,72M151.27,72L149.27,72M139.38,71.24L137.65,70.24M134,61.41L134,59.41M134,49.41L134,47.41M134,37.41L134,35.41M138.64,27.13L140.49,26.36"
+        android:strokeWidth="5"
+        android:strokeColor="@color/art_soft"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="@color/art_fill"
+        android:pathData="M77,44H143A11,11 0 0 1 154,55V93A11,11 0 0 1 143,104H77A11,11 0 0 1 66,93V55A11,11 0 0 1 77,44Z"
+        android:strokeWidth="5"
+        android:strokeColor="@color/art_line"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M84,62L96,72L84,82"
+        android:strokeWidth="5"
+        android:strokeColor="@color/art_line"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M104,86H120C130,86 132,75 124,72"
+        android:strokeWidth="5"
+        android:strokeColor="@color/art_accent"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M94,120H126"
+        android:strokeWidth="5"
+        android:strokeColor="@color/art_line"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

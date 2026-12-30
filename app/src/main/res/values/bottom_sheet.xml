@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Compose UI's and Material 3's labels for a modal bottom sheet, in the app's pt-BR: the
+     libraries ship English by default, "Fechar planilha" in pt and pt-BR, and "Página
+     inferior" for the pane. The same file sits in values/, values-pt/ and values-pt-rBR/
+     because each library's pt-BR and pt translations outrank values/ on those locales
+     (docs/agents/libraries.md). The libraries read them, so lint sees them unused. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="UnusedResources">
+    <string name="close_sheet" tools:override="true">Fechar painel</string>
+    <string name="m3c_bottom_sheet_dismiss_description" tools:override="true">Fechar painel</string>
+    <string name="m3c_bottom_sheet_pane_title" tools:override="true">Painel inferior</string>
+    <string name="m3c_bottom_sheet_drag_handle_description" tools:override="true">Alça de arrastar</string>
+    <string name="m3c_bottom_sheet_collapse_description" tools:override="true">Recolher painel</string>
+    <string name="m3c_bottom_sheet_expand_description" tools:override="true">Expandir painel</string>
+</resources>

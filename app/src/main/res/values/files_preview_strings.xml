@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="files_preview_image_unavailable_alt">Imagem indisponível: %1$s</string>
+    <string name="files_preview_open_link_title">Abrir link em outro app?</string>
+    <string name="files_preview_review_link">Revisar link</string>
+    <string name="files_preview_open_link">Abrir</string>
+    <string name="files_preview_cancel_link">Cancelar</string>
+    <string name="files_preview_open_link_unavailable">Não foi possível abrir o link em outro app.</string>
+</resources>

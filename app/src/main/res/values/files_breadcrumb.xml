@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The File browser's breadcrumb and the path entry that takes its place. -->
+    <string name="files_breadcrumb_root">Pasta raiz</string>
+    <string name="files_breadcrumb_current">pasta atual</string>
+    <string name="files_breadcrumb_reload">recarregar</string>
+    <string name="files_path_edit">Editar caminho</string>
+    <string name="files_path_label">Caminho</string>
+    <string name="files_path_cancel">Cancelar edição do caminho</string>
+    <string name="files_path_confirm">Ir para o caminho</string>
+</resources>

@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- The app's window theme: the platform's DayNight theme, without the platform action bar
+         (#58): every screen draws its own Material top app bar, so the window declares none rather
+         than hiding one at run time. The platform has no public DayNight.NoActionBar variant, so
+         the two window attributes below drop the bar.
+
+         The launch screen is Android 12's native one (the app's minimum is API 31), so no
+         splash-screen compat library is needed. Its background, the window's and the first screen's
+         are one colour per mode, with system-bar icons to match, so nothing flashes on the way to
+         the first frame. Its centred icon is the mark alone (art_splash_mark),
+         in colours that follow the same mode. -->
+    <style name="Theme.Tailterm" parent="android:Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/app_background</item>
+        <item name="android:windowLightStatusBar">@bool/app_dark_system_bar_icons</item>
+        <item name="android:windowLightNavigationBar">@bool/app_dark_system_bar_icons</item>
+        <item name="android:windowSplashScreenBackground">@color/app_background</item>
+        <!-- API 33+. Android 12's splash always shows the icon, so only Android 13+ needs the
+             preference, and an attribute the platform doesn't know is ignored where it doesn't
+             exist: on 31–32 this entry is inert and the icon shows either way. -->
+        <item name="android:windowSplashScreenBehavior" tools:targetApi="33">icon_preferred</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/art_splash_mark</item>
+    </style>
+</resources>

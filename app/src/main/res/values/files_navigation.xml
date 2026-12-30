@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The File browser's own top bar and history navigation. -->
+    <string name="files_nav_title">Arquivos</string>
+    <string name="files_nav_back">Voltar</string>
+    <string name="files_nav_close">Fechar arquivos</string>
+    <string name="files_nav_hidden">Arquivos ocultos</string>
+    <string name="files_nav_hidden_shown">visíveis</string>
+    <string name="files_nav_hidden_not_shown">não visíveis</string>
+</resources>

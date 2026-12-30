@@ -1,0 +1,150 @@
+--- upstream/md4c.c
++++ upstream/md4c.c
+@@ -33,4 +33,13 @@
+
+ #include "md4c.h"
++#ifdef TAILTERM_PREVIEW
++#include "../include/CMarkdown.h"
++#define PREVIEW_RANGE(a,b) do { \
++    PreviewContext* preview = (PreviewContext*)ctx->userdata; \
++    preview->start = (a); preview->end = (b); \
++} while(0)
++#else
++#define PREVIEW_RANGE(a,b) ((void)0)
++#endif
+
+
+@@ -179,4 +188,5 @@
+
+     /* For optimized scan for new line. */
++    OFF source_begin, source_end;
+     OFF cr_horizon;
+     OFF lf_horizon;
+@@ -5266,4 +5276,6 @@
+     line.end = end;
+
++    if(beg != 0 || end != 0)
++        PREVIEW_RANGE(beg, end);
+     MD_ENTER_BLOCK(cell_type, &det);
+     MD_CHECK(md_process_normal_block_contents(ctx, &line, 1));
+@@ -5315,4 +5327,5 @@
+
+     /* Process cells. */
++    PREVIEW_RANGE(beg, end);
+     MD_ENTER_BLOCK(MD_BLOCK_TR, NULL);
+     for(i = 0; i < j-1 && i < col_count; i++)
+@@ -5320,4 +5333,6 @@
+     /* Make sure we report enough table cells even if the current table contains
+      * too few of them. */
++    if(i < col_count)
++        PREVIEW_RANGE(end, end);
+     while(i < col_count)
+         MD_CHECK(md_process_table_cell(ctx, cell_type, align[i++], 0, 0));
+@@ -5353,4 +5368,5 @@
+     md_analyze_table_alignment(ctx, lines[1].beg, lines[1].end, align, col_count);
+
++    PREVIEW_RANGE(lines[0].beg, lines[0].end);
+     MD_ENTER_BLOCK(MD_BLOCK_THEAD, NULL);
+     MD_CHECK(md_process_table_row(ctx, MD_BLOCK_TH,
+@@ -5359,4 +5375,5 @@
+
+     if(n_lines > 2) {
++        PREVIEW_RANGE(lines[2].beg, lines[n_lines-1].end);
+         MD_ENTER_BLOCK(MD_BLOCK_TBODY, NULL);
+         for(line_index = 2; line_index < n_lines; line_index++) {
+@@ -5400,4 +5417,5 @@
+      */
+     MD_SIZE n_lines;
++    OFF source_begin, source_end;
+ };
+
+@@ -5462,4 +5480,10 @@
+         MD_TEXT_INSECURE(text_type, STR(line->beg), line->end - line->beg);
+
++#ifdef TAILTERM_PREVIEW
++        if(text_type == MD_TEXT_CODE && line->end < ctx->size && CH(line->end) == '\r') {
++            MD_TEXT(text_type, STR(line->end), 1 + (line->end+1 < ctx->size && CH(line->end+1) == '\n'));
++            continue;
++        }
++#endif
+         /* Enforce end-of-line. */
+         MD_TEXT(text_type, _T("\n"), 1);
+@@ -5718,4 +5742,6 @@
+         }
+
++        if(!(block->flags & MD_BLOCK_CONTAINER_CLOSER))
++            PREVIEW_RANGE(block->source_begin, block->source_end);
+         if(block->flags & MD_BLOCK_CONTAINER) {
+             if(block->flags & MD_BLOCK_CONTAINER_CLOSER) {
+@@ -5838,4 +5864,5 @@
+
+     block->flags = 0;
++    block->source_begin = ctx->source_begin;
+     block->data = line->data;
+     block->n_lines = 0;
+@@ -5861,5 +5888,5 @@
+     MD_SIZE n = 0;
+     bool inject_hr = false;
+-    OFF ignored;
++    OFF ignored, hr_begin = 0, hr_end = 0;
+
+     while(n < n_lines) {
+@@ -5898,4 +5925,6 @@
+     if(n < n_lines  &&  md_is_hr_line(ctx, lines[n].beg, &ignored, &ignored)) {
+         inject_hr = true;
++        hr_begin = lines[n].beg;
++        hr_end = lines[n].end;
+         n++;    /* Remove one more line below. */
+     }
+@@ -5908,4 +5937,5 @@
+     } else {
+         /* Remove some initial lines from the block. */
++        ctx->current_block->source_begin = lines[n].beg;
+         memmove(lines, lines + n, (n_lines - n) * sizeof(MD_LINE));
+         ctx->current_block->n_lines -= n;
+@@ -5929,4 +5959,6 @@
+         memset(hr_block, 0, sizeof(MD_BLOCK));
+         hr_block->type = MD_BLOCK_HR;
++        hr_block->source_begin = hr_begin;
++        hr_block->source_end = hr_end;
+     }
+
+@@ -6003,4 +6035,5 @@
+         line->end = analysis->end;
+     }
++    ctx->current_block->source_end = ctx->source_end;
+     ctx->current_block->n_lines++;
+
+@@ -6021,4 +6054,5 @@
+         return -1;
+
++    block->source_begin = block->source_end = ctx->source_begin;
+     block->type = MD_BLOCK_BLANK;
+     block->flags = 0;
+@@ -6047,4 +6081,5 @@
+     block->flags = flags;
+     block->data = data;
++    block->source_begin = block->source_end = ctx->source_begin;
+     block->n_lines = start;
+
+@@ -7208,4 +7243,8 @@
+     int ret = 0;
+
++    if(line->type == MD_LINE_BLANK && line->beg < line->end && ctx->current_block != NULL &&
++       ctx->current_block->type == MD_BLOCK_CODE && ctx->current_block->data != 0)
++        ctx->current_block->source_end = ctx->source_end;
++
+     /* Blank line ends current leaf block. */
+     if(line->type == MD_LINE_BLANK) {
+@@ -7362,5 +7401,11 @@
+             line = (line == &line_buf[0] ? &line_buf[1] : &line_buf[0]);
+
++#ifdef TAILTERM_PREVIEW
++        if(((PreviewContext*)ctx->userdata)->checkpoint(ctx->userdata))
++            return 1;
++#endif
++        ctx->source_begin = off;
+         MD_CHECK(md_analyze_line(ctx, off, &off, pivot_line, line));
++        ctx->source_end = off;
+         MD_CHECK(md_process_line(ctx, &pivot_line, line));
+     }

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The icon of a launcher shortcut to a recent Machine (#57): a Machine showing the mark's prompt,
+    on the launcher icon's own tile, so the shortcuts read as Tailterm's. Adaptive, as launchers
+    mask shortcut icons like app icons. Same -v26 qualifier as mipmap-anydpi-v26/ic_launcher.xml,
+    for the same aapt2 reason.
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background" />
+    <foreground android:drawable="@drawable/shortcut_machine_foreground" />
+</adaptive-icon>

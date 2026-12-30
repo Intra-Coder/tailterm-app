@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The text beside the illustrations of screens without content. -->
+    <string name="art_no_machines_title">Nenhuma máquina ainda</string>
+    <!-- "Adicionar" is the label of the Machine list's floating button. -->
+    <string name="art_no_machines_line">Toque em Adicionar para incluir a primeira.</string>
+    <!-- Shown only while hidden files are visible: otherwise the folder may still hold some. -->
+    <string name="art_empty_folder_line">Não há arquivos aqui.</string>
+</resources>

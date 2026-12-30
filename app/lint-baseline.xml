@@ -1,0 +1,151 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<issues format="6" by="lint 9.5.3" type="baseline" client="gradle" dependencies="false" name="AGP (9.5.3)" variant="all" version="9.5.3">
+
+
+
+
+
+    <issue
+        id="MutableCollectionMutableState"
+        message="Creating a MutableState object with a mutable collection type"
+        errorLine1="    var seeds by rememberSaveable { mutableStateOf&lt;ArrayList&lt;String>?>(null) }"
+        errorLine2="                                    ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/tech/intrador/tailterm/machines/SeedSettingsScreen.kt"
+            line="37"
+            column="37"/>
+    </issue>
+
+    <issue
+        id="PluralsCandidate"
+        message="Formatting %d followed by words (&quot;linhas&quot;): This should probably be a plural rather than a string"
+        errorLine1="    &lt;string name=&quot;paste_confirm_message&quot;>Colar %1$d linhas no terminal?&lt;/string>"
+        errorLine2="    ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/strings.xml"
+            line="130"
+            column="5"/>
+    </issue>
+
+    <issue
+        id="DataExtractionRules"
+        message="The attribute `android:allowBackup` is deprecated from Android 12 and may be removed in future versions. Consider adding the attribute `android:dataExtractionRules` specifying an `@xml` resource which configures backups and device transfers on Android 12 and higher."
+        errorLine1="    &lt;application android:name=&quot;.TailtermApplication&quot; android:allowBackup=&quot;false&quot; android:label=&quot;@string/app_name&quot;>"
+        errorLine2="                                                                          ~~~~~">
+        <location
+            file="src/main/AndroidManifest.xml"
+            line="16"
+            column="75"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.terminal_selection_copy` appears to be unused"
+        errorLine1="    &lt;string name=&quot;terminal_selection_copy&quot;>Copiar&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/terminal_selection.xml"
+            line="3"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.terminal_selection_more_options_description` appears to be unused"
+        errorLine1="    &lt;string name=&quot;terminal_selection_more_options_description&quot;>Mais opções&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/terminal_selection.xml"
+            line="4"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.terminal_selection_select_all` appears to be unused"
+        errorLine1="    &lt;string name=&quot;terminal_selection_select_all&quot;>Selecionar tudo&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/terminal_selection.xml"
+            line="5"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.terminal_selection_select_all_visible` appears to be unused"
+        errorLine1="    &lt;string name=&quot;terminal_selection_select_all_visible&quot;>Selecionar o texto visível&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/terminal_selection.xml"
+            line="6"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.terminal_selection_share` appears to be unused"
+        errorLine1="    &lt;string name=&quot;terminal_selection_share&quot;>Compartilhar&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/terminal_selection.xml"
+            line="7"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.terminal_selection_paste` appears to be unused"
+        errorLine1="    &lt;string name=&quot;terminal_selection_paste&quot;>Colar&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/terminal_selection.xml"
+            line="8"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.terminal_selection_mode_character` appears to be unused"
+        errorLine1="    &lt;string name=&quot;terminal_selection_mode_character&quot;>Modo: caractere&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/terminal_selection.xml"
+            line="9"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.terminal_selection_mode_word` appears to be unused"
+        errorLine1="    &lt;string name=&quot;terminal_selection_mode_word&quot;>Modo: palavra&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/terminal_selection.xml"
+            line="10"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UnusedResources"
+        message="The resource `R.string.terminal_selection_mode_line` appears to be unused"
+        errorLine1="    &lt;string name=&quot;terminal_selection_mode_line&quot;>Modo: linha&lt;/string>"
+        errorLine2="            ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~">
+        <location
+            file="src/main/res/values/terminal_selection.xml"
+            line="11"
+            column="13"/>
+    </issue>
+
+    <issue
+        id="UseKtx"
+        message="Use the KTX extension function `String.toUri` instead?"
+        errorLine1="    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)"
+        errorLine2="                                            ~~~~~~~~~~~~~~">
+        <location
+            file="src/main/kotlin/tech/intrador/tailterm/session/ApprovalPanel.kt"
+            line="73"
+            column="45"/>
+    </issue>
+
+</issues>

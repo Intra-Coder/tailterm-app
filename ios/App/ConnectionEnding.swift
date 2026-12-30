@@ -1,0 +1,86 @@
+import Access
+import Machines
+
+/// What the page says when a connection is over. The texts carry the Machine's name and nothing else
+/// about it.
+struct ConnectionEnding: Equatable {
+    enum Second { case back, options }
+    let title: String
+    var text: String?
+    /// nil when there is nothing left to connect to.
+    var retry: String? = "Tentar de novo"
+    var second = Second.back
+
+    static func disconnected(_ machine: String) -> Self {
+        Self(title: "Desconectado de \(machine)", retry: "Reconectar")
+    }
+
+    static func failed(_ error: AccessError, machine: String, wasOpen: Bool = false, approving: Bool = false) -> Self {
+        func failed(_ text: String) -> Self { Self(title: "Não foi possível conectar a \(machine)", text: text) }
+        let notIn = "O Tailterm não entrou na máquina."
+        switch error {
+        case .vpnOff: return failed("A VPN do Tailscale está desligada. Ligue-a e tente de novo.")
+        case .unreachable: return failed("Verifique se ela está ligada, conectada ao Tailscale e com o SSH ativo.")
+        case .outsideTailnet:
+            return failed("O nome da máquina aponta para um endereço fora da tailnet, e o app não se conectou a ele. Confira o nome ou o DNS da rede.")
+        case .declined, .trust(.declined): return Self(title: "Você não confiou em \(machine)", text: notIn)
+        case .unanswered: return Self(title: "A confirmação expirou", text: notIn)
+        case .hostKeyMismatch, .trust(.mismatch): return Self(title: "A identidade de \(machine) mudou")
+        case .loginRefused:
+            return failed("A máquina recusou o login sem senha. Verifique se o Tailscale SSH está ativo e permite esse usuário.")
+        case .policyDenied:
+            return failed("A política da tailnet negou o login. Revise as regras de SSH para esta máquina e este usuário.")
+        case .unknownLoginUser:
+            var ending = failed("O usuário de login não existe na máquina. Confira o nome ou crie a conta na máquina.")
+            ending.second = .options
+            return ending
+        case .approvalDenied: return Self(title: "O acesso a \(machine) não foi aprovado")
+        case .approvalExpired:
+            return Self(title: "O tempo para aprovar terminou", text: "Conecte de novo para receber outra página.",
+                        retry: "Conectar de novo")
+        case .dropped where approving:
+            return Self(title: "A conexão caiu durante a aprovação",
+                        text: "O aparelho pode interromper o Tailterm quando você abre outro app. Conecte de novo e, se pegar um código em outro app, volte logo. Talvez seja preciso aprovar outra vez.",
+                        retry: "Conectar de novo")
+        case .machineRemoved:
+            return Self(title: "\(machine) foi removida", text: "A conexão foi encerrada.", retry: nil)
+        case .identityReplaced:
+            return Self(title: "A identidade de \(machine) foi trocada", text: "A conexão foi encerrada. Reconecte para usar a nova identidade.",
+                        retry: "Reconectar")
+        case .trustWithdrawn, .trust(.stale):
+            return Self(title: "A confiança em \(machine) mudou durante a conexão", text: "\(notIn) Tente de novo.")
+        case .trust(.unavailableNow):
+            return Self(title: "Não foi possível ler as identidades salvas",
+                        text: "Nada foi apagado. Se continuar, bloqueie e desbloqueie o aparelho.")
+        case .trust(.corrupt):
+            return Self(title: "Não foi possível verificar as identidades salvas",
+                        text: "Por segurança, novas conexões estão bloqueadas. Isso pode acontecer depois de restaurar ou trocar de aparelho.")
+        case .trust(.writeFailed):
+            return Self(title: "Não foi possível salvar a identidade de \(machine)", text: notIn)
+        default:
+            if wasOpen {
+                return Self(title: "A conexão com \(machine) caiu", text: "Verifique a rede e reconecte.", retry: "Reconectar")
+            }
+            return failed("A conexão caiu. Verifique a rede e tente de novo.")
+        }
+    }
+}
+
+extension HostKey {
+    /// "Ed25519", for the line of detail.
+    var kind: String {
+        switch algorithm {
+        case "ssh-ed25519": "Ed25519"
+        case "ssh-rsa": "RSA"
+        case "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521": "ECDSA"
+        default: algorithm
+        }
+    }
+
+    /// The 43 characters after "SHA256:", in groups of four.
+    var groups: String {
+        let digits = Array(fingerprint.drop { $0 != ":" }.dropFirst())
+        return stride(from: 0, to: digits.count, by: 4)
+            .map { String(digits[$0..<min($0 + 4, digits.count)]) }.joined(separator: " ")
+    }
+}

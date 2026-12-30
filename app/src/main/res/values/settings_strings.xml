@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The settings-screen pattern (#58): top app bar, Salvar, the discard prompt and the
+     TalkBack move actions of a reorderable list. -->
+<resources>
+    <string name="settings_back">Voltar</string>
+    <string name="settings_save">Salvar</string>
+    <string name="settings_discard_title">Descartar alterações?</string>
+    <string name="settings_discard_text">As alterações nesta tela ainda não foram salvas.</string>
+    <string name="settings_discard">Descartar</string>
+    <string name="settings_keep">Continuar editando</string>
+    <string name="settings_move_up">Mover para cima</string>
+    <string name="settings_move_down">Mover para baixo</string>
+</resources>

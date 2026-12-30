@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Machine list's top app bar, source line and Adicionar button (#56). -->
+<resources>
+    <string name="machines_seeds_action">Configurar máquinas de consulta</string>
+    <!-- The source line under the top bar: "Lista obtida de acorn · há 3 min". -->
+    <string name="machines_source_line">Lista obtida de %1$s · %2$s</string>
+    <!-- The same line split for display: the Seed part ellipsizes, the age part stays whole. -->
+    <string name="machines_source_from">Lista obtida de %1$s</string>
+    <string name="machines_source_age">\u0020· %1$s</string>
+    <string name="machines_updated_now">agora</string>
+    <plurals name="machines_updated_minutes">
+        <item quantity="one">há %1$d min</item>
+        <item quantity="other">há %1$d min</item>
+    </plurals>
+    <plurals name="machines_updated_hours">
+        <item quantity="one">há %1$d h</item>
+        <item quantity="other">há %1$d h</item>
+    </plurals>
+    <plurals name="machines_updated_days">
+        <item quantity="one">há %1$d dia</item>
+        <item quantity="other">há %1$d dias</item>
+    </plurals>
+    <string name="machines_add">Adicionar</string>
+    <string name="machines_add_action">Adicionar máquina</string>
+</resources>

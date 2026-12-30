@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The dark mode of the launch screen and illustration colours in values/art_colors.xml. -->
+<resources>
+    <color name="art_splash_chevron">#F4F4EE</color>
+    <color name="art_splash_tail">#98C379</color>
+    <color name="art_line">#E6E8E3</color>
+    <color name="art_soft">#3A434D</color>
+    <color name="art_accent">#98C379</color>
+    <color name="art_fill">#1A2027</color>
+</resources>

@@ -1,0 +1,49 @@
+--- a/ssh/channel.go
++++ b/ssh/channel.go
+@@ -87,6 +87,10 @@
+ 	WantReply bool
+ 	Payload   []byte
+ 
++	// After names the last request on this channel whose acceptance arrived before
++	// this request. The peer sends both in order, but the caller gets them in two.
++	After string
++
+ 	ch  *channel
+ 	mux *mux
+ }
+@@ -197,6 +201,9 @@
+ 
+ 	incomingRequests chan *Request
+ 
++	asking   atomic.Value // the name of the last request sent with WantReply=true
++	accepted string       // see Request.After. Only the mux read loop uses it.
++
+ 	sentEOF bool
+ 
+ 	// thread-safe data
+@@ -500,6 +507,7 @@
+ 			Type:      msg.Request,
+ 			WantReply: msg.WantReply,
+ 			Payload:   msg.RequestSpecificData,
++			After:     ch.accepted,
+ 			ch:        ch,
+ 		}
+ 
+@@ -512,6 +520,9 @@
+ 		if !ch.sentRequestPending.Load() {
+ 			return nil
+ 		}
++		if _, ok := msg.(*channelRequestSuccessMsg); ok {
++			ch.accepted, _ = ch.asking.Load().(string)
++		}
+ 		select {
+ 		case ch.msg <- msg:
+ 		default:
+@@ -677,6 +688,7 @@
+ 				break drain
+ 			}
+ 		}
++		ch.asking.Store(name) // a response before this moment answers nothing
+ 	}
+ 
+ 	msg := channelRequestMsg{

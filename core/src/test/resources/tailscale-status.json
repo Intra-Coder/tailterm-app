@@ -1,0 +1,129 @@
+{
+  "Self": {
+    "OS": "linux",
+    "HostName": "acorn",
+    "DNSName": "acorn.example.ts.net.",
+    "Online": true,
+    "TailscaleIPs": [
+      "100.65.0.1",
+      "fd7a:115c:a1e0::101"
+    ]
+  },
+  "Peer": {
+    "peer-1": {
+      "OS": "macOS",
+      "HostName": "fern",
+      "DNSName": "willow.example.ts.net.",
+      "Online": false,
+      "TailscaleIPs": [
+        "100.65.0.4",
+        "fd7a:115c:a1e0::104"
+      ],
+      "sshHostKeys": [
+        "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCpQt830iEJyqxDlZ+MVV06MA6avHllFMtRH6/YuDr65tgj1azFYQmRut+9xVeOwpTbJzQTUgODgqgJVLH9qwCy92ti9fUeOv+vN+hpgAi2I8NIbbgXKEDWJndpzL5b6/GiRcKo0+vkRRWKOQ0X7wBq1lYr50yVZZVlzEHKrlIWsy5BzH4/PXN2xxlecevM01veaT2617Aa9Dvcq5V9BWnh2crEODkkRfUbSzjPvx71JQbyX+F4a4ksY4CSxlH8gGcPDoe8ycKDLOdwA6XOTYBbYtnTMf5+KUK/pyRqQofroMfQtAijPUkSgSDeA2N/6RNrNFqnTlODl9Ml3dgxE1tN",
+        "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBBZpHT3Ao8b2z5d8h/PmbAef2y6N6VIRUEo/1fmRwZ+DmMKf/Tfje8SM35Kdkklpia8AD23OilL+K2UksReZ2j0=",
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICW+MlB3eqI+J55kJJ/2GTftf7EO3GouvkgGDZrlbgkO"
+      ]
+    },
+    "peer-2": {
+      "OS": "linux",
+      "HostName": "violet",
+      "DNSName": "spruce.example.ts.net.",
+      "Online": true,
+      "TailscaleIPs": [
+        "100.65.0.3",
+        "fd7a:115c:a1e0::103"
+      ],
+      "sshHostKeys": [
+        "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQC3vAKmbhjnzklSFSbPBaFjTSngOpcqizLPM/nZd9J63V2KEUj+VJeI4WdOH1r+5/u09M+5Dxy9Q1RZfUldbeXEt/eFJdFl/A3+BKhOrt/zLhIaDWsFRwMLgVoiJt09GahHu9TEoJ5XyQQKrwBMwuaGBiV07BDQEpIhAsSPAgytKclsUWMq2nbvcpV4w3nvIzRqUYODMhv600CjfeUyNzpfglkcFRweAhVxp+4ycQo6i4SEZ3A2DpgfmhiqnsOVAb3laZceJfN8jXMeqyAG70+L6z9P8MS5ri8YQ1jJNOuY8EtLLL/yZIR0Dg5G+4pZcrpwF9qYSoiAFICqQ6URTECR",
+        "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBOvxcUXp4ZNbicwHDMjTDQyZo/0zR9bZuISN/0JOVyxLpkKSnFvFU/Ccpi6D2aHZeNS2qaerYnWjrab+9Omod9g=",
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIO0VSRCxcxq5kfZymhxlVQuMd3ZayBqe1TBaloMvSKcx"
+      ]
+    },
+    "peer-3": {
+      "OS": "windows",
+      "HostName": "Dune",
+      "DNSName": "orchid.example.ts.net.",
+      "Online": true,
+      "TailscaleIPs": [
+        "100.65.0.7",
+        "fd7a:115c:a1e0::107"
+      ]
+    },
+    "peer-4": {
+      "OS": "linux",
+      "HostName": "pine",
+      "DNSName": "pine.example.ts.net.",
+      "Online": true,
+      "TailscaleIPs": [
+        "100.65.0.16",
+        "fd7a:115c:a1e0::110"
+      ],
+      "sshHostKeys": [
+        "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCdhnp/OFfb/LNqxLOYQ3l2FvLIebWJkeYKTDHhQ5AW08kfsfJSJzzcRAvT6qlVDwJ36TXzi1sj7gBieG7/WZ34xM6dAddV5poYXYos5PeGw6wS99xRw4EdhZc415ZbG+8thiQYfvWzOPHPbhIhBB8OHgV27Ji8NkEkSiNkaeI4IVpMyQsbfnK16ri01f2JewSBIiLv+OgiVyuBEWZKyazXBn7WUgCVM1klSVvmhT5h59Q6xH1LGJYRLnvZ/J9TEF6HEfFTLsRm9FxvJCi7Ml8iwuA8YfWY6qL4SuLLdufDrm0dSNt/Zitpyw6MiWFGIyIMpSlmd40vcrKxEwixTRR5",
+        "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBLYJUkXIs6iWEwNXof1fWQ0nSWmUEUU0bqwwudHsJ0uP5K52/4uRhMjrWhgmdgdOonwOb3H/tPTux4fBbf340t8=",
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAICL52e73DyVjKWQtGMWguYsYhwwCO6kPuBxtKoFmP1v1"
+      ]
+    },
+    "peer-5": {
+      "OS": "",
+      "HostName": "funnel-ingress-node",
+      "DNSName": "",
+      "Online": false,
+      "TailscaleIPs": [
+        "fd7a:115c:a1e0::105"
+      ]
+    },
+    "peer-6": {
+      "OS": "iOS",
+      "HostName": "amber",
+      "DNSName": "clover.example.ts.net.",
+      "Online": false,
+      "TailscaleIPs": [
+        "100.65.0.23",
+        "fd7a:115c:a1e0::117"
+      ]
+    },
+    "peer-7": {
+      "OS": "linux",
+      "HostName": "moss",
+      "DNSName": "frost.example.ts.net.",
+      "Online": false,
+      "TailscaleIPs": [
+        "100.65.0.14",
+        "fd7a:115c:a1e0::10e"
+      ],
+      "sshHostKeys": [
+        "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQCxyf5ZIsDmev7bcJSkM+ZePdmD44xXj1998AQ7IibP82pl2gR6U1LCVFOTHHe7ziMxN5RqyyQ4ELS2on7ULICYGkFUSyl/xj5qTTfuWmyt9w2VzbmcDj0D5Mx+hhcfQs1RZMAkLWFSWNm8iaVYWjoFKj/2gGZtjl8wULwQmBvBPZ9qzQXDaJDa7UtraoCNMVJa6u0bOcxBH7XMx0L9rykL6wS4pL2qpYyzFMQdS+NE/8cfasChTqzTlN9NWVMpcM6lFokYZvsvubwN1zHAfOKcnaHwlogXNxbwL3S6od2iRdd5zJhYCyGIeDLVLF76CFAo4wnjBTbbu7pog95EJi1d",
+        "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBFfCfiScKnpFkPxEhkkuP8m0Hs/8sFgRz37N/CfMwbIifpzjaa8p8O49ymbasMO871IqhHIN0zmEwlXeBffXZyg=",
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJFF4YvDbjgRs9/RXMy8kiml5hcecAI1wKZsNRE0DW2g"
+      ],
+      "Expired": true
+    },
+    "peer-8": {
+      "OS": "android",
+      "HostName": "Brook",
+      "DNSName": "dahlia.example.ts.net.",
+      "Online": true,
+      "TailscaleIPs": [
+        "100.65.0.29",
+        "fd7a:115c:a1e0::11d"
+      ]
+    },
+    "peer-9": {
+      "OS": "macOS",
+      "HostName": "iris",
+      "DNSName": "cedar.example.ts.net.",
+      "Online": true,
+      "TailscaleIPs": [
+        "100.65.0.11",
+        "fd7a:115c:a1e0::10b"
+      ],
+      "sshHostKeys": [
+        "ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQDJGuql1RuVkEGNe0tiVXA/3+Joqu5pNT3EGCpMyvvY3FdPn3hL0tBtNnpxtNoQNBpRGCA6qBnamQL/9gv2erH1pA/SetJrv/R86Vxq8Lr9kFgs9p/7QLLl0tDTZQCMOL+OFF/cZze0OC1ReOi0RS4QY6B9busnauaXB6IlYPH+tMugn6IJGObFwvKp/SpBHVlv/ak96Aa3YS6nlIYPFO/RRolzj9//WJVOSCPMOmgPjW9wrnrIc01saDH+uNC6SO1Ng9nzNu5K3ryKWP1B/eA+SqkCZnnG0cNnWhhrQ05JDwCGrmUL/EszrCa9qPi4uLND3xXR/bUKmQxUnCUy+21D",
+        "ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBPOQqUzikek0m1iE+HqWQkEthzuN4WCm7zBCEdM1YUmz/2HbSfPn2k3h+Oq9TB4Z0Z0rE6kSrU8ds6lo5H+Zock=",
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIFI5X5IWNmewivSj7k2IBDhfPYMgdc/x4tOFzG7srGGV"
+      ]
+    }
+  }
+}

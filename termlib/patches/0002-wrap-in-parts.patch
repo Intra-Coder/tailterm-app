@@ -1,0 +1,36 @@
+Refresh the wrapped flag of the row above a damaged row.
+
+A line whose second half arrives in a later write kept its first row marked as a whole line, so the
+copied text got a line break.
+
+Author: Zoltán Boncz (charonbz)
+Origin: https://github.com/connectbot/termlib/pull/393, commit c8ac43d88adac805b795cbc950f562bbb5c8be09,
+reapplied to 0.5.2 without its test, which needs termlib's native library.
+
+diff --git a/lib/src/main/java/org/connectbot/terminal/TerminalEmulator.kt b/lib/src/main/java/org/connectbot/terminal/TerminalEmulator.kt
+index fab0df1..70ff1ae 100644
+--- a/lib/src/main/java/org/connectbot/terminal/TerminalEmulator.kt
++++ b/lib/src/main/java/org/connectbot/terminal/TerminalEmulator.kt
+@@ -1174,6 +1174,22 @@ internal class TerminalEmulatorImpl(
+                 transferRanges[row * 2 + 1] = maxOf(transferRanges[row * 2 + 1], end)
+             }
+         }
++        // A row's softWrapped is the next row's libvterm continuation flag, so writing a row can change the flag of
++        // the row above it, which may not be damaged (a line that wraps in a later PTY read). Fetch the last cell of
++        // the row above each damaged row so its flag is read again. Ascending order reads each row's own damage
++        // before the next row extends it.
++        for (row in 1 until rows) {
++            if (transferRanges[row * 2] >= transferRanges[row * 2 + 1]) continue
++            val above = row - 1
++            val previous = currentLines[above].cells
++            val start = when {
++                previous.size != cols -> 0
++                cols > 1 && previous.width(cols - 1) == 0 -> cols - 2
++                else -> cols - 1
++            }
++            transferRanges[above * 2] = minOf(transferRanges[above * 2], start)
++            transferRanges[above * 2 + 1] = cols
++        }
+         var builder: PackedCells.Builder? = null
+         val tracing = android.os.Build.VERSION.SDK_INT >= 29 && android.os.Trace.isEnabled()
+         if (tracing) android.os.Trace.beginSection("terminal.snapshot.rows")

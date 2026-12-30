@@ -1,0 +1,254 @@
+Let the app leave the history, and keep the text still while the owner scrolls.
+
+- ScrollController is public and reaches the app through Terminal(); it also tells whether output
+  arrived below the text being read and where the last row starts.
+- The alternate screen has no history to scroll into, so a full-screen program that opens while the
+  history is being read is shown at once.
+- Output that arrives during a drag or a fling no longer moves the text, and a key or the
+  controller stops a fling instead of being overridden by it.
+
+https://github.com/connectbot/termlib/issues/474 asks for the same access.
+
+diff --git a/lib/src/main/java/org/connectbot/terminal/ScrollController.kt b/lib/src/main/java/org/connectbot/terminal/ScrollController.kt
+index ae46e9f..8728b95 100644
+--- a/lib/src/main/java/org/connectbot/terminal/ScrollController.kt
++++ b/lib/src/main/java/org/connectbot/terminal/ScrollController.kt
+@@ -19,7 +19,7 @@ package org.connectbot.terminal
+ /**
+  * Public API interface for controlling and monitoring scroll state in the terminal.
+  */
+-internal interface ScrollController {
++interface ScrollController {
+     /**
+      * The current scrollback position. 0 means we are at the bottom (showing the active screen).
+      * Positive values indicate how many lines we have scrolled back into the history.
+@@ -31,6 +31,12 @@ internal interface ScrollController {
+      */
+     val maxScrollback: Int
+ 
++    /** Whether lines arrived below the text being read. False at the bottom. */
++    val hasNewOutput: Boolean
++
++    /** The top of the terminal's last row, in pixels from the top of the terminal. */
++    val lastRowTop: Float
++
+     /**
+      * Scroll to the bottom of the buffer (show active screen).
+      */
+diff --git a/lib/src/main/java/org/connectbot/terminal/Terminal.kt b/lib/src/main/java/org/connectbot/terminal/Terminal.kt
+index cd7b08c..459b2d7 100644
+--- a/lib/src/main/java/org/connectbot/terminal/Terminal.kt
++++ b/lib/src/main/java/org/connectbot/terminal/Terminal.kt
+@@ -28,6 +28,8 @@ import android.text.TextPaint
+ import android.view.KeyEvent
+ import androidx.annotation.VisibleForTesting
+ import androidx.compose.animation.core.Animatable
++import androidx.compose.animation.core.AnimationState
++import androidx.compose.animation.core.animateDecay
+ import androidx.compose.animation.splineBasedDecay
+ import androidx.compose.foundation.Canvas
+ import androidx.compose.foundation.background
+@@ -316,6 +318,7 @@ private const val DOUBLE_UNDERLINE_SPACING = 2f
+  *                      normal scrollback everywhere. Selection and pinch zoom take priority; paging
+  *                      does not scroll local history or fling. Upward drags emit PAGEDOWN.
+  * @param onInterceptKey Optional callback to intercept raw Compose KeyEvents before the terminal emulator handles them. Return true to consume the event.
++ * @param onScrollControllerAvailable Optional callback providing access to the ScrollController for leaving the history
+  * @param accessibilityOptions Preferences for feedback, initial accessibility focus, and visible review controls.
+  * @param onAccessibilityControllerAvailable Receives main-thread controls for frozen output review.
+  * @param accessibilityState Optional session-owned review state retained across terminal views.
+@@ -351,6 +354,7 @@ fun Terminal(
+     accessibilityOptions: TerminalAccessibilityOptions = TerminalAccessibilityOptions(),
+     onAccessibilityControllerAvailable: ((TerminalAccessibilityController) -> Unit)? = null,
+     accessibilityState: TerminalAccessibilityState? = null,
++    onScrollControllerAvailable: ((ScrollController) -> Unit)? = null,
+ ) {
+     if (LocalInspectionMode.current) {
+         TerminalPreview(modifier, backgroundColor, foregroundColor)
+@@ -376,7 +380,7 @@ fun Terminal(
+         onSelectionControllerAvailable = onSelectionControllerAvailable,
+         onHyperlinkClick = onHyperlinkClick,
+         onComposeControllerAvailable = onComposeControllerAvailable,
+-        onScrollControllerAvailable = null,
++        onScrollControllerAvailable = onScrollControllerAvailable,
+         onPasteRequest = onPasteRequest,
+         onInterceptKey = onInterceptKey,
+         rightAltMode = rightAltMode,
+@@ -791,7 +795,7 @@ internal fun TerminalWithAccessibility(
+     // Scroll animation state
+     val scrollOffset = remember(terminalEmulator) { Animatable(0f) }
+     val maxScroll by remember(terminalEmulator, screenState, baseCharHeight) {
+-        derivedStateOf { screenState.snapshot.scrollback.size * baseCharHeight }
++        derivedStateOf { screenState.maxScrollback * baseCharHeight }
+     }
+     LaunchedEffect(maxScroll) {
+         scrollOffset.updateBounds(0f, maxScroll)
+@@ -966,13 +970,19 @@ internal fun TerminalWithAccessibility(
+     }
+ 
+     // Scroll controller implementation
+-    val scrollController = remember(screenState, scrollOffset, scope, maxScroll) {
++    val scrollController = remember(screenState, scrollOffset, scope, baseCharHeight) {
+         object : ScrollController {
+             override val scrollbackPosition: Int
+                 get() = screenState.scrollbackPosition
+ 
+             override val maxScrollback: Int
+-                get() = screenState.snapshot.scrollback.size
++                get() = screenState.maxScrollback
++
++            override val hasNewOutput: Boolean
++                get() = screenState.hasNewOutput
++
++            override val lastRowTop: Float
++                get() = (screenState.snapshot.rows - 1) * baseCharHeight
+ 
+             override fun scrollToBottom() {
+                 screenState.scrollToBottom()
+@@ -1177,6 +1187,12 @@ internal fun TerminalWithAccessibility(
+                     val touchSlopSquared =
+                         viewConfiguration.touchSlop * viewConfiguration.touchSlop
+                     var scrollJob: Job? = null
++
++                    // scrollOffset follows the position a moment later, so the position wins when they differ.
++                    fun currentScrollOffset(): Float {
++                        val position = screenState.scrollbackPosition
++                        return scrollOffset.value.takeIf { (it / baseCharHeight).toInt() == position } ?: (position * baseCharHeight)
++                    }
+                     coroutineScope {
+                         awaitEachGesture {
+                             var gestureType: GestureType = GestureType.Undetermined
+@@ -1462,6 +1478,7 @@ internal fun TerminalWithAccessibility(
+                             val multiTouchTimeout = down.uptimeMillis + WAIT_FOR_SECOND_TOUCH_MS
+                             var panAccumulator = Offset.Zero
+                             var initialScrollOffset = 0f
++                            var followedRows = 0L
+                             var singleTouch = true
+                             var pendingPageDrag = 0f
+                             val pagingCandidate = currentOnPageGesture != null &&
+@@ -1528,7 +1545,8 @@ internal fun TerminalWithAccessibility(
+                                                 pendingPageDrag = -panAccumulator.y + dragAmount.y
+                                             }
+                                             // Adjust initialScrollOffset so (initial + panAccumulator) matches current offset
+-                                            initialScrollOffset = scrollOffset.value - panAccumulator.y
++                                            initialScrollOffset = currentScrollOffset() - panAccumulator.y
++                                            followedRows = screenState.followedRows
+                                         }
+                                     }
+ 
+@@ -1559,8 +1577,10 @@ internal fun TerminalWithAccessibility(
+                                             // Update scroll offset using total pan from the start of the gesture
+                                             // to avoid stuttering from stale scrollOffset.value.
+                                             val currentMaxScroll =
+-                                                screenState.snapshot.scrollback.size * baseCharHeight
+-                                            val newOffset = (initialScrollOffset + panAccumulator.y)
++                                                screenState.maxScrollback * baseCharHeight
++                                            // Output that arrives under the finger must not move the text being read.
++                                            val followed = (screenState.followedRows - followedRows) * baseCharHeight
++                                            val newOffset = (initialScrollOffset + panAccumulator.y + followed)
+                                                 .coerceIn(0f, currentMaxScroll)
+ 
+                                             // Cancel any ongoing scroll or fling and snap to the new position.
+@@ -1646,15 +1666,28 @@ internal fun TerminalWithAccessibility(
+                                     val velocity = velocityTracker.calculateVelocity()
+                                     scrollJob?.cancel()
+                                     scrollJob = launch {
+-                                        scrollOffset.animateDecay(
+-                                            initialVelocity = velocity.y,
+-                                            animationSpec = splineBasedDecay(density),
+-                                        ) {
+-                                            // Update terminal buffer during animation
+-                                            val scrolledLines =
+-                                                (value / baseCharHeight).toInt()
+-                                            screenState.scrollBy(scrolledLines - screenState.scrollbackPosition)
++                                        var offset = currentScrollOffset()
++                                        var travelled = 0f
++                                        var position = screenState.scrollbackPosition
++                                        var followed = screenState.followedRows
++                                        AnimationState(0f, velocity.y).animateDecay(splineBasedDecay(density)) {
++                                            // Output that arrives during the fling moves the position with the text.
++                                            val rows = screenState.followedRows - followed
++                                            followed += rows
++                                            position += rows.toInt()
++                                            if (screenState.scrollbackPosition != position) {
++                                                // Something else scrolled, such as a key returning to the bottom.
++                                                cancelAnimation()
++                                                return@animateDecay
++                                            }
++                                            val target = offset + rows * baseCharHeight + value - travelled
++                                            travelled = value
++                                            offset = target.coerceIn(0f, screenState.maxScrollback * baseCharHeight)
++                                            screenState.scrollBy((offset / baseCharHeight).toInt() - position)
++                                            position = screenState.scrollbackPosition
++                                            if (offset != target) cancelAnimation()
+                                         }
++                                        scrollOffset.snapTo(screenState.scrollbackPosition * baseCharHeight)
+                                     }
+                                 }
+ 
+diff --git a/lib/src/main/java/org/connectbot/terminal/TerminalScreenState.kt b/lib/src/main/java/org/connectbot/terminal/TerminalScreenState.kt
+index 7087033..e7fe493 100644
+--- a/lib/src/main/java/org/connectbot/terminal/TerminalScreenState.kt
++++ b/lib/src/main/java/org/connectbot/terminal/TerminalScreenState.kt
+@@ -69,6 +69,18 @@ internal class TerminalScreenState(
+     var scrollbackPosition by mutableStateOf(0)
+         private set
+ 
++    /** How far back the view can go. The alternate screen has no history of its own. */
++    val maxScrollback: Int get() = if (snapshot.alternateScreen) 0 else snapshot.scrollback.size
++
++    private var newOutput by mutableStateOf(false)
++
++    /** Whether lines arrived below the text being read. */
++    val hasNewOutput: Boolean get() = newOutput && scrollbackPosition != 0
++
++    /** Total rows [scrollbackPosition] moved by itself to stay on the same text. */
++    internal var followedRows = 0L
++        private set
++
+     /**
+      * Total number of lines (scrollback + visible screen).
+      */
+@@ -166,13 +178,14 @@ internal class TerminalScreenState(
+      */
+     fun scrollToBottom() {
+         scrollbackPosition = 0
++        newOutput = false
+     }
+ 
+     /**
+      * Scroll to the top (oldest scrollback).
+      */
+     fun scrollToTop() {
+-        scrollbackPosition = snapshot.scrollback.size
++        scrollbackPosition = maxScrollback
+     }
+ 
+     /**
+@@ -181,7 +194,8 @@ internal class TerminalScreenState(
+      * @param delta Lines to scroll (positive = up/back, negative = down/forward)
+      */
+     fun scrollBy(delta: Int) {
+-        scrollbackPosition = (scrollbackPosition + delta).coerceIn(0, snapshot.scrollback.size)
++        scrollbackPosition = (scrollbackPosition + delta).coerceIn(0, maxScrollback)
++        if (scrollbackPosition == 0) newOutput = false
+     }
+ 
+     /**
+@@ -206,12 +220,16 @@ internal class TerminalScreenState(
+     internal fun updateSnapshot(newSnapshot: TerminalSnapshot) {
+         val oldScrollbackSize = snapshot.scrollback.size
+         val newScrollbackSize = newSnapshot.scrollback.size
++        val resized = snapshot.rows != newSnapshot.rows || snapshot.cols != newSnapshot.cols
+         onSnapshotChanged?.invoke(snapshot, newSnapshot)
+         snapshot = newSnapshot
+         TerminalFrameTrace.applied(newSnapshot)
+         if (scrollbackPosition != 0) {
+             val delta = newScrollbackSize - oldScrollbackSize
+-            scrollbackPosition = (scrollbackPosition + delta).coerceIn(0, newScrollbackSize)
++            val previousPosition = scrollbackPosition
++            scrollbackPosition = (previousPosition + delta).coerceIn(0, maxScrollback)
++            followedRows += scrollbackPosition - previousPosition
++            newOutput = scrollbackPosition != 0 && (newOutput || (delta > 0 && !resized))
+         }
+     }
+ }

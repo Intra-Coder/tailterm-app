@@ -1,0 +1,310 @@
+import AccessTesting
+import PrivateRoute
+@testable import RemoteScreen
+import Synchronization
+import Testing
+
+@Suite(.timeLimit(.minutes(1))) struct PrivateRouteTests {
+    @Test func aRekeyOutranksADropThroughoutTheVisit() async throws {
+        for stage in 0...2 {
+            let lab = ScreenLab()
+            lab.transport.script.loopback = { $0.send(success + setup(1, 1)) }
+            let attempt = RouteAttempt(lab.machine)
+            let losses = Mutex<[RouteError]>([])
+            let link = try await PrivateRoute(access: lab.access).connect(attempt, ui: lab.ui) { source, cause in
+                #expect(source === attempt)
+                losses.withLock { $0.append(cause) }
+            }
+            let ssh = try #require(lab.transport.connections.first)
+            let channel = try #require(ssh.channels.first)
+            let mismatch = RouteError.access(.hostKeyMismatch(FakeKey.b.display))
+            func rekey() async {
+                ssh.present(FakeKey.b, rekey: true)
+                ssh.end(.dropped)
+                while losses.withLock({ $0.isEmpty }) { await Task.yield() }
+            }
+            if stage == 0 { await rekey() }
+            let screen = try #require(await RemoteScreen.open(link))
+            try #require(await RemoteScreen.open(link) == nil)
+            if stage > 0 { #expect(await screen.next() == .passwordRequired) }
+            if stage == 2 {
+                await submit(screen)
+                #expect(await screen.next() == .connected(width: 1, height: 1))
+                channel.send(update(raw(1, 1, [0xabcdef])))
+                #expect(await screen.next() == frame(1, 1, [0xabcdef]))
+                #expect(channel.written.starts(with: authenticated))
+            }
+            if stage > 0 { await rekey() }
+            #expect(await screen.next() == .closed(.hostKeyMismatch))
+            #expect(await screen.next() == nil)
+            #expect(await link.loss == mismatch)
+            #expect(losses.withLock { $0 } == [mismatch])
+            #expect(!mismatch.canRetry && !ScreenEnd.hostKeyMismatch.canRetry)
+            if stage == 0 { #expect(channel.written.isEmpty) }
+            if stage == 1 {
+                await submit(screen)
+                #expect(channel.written == choice)
+            }
+            // The loss is announced while SSH may still be closing. Its report proves that the
+            // visit has started closing, so this only joins that release and starts no other.
+            await link.close()
+            let closes = (ssh: ssh.closeCalls, channel: channel.closeCalls)
+            #expect(closes == (ssh: 1, channel: 1), "stage \(stage)")
+        }
+    }
+}
+
+@Test(.timeLimit(.minutes(1))) func oneNetworkBudgetAcrossApprovalChannelAndPassword() async throws {
+    let clock = TestNetworkClock()
+    let lab = ScreenLab(clock: clock.access)
+    lab.transport.script.trusted = { _ in }
+    lab.transport.script.loopback = { $0.send(greeting) }
+    let login = Task { try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui) }
+    while lab.transport.connections.first?.decisions != [true] { await Task.yield() }
+    let ssh = lab.transport.connections[0]
+    clock.advance(.seconds(23))
+    ssh.banner("https://login.tailscale.com/a/test")
+    while lab.ui.approvals.isEmpty { await Task.yield() }
+    clock.advance(.seconds(300))
+    ssh.emit(.loggedIn)
+    let link = try await login.value
+    clock.advance(.seconds(4))
+    let screen = try #require(await RemoteScreen.open(link))
+    #expect(await screen.next() == .passwordRequired)
+    clock.advance(.seconds(300))
+    await submit(screen)
+    while !clock.waits.contains(.seconds(3)) { await Task.yield() }
+    clock.advance(.seconds(2))
+    #expect(ssh.closeCalls == 0)
+    clock.advance(.seconds(1))
+    #expect(await screen.next() == .closed(.timeout))
+    #expect(lab.transport.connections.count == 1)
+}
+
+@Test(.timeLimit(.minutes(1))) func unreadPaddingCannotHideChannelLossDuringPassword() async throws {
+    let lab = ScreenLab()
+    lab.transport.script.loopback = { $0.send(greeting) }
+    let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui)
+    let screen = try #require(await RemoteScreen.open(link))
+    #expect(await screen.next() == .passwordRequired)
+    let channel = try #require(lab.transport.connections.first?.channels.first)
+    channel.send(Array(repeating: 0, count: 128 * 1024))
+    channel.finish(.eof)
+    let end = ContinuousClock.now + .seconds(3)
+    while await link.loss == nil, ContinuousClock.now < end { await Task.yield() }
+    try #require(await link.loss == .access(.dropped))
+    #expect(await screen.next() == .closed(.routeLost))
+    #expect(channel.written == choice)
+}
+
+@Test(.timeLimit(.minutes(1))) func retainedLossBeforeTheMotorHasOneTerminalCause() async throws {
+    let lab = ScreenLab()
+    lab.transport.script.loopback = { $0.send(greeting) }
+    let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui)
+    let ssh = try #require(lab.transport.connections.first)
+    ssh.end(.dropped)
+    while await link.loss == nil { await Task.yield() }
+    let screen = try #require(await RemoteScreen.open(link))
+    #expect(await screen.next() == .closed(.routeLost))
+    #expect(await screen.next() == nil)
+    #expect(await link.loss == .access(.dropped))
+    #expect(ssh.channels[0].written.isEmpty)
+}
+
+private func withinVisit(_ ready: () async -> Bool) async throws {
+    let end = ContinuousClock.now + .seconds(3)
+    while !(await ready()) {
+        try #require(ContinuousClock.now < end)
+        try await Task.sleep(for: .milliseconds(1))
+    }
+}
+
+extension PrivateRouteTests {
+    @Test func refusedPasswordFollowedByEOF() async throws {
+        for index in 0..<100 {
+            let lab = ScreenLab()
+            lab.transport.script.loopback = { $0.send(greeting) }
+            let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui)
+            let screen = try #require(await RemoteScreen.open(link))
+            try #require(await screen.next() == .passwordRequired)
+            let channel = lab.transport.connections[0].channels[0]
+            await submit(screen)
+            try await withinVisit { channel.written.count == choice.count + 16 }
+            let refusal = u32(1) + u32(5) + Array("wrong".utf8)
+            if index.isMultiple(of: 2) {
+                channel.send(Array(refusal.prefix(2)))
+                channel.send(Array(refusal.dropFirst(2)))
+            } else {
+                channel.send(refusal)
+            }
+            channel.finish(.eof)
+            try #require(await screen.next() == .closed(.authenticationFailed))
+            #expect(await screen.next() == nil)
+        }
+    }
+
+    @Test func refusedPasswordFollowedByADrop() async throws {
+        for _ in 0..<100 {
+            let lab = ScreenLab()
+            lab.transport.script.loopback = { $0.send(greeting) }
+            let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui)
+            let screen = try #require(await RemoteScreen.open(link))
+            try #require(await screen.next() == .passwordRequired)
+            let ssh = lab.transport.connections[0]
+            await submit(screen)
+            try await withinVisit { ssh.channels[0].written.count == choice.count + 16 }
+            ssh.channels[0].send(u32(1) + u32(5) + Array("wrong".utf8))
+            ssh.end(.dropped)
+            try #require(await screen.next() == .closed(.authenticationFailed))
+            #expect(await screen.next() == nil)
+        }
+    }
+
+    @Test func eofWithoutAPasswordResultIsALoss() async throws {
+        let lab = ScreenLab()
+        lab.transport.script.loopback = { $0.send(greeting) }
+        let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui)
+        let screen = try #require(await RemoteScreen.open(link))
+        try #require(await screen.next() == .passwordRequired)
+        let channel = lab.transport.connections[0].channels[0]
+        await submit(screen)
+        try await withinVisit { channel.written.count == choice.count + 16 }
+        channel.finish(.eof)
+        #expect(await screen.next() == .closed(.routeLost))
+        #expect(await link.loss == .access(.dropped))
+        #expect(await screen.next() == nil)
+    }
+
+    @Test func aLargeFrameResumesTheReaderAfterThePassword() async throws {
+        let lab = ScreenLab()
+        lab.transport.script.loopback = { $0.send(greeting) }
+        let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui)
+        let screen = try #require(await RemoteScreen.open(link))
+        try #require(await screen.next() == .passwordRequired)
+        let channel = lab.transport.connections[0].channels[0]
+        await submit(screen)
+        try await withinVisit { channel.written.count == choice.count + 16 }
+        let pixels = [UInt32](repeating: 0xabcdef, count: 400 * 300)
+        let data = u32(0) + setup(400, 300) + update(raw(400, 300, pixels))
+        // Force the producer to reach its high water mark before the last byte.
+        channel.send(Array(data.dropLast()))
+        channel.send([data.last!])
+        let done = Mutex(false)
+        let consumer = Task {
+            #expect(await screen.next() == .connected(width: 400, height: 300))
+            #expect(await screen.next() == frame(400, 300, pixels))
+            done.withLock { $0 = true }
+        }
+        defer { consumer.cancel() }
+        try await withinVisit { done.withLock { $0 } }
+        await screen.close()
+    }
+
+    private func leave(_ lab: ScreenLab, connected: Bool) async throws {
+        let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui)
+        let screen = try #require(await RemoteScreen.open(link))
+        try #require(await screen.next() == .passwordRequired)
+        if connected {
+            await submit(screen)
+            try #require(await screen.next() == .connected(width: 1, height: 1))
+        }
+    }
+
+    @Test func abandoningTheVisitClosesSSH() async throws {
+        for connected in [false, true] {
+            let lab = ScreenLab()
+            lab.transport.script.loopback = { $0.send(success + setup(1, 1)) }
+            try await leave(lab, connected: connected)
+            let ssh = lab.transport.connections[0]
+            try await withinVisit { ssh.closeCalls == 1 && ssh.blockedCalls == 0 }
+            #expect(ssh.channels[0].closeCalls == 1)
+        }
+    }
+
+    @Test func cancellingTheEventConsumerClosesSSH() async throws {
+        let lab = ScreenLab()
+        lab.transport.script.loopback = { $0.send(greeting) }
+        let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui)
+        let screen = try #require(await RemoteScreen.open(link))
+        try #require(await screen.next() == .passwordRequired)
+        let ssh = lab.transport.connections[0]
+        let consumer = Task { await screen.next() }
+        consumer.cancel()
+        try await withinVisit { ssh.closeCalls == 1 && ssh.blockedCalls == 0 }
+        #expect(await consumer.value == nil)
+        #expect(await screen.next() == .closed(.cancelled))
+        #expect(await screen.next() == nil)
+        #expect(ssh.channels[0].closeCalls == 1)
+    }
+}
+
+extension PrivateRouteTests {
+    @Test func rejectionPrecedesBlockedSSHRelease() async throws {
+        for _ in 0..<20 {
+            let lab = ScreenLab()
+            lab.transport.script.loopback = { $0.send(greeting) }
+            let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui)
+            let screen = try #require(await RemoteScreen.open(link))
+            try #require(await screen.next() == .passwordRequired)
+            let ssh = lab.transport.connections[0]
+            let channel = ssh.channels[0]
+            ssh.holdsClosing = true
+            defer { ssh.holdsClosing = false }
+            await submit(screen)
+            try await withinVisit { channel.written.count == choice.count + 16 }
+            channel.send([0, 0])
+            channel.send([0, 1])
+            ssh.end(.dropped)
+            let received = Mutex<ScreenEvent?>(nil)
+            let consumer = Task {
+                let event = await screen.next()
+                received.withLock { $0 = event }
+            }
+            defer { consumer.cancel() }
+            try await withinVisit { ssh.closeCalls == 1 && received.withLock { $0 != nil } }
+            try #require(received.withLock { $0 } == .closed(.authenticationFailed))
+            #expect(ssh.holdsClosing)
+            ssh.holdsClosing = false
+            await link.close()
+            #expect(ssh.closeCalls == 1 && channel.closeCalls == 1)
+        }
+    }
+}
+
+extension PrivateRouteTests {
+    /// The same pair on both sides of the handoff. A loss on record before it is the cause, even if
+    /// the motor accepts a cancellation first. After it, RL3 holds.
+    @Test func theHandoffIsWhereTheMotorBeginsToDecide() async throws {
+        for before in [true, false] {
+            for removed in [true, false] {
+                let lab = ScreenLab()
+                lab.transport.script.loopback = { $0.send(greeting) }
+                let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui)
+                let ssh = lab.transport.connections[0]
+                // The link cannot tell the motor of its loss before the release ends.
+                ssh.holdsClosing = true
+                defer { ssh.holdsClosing = false }
+                func lose() async throws {
+                    if removed { try await lab.withdrawTrust() } else { ssh.present(FakeKey.c, rekey: true) }
+                    try await withinVisit { await link.loss != nil }
+                }
+                if before { try await lose() }
+                let screen = try #require(await RemoteScreen.open(link))
+                if !before {
+                    try #require(await screen.next() == .passwordRequired)
+                    try await lose()
+                }
+                let leaving = Task { await screen.cancel() }
+                var end: ScreenEvent?
+                repeat { end = await screen.next() } while end == .passwordRequired
+                let expected: ScreenEnd = !removed ? .hostKeyMismatch : before ? .machineRemoved : .cancelled
+                #expect(end == .closed(expected), "before \(before), removed \(removed)")
+                #expect(await link.loss == .access(removed ? .machineRemoved : .hostKeyMismatch(FakeKey.c.display)))
+                ssh.holdsClosing = false
+                await leaving.value
+                await link.close()
+                #expect(ssh.closeCalls == 1 && ssh.channels[0].written.count <= choice.count)
+            }
+        }
+    }
+}

@@ -1,0 +1,311 @@
+# Acesso
+
+Pacote [ios/Packages/Access](../../ios/Packages/Access): o login único de Sessão, Arquivos, Tela
+remota e da consulta às Seeds. Sem telas, sem disco e sem rede própria: resolvedor, rotas, relógio,
+transporte e confiança entram por injeção. Nenhum ID tem aceite de porte.
+
+## Consumo
+
+`connect` devolve um `AuthenticatedLink` ou lança uma causa de `AccessError`. Cancelar a tarefa
+encerra a tentativa em qualquer fase. Quem recebe o enlace o fecha.
+
+| Quem | Finalidade | O que abre |
+| --- | --- | --- |
+| Shell | `.session` | `openPTY(command:columns:rows:)` → `PTYChannel` |
+| FileBrowser, RemoteSave | `.files` | `openFiles()` → `FileChannels`, com SFTP e `run` na mesma conexão |
+| PrivateRoute | `.remoteScreen(port:)` | `openLoopback()` → `LoopbackChannel`, uma vez |
+
+- O enlace recusa canal de outra finalidade com `wrongPurpose`, sem enviar nada.
+- `read()` entrega a saída na ordem e depois o fim, que se repete. Devolve `nil` só quando a tarefa
+  que lia foi cancelada, e nada se perde: a próxima leitura recebe o dado. Um leitor por vez.
+- `write` volta quando os bytes cabem na janela da Máquina. As chamadas saem na ordem. Cancelar a
+  tarefa larga a espera em qualquer fase, e os bytes ainda podem sair.
+- `channelEnded`, em `write` e `resize`, diz que a Máquina encerrou aquele canal. O enlace continua
+  usável, e a causa do fim do canal vem por `read()`. Não é queda.
+- `end()` devolve o fim retido do enlace, também a quem chega tarde. `nil` só se a tarefa que
+  observava foi cancelada. `close()` volta quando tudo foi liberado e pode se repetir.
+- `ChannelEnd.exited` e `.refused` são os únicos fins conclusivos de um comando. Status de saída
+  não confirma gravação: isso é de RemoteSave (R16).
+- `epoch`, `machine` e `key` do enlace servem a Drafts e a RemoteSave.
+
+**Shell.** Em `transmitNext`, `whenReady` espera o `write` anterior terminar e `send` começa um novo.
+Há no máximo um bloco em voo. `stdout` e `stderr` chegam por um só leitor, em até 64 KiB: dividir
+em 4096 bytes antes de `offer`. `.lost(.hostKeyMismatch)` vira o fim de identidade trocada.
+
+**FileBrowser.** `realPath`, `list`, `readLink`, `attributes(followingLinks:)`, `end` e `close`
+correspondem a `RemoteFiles`. `end()` avisa também a visita ociosa.
+
+### A janela
+
+`AccessUI` é a janela de origem. `scene` é um UUID novo a cada abertura de janela, o mesmo que Machines
+exige. `confirm` e `confirmSeed` só devolvem `true` depois de um toque explícito. Se a tarefa da
+pergunta for cancelada, a folha fecha e a resposta não conta. Janela que fecha cancela a tarefa do
+`connect` em vez de responder `false`, que é recusa e vale para todos os que esperam a mesma chave.
+`approval` e `progress` só avisam. O aviso de Aprovação acaba quando `connect` ou `status` retorna.
+
+- **Uma `AccessUI` por tentativa.** `connect` não devolve o `AttemptID`: a tentativa se reconhece pelo
+  objeto que a recebeu.
+- **Guardar a janela entregue em `ui`.** `decidingElsewhere` traz só a `scene`. A composição guarda qual
+  janela deu cada `scene`, para oferecer "Mostrar". Se quem perguntava sai, o aviso chega de novo com a
+  `scene` de quem pergunta agora.
+- **Janela fechada durante a pergunta da primeira Seed.** Se a folha fecha sem que a tarefa da consulta
+  seja cancelada, `confirmSeed` responde `false`.
+
+### Testes de quem consome
+
+O produto `AccessTesting` traz `TestAccess`, com os enlaces reais sobre um `FakeTransport` em memória,
+e `TestUI`. Só alvos de teste podem depender dele. Ele usa `@testable import` e não compila em Release.
+
+```swift
+var script = FakeTransport.Script()
+script.terminal = { channel in channel.send("$ "); channel.finish(.exited(0)) }
+let access = TestAccess(FakeTransport(script))
+let link = try await access.connect(target, purpose: .session, ui: TestUI())
+```
+
+`FakeConnection` permite, a qualquer momento, `end(.dropped)`, `present(FakeKey.b, rekey: true)` e
+`banner(…)`. `FakeFiles` guarda a árvore da Máquina.
+
+## Ponte com o transporte
+
+`SSHDialer`, `SSHConnection`, `SSHChannel`, `SSHFiles`, `SSHDownload` e `SSHStaging`, em
+[Transport.swift](../../ios/Packages/Access/Sources/Access/Transport.swift), têm um método para cada um
+de [Transport.objc.h](../Transport/Transport.objc.h). O adaptador em Swift só converte tipos:
+
+- `NSData` em `[UInt8]`, e `Has…` falso em `nil`.
+- O texto do `NSError` em `SSHCode(rawValue:)`. Texto desconhecido vira `.internal`. Numa operação,
+  Access não toma esse código por fim da conexão: pergunta a ela com `probe`. Se está viva, só a operação
+  falhou (`channelEnded`, ou `FileChannelError.failed` em Arquivos).
+- Os textos dos erros de Go e `SSHCode` são o mesmo conjunto: `everyCodeOfTheTransportIsKnown` compara
+  com `codes.go` e com a tabela do contrato do transporte.
+- `Output.end`: `exited`, `signal` e `eof` têm caso próprio. Qualquer outro é `.ended(código)`.
+- As chamadas bloqueiam. Access já as tira da linha principal e do conjunto cooperativo.
+
+Quem adapta **não** implementa `SSHAdapter`: o de produção, `TransportLogin`, está no pacote, disputa os
+endereços e segue os eventos. Os tipos gerados se chamam `Transport…`, por isso os daqui não.
+
+## O que Access decide
+
+- **Endereços.** Um literal nunca vai ao resolvedor. Um nome é resolvido uma vez, em até 30 s. Só os
+  endereços da tailnet são discados, em ordem, a cada 250 ms ou antes por falha. Os perdedores fecham
+  antes do primeiro byte de SSH, e depois dele não há outro endereço. A porta 22 é do transporte.
+- **Prazos.** Mais 30 s até a primeira chave. O tempo da pessoa não conta. Na consulta à Seed, 30 s
+  valem para tudo menos a pergunta, inclusive a Aprovação. Na Tela remota cada TCP tem até 15 s.
+  [PrivateRoute](../PrivateRoute/README.md) aplica um único teto externo de 30 s até o fim da
+  negociação RFB, substituindo nessa visita os dois alarmes de nome e primeira chave.
+  Para isso recebe o relógio de Access e o início e fim da espera de Aprovação
+  diretamente do login. No resto, os prazos são os do transporte.
+- **VPN desligada** só com ausência de rota observada e sem que a Máquina tenha apresentado chave.
+- **Pergunta.** Uma por Máquina, época e chave. Se a janela que perguntou sai, a próxima pergunta. A
+  resposta é gravada por Machines antes de seguir para o login. Falha ao gravar encerra sem login.
+- **Aprovação.** A primeira URL válida sai na hora. Outra, diferente, só se o login seguir retido por
+  1 s. Aviso anterior à chave não é lido. Uma janela lenta, ou que nunca volta, não atrasa login nenhum:
+  `progress` e `approval` são chamados em ordem, numa thread fora da principal e das tarefas do Swift.
+- **Recusas do Tailscale.** Ele escreve um aviso e fecha, sem recusar o login. São reconhecidos só os
+  textos inteiros da v1.106.4
+  ([tailssh.go](https://github.com/tailscale/tailscale/blob/v1.106.4/ssh/tailssh/tailssh.go)).
+  Qualquer outro, inclusive o texto livre de uma regra, é ignorado, e o fim vira `dropped`.
+
+| Aviso ou fim | Sem Aprovação pedida | Com Aprovação pedida |
+| --- | --- | --- |
+| `tailnet policy does not permit you to SSH…` | `policyDenied` | `policyDenied` |
+| `failed to look up local user` | `unknownLoginUser` | `unknownLoginUser` |
+| `access denied` | `policyDenied` | `approvalDenied` |
+| `failed to fetch next SSH action` | `dropped` | `approvalExpired` |
+| Recusa do método `none` | `loginRefused` | `approvalDenied` |
+| Prazo do login no transporte | `unreachable` | `approvalExpired` |
+| Queda, com texto desconhecido ou sem texto | `dropped` | `dropped` |
+
+No Android, qualquer texto depois da Aprovação conta como recusa. Aqui não: é uma diferença pedida
+nesta fatia.
+
+### Confiança que muda
+
+| O que aconteceu em Machines | Login em andamento | Enlace aberto |
+| --- | --- | --- |
+| Dano ou registro ilegível | falha ao conferir | continua |
+| Publicação sem confirmação da pessoa | reconferido antes de entregar o enlace | continua |
+| Redefinição | `trustWithdrawn` | continua |
+| Substituição confirmada, chave fora do conjunto | `trustWithdrawn` | `identityReplaced` |
+| Substituição confirmada, chave no conjunto | continua | continua |
+| Máquina removida | `trustWithdrawn` | `machineRemoved` |
+
+O enlace que continua mantém a sua chave até o fim: outra chave na renegociação encerra com
+`hostKeyMismatch`. Toda conexão nova segue as regras do momento.
+
+### Uma só causa
+
+Cada tentativa tem um registro, `EndRecord`, do toque ao fim da conexão. Transporte, confiança, prazo e
+cancelamento escrevem nele antes de fechar, e só ele decide.
+
+| Já registrada | Chega depois | Vale |
+| --- | --- | --- |
+| Nenhuma | Qualquer | A que chega. Se o prazo já tinha vencido, a do prazo |
+| Qualquer, menos divergência | Divergência, com a conexão ainda fechando | Divergência, a única exceção |
+| Qualquer | Qualquer outra | A já registrada |
+
+Na Tela remota a rota escreve no mesmo registro, com os seus casos em
+[PrivateRoute](../PrivateRoute/README.md#uma-só-causa).
+
+## O que Access espera de Machines
+
+| Ponto | Uso |
+| --- | --- |
+| `TrustStore`, recebido na construção | A composição usa `TrustStore.shared(storage:manual:hasDrafts:)` com o adaptador `TrustStorage`. Sem o argumento, `SSHAccess` não compila. Não há versão em memória no código de produção |
+| `begin(for:scene:)` | Início de cada tentativa. `unavailableNow` ou `corrupt` encerram antes do DNS |
+| `origin(of:for:)` | Conferência da chave antes do login e de novo antes de entregar o enlace |
+| `acceptIfUnpinned` | Grava a resposta da pergunta de Access. Machines compara outra vez |
+| `verifySeed`, `commit`, `invalidate` | Bilhete da Seed, gasto só pelo exec que terminou com status 0 no mesmo enlace |
+| `observe(_:)` | Avisa redefinição, remoção e substituição confirmada, depois de valerem e antes de a operação voltar. O observador só registra a causa: não espera, não chama Machines e não faz E/S. O que decorre dela roda em outra tarefa. `cancel()` o desliga na hora |
+| `events()` | Os mesmos avisos, na mesma ordem, para quem pode esperar. Access não o usa |
+| `requestReset`, `recoveryStates()`, `requestSeedConfirmation`, `requestIdentityConfirmation`, `requestReplacement` | A tela usa direto. Access só vê o efeito |
+
+A remoção completa de Máquina ainda não existe. Quando existir, ela deve passar por
+`invalidateForRemoval`, que já emite o aviso.
+
+Depois de cancelar a pergunta da primeira Seed, Machines exige `retry: true`, como depois de recusar.
+A tela passa `retry` quando a pessoa toca em Tentar de novo.
+
+## Lista de Máquinas
+
+`SSHAccess.listQuery(ui:)` é a consulta que `MachineList.shared(stores:query:)` recebe. A closure `ui`
+informa a janela que pediu a lista e se a pessoa escolheu tentar de novo. O texto volta só depois da
+gravação. Chave trocada vira `TrustError.mismatch`: a lista guarda o aviso e segue para a próxima Seed.
+Recusa ou silêncio param a busca. Falha de rede segue para a próxima, inclusive uma queda com a pergunta
+da primeira Seed aberta: ela não conta como recusa, e a próxima Seed pode perguntar.
+
+**Condição para a fatia Consulta real.** Hoje Aprovação expirada ou negada, política, login recusado e
+usuário inexistente viram `nil`: a busca segue sem dizer o motivo e pode abrir uma segunda página de
+Aprovação. Antes de ligar a lista, essa fatia precisa levar o motivo por Máquina até a lista e, depois
+de uma Aprovação não concluída, parar à espera de um toque.
+
+Também ficam para ela, ou para a tela:
+
+- Falta um teste com barreira entre `recheck` e `handOver`, para a causa que `handOver` devolve.
+- Silêncio na pergunta vira `declined` na lista: o texto deve ser neutro, sem afirmar que a pessoa recusou.
+- `hostKeyMismatch(nil)`, a chave ilegível, some da lista sem aviso.
+- Nome que não resolve vira `unreachable`: o texto deve pedir para conferir o nome.
+
+## Mapa
+
+Nenhum ID está portado. "Falta" é o que só Mac, tela ou aparelho prova. Os testes estão em
+[AccessTests](../../ios/Packages/Access/Tests/AccessTests).
+
+| ID | Teste | Falta |
+| --- | --- | --- |
+| P-009 | Access não grava nada em disco: a confiança é de Machines | Exclusão do backup, no adaptador de Machines |
+| P-019 | `aChangedSeedIsSkippedAndTheWarningStays`, `aReinstalledSeedReturnsThroughASecondOne` | Aviso na tela |
+| P-039 | `eachCauseHasItsName` | Observador de rede no iOS |
+| P-040 | `eachCauseHasItsName`, só a causa | Abrir o Tailscale e repetir ao voltar |
+| P-041 | `resolvesOnceAndDialsOnlyTheTailnet`, `anAddressIsNotLookedUp`, `theNextAddressStartsAfter250MillisecondsOrAFailure`, `losersAreClosedBeforeSSHAndTheAddressStays` | Resolvedor do sistema e rede só IPv6 |
+| P-042 | `eachCauseHasItsName`, `thirtySecondsForNamesAndThirtyForTheFirstKey` | Aparelho com VPN desligada |
+| P-043 | `aFirstLoginAsksOnceAndSaves`, `anotherKeyThanTheSavedOneIsNeverAskedAbout`, `onlyTheOwnersReplacementEndsAnOpenLink` | |
+| P-044 | `theFirstSeedNeedsATapAndItsAnswerIsSavedFirst` | Mais restrito que o Android, que confia sem perguntar |
+| P-045 | `refusalSilenceAndCancellingEndWithoutALogin`, `waitersShareTheQuestionNotTheConnection` | Folha da pergunta |
+| P-046 | `aChangedKeyWinsOverTheDropThatFollows`, `anOpenLinkOutlivesAReset` | Textos e detalhes |
+| P-047 | `everyRefusalHasItsCause` | Só `none` é prova do transporte, em Go. Textos na tela |
+| P-048 | `onlyTheTailscalePageIsAccepted`, `theSameLoginContinuesOnceApproved` | Abrir a página |
+| P-049 | `aSecondPageWaitsOneSecond`, `everyRefusalHasItsCause` | Prazo de 36 min, no transporte |
+| P-050 | `everyRefusalHasItsCause`, `aHundredCancellationsLeaveNothing` | Aba e histórico |
+
+| Design | Teste | Falta |
+| --- | --- | --- |
+| S1 | Cada causa tem um caso em `AccessError` | Capturas |
+| S3, J1 | `theSameLoginContinuesOnceApproved` | Aparelho, com ida e volta |
+| S4 | `anotherKeyThanTheSavedOneIsNeverAskedAbout` | Tela sem "continuar" |
+| G1 | `refusalSilenceAndCancellingEndWithoutALogin` | Gestos da folha |
+| G2, G3, G9, G17 | | Tela |
+| G4 | | **Aberto**: conferir a impressão em Tailscale SSH real |
+| G5 | `aRefusedFirstSeedAsksAgainOnlyWhenTheOwnerRetries` | Tela |
+| G10 | `everyWaiterPointsToTheWindowThatAsksNow`, `aFirstSeedInAnotherWindowWaits` | Levar à outra janela |
+| G15, G16 | `onlyTheOwnersReplacementEndsAnOpenLink` | Máquina reinstalada de verdade, tela |
+| G18 | `aReinstalledSeedReturnsThroughASecondOne` | Tela |
+| J3 | `aSecondPageWaitsOneSecond`, `aHundredCancellationsLeaveNothing` | Fechar a página do navegador |
+| J5 | `everyRefusalHasItsCause` | Capturas |
+| K2, K3 | `theRemoteScreenNeedsAConfirmedIdentityAndNeverAsks` | Folha 12.2 |
+
+| Regra | Teste | Falta |
+| --- | --- | --- |
+| R01 | `publicClient`, com [check-client.sh](check-client.sh) | |
+| R02 | Os de P-041 e P-042 | |
+| R03 | `unreadableRecordsStopBeforeTheNetwork`, `anOpenLinkOutlivesAReset`, `aLoginUnderWayEndsWithTheTrustItBeganWith` | Adaptador de disco |
+| R04 | `SeedTests` | |
+| R05 | `waitersShareTheQuestionNotTheConnection`, `leavingTheQuestionHandsItOn`, `aWaiterLeavesAlone`, `theFirstOfTwoAcceptedKeysWins`, `theLastWordBeforeALinkIsFromMachines` | |
+| R06 | `aFirstLoginAsksOnceAndSaves`, `aChangedKeyWinsOverTheDropThatFollows` | Negociação real, nos testes em Go |
+| R07 | `ApprovalTests` | Navegador |
+| R20 | `theRemoteScreenNeedsAConfirmedIdentityAndNeverAsks`, `aLinkOpensOnlyWhatItWasFor` | T41 e T42 |
+
+| Contrato | Teste | Falta |
+| --- | --- | --- |
+| T01 | `publicClient` | Repetir no Mac |
+| T02, T03 | `AddressTests` | NAT64 e rede só IPv6 |
+| T04 | `unreadableRecordsStopBeforeTheNetwork` | Aparelho |
+| T05, T06 | `SeedTests` | Aparelho |
+| T07 | Testes de Machines | |
+| T08 | `theFirstOfTwoAcceptedKeysWins`, `theLastWordBeforeALinkIsFromMachines` | |
+| T09 | `aFirstLoginAsksOnceAndSaves`, só a preferência pedida | Chave negociada, nos testes em Go |
+| T10 | `anOpenLinkOutlivesAReset`, `aChangedKeyWinsOverTheDropThatFollows` | Servidor real pela ponte |
+| T11 | `LifetimeTests`, `ChannelEndTests`, `aDropWhileAskingIsADrop`, `everyRefusalHasItsCause` | |
+| T12 | `onlyTheTailscalePageIsAccepted` | Mac: o `URL` da Apple |
+| T13 | `aSecondPageWaitsOneSecond`, `theSameLoginContinuesOnceApproved` | Aparelho com MFA |
+| T38 | `aReinstalledSeedReturnsThroughASecondOne` e testes de Machines | Tela |
+| T40 | `aLinkOpensOnlyWhatItWasFor` | sshd e RFB, nos testes em Go e na ponte |
+
+## Provas por defeito
+
+Um defeito por vez, em uma cópia dos pacotes. A suíte inteira passa antes do primeiro e depois do
+último. "Não termina" é uma espera que o defeito deixa pendurada: a rodada a cortou em 20 s, e na
+suíte o limite de 1 min a transforma em falha.
+
+| Critério | Defeito | Teste que pega |
+| --- | --- | --- |
+| 1 | Aceitar endereço fora da tailnet | `resolvesOnceAndDialsOnlyTheTailnet` |
+| 1 | Só tentar o próximo endereço depois de falha | `theNextAddressStartsAfter250MillisecondsOrAFailure`, não termina |
+| 1 | Iniciar SSH com os perdedores abertos | `losersAreClosedBeforeSSHAndTheAddressStays` |
+| 1 | Culpar a VPN sem prova | `eachCauseHasItsName` |
+| 1 | Contar o tempo da pessoa no prazo | `thirtySecondsForNamesAndThirtyForTheFirstKey` |
+| 2 | Aceitar a chave antes da decisão | `aChangedKeyWinsOverTheDropThatFollows` falha, `waitersShareTheQuestionNotTheConnection` não termina |
+| 2 | Tomar a recusa da primeira Seed como aceite | `aRefusedFirstSeedAsksAgainOnlyWhenTheOwnerRetries` |
+| 2 | Seguir para o login sem ter gravado a chave | `aKeyThatCannotBeSavedIsNotUsed` |
+| 2 | Abrir a Tela remota com chave só automática | `theRemoteScreenNeedsAConfirmedIdentityAndNeverAsks` |
+| 3 | Perguntar em cada janela | `waitersShareTheQuestionNotTheConnection`, não termina |
+| 3 | Levar a pergunta junto com quem sai | `leavingTheQuestionHandsItOn`, não termina |
+| 3 | Não avisar os outros quando a pergunta muda de janela | `everyWaiterPointsToTheWindowThatAsksNow`, não termina |
+| 3 | Avisar a janela fora da ordem da tentativa | `decidingElsewhereComesAfterCheckingTheIdentity`, `aSlowWindowKeepsItsOrderAndHoldsNobodyElse` |
+| 4 | Manter o login em andamento na substituição confirmada | `aConfirmedReplacementEndsTheLoginUnderWay`, não termina |
+| 4 | Aceitar outra chave na renegociação | `aChangedKeyWinsOverTheDropThatFollows` |
+| 4 | Deixar a queda encobrir a chave trocada | `aChangedKeyWinsOverTheDropThatFollows` |
+| 4 | Encerrar o enlace aberto ao redefinir | `anOpenLinkOutlivesAReset` |
+| 4 | Manter o login em andamento ao redefinir | `aLoginUnderWayEndsWithTheTrustItBeganWith`, não termina |
+| 4 | Manter o enlace da Máquina removida | `removingAMachineEndsOnlyItsLinks`, não termina |
+| 4 | Manter o enlace com a chave aposentada | `onlyTheOwnersReplacementEndsAnOpenLink`, não termina |
+| 4 | Encerrar o enlace cuja chave segue confirmada | `aKeyThatStaysConfirmedKeepsItsLink` |
+| 4 | Entregar o enlace sem reconferir a confiança | `theLastWordBeforeALinkIsFromMachines` |
+| 4 | Machines avisar antes de gravar | `onlyTheOwnersDecisionsAreEventsAndOnlyOnceTheyTookEffect`, em Machines |
+| 5 | Mostrar a segunda URL na hora | `aSecondPageWaitsOneSecond`, não termina |
+| 5 | Aceitar outro host no texto bruto | `onlyTheTailscalePageIsAccepted` |
+| 5 | Tomar texto desconhecido como negação | `everyRefusalHasItsCause`, `otherTextNeverHoldsOrFailsALogin` |
+| 5 | Ler aviso anterior à chave | `aBannerBeforeTheKeyIsNotRead` |
+| 6 | Tratar usuário inexistente como política | `everyRefusalHasItsCause` |
+| 6 | Pôr a impressão no texto do erro | `nothingPrivateReachesADescription` |
+| 6 | Descartar a pergunta antes de registrar a queda | `aDropWhileAskingIsADrop` |
+| 6 | Tomar a queda na pergunta da Seed por recusa | `aDropWhileAskingAboutTheFirstSeedIsNotARefusal` |
+| 7 | Gravar a lista apesar da chave trocada na consulta | `aKeyThatChangesDuringTheQuerySavesNothing` |
+| 7 | Devolver a lista sem gravar | `aDropOrAFailedWriteReturnsNoList` |
+| 7 | Aceitar status de erro | `onlyAWholeAnswerOfACommandThatEndedWellIsSaved` |
+| 7 | Perder o aviso de chave trocada | `aChangedSeedIsSkippedAndTheWarningStays` |
+| 7 | Seguir para a próxima Seed depois da recusa | `anUnreachableSeedGivesWayAndARefusalDoesNot` |
+| 8 | Pedir o canal com outra finalidade | `aLinkOpensOnlyWhatItWasFor` |
+| 8 | Pedir o canal duas vezes | `aLinkOpensOnlyWhatItWasFor` |
+| 9 | Desconhecer `eof` | `everyCodeOfTheTransportIsKnown` |
+| 9 | Tomar `eof` por fim da conexão e esperar por ele, como em revisão anterior | `anEndedShellFailsItsOwnWritesAndNotTheLink`, `anEndedScreenFailsItsOwnWritesAndNotTheLink`, não terminam |
+| 9 | Esperar o fim do enlace por um código desconhecido | `noCodeHoldsACall`, não termina |
+| 9 | Não largar a espera ao cancelar | `cancellingAlwaysLetsGo`, não termina |
+| 9 | Ignorar a resposta que o transporte não aceitou | `anAnswerThatFailsEndsTheLogin`, não termina |
+| 9 | Reter o enlace esquecido | `aHundredForgottenLinksClose`, não termina |
+| 9 | Não fechar a conexão de quem cancelou | `aHundredCancellationsLeaveNothing`, não termina |
+| 9 | Bloquear o conjunto cooperativo | `blockedCallsHoldNeitherThePoolNorTheMainThread`, não termina |
+
+Um defeito não é pego: retirar a segunda conferência da URL, feita depois de Foundation. A do texto
+bruto já recusa os mesmos endereços no Linux. Ela fica como segunda barreira, e o `URL` da Apple só se
+prova no Mac.

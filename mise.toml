@@ -1,0 +1,6 @@
+[tools]
+java = "temurin-21"
+
+[env]
+ANDROID_HOME = "{{env.HOME}}/Library/Android/sdk"
+_.path = ["{{env.HOME}}/Library/Android/sdk/cmdline-tools/latest/bin"]

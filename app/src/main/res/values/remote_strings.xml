@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Remote screen (Tela remota) title, controls and actionable end states. -->
+    <string name="remote_title">Tela remota</string>
+    <string name="remote_back">Voltar</string>
+    <string name="remote_subtitle">%1$s · porta %2$d</string>
+    <string name="remote_change_port">Alterar porta</string>
+    <string name="remote_port_title">Porta do servidor VNC</string>
+    <string name="remote_port_label">Porta</string>
+    <string name="remote_port_supporting">Padrão 5900. Vale só para esta tentativa e não fica guardada.</string>
+    <string name="remote_port_invalid">Digite uma porta entre 1 e 65535.</string>
+    <string name="remote_port_apply">Aplicar</string>
+    <string name="remote_port_cancel">Cancelar</string>
+
+    <string name="remote_connecting">Conectando a %1$s…</string>
+    <string name="remote_connecting_supporting">Verificando a rota privada e o servidor VNC na porta %1$d.</string>
+    <string name="remote_password_waiting">Aguardando a senha VNC…</string>
+    <string name="remote_cancel">Cancelar</string>
+    <string name="remote_waiting_frames">Sessão iniciada. Aguardando a primeira imagem…</string>
+
+    <string name="remote_password_title">Senha VNC</string>
+    <string name="remote_password_message">%1$s pediu autenticação VNC. A senha fica só em memória e é descartada ao conectar, ao cancelar e ao sair.</string>
+    <string name="remote_password_label">Senha VNC</string>
+    <string name="remote_password_show">Mostrar senha</string>
+    <string name="remote_password_hide">Ocultar senha</string>
+    <string name="remote_password_connect">Conectar</string>
+    <string name="remote_password_cancel">Cancelar</string>
+
+    <string name="remote_input_area">Área da tela remota de %1$s</string>
+    <string name="remote_keyboard_show">Mostrar teclado</string>
+    <string name="remote_keyboard_hide">Ocultar teclado</string>
+    <string name="remote_scroll_up">Rolar para cima</string>
+    <string name="remote_scroll_down">Rolar para baixo</string>
+    <string name="remote_disconnect">Desconectar</string>
+    <string name="remote_retry">Tentar de novo</string>
+    <string name="remote_reconnect">Reconectar</string>
+    <string name="remote_leave">Voltar</string>
+    <string name="remote_key_delete">Del</string>
+    <string name="remote_key_backspace">Apagar</string>
+    <string name="remote_key_enter">Enter</string>
+
+    <string name="remote_ended_disconnected_title">Desconectado</string>
+    <string name="remote_ended_disconnected_message">Você encerrou a tela remota de %1$s.</string>
+    <string name="remote_ended_background_title">Tela remota encerrada</string>
+    <string name="remote_ended_background_message">A tela remota de %1$s foi encerrada porque o app foi para segundo plano. Reconecte para continuar.</string>
+    <string name="remote_ended_route_unavailable_title">Tailscale indisponível</string>
+    <string name="remote_ended_route_unavailable_message">Não há uma rota VPN para %1$s. Ligue o Tailscale na ação abaixo e tente de novo.</string>
+    <string name="remote_ended_route_unverified_title">Caminho privado não confirmado</string>
+    <string name="remote_ended_route_unverified_message">Não foi possível confirmar que a conexão com %1$s sai pela VPN. Verifique se o Tailscale está ligado e se o Tailterm não está excluído do split tunneling.</string>
+    <string name="remote_ended_route_lost_title">Rota privada perdida</string>
+    <string name="remote_ended_route_lost_message">A rota VPN que levava a %1$s caiu durante a sessão. A tela remota foi encerrada; restaure o Tailscale e tente de novo.</string>
+    <string name="remote_ended_outside_tailnet_title">Endereço fora da tailnet</string>
+    <string name="remote_ended_outside_tailnet_message">%1$s resolveu para um endereço fora da tailnet e o Tailterm não conectou. Confira o nome da máquina ou o DNS.</string>
+    <string name="remote_ended_unreachable_title">Servidor VNC inacessível</string>
+    <string name="remote_ended_unreachable_message">Não foi possível conectar à porta %2$d de %1$s. Verifique se a máquina está ligada e se o servidor VNC está ativo nessa porta.</string>
+    <string name="remote_ended_unsupported_version_title">Versão VNC não suportada</string>
+    <string name="remote_ended_unsupported_version_message">%1$s não negocia uma versão RFB aceita pelo Tailterm. Atualize o servidor VNC ou use outro servidor.</string>
+    <string name="remote_ended_unauthenticated_title">Conexão sem senha recusada</string>
+    <string name="remote_ended_unauthenticated_message">%1$s oferece só VNC sem autenticação. O Tailterm recusa conexões sem senha.</string>
+    <string name="remote_ended_unsupported_auth_title">Autenticação VNC não suportada</string>
+    <string name="remote_ended_unsupported_auth_message">%1$s pediu um tipo de autenticação que o Tailterm não aceita. Só a senha VNC é suportada.</string>
+    <string name="remote_ended_authentication_failed_title">Senha VNC recusada</string>
+    <string name="remote_ended_authentication_failed_message">A senha não foi aceita por %1$s. Nenhuma entrada foi enviada à tela remota. Tente de novo com a senha correta.</string>
+    <string name="remote_ended_unsupported_encoding_title">Formato de imagem não suportado</string>
+    <string name="remote_ended_unsupported_encoding_message">%1$s enviou o formato de imagem %2$d, que o Tailterm não decodifica. Só Raw e CopyRect são aceitos.</string>
+    <string name="remote_ended_protocol_error_title">Falha de protocolo VNC</string>
+    <string name="remote_ended_protocol_error_message">%1$s enviou uma resposta fora do protocolo VNC e a conexão foi encerrada sem mostrar a tela.</string>
+    <string name="remote_ended_dropped_title">Conexão caiu</string>
+    <string name="remote_ended_dropped_message">A conexão com a tela remota de %1$s caiu. Verifique a rede e tente de novo.</string>
+</resources>

@@ -1,0 +1,370 @@
+--- a/attrs.go
++++ b/attrs.go
+@@ -47,6 +47,7 @@
+ // os.FileInfo.Sys(). It is also used server side to store the unmarshalled
+ // values for SetStat.
+ type FileStat struct {
++	Flags    uint32 // Attribute presence on the wire, including a reported GID of zero.
+ 	Size     uint64
+ 	Mode     uint32
+ 	Mtime    uint32
+--- a/client.go
++++ b/client.go
+@@ -260,7 +260,7 @@
+ 				Reader:      rd,
+ 				WriteCloser: wr,
+ 			},
+-			inflight: make(map[uint32]chan<- result),
++			inflight: make(map[uint32]request),
+ 			closed:   make(chan struct{}),
+ 			wait:     wait,
+ 		},
+@@ -723,7 +723,16 @@
+ 	return c.open(path, toPflags(f))
+ }
+ 
+-func (c *Client) open(path string, pflags uint32) (file *File, err error) {
++// OpenFileMode sets permissions in the creation request, before any write.
++func (c *Client) OpenFileMode(path string, f int, mode os.FileMode) (*File, error) {
++	return c.openAttrs(path, toPflags(f), sshFileXferAttrPermissions, toChmodPerm(mode))
++}
++
++func (c *Client) open(path string, pflags uint32) (*File, error) {
++	return c.openAttrs(path, pflags, 0, nil)
++}
++
++func (c *Client) openAttrs(path string, pflags, flags uint32, attrs any) (file *File, err error) {
+ 	if err = c.lockOpenSlot(); err != nil {
+ 		return nil, err
+ 	}
+@@ -738,6 +747,8 @@
+ 		ID:     id,
+ 		Path:   path,
+ 		Pflags: pflags,
++		Flags:  flags,
++		Attrs:  attrs,
+ 	})
+ 	if err != nil {
+ 		return nil, err
+@@ -766,14 +777,16 @@
+ // close closes a handle handle previously returned in the response
+ // to SSH_FXP_OPEN or SSH_FXP_OPENDIR. The handle becomes invalid
+ // immediately after this request has been sent.
+-func (c *Client) close(handle string) error {
++func (c *Client) close(handle string) error { return c.closeContext(context.Background(), handle) }
++
++func (c *Client) closeContext(ctx context.Context, handle string) error {
+ 	// Forget the handle before sending the request: the handle's state is
+ 	// unspecified after a close error, and the server may already have reused it.
+ 	c.removeHandle(handle)
+ 	defer c.singleFileOpen.Store(false)
+ 
+ 	id := c.nextID()
+-	typ, data, err := c.sendPacket(context.Background(), nil, &sshFxpClosePacket{
++	typ, data, err := c.sendPacket(ctx, nil, &sshFxpClosePacket{
+ 		ID:     id,
+ 		Handle: handle,
+ 	})
+@@ -961,6 +974,9 @@
+ 	return errF
+ }
+ 
++// RemoveFile sends only SSH_FXP_REMOVE. Remove would also try to remove a folder.
++func (c *Client) RemoveFile(path string) error { return c.removeFile(path) }
++
+ func (c *Client) removeFile(path string) error {
+ 	id := c.nextID()
+ 	typ, data, err := c.sendPacket(context.Background(), nil, &sshFxpRemovePacket{
+@@ -1214,7 +1230,11 @@
+ 
+ // Close closes the File, rendering it unusable for I/O. It returns an
+ // error, if any.
+-func (f *File) Close() error {
++func (f *File) Close() error { return f.CloseContext(context.Background()) }
++
++// CloseContext is Close, but does not wait for the reply once ctx is done. The
++// request is sent all the same.
++func (f *File) CloseContext(ctx context.Context) error {
+ 	f.mu.Lock()
+ 	defer f.mu.Unlock()
+ 
+@@ -1231,7 +1251,7 @@
+ 	handle := f.handle
+ 	f.handle = ""
+ 
+-	return f.c.close(handle)
++	return f.c.closeContext(ctx, handle)
+ }
+ 
+ // Name returns the name of the file as presented to Open or Create.
+@@ -1260,9 +1280,16 @@
+ // readChunkAt attempts to read the whole entire length of the buffer from the file starting at the offset.
+ // It will continue progressively reading into the buffer until it fills the whole buffer, or an error occurs.
+ func (f *File) readChunkAt(ch chan result, b []byte, off int64) (n int, err error) {
++	return f.readChunkContext(context.Background(), ch, b, off)
++}
++
++func (f *File) readChunkContext(ctx context.Context, ch chan result, b []byte, off int64) (n int, err error) {
+ 	for err == nil && n < len(b) {
++		if ctx.Err() != nil {
++			return n, ctx.Err()
++		}
+ 		id := f.c.nextID()
+-		typ, data, err := f.c.sendPacket(context.Background(), ch, &sshFxpReadPacket{
++		typ, data, err := f.c.sendPacket(ctx, ch, &sshFxpReadPacket{
+ 			ID:     id,
+ 			Handle: f.handle,
+ 			Offset: uint64(off) + uint64(n),
+@@ -1321,6 +1348,22 @@
+ 	return f.readAt(b, off)
+ }
+ 
++// ReadAtContext is ReadAt for at most one packet, abandoned once ctx is done. The
++// reply to a request already sent is then dropped when it arrives. Until that, only
++// the request itself is kept, so that its id is still known.
++func (f *File) ReadAtContext(ctx context.Context, b []byte, off int64) (int, error) {
++	f.mu.RLock()
++	defer f.mu.RUnlock()
++
++	if f.handle == "" {
++		return 0, os.ErrClosed
++	}
++	if len(b) > f.c.maxPacket {
++		return 0, errLongPacket
++	}
++	return f.readChunkContext(ctx, nil, b, off)
++}
++
+ // readAt must be called while holding either the Read or Write mutex in File.
+ // This code is concurrent safe with itself, but not with Close.
+ func (f *File) readAt(b []byte, off int64) (int, error) {
+--- a/conn.go
++++ b/conn.go
+@@ -3,8 +3,10 @@
+ import (
+ 	"context"
+ 	"encoding"
++	"errors"
+ 	"fmt"
+ 	"io"
++	"strings"
+ 	"sync"
+ )
+ 
+@@ -52,7 +54,7 @@
+ 	wait func() error // if non-nil, call this during Wait() to get a possible remote status error.
+ 
+ 	sync.Mutex                          // protects inflight
+-	inflight   map[uint32]chan<- result // outstanding requests
++	inflight   map[uint32]request       // outstanding requests
+ 
+ 	closed chan struct{}
+ 	err    error
+@@ -108,7 +110,7 @@
+ 			return err
+ 		}
+ 
+-		ch, ok := c.getChannel(sid)
++		asked, ok := c.getRequest(sid)
+ 		if !ok {
+ 			// This is an unexpected occurrence. Send the error
+ 			// back to all listeners so that they terminate
+@@ -116,11 +118,127 @@
+ 			return fmt.Errorf("sid not found: %d", sid)
+ 		}
+ 
+-		ch <- result{typ: typ, data: data}
++		if err := checkReply(asked.packet, typ, data); err != nil {
++			asked.ch <- result{err: err}
++			continue
++		}
++		asked.ch <- result{typ: typ, data: data}
++	}
++}
++
++// checkReply refuses a reply that does not answer its request in full, so no
++// caller can take one for success. Every reply to a numbered request passes here,
++// with its id already matched; recvVersion checks VERSION. A status that is not OK
++// is left to the caller, as is the end of a file or folder, which is one of them.
++func checkReply(p idmarshaler, typ fxp, data []byte) error {
++	want := fxp(sshFxpStatus)
++	switch p.(type) {
++	case *sshFxpOpenPacket, *sshFxpOpendirPacket:
++		want = sshFxpHandle
++	case *sshFxpReadPacket:
++		want = sshFxpData
++	case *sshFxpReaddirPacket, *sshFxpReadlinkPacket, *sshFxpRealpathPacket:
++		want = sshFxpName
++	case *sshFxpStatPacket, *sshFxpLstatPacket, *sshFxpFstatPacket:
++		want = sshFxpAttrs
++	case *sshFxpStatvfsPacket:
++		want = sshFxpExtendedReply
++	}
++	if typ != want && typ != sshFxpStatus {
++		return unimplementedPacketErr(typ)
+ 	}
++
++	_, data, err := unmarshalUint32Safe(data)
++	if err != nil {
++		return err
++	}
++	switch typ {
++	case sshFxpStatus:
++		var code uint32
++		if code, data, err = unmarshalUint32Safe(data); err != nil {
++			return err
++		}
++		if code == sshFxOk && want != sshFxpStatus {
++			return errors.New("sftp: status OK instead of the answer")
++		}
++		for range 2 { // message and language
++			if _, data, err = unmarshalStringSafe(data); err != nil {
++				return err
++			}
++		}
++	case sshFxpHandle:
++		var handle string
++		if handle, data, err = unmarshalStringSafe(data); err != nil {
++			return err
++		}
++		if handle == "" {
++			return errShortPacket
++		}
++		if len(handle) > 256 { // the limit of the protocol
++			return errLongPacket
++		}
++	case sshFxpData:
++		var length uint32
++		if length, data, err = unmarshalUint32Safe(data); err != nil {
++			return err
++		}
++		if length == 0 {
++			return io.ErrNoProgress // The end is a status. This would be asked forever.
++		}
++		if uint64(length) > uint64(len(data)) {
++			return errShortPacket
++		}
++		if length > p.(*sshFxpReadPacket).Len {
++			return errLongPacket
++		}
++		data = data[length:]
++	case sshFxpAttrs:
++		if _, data, err = unmarshalAttrs(data); err != nil {
++			return err
++		}
++	case sshFxpName:
++		var count uint32
++		if count, data, err = unmarshalUint32Safe(data); err != nil {
++			return err
++		}
++		_, folder := p.(*sshFxpReaddirPacket)
++		if count == 0 {
++			return io.ErrNoProgress // As above.
++		}
++		if !folder && count != 1 {
++			return unexpectedCount(1, count)
++		}
++		for range count {
++			var name string
++			if name, data, err = unmarshalStringSafe(data); err != nil {
++				return err
++			}
++			if name == "" || folder && strings.Contains(name, "/") {
++				return fmt.Errorf("sftp: invalid name %q", name)
++			}
++			if _, data, err = unmarshalStringSafe(data); err != nil {
++				return err
++			}
++			if _, data, err = unmarshalAttrs(data); err != nil {
++				return err
++			}
++		}
++	default:
++		return nil // An extended reply belongs to its extension.
++	}
++	if len(data) != 0 {
++		return errLongPacket
++	}
++	return nil
++}
++
++// request is what a reply is checked against.
++type request struct {
++	ch     chan<- result
++	packet idmarshaler
+ }
+ 
+-func (c *clientConn) putChannel(ch chan<- result, sid uint32) bool {
++func (c *clientConn) putRequest(ch chan<- result, p idmarshaler) bool {
+ 	c.Lock()
+ 	defer c.Unlock()
+ 
+@@ -132,18 +251,18 @@
+ 	default:
+ 	}
+ 
+-	c.inflight[sid] = ch
++	c.inflight[p.id()] = request{ch, p}
+ 	return true
+ }
+ 
+-func (c *clientConn) getChannel(sid uint32) (chan<- result, bool) {
++func (c *clientConn) getRequest(sid uint32) (request, bool) {
+ 	c.Lock()
+ 	defer c.Unlock()
+ 
+-	ch, ok := c.inflight[sid]
++	asked, ok := c.inflight[sid]
+ 	delete(c.inflight, sid)
+ 
+-	return ch, ok
++	return asked, ok
+ }
+ 
+ // result captures the result of receiving the a packet from the server
+@@ -178,14 +297,14 @@
+ func (c *clientConn) dispatchRequest(ch chan<- result, p idmarshaler) {
+ 	sid := p.id()
+ 
+-	if !c.putChannel(ch, sid) {
++	if !c.putRequest(ch, p) {
+ 		// already closed.
+ 		return
+ 	}
+ 
+ 	if err := c.conn.sendPacket(p); err != nil {
+-		if ch, ok := c.getChannel(sid); ok {
+-			ch <- result{err: err}
++		if asked, ok := c.getRequest(sid); ok {
++			asked.ch <- result{err: err}
+ 		}
+ 	}
+ }
+@@ -202,13 +321,13 @@
+ 	}
+ 
+ 	bcastRes := result{err: connectionLostError(err)}
+-	for sid, ch := range c.inflight {
+-		ch <- bcastRes
++	for sid, asked := range c.inflight {
++		asked.ch <- bcastRes
+ 
+ 		// Replace the chan in inflight,
+ 		// we have hijacked this chan,
+ 		// and this guarantees always-only-once sending.
+-		c.inflight[sid] = make(chan<- result, 1)
++		c.inflight[sid] = request{ch: make(chan<- result, 1)}
+ 	}
+ 
+ 	c.err = err
+--- a/packet.go
++++ b/packet.go
+@@ -183,7 +183,7 @@
+ }
+ 
+ func unmarshalFileStat(flags uint32, b []byte) (*FileStat, []byte, error) {
+-	var fs FileStat
++	fs := FileStat{Flags: flags}
+ 	var err error
+ 
+ 	if flags&sshFileXferAttrSize == sshFileXferAttrSize {

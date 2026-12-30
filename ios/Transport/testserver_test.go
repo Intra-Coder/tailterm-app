@@ -1,0 +1,127 @@
+//go:build tailtermtest
+
+package transport
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"os/exec"
+	"strings"
+	"testing"
+	"time"
+)
+
+// The server the app is tested against, through the way in that only a test build has.
+func TestTestServer(t *testing.T) {
+	binary := t.TempDir() + "/testserver"
+	if out, err := exec.Command("go", "build", "-o", binary, "./testserver").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	server := exec.Command(binary)
+	input, err := server.StdinPipe()
+	check(t, err)
+	output, err := server.StdoutPipe()
+	check(t, err)
+	check(t, server.Start())
+	t.Cleanup(func() { server.Process.Kill(); server.Wait() })
+	var ports map[string]int32
+	check(t, json.NewDecoder(output).Decode(&ports))
+
+	begin := func(t *testing.T, name string) (c *Connection, key string) {
+		t.Helper()
+		c, err := NewTestConnection(ports[name], 0)
+		check(t, err)
+		t.Cleanup(c.Close)
+		check(t, c.Connect())
+		check(t, c.Login("demo"))
+		event := next(t, c)
+		equal(t, event.Kind, EventHostKey)
+		check(t, c.Answer(event.Question, true))
+		return c, string(event.Data)
+	}
+	signal := func(name string) {
+		conn, err := net.Dial("tcp4", fmt.Sprintf("127.0.0.1:%d", ports[name]))
+		check(t, err)
+		conn.Close()
+	}
+	t.Run("open", func(t *testing.T) {
+		c, _ := begin(t, "open")
+		equal(t, next(t, c).Kind, EventLoggedIn)
+		ch, err := c.OpenTerminal(nil, 80, 24)
+		check(t, err)
+		equal(t, string(soon(t, "Read", ch.Read).Data), "tailterm\r\n")
+		check(t, ch.Write([]byte("eco")))
+		equal(t, string(soon(t, "Read", ch.Read).Data), "eco")
+		run, err := c.Run([]byte("true"))
+		check(t, err)
+		equal(t, soon(t, "Read", run.Read).End, CodeCommandRefused) // nothing runs here
+		check(t, ch.Write([]byte{4}))                               // the shell ends and the connection does not
+		equal(t, soon(t, "Read", ch.Read).End, EndExited)
+		fails(t, ch.Write([]byte("tarde")), EndEOF)
+		fails(t, ch.Resize(100, 30), EndEOF)
+		check(t, c.Probe())
+	})
+	t.Run("changing", func(t *testing.T) {
+		_, first := begin(t, "changing")
+		_, second := begin(t, "changing")
+		_, third := begin(t, "changing")
+		equal(t, first != second, true)
+		equal(t, second == third, true)
+	})
+	t.Run("refused", func(t *testing.T) {
+		c, _ := begin(t, "refused")
+		equal(t, next(t, c).Code, CodeLoginRefused)
+	})
+	t.Run("policy", func(t *testing.T) {
+		c, _ := begin(t, "policy")
+		equal(t, strings.Contains(string(next(t, c).Data), "policy does not permit"), true)
+		equal(t, next(t, c).Code, CodeLoginRefused)
+	})
+	for name, kind := range map[string]string{"grant": EventLoggedIn, "deny": EventEnded} {
+		t.Run(name, func(t *testing.T) {
+			c, _ := begin(t, "approval")
+			equal(t, strings.Contains(string(next(t, c).Data), "https://login.tailscale.com/a/"), true)
+			time.Sleep(50 * time.Millisecond) // the server waits after it wrote
+			signal(name)
+			event := next(t, c)
+			if event.Kind == EventBanner {
+				event = next(t, c)
+			}
+			equal(t, event.Kind, kind)
+		})
+	}
+	t.Run("down", func(t *testing.T) {
+		c, err := NewTestConnection(ports["down"], 0)
+		check(t, err)
+		fails(t, c.Connect(), CodeUnreachable)
+	})
+	t.Run("address", func(t *testing.T) {
+		for _, port := range []int32{-1, 0, 22, 1023, 65536} {
+			_, err := NewTestConnection(port, 0)
+			fails(t, err, CodeInvalidArgument)
+		}
+		_, err := NewConnection("127.0.0.1", 0) // the product's way in did not change
+		check(t, err)
+	})
+	t.Run("only-loopback", func(t *testing.T) {
+		addresses, err := net.InterfaceAddrs()
+		check(t, err)
+		for _, address := range addresses {
+			ip := address.(*net.IPNet).IP
+			if ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+				continue
+			}
+			for name, port := range ports {
+				conn, err := net.DialTimeout("tcp", net.JoinHostPort(ip.String(), fmt.Sprint(port)), time.Second)
+				if err == nil {
+					conn.Close()
+					t.Fatal("reachable from outside:", name)
+				}
+			}
+		}
+	})
+	// Whoever started it may be killed. Its end of the pipe closes all the same.
+	input.Close()
+	check(t, soon(t, "end of the server", server.Wait))
+}

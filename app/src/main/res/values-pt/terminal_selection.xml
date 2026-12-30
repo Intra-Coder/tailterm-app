@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- AGP retains the language fallback when pt-rBR is requested. -->
+    <string name="terminal_selection_mode_character">Modo: caractere</string>
+    <string name="terminal_selection_share">Compartilhar</string>
+</resources>

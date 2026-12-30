@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Tailscale off: the phone and a Machine, each with a loose end that does not reach the other.
+-->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="187dp"
+    android:height="119dp"
+    android:viewportWidth="220"
+    android:viewportHeight="140">
+    <path
+        android:fillColor="@color/art_fill"
+        android:pathData="M32,28H54A10,10 0 0 1 64,38V98A10,10 0 0 1 54,108H32A10,10 0 0 1 22,98V38A10,10 0 0 1 32,28Z"
+        android:strokeWidth="5"
+        android:strokeColor="@color/art_line"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M38,96H48"
+        android:strokeWidth="5"
+        android:strokeColor="@color/art_line"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:fillColor="@color/art_fill"
+        android:pathData="M151,40H195A9,9 0 0 1 204,49V77A9,9 0 0 1 195,86H151A9,9 0 0 1 142,77V49A9,9 0 0 1 151,40Z"
+        android:strokeWidth="5"
+        android:strokeColor="@color/art_line"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M160,104H186"
+        android:strokeWidth="5"
+        android:strokeColor="@color/art_line"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M156,55L164,62.5L156,70"
+        android:strokeWidth="5"
+        android:strokeColor="@color/art_line"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M64,68H78C90,68 92,55 83,52"
+        android:strokeWidth="5"
+        android:strokeColor="@color/art_accent"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <path
+        android:pathData="M142,64H126C114,64 113,78 122,81"
+        android:strokeWidth="5"
+        android:strokeColor="@color/art_soft"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

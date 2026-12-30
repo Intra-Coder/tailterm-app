@@ -1,0 +1,6 @@
+# golang.org/x/crypto, BSD-3-Clause (LICENSE). Read by prepare.sh.
+module=golang.org/x/crypto
+version=v0.62.0
+origin_sum=h1:fnfBGeDTM7ALeYoo88VbAksoKfWscObCOiUvImAbwZo=
+origin_zip=0dc2d6be83f19bd73f4a9e241b61eefcb4d5064dcfe3553ebf336af17a34d1c3
+patched_tree=8773313ca6b55492e2b404213c7364a76fe1772c4156dbc52cae925ce0b8604d

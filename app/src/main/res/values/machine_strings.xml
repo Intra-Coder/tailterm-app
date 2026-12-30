@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The Machine list's cards: what the status dot, the tag and the access line say. The status
+         words are "online"/"offline", never "conectada"/"desconectada", which read as a connected
+         Session. A manual Machine has no known status. -->
+    <string name="machine_online">online</string>
+    <string name="machine_offline">offline</string>
+    <string name="machine_manual_tag">Manual</string>
+    <string name="machine_manual">adicionada manualmente</string>
+    <!-- The line under the name. %1$s: the tailnet address. %2$s: the Login user. -->
+    <string name="machine_access">%1$s · %2$s</string>
+    <string name="machine_access_spoken">%1$s, entra como %2$s</string>
+    <string name="machine_login_spoken">entra como %1$s</string>
+    <string name="os_linux" translatable="false">Linux</string>
+    <string name="os_macos" translatable="false">macOS</string>
+    <string name="machines_none_online">Nenhuma máquina online.</string>
+    <string name="machines_offline_section">Offline (%1$d)</string>
+    <string name="machine_options">Opções</string>
+    <string name="machine_remove">Remover</string>
+    <string name="machine_row_overflow">Mais opções de %1$s</string>
+    <string name="machine_options_address">Endereço na tailnet</string>
+    <!-- The card's menu: a second Session on the Machine, when tapping the card resumes the open one. -->
+    <string name="machine_new_session">Nova sessão</string>
+    <!-- The top bar's chip, shown while there are open Sessions. -->
+    <string name="machines_sessions_chip">Sessões (%1$d)</string>
+    <!-- The options sheet. -->
+    <string name="machine_options_cancel">Cancelar</string>
+    <string name="machine_options_remove">Remover máquina</string>
+</resources>

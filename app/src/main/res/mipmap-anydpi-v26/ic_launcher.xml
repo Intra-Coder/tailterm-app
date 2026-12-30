@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Tailterm's adaptive launcher icon, vector-only as #50 requires: foreground, background
+    and monochrome layers, every one a vector drawable in this repository. The monochrome
+    layer is what Android 13's themed icons tint. The bucket keeps its -v26 qualifier even
+    though minSdk is 31: aapt2 links an unqualified <adaptive-icon> in mipmap-anydpi but
+    fails it at resource-link time, so -v26 is what the toolchain accepts (the ObsoleteSdkInt
+    lint warning on the qualifier is a false positive against that behaviour).
+-->
+<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+    <background android:drawable="@drawable/ic_launcher_background" />
+    <foreground android:drawable="@drawable/ic_launcher_foreground" />
+    <monochrome android:drawable="@drawable/ic_launcher_monochrome" />
+</adaptive-icon>

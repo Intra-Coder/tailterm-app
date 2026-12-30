@@ -1,0 +1,61 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+    <!-- The skeleton does not register dynamic broadcast receivers. -->
+    <permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" tools:node="remove" />
+    <uses-permission android:name="${applicationId}.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" tools:node="remove" />
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+    <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <queries>
+        <package android:name="com.tailscale.ipn" />
+        <!-- Lets the file browser tell whether any installed app opens a PDF before launching. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/pdf" />
+        </intent>
+    </queries>
+
+    <!-- Theme.Tailterm inherits the platform's Theme.DeviceDefault.DayNight (API 29+, the app's
+         minimum is 31), so the window follows the system mode. It declares no action bar: each
+         screen draws its own top app bar. The theme also carries the launch screen
+         (values/themes.xml).
+         enableOnBackInvokedCallback opts in to predictive back on Android 13 to 15, where it is off
+         by default; on 16 and later it is on for an app targeting 36+ (docs/agents/libraries.md). -->
+    <application android:name=".TailtermApplication" android:allowBackup="false" android:enableOnBackInvokedCallback="true" tools:targetApi="33" android:label="@string/app_name" android:icon="@mipmap/ic_launcher" android:theme="@style/Theme.Tailterm">
+        <!-- Not exported: another app receives one cached download through a read-only grant. -->
+        <provider
+            android:name=".files.DownloadFileProvider"
+            android:authorities="${applicationId}.downloads"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/download_paths" />
+        </provider>
+        <service
+            android:name=".session.SessionService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <!-- What the launcher shortcuts to recent Machines target (machines/MachineShortcuts.kt).
+             Not exported: the system starts a shortcut as Tailterm itself, so no other app can
+             ask MainActivity to open a Session through it. -->
+        <activity-alias
+            android:name=".OpenMachineShortcut"
+            android:exported="false"
+            android:targetActivity=".MainActivity" />
+    </application>
+</manifest>
