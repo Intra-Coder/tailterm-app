@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -139,9 +140,7 @@ Test Suite '{suite}' passed at 12."""
             attributes = code[before[-2].end() if len(before) > 1 else 0:function.start()]
             if not (function[1].startswith("test") or "@Test" in attributes):
                 continue
-            # After a check, the test has already proved something on this device.
-            if not re.search(r"XCTAssert|\bexpect\w*\(|#require\(", code[function.end():leave.start()]):
-                found.append(function[1])
+            found.append(function[1])
         for attribute in re.finditer(r"@(?:Test|Suite)\(", code):
             depth, end = 1, attribute.end()
             while depth and end < len(code):
@@ -157,7 +156,7 @@ Test Suite '{suite}' passed at 12."""
             ("func testA() {\n guard UIDevice.current.userInterfaceIdiom == .pad else {\n return\n }\n}", ["testA"]),
             ("func testA() {\n launch()\n if !pad { return }\n}", ["testA"]),
             ("@Test func wide() {\n if phone { return }\n}", ["wide"]),
-            ("func testA() {\n XCTAssert(x)\n guard pad else { return }\n}", []),
+            ("func testA() {\n XCTAssert(x)\n guard pad else { return }\n}", ["testA"]),
             ("func open() {\n guard pad else { return }\n}", []),
             ("func testA() {\n if pad { tap() }\n}", []),
             ('@Test(\n "a (b",\n arguments: list(1),\n .disabled("later"))\nfunc a() {}', ["disabled"]),
@@ -529,6 +528,35 @@ Test Suite 'EndedShellTests' passed at 12."""
             planned, parts, _, _, warnings = self.divide(["HugeTests", "SmallTests"])
         self.assertIn("iPhone: HugeTests alone is expected to pass 45 minutes", warnings)
         self.assertEqual([p - mac.ONCE for p in parts["iPhone"] if "HugeTests" in p], [{"HugeTests"}])
+
+    def test_the_terminal_script_needs_tests_that_ran(self):
+        """The real script, with an xcodebuild that succeeds and a result bundle that says what ran."""
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "xcodebuild").write_text('#!/bin/bash\n[[ " $* " == *" -resultBundlePath $WORK/terminal.xcresult "* ]]\n')
+            (root / "xcrun").write_text('#!/bin/bash\n[[ "$1 $2 $3 $4" == "xcresulttool get test-results summary" ]] && '
+                                        'printf %s "$SUMMARY"\n')
+            for tool in ("xcodebuild", "xcrun"):
+                (root / tool).chmod(0o755)
+            script = Path(mac.__file__).with_name("terminal.sh")
+            for label, summary, green in [
+                ("tests passed", '{"totalTestCount": 94, "passedTests": 94, "failedTests": 0}', True),
+                ("only the total", '{"totalTestCount": 94}', True),
+                ("nothing ran", '{"totalTestCount": 0, "passedTests": 0, "failedTests": 0}', False),
+                ("every test skipped", '{"totalTestCount": 3, "passedTests": 0, "skippedTests": 3}', False),
+                ("no counts", '{"title": "Test"}', False),
+                ("no summary", "", False),
+            ]:
+                with self.subTest(label):
+                    env = dict(os.environ, PATH=f"{root}:{os.environ['PATH']}", WORK=str(root), SUMMARY=summary)
+                    run = subprocess.run(["bash", str(script), "id", str(root)], env=env, capture_output=True,
+                                         timeout=60)
+                    self.assertEqual(run.returncode == 0, green, run.stderr)
+
+    def test_no_test_is_skipped_on_both_devices(self):
+        skipped = {family: {(owner, method) for device, owner, method in mac.NOT_APPLICABLE if device == family}
+                   for family in mac.RECORDINGS}
+        self.assertEqual(skipped["iPhone"] & skipped["iPad"], set())
 
     def test_the_terminal_tests_are_asked_of_one_iphone_job(self):
         self.assertEqual(mac.once("iPhone") - mac.once("iPad"), {"Terminal"})

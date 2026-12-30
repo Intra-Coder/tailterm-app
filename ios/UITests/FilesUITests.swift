@@ -220,8 +220,11 @@ final class FilesUITests: XCTestCase {
         XCTAssertTrue(app.buttons["actions-aurora"].waitForExistence(timeout: 5))
         XCTAssertTrue(notice.waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.buttons["identity-trust"].exists)
+    }
 
-        guard pad else { return }
+    /// Beside the Session, the sidebar is where the Machine is chosen, and the Session stays.
+    @MainActor func testChoosingFromTheSidebarKeepsTheSession() throws {
+        try XCTSkipUnless(pad)
         open(flags: ["-sample-files-panel", "-sample-homonym"])
         reachTheChoice()
         tap("files-machines")

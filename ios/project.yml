@@ -174,8 +174,10 @@ schemes:
             - ConnectionUITests/testReleaseSaysThatLoginIsNotAvailable
             - ConnectionUITests/testSeedQuestionButtonsAnswerByTouch
             - ConnectionUITests/testSeedQuestionReturnLeavesTheQuestionOpen
+            - ConnectionUITests/testTrustInAThirdOfTheWindow
             - ConnectionUITests/testTrustLoginAndDisconnect
             - FilesUITests/testApprovalResumesAndCancellationLeaves
+            - FilesUITests/testChoosingFromTheSidebarKeepsTheSession
             - FilesUITests/testChoosingTheMachineIsLeftToTheOwner
             - FilesUITests/testFilesWidths
             - FilesUITests/testJumpHiddenLinksFailuresAndReconnect
