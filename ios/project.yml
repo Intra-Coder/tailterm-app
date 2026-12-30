@@ -177,18 +177,22 @@ schemes:
             - EditorUITests/testClosingAnOpeningDoesNotWaitForTheMachine
             - EditorUITests/testClosingWhileSavingAsksAndCanContinue
             - EditorUITests/testCommandSaveAndUndoUseTheSameBuffer
+            - EditorUITests/testCompactStatusOpensVerificationWithoutCoveringTheEditor
             - EditorUITests/testConfirmationCountsLostCopiesAtLargestText
             - EditorUITests/testCopiesAreKeptWhenLeavingWithoutTyping
+            - EditorUITests/testDraggingTextDownDismissesKeyboardAndKeepsTheWords
             - EditorUITests/testEditingDuringSaveRemainsUnsavedUntilAnotherSend
             - EditorUITests/testIdentityChangeBlocksSavingAndLeavesCopyAvailable
             - EditorUITests/testLeavingTextInMemoryKeepsTheStoredCopies
             - EditorUITests/testMovingToAPanelKeepsTheInsertionPointAndUndo
+            - EditorUITests/testNarrowPortraitKeepsSaveAndLargestStatusWithLongFileName
             - EditorUITests/testOpeningFinishesAndShowsTheFile
             - EditorUITests/testPermissionAndMissingFileSayWhy
             - EditorUITests/testReservationWaitsWithoutCancelAndShowsTheLock
             - EditorUITests/testRotationKeepsTextAndInsertionPoint
             - EditorUITests/testSaveAndCloseSendsTheText
             - EditorUITests/testSizeAndEncodingHaveDistinctRefusals
+            - EditorUITests/testToolbarAndTwoTextLinesWithLandscapeKeyboard
             - EditorUITests/testTypingClosesTheLeaveQuestionWithoutLosingText
             - EditorUITests/testTypingInvalidatesAChoiceAndKeepsBothCopies
             - EditorUITests/testUnconfirmedSaveStaysVisibleWhileEditing

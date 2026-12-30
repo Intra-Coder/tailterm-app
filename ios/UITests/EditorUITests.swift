@@ -169,7 +169,7 @@ final class EditorUITests: XCTestCase {
         tap("editor.save")
         expect(app.staticTexts["A identidade de acorn.example.ts.net mudou"])
         XCTAssertFalse(app.buttons["editor.save"].isEnabled)
-        tap("Opções do editor")
+        tap("editor.menu")
         expect(app.buttons["Copiar todo o texto"])
     }
 
@@ -329,16 +329,111 @@ final class EditorUITests: XCTestCase {
     }
 
     @MainActor
+    func testCompactStatusOpensVerificationWithoutCoveringTheEditor() {
+        launch("checking", width: 667, height: 125, orientation: .landscapeLeft)
+        type("rascunho")
+        expect(app.keyboards.firstMatch)
+        tap("editor.save")
+
+        let status = app.buttons["editor.notice.open"]
+        expect(status)
+        XCTAssertEqual(status.label, "Não confirmado")
+        XCTAssertFalse(app.buttons["editor.verify"].exists)
+        XCTAssertFalse(app.buttons["editor.save"].isEnabled)
+        XCTAssertTrue(text.isHittable)
+
+        status.tap()
+        let verify = app.buttons["editor.verify"]
+        expect(verify)
+        XCTAssertEqual(verify.label, "Verificar salvamento")
+        tap("editor.verify")
+        expect(app.staticTexts["Ainda não foi possível confirmar"])
+        tap("Voltar ao editor")
+        XCTAssertTrue((text.value as? String)?.contains("rascunho") == true)
+    }
+
+    @MainActor
+    func testToolbarAndTwoTextLinesWithLandscapeKeyboard() {
+        for largest in [false, true] {
+            launch(largest: largest, dark: largest, width: 667, height: 375, orientation: .landscapeLeft)
+            type("linha do cursor")
+            let keyboard = app.keyboards.firstMatch
+            expect(keyboard)
+            let save = app.buttons["editor.save"]
+            let menu = app.buttons["editor.menu"]
+            let state = app.staticTexts["editor.status"]
+            let name = app.staticTexts["editor.name"]
+            for element in [save, menu, state, name, text] { expect(element) }
+            XCTAssertTrue(save.isHittable)
+            XCTAssertTrue(menu.isHittable)
+            XCTAssertEqual(state.label, "Não salvo")
+            XCTAssertEqual(name.frame.midY, state.frame.midY, accuracy: 3)
+            XCTAssertLessThanOrEqual(state.frame.maxX, save.frame.minX)
+            XCTAssertLessThanOrEqual(save.frame.maxX, menu.frame.minX)
+            XCTAssertLessThanOrEqual(text.frame.maxY, keyboard.frame.minY + 1)
+
+            let traits = UITraitCollection(preferredContentSizeCategory: largest ? .accessibilityExtraExtraExtraLarge : .large)
+            let body = UIFontMetrics(forTextStyle: .body).scaledFont(
+                for: .monospacedSystemFont(ofSize: 17, weight: .regular), compatibleWith: traits
+            )
+            let measurements = XCTAttachment(string: "Janela \(app.frame.size), teclado \(keyboard.frame), editor \(text.frame), linha \(body.lineHeight) pt")
+            measurements.name = "Medidas do editor em paisagem"
+            measurements.lifetime = .keepAlways
+            add(measurements)
+            capture(largest ? "barra-paisagem-maior" : "barra-paisagem-comum")
+            XCTAssertGreaterThanOrEqual(text.frame.height, 2 * ceil(body.lineHeight) + 6)
+        }
+    }
+
+    @MainActor
+    func testNarrowPortraitKeepsSaveAndLargestStatusWithLongFileName() {
+        launch(largest: true, width: 320, longName: true)
+        let name = app.staticTexts["editor.name"]
+        let state = app.staticTexts["editor.status"]
+        let save = app.buttons["editor.save"]
+        let menu = app.buttons["editor.menu"]
+        for element in [name, state, save, menu] { expect(element) }
+
+        XCTAssertEqual(name.label.count, 60)
+        XCTAssertEqual(state.label, "Salvo")
+        XCTAssertGreaterThanOrEqual(state.frame.minY, save.frame.maxY - 1)
+        XCTAssertLessThanOrEqual(name.frame.maxX, save.frame.minX)
+        XCTAssertTrue(app.frame.contains(save.frame))
+        XCTAssertFalse(save.isEnabled)
+        XCTAssertTrue(menu.isHittable)
+        XCTAssertEqual(text.frame.width, 320, accuracy: 1)
+        capture("barra-retrato-320-maior")
+    }
+
+    @MainActor
+    func testDraggingTextDownDismissesKeyboardAndKeepsTheWords() {
+        launch()
+        type("rascunho")
+        let keyboard = app.keyboards.firstMatch
+        expect(keyboard)
+        let from = text.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.2))
+        let below = keyboard.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.55))
+        from.press(forDuration: 0.05, thenDragTo: below)
+        XCTAssertTrue(keyboard.waitForNonExistence(timeout: 8) || keyboard.frame.height == 0)
+        XCTAssertTrue((text.value as? String)?.contains("rascunho") == true)
+    }
+
+    @MainActor
     private var text: XCUIElement { app.textViews["editor.text"] }
 
     @MainActor
-    private func launch(_ mode: String = "normal", largest: Bool = false, dark: Bool = false, run: String = UUID().uuidString) {
+    private func launch(_ mode: String = "normal", largest: Bool = false, dark: Bool = false,
+                        run: String = UUID().uuidString, width: Int? = nil, height: Int? = nil,
+                        longName: Bool = false, orientation: UIDeviceOrientation = .portrait) {
         continueAfterFailure = false
         if app.state != .notRunning { app.terminate() }
-        XCUIDevice.shared.orientation = .portrait
+        XCUIDevice.shared.orientation = orientation
         app.launchArguments = ["-sample-editor"] + (largest ? ["-large-sample"] : [])
         app.launchEnvironment = ["TAILTERM_EDITOR": mode, "TAILTERM_EDITOR_RUN": run,
                                  "TAILTERM_THEME": dark ? "dark" : "light"]
+        app.launchEnvironment["TAILTERM_EDITOR_WIDTH"] = width.map(String.init)
+        app.launchEnvironment["TAILTERM_EDITOR_HEIGHT"] = height.map(String.init)
+        app.launchEnvironment["TAILTERM_EDITOR_LONG_NAME"] = longName ? "1" : nil
         app.launch()
         expect(app.buttons["editor.close"])
     }

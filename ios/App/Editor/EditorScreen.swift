@@ -8,30 +8,62 @@ struct EditorScreen: View {
     let session: EditorSession
     @Environment(\.scenePhase) private var phase
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State var document: Document?
-    @State var reservationHelp = false
-    @State var verificationDetails = false
+    @Environment(\.verticalSizeClass) private var verticalSize
+    @State private var heightWithoutKeyboard: CGFloat = 0
+    @State private var headerHeight: CGFloat = 0
+    @State private var noticeHeight: CGFloat = 0
+    @State private var noticeTitle: String?
+    @State var presentedSheet: Sheet?
     @AccessibilityFocusState var noticeFocused: Bool
 
-    struct Document: Identifiable {
-        let id = UUID()
-        let title: String
-        let text: String
+    enum Sheet {
+        case notice
+        case document(title: String, text: String)
+        case reservation
+        case verification
+
+        var isNotice: Bool {
+            if case .notice = self { return true }
+            return false
+        }
+    }
+
+    private struct Announcement: Equatable {
+        let status: String?
+        let notice: String?
     }
 
     var body: some View {
         GeometryReader { area in
+            let landscape = verticalSize == .compact || (heightWithoutKeyboard > 0 && area.size.width > heightWithoutKeyboard)
+            let spaceForNotice = area.size.height - headerHeight - EditorInputHost.minimumHeight(typeSize, compact: landscape)
+            let compactNotice = session.state.map {
+                noticeCanMove($0) && noticeHeight > max(0, spaceForNotice)
+            } ?? false
+            let status = session.state.flatMap { $0.text == nil ? nil : statusText($0) }
+            let announcement = Announcement(status: status, notice: compactNotice ? noticeTitle : nil)
             VStack(spacing: 0) {
-                header
+                EditorToolbar(session: session, landscape: landscape, status: status, compactNotice: compactNotice,
+                              openNotice: { presentedSheet = .notice }, copy: copy)
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { headerHeight = $0 }
                 Divider()
                 if session.finished {
                     Color.clear
                 } else if let state = session.state {
                     if state.text != nil {
-                        controls(state)
-                            .frame(maxHeight: area.size.height * (typeSize.isAccessibilitySize ? 0.55 : 0.40))
+                        if hasControls(state) {
+                            let cap = area.size.height * (typeSize.isAccessibilitySize ? 0.55 : 0.40)
+                            let hidden = compactNotice || presentedSheet?.isNotice == true
+                            let limit = noticeCanMove(state) ? min(cap, spaceForNotice) : cap
+                            noticeScroll(state, measuring: true)
+                                .frame(maxHeight: hidden ? 1 : max(1, limit))
+                                .clipped()
+                                .opacity(hidden ? 0 : 1)
+                                .allowsHitTesting(!hidden)
+                                .accessibilityHidden(hidden)
+                        }
                         if let input = session.input {
-                            EditorInputHost(input: input)
+                            EditorInputHost(input: input, compact: landscape)
                                 .opacity(state.previewing ? 0 : 1)
                                 .accessibilityHidden(state.previewing)
                                 .overlay {
@@ -59,6 +91,21 @@ struct EditorScreen: View {
                     }
                 }
             }
+            .onChange(of: announcement) { before, after in
+                guard UIAccessibility.isVoiceOverRunning else { return }
+                if let title = after.notice, title != before.notice {
+                    AccessibilityNotification.Announcement(title).post()
+                } else if let status = after.status, before.status != nil, status != before.status {
+                    AccessibilityNotification.Announcement(status).post()
+                }
+            }
+        }
+        .background {
+            GeometryReader { area in
+                Color.clear
+                    .onGeometryChange(for: CGFloat.self, of: \.size.height) { heightWithoutKeyboard = $0 }
+            }
+            .ignoresSafeArea(.keyboard)
         }
         .background(.background)
         .task { await session.observe() }
@@ -69,118 +116,85 @@ struct EditorScreen: View {
         .overlay {
             if phase != .active { Color(uiColor: .systemBackground).ignoresSafeArea().accessibilityHidden(true) }
         }
-        .sheet(item: $document) { document in
-            sheet(document.title, close: { self.document = nil }) {
-                Text(verbatim: document.text)
-                    .font(.system(.body, design: .monospaced))
-                    .textSelection(.enabled)
-                action("Copiar todo o texto") { copy(document.text) }
+        .sheet(isPresented: Binding(get: { presentedSheet != nil }, set: { if !$0 { presentedSheet = nil } })) {
+            switch presentedSheet {
+            case .notice:
+                VStack(spacing: 0) {
+                    if let state = session.state, hasControls(state) { noticeScroll(state) }
+                    action("Voltar ao editor") { presentedSheet = nil }.padding(.horizontal)
+                }
+                .presentationDragIndicator(.visible)
+            case .document(let title, let text):
+                sheet(title, close: { presentedSheet = nil }) {
+                    Text(verbatim: text)
+                        .font(.system(.body, design: .monospaced))
+                        .textSelection(.enabled)
+                    action("Copiar todo o texto") { copy(text) }
+                }
+            case .reservation: reservationSheet
+            case .verification: detailsSheet
+            case nil: EmptyView()
             }
         }
-        .sheet(isPresented: $reservationHelp) { reservationSheet }
-        .sheet(isPresented: $verificationDetails) { detailsSheet }
     }
 
-    private var header: some View {
-        let state = session.state
-        return VStack(alignment: .leading, spacing: 2) {
-            HStack(alignment: .top) {
-                action("Fechar", id: "editor.close") { session.close() }
-                    .keyboardShortcut(.escape, modifiers: [])
-                Spacer(minLength: 4)
-                Button { session.save() } label: {
-                    Text("Salvar")
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .buttonStyle(.bordered)
-                .disabled(state?.canSave != true || session.verifying)
-                .keyboardShortcut("s", modifiers: .command)
-                .accessibilityIdentifier("editor.save")
-                .accessibilityHint(saveHint)
-                Menu {
-                    if let text = state?.memory?.text ?? state?.text {
-                        Button("Copiar todo o texto") { copy(text) }
-                    }
-                    if state?.canPreview == true {
-                        Button(state?.previewing == true ? "Editar" : "Visualizar") { session.togglePreview() }
-                    }
-                    if state?.canDiscardRecovered == true {
-                        Button("Descartar rascunho…", role: .destructive) { session.discardRecovered() }
-                    }
-                    if let settings = session.actions.settings { Button("Ajustes", action: settings) }
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .font(.title2)
-                        .frame(minWidth: 44, minHeight: 44)
-                }
-                .accessibilityLabel("Opções do editor")
-            }
-            Text(verbatim: session.file.name)
-                .font(.headline)
-                .accessibilityAddTraits(.isHeader)
-            if let state, state.text != nil {
-                Text(status(state))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .accessibilityIdentifier("editor.status")
-            }
-        }
-        .padding(.horizontal)
-        .padding(.bottom, 8)
-    }
-
-    private var saveHint: String {
-        if session.pending { return "Indisponível. Verifique o último salvamento antes." }
-        if session.state?.identityMismatch == true { return "Indisponível nesta visita." }
-        if session.state?.choice != nil { return "Indisponível. Escolha uma cópia antes." }
-        if session.state?.unreadable.isEmpty == false { return "Indisponível. Há uma cópia que não pode ser lida." }
-        if session.state?.draftError != nil { return "Indisponível. Não foi possível guardar uma cópia do texto." }
-        return ""
-    }
-
-    private func status(_ state: EditorState) -> String {
-        if state.status == .saving, case .waiting = session.reservation { return "Esperando a vez de salvar…" }
+    private func statusText(_ state: EditorState) -> String {
         if state.status == .saving { return "Salvando…" }
-        if state.status == .reloading { return "Recarregando \(session.file.name)…" }
         if state.choice != nil || session.pending || state.dirty || state.copiesUnchecked || !state.unreadable.isEmpty {
             return "Não salvo"
         }
         return "Salvo"
     }
 
-    @ViewBuilder
-    private func controls(_ state: EditorState) -> some View {
-        if hasControls(state) {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
-                    if state.prompt == .leave, let question = state.question {
-                        leave(state, question)
-                    } else if let confirmation = session.confirmation {
-                        confirm(confirmation)
-                    } else if state.prompt == .discardRecovered, let question = state.question {
-                        card("Descartar o rascunho?", "O texto recuperado será apagado deste aparelho, e o arquivo volta a aparecer como está na máquina.") {
-                            action("Cancelar") { session.dismiss() }
-                            answer("Descartar", .discardRecovered, question, role: .destructive)
-                        }
-                    } else if showingConflict(state), let question = state.question {
-                        conflict(state, question)
-                    } else if let change = session.choiceChanged {
-                        changed(change)
-                    } else if let outcome = state.choiceOutcome {
-                        choiceOutcome(state, outcome)
-                    } else if session.choosing, !state.copies.isEmpty {
-                        copies(state)
-                    } else {
-                        banners(state)
+    private func noticeCanMove(_ state: EditorState) -> Bool {
+        guard state.prompt != .leave, state.prompt != .discardRecovered, session.confirmation == nil,
+              !session.choosing, !showingConflict(state) else { return false }
+        return session.pending || session.verifying || session.verification != nil ||
+            state.saveError == .lockUnavailable || state.saveError == .dropped || waitingForReservation(state) ||
+            !state.unreadable.isEmpty || state.choice != nil || state.choiceOutcome != nil || session.choiceChanged != nil
+    }
+
+    func waitingForReservation(_ state: EditorState) -> Bool {
+        guard state.status == .saving, case .waiting = session.reservation else { return false }
+        return true
+    }
+
+    private func noticeScroll(_ state: EditorState, measuring: Bool = false) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+                if state.prompt == .leave, let question = state.question {
+                    leave(state, question)
+                } else if let confirmation = session.confirmation {
+                    confirm(confirmation)
+                } else if state.prompt == .discardRecovered, let question = state.question {
+                    card("Descartar o rascunho?", "O texto recuperado será apagado deste aparelho, e o arquivo volta a aparecer como está na máquina.") {
+                        action("Cancelar") { session.dismiss() }
+                        answer("Descartar", .discardRecovered, question, role: .destructive)
                     }
+                } else if showingConflict(state), let question = state.question {
+                    conflict(state, question)
+                } else if let change = session.choiceChanged {
+                    changed(change)
+                } else if let outcome = state.choiceOutcome {
+                    choiceOutcome(state, outcome)
+                } else if session.choosing, !state.copies.isEmpty {
+                    copies(state)
+                } else {
+                    banners(state)
                 }
-                .padding(12)
-                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .scrollDismissesKeyboard(.never)
-            .accessibilityIdentifier("editor.notices")
-            .defaultScrollAnchor(.top)
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .onGeometryChange(for: CGFloat.self, of: \.size.height) { height in
+                if measuring { noticeHeight = height }
+            }
         }
+        .onPreferenceChange(EditorNoticeTitle.self) { title in
+            if measuring { Task { @MainActor in noticeTitle = title } }
+        }
+        .scrollDismissesKeyboard(.never)
+        .accessibilityIdentifier("editor.notices")
+        .defaultScrollAnchor(.top)
     }
 
     private func hasControls(_ state: EditorState) -> Bool {
@@ -188,7 +202,7 @@ struct EditorScreen: View {
         state.choice != nil || state.choiceOutcome != nil || state.recovered || session.pending ||
         session.verifying || session.verification != nil || state.identityMismatch || state.saveError != nil ||
         state.readError != nil || state.reloadError != nil || state.draftError != nil || !state.unreadable.isEmpty || state.copiesUnchecked ||
-        state.canCancelReading || session.actionRefused
+        state.canCancelReading || waitingForReservation(state) || session.actionRefused
     }
 
     func showingConflict(_ state: EditorState) -> Bool {
@@ -203,7 +217,7 @@ struct EditorScreen: View {
             readFailure(failure)
             if state.canReadAgain { action("Tentar de novo", id: "editor.retryRead") { session.retryRead() } }
             ForEach(state.copyOnly, id: \.reference) { draft in
-                action("Ver texto inteiro") { document = Document(title: session.file.name, text: draft.edit.text) }
+                action("Ver texto inteiro") { presentedSheet = .document(title: session.file.name, text: draft.edit.text) }
                 action("Copiar todo o texto") { copy(draft.edit.text) }
             }
         } else {
@@ -331,6 +345,7 @@ struct EditorScreen: View {
                 .font(.headline)
                 .accessibilityAddTraits(.isHeader)
                 .accessibilityFocused($noticeFocused)
+                .preference(key: EditorNoticeTitle.self, value: title)
             if let detail { Text(verbatim: detail).fixedSize(horizontal: false, vertical: true) }
             content()
         }
@@ -375,5 +390,13 @@ struct EditorScreen: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
         }
+    }
+}
+
+private struct EditorNoticeTitle: PreferenceKey {
+    static let defaultValue: String? = nil
+
+    static func reduce(value: inout String?, nextValue: () -> String?) {
+        if value == nil { value = nextValue() }
     }
 }

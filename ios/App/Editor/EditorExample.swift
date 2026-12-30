@@ -44,7 +44,7 @@ struct EditorExample: View {
         Group {
             if let session, !closed {
                 VStack(spacing: 0) {
-                    if let source, ["slow", "retry", "saving", "reservation", "reload", "checking"].contains(mode) {
+                    if let source, ["slow", "retry", "saving", "reservation", "reload"].contains(mode) {
                         Button("Liberar resposta") { Task { await source.release() } }
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("editor.sample.release")
@@ -82,8 +82,15 @@ struct EditorExample: View {
             guard session == nil, !failed else { return }
             await prepare()
         }
+        .frame(maxWidth: dimension("TAILTERM_EDITOR_WIDTH"), maxHeight: dimension("TAILTERM_EDITOR_HEIGHT"))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .environment(\.dynamicTypeSize, ProcessInfo.processInfo.arguments.contains("-large-sample") ? .accessibility5 : .large)
         .preferredColorScheme(environment["TAILTERM_THEME"] == "dark" ? .dark : .light)
+    }
+
+    private func dimension(_ key: String) -> CGFloat? {
+        guard let value = environment[key].flatMap(Int.init), (100...1366).contains(value) else { return nil }
+        return CGFloat(value)
     }
 
     private func prepare() async {
@@ -91,7 +98,9 @@ struct EditorExample: View {
         let root = URL.applicationSupportDirectory.appendingPathComponent("EditorExample").appendingPathComponent(id)
         let device = DeviceStorage(root: root, service: "tech.intrador.tailterm.example.editor." + id, unlocked: { true })
         guard let machine = MachineID("acorn.example.ts.net") else { return }
-        let path = Data("/exemplo/nota.txt".utf8)
+        let name = environment["TAILTERM_EDITOR_LONG_NAME"] == "1"
+            ? String(repeating: "abcdefgh", count: 7) + ".txt" : "nota.txt"
+        let path = Data("/exemplo/\(name)".utf8)
         let scene = UUID()
         do {
             try await device.apart { try device.prepare() }
@@ -107,7 +116,7 @@ struct EditorExample: View {
             self.source = source
             let visit = EditorVisit(scope: scope, drafts: drafts, reader: source, saver: source,
                                     clock: mode == "restart" ? EditorExampleClock() : nil)
-            let file = EditorSession.File(name: "nota.txt", machine: "acorn.example.ts.net", path: path,
+            let file = EditorSession.File(name: name, machine: "acorn.example.ts.net", path: path,
                                           destination: path, size: mode == "large" ? 1_048_577 : nil, scene: scene)
             route = Route(file: file, visit: visit, source: source)
             open()

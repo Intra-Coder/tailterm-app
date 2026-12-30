@@ -24,7 +24,9 @@ final class EditorInput: NSObject, UITextViewDelegate {
         view.smartDashesType = .no
         view.smartInsertDeleteType = .no
         view.adjustsFontForContentSizeCategory = true
-        view.textContainerInset = UIEdgeInsets(top: 12, left: 12, bottom: 12, right: 12)
+        view.keyboardDismissMode = .interactive
+        view.contentInsetAdjustmentBehavior = .never
+        view.alwaysBounceVertical = true
         view.backgroundColor = .secondarySystemBackground
         view.textColor = .label
         view.accessibilityLabel = "Texto do arquivo"
@@ -149,7 +151,7 @@ final class EditorTextView: UITextView {
         super.layoutSubviews()
         guard bounds.size != lastSize else { return }
         lastSize = bounds.size
-        revealCaret()
+        if !isDragging && !isTracking { revealCaret() }
     }
 
     func revealCaret() {
@@ -161,17 +163,18 @@ final class EditorTextView: UITextView {
 /// The session owns the text view. A new layout only moves it to a new host.
 struct EditorInputHost: UIViewRepresentable {
     let input: EditorInput
+    let compact: Bool
     @Environment(\.dynamicTypeSize) private var typeSize
 
     func makeUIView(context: Context) -> UIView { UIView() }
 
     func updateUIView(_ host: UIView, context: Context) {
         let view = input.view
-        let preferred = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(typeSize))
-        let font = UIFontMetrics(forTextStyle: .body).scaledFont(
-            for: .monospacedSystemFont(ofSize: 17, weight: .regular), compatibleWith: preferred
-        )
+        let font = Self.font(typeSize)
         if view.font != font { view.font = font }
+        let inset = Self.verticalInset(compact: compact)
+        let margins = UIEdgeInsets(top: inset, left: 12, bottom: inset, right: 12)
+        if view.textContainerInset != margins { view.textContainerInset = margins }
         guard view.superview !== host else { return }
         if view.isFirstResponder { view.restoreFocusOnAttach = true }
         host.addSubview(view)
@@ -184,4 +187,17 @@ struct EditorInputHost: UIViewRepresentable {
         ])
         view.restoreFocus()
     }
+
+    static func minimumHeight(_ size: DynamicTypeSize, compact: Bool) -> CGFloat {
+        2 * ceil(font(size).lineHeight) + 2 * verticalInset(compact: compact) + 2
+    }
+
+    private static func font(_ size: DynamicTypeSize) -> UIFont {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(size))
+        return UIFontMetrics(forTextStyle: .body).scaledFont(
+            for: .monospacedSystemFont(ofSize: 17, weight: .regular), compatibleWith: traits
+        )
+    }
+
+    private static func verticalInset(compact: Bool) -> CGFloat { compact ? 3 : 12 }
 }

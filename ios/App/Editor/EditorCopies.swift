@@ -59,7 +59,7 @@ extension EditorScreen {
             }
             if pending { Text("Enviada a \(session.file.machine), sem confirmação") }
             if let excerpt { Text(verbatim: excerpt).font(.system(.body, design: .monospaced)) }
-            action("Ver texto inteiro") { document = Document(title: label, text: edit.text) }
+            action("Ver texto inteiro") { presentedSheet = .document(title: label, text: edit.text) }
                 .accessibilityHint(label)
             actions()
         }

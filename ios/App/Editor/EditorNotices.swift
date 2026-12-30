@@ -22,6 +22,8 @@ extension EditorScreen {
                 if session.verifying { action("Cancelar") { session.stopVerifying() } }
                 else if state.canCancelReading { action("Cancelar") { session.cancelReading() } }
             }
+        } else if waitingForReservation(state) {
+            card("Esperando a vez de salvar…") {}
         } else if state.status == .reloading, state.canCancelReading {
             card("Recarregando \(session.file.name)…") {
                 action("Cancelar") { session.cancelReading() }
@@ -87,7 +89,7 @@ extension EditorScreen {
                  ? "Há uma cópia não salva deste arquivo que não pode ser lida. Tente de novo ou descarte essa cópia em Ajustes."
                  : "Ele foi mantido neste aparelho. Você pode ver o arquivo, mas não salvar até recuperar ou descartar o rascunho. Os outros arquivos não são afetados.") {
                 if state.canVerify { action("Tentar de novo") { session.retryDraft() } }
-                if let text = session.lastReadText() { action("Ver arquivo") { document = Document(title: session.file.name, text: text) } }
+                if let text = session.lastReadText() { action("Ver arquivo") { presentedSheet = .document(title: session.file.name, text: text) } }
                 if let settings = session.actions.settings, state.canDiscardUnreadable { action("Ajustes", settings) }
                 copyAction(state)
             }
@@ -130,7 +132,10 @@ extension EditorScreen {
     }
 
     func keepEditing() -> some View {
-        action("Continuar editando") { session.noticeCollapsed = true }
+        action("Continuar editando") {
+            session.noticeCollapsed = true
+            if presentedSheet?.isNotice == true { presentedSheet = nil }
+        }
     }
 
     @ViewBuilder
@@ -148,7 +153,7 @@ extension EditorScreen {
         } else if let cause = verificationCause(state) {
             card("Ainda não foi possível confirmar", cause + " " + storageMessage(state)) {
                 verifyButton(state, label: "Verificar de novo")
-                action("Ver detalhes") { verificationDetails = true }
+                action("Ver detalhes") { presentedSheet = .verification }
                 keepEditing()
                 if !state.durable { copyAction(state) }
             }
@@ -205,7 +210,7 @@ extension EditorScreen {
                 card("\(session.file.name) não foi salvo",
                      "Outro salvamento reservou a pasta \(folder) e pode estar em andamento. Seu texto continua aqui.") {
                     if state.canSave { action("Tentar de novo") { session.save() } }
-                    action("O que fazer") { reservationHelp = true }
+                    action("O que fazer") { presentedSheet = .reservation }
                 }
             } else {
                 card("\(session.file.name) não foi salvo", "Outro salvamento reservou a pasta. Seu texto continua aqui.") {
@@ -253,7 +258,7 @@ extension EditorScreen {
     }
 
     var reservationSheet: some View {
-        sheet("A pasta continua reservada?", close: { reservationHelp = false }) {
+        sheet("A pasta continua reservada?", close: { presentedSheet = nil }) {
             Text("Espere um pouco e tente de novo.")
             Text("Veja se o Tailterm está salvando nessa pasta em outro aparelho.")
             if case .held(_, let lock) = session.reservation {
@@ -266,11 +271,11 @@ extension EditorScreen {
     }
 
     var detailsSheet: some View {
-        sheet("Ainda não foi possível confirmar", close: { verificationDetails = false }) {
+        sheet("Ainda não foi possível confirmar", close: { presentedSheet = nil }) {
             if let state = session.state, let cause = verificationCause(state) { Text(verbatim: cause) }
             if let question = session.state?.abandonQuestion {
                 action("Abandonar verificação…") {
-                    verificationDetails = false
+                    presentedSheet = nil
                     session.confirmation = .init(question: question)
                 }
             }
