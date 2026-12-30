@@ -377,7 +377,7 @@ TIMES = {
     },
 }
 # Estimated from the method count until the complete class has been timed on both devices.
-CONNECTION_SECONDS = 20 * 33
+CONNECTION_SECONDS = 21 * 33
 for times in TIMES.values():
     times["ConnectionUITests"] = CONNECTION_SECONDS
 

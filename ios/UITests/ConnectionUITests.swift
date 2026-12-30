@@ -214,14 +214,14 @@ final class ConnectionUITests: XCTestCase {
     }
 
     /// A third of the window: one page at a time, as on an iPhone.
+    @MainActor
     func testTrustInAThirdOfTheWindow() throws {
         try XCTSkipUnless(pad)
-        launch(width: 375)
+        launch(holdIdentity: true, width: 375)
         tap("row-aurora")
         expectSheet("Confirmar a identidade de aurora")
-        Thread.sleep(forTimeInterval: 1)
         shot("narrow-identity")
-        tap("identity-trust")
+        trustHeldIdentity()
         expectTerminal()
         XCTAssertTrue(app.staticTexts["sheet-title"].waitForNonExistence(timeout: 5))
         shot("narrow-open")
