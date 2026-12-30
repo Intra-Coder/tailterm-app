@@ -33,7 +33,7 @@ final class Surface: UIView, UITextInput {
     private var contacts: [ObjectIdentifier: Int] = [:]
     private var serial = 0
     private var image: CGImage?
-    private weak var frame: ScreenFrame?
+    private weak var screenFrame: ScreenFrame?
     private var viewport: Viewport?
     private var ticker: CADisplayLink?
     private var lastTick: CFTimeInterval?
@@ -69,8 +69,8 @@ final class Surface: UIView, UITextInput {
     required init?(coder: NSCoder) { fatalError() }
 
     func show(_ snapshot: ScreenFrame, in viewport: Viewport) {
-        if frame !== snapshot {
-            frame = snapshot
+        if screenFrame !== snapshot {
+            screenFrame = snapshot
             image = nil
             image = Self.image(snapshot)
         }
@@ -91,7 +91,7 @@ final class Surface: UIView, UITextInput {
     }
 
     override func draw(_ rect: CGRect) {
-        guard let image, let viewport, frame?.pixels != nil else { return }
+        guard let image, let viewport, screenFrame?.pixels != nil else { return }
         let target = CGRect(x: viewport.offset.x, y: viewport.offset.y,
                             width: Double(image.width) * viewport.scale, height: Double(image.height) * viewport.scale)
         UIImage(cgImage: image).draw(in: target)
@@ -116,7 +116,7 @@ final class Surface: UIView, UITextInput {
     func detach() {
         stopTicker()
         image = nil
-        frame = nil
+        screenFrame = nil
         keyboardHidden = nil
         Task { [input] in input.handle(.cancel) }
         if isFirstResponder { _ = resignFirstResponder() }

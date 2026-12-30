@@ -298,16 +298,21 @@ extension PrivateRouteTests {
 }
 
 extension PrivateRouteTests {
-    /// The same pair on both sides of the handoff. A loss on record before it is the cause, even if
-    /// the motor accepts a cancellation first. After it, RL3 holds.
+    /// A loss before the handoff starts the motor with that cause. Once open, the motor hears
+    /// a loss on the same link even while release is blocked.
     @Test func theHandoffIsWhereTheMotorBeginsToDecide() async throws {
+        // Before the reader runs, cancellation must preserve what arrived at the handoff.
+        let engine = ScreenEngine(link: Peer())
+        await engine.begin(after: .machineRemoved)
+        await engine.cancel()
+        #expect(await engine.next() == .closed(.machineRemoved))
+
         for before in [true, false] {
             for removed in [true, false] {
                 let lab = ScreenLab()
                 lab.transport.script.loopback = { $0.send(greeting) }
                 let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui)
                 let ssh = lab.transport.connections[0]
-                // The link cannot tell the motor of its loss before the release ends.
                 ssh.holdsClosing = true
                 defer { ssh.holdsClosing = false }
                 func lose() async throws {
@@ -320,14 +325,20 @@ extension PrivateRouteTests {
                     try #require(await screen.next() == .passwordRequired)
                     try await lose()
                 }
-                let leaving = Task { await screen.cancel() }
-                var end: ScreenEvent?
-                repeat { end = await screen.next() } while end == .passwordRequired
-                let expected: ScreenEnd = !removed ? .hostKeyMismatch : before ? .machineRemoved : .cancelled
-                #expect(end == .closed(expected), "before \(before), removed \(removed)")
+                let leaving = before ? Task { await screen.cancel() } : nil
+                let received = Mutex<ScreenEvent?>(nil)
+                let consumer = Task {
+                    var end: ScreenEvent?
+                    repeat { end = await screen.next() } while end == .passwordRequired
+                    received.withLock { $0 = end }
+                }
+                defer { consumer.cancel() }
+                try await withinVisit { ssh.closeCalls == 1 && received.withLock { $0 != nil } }
+                let expected: ScreenEnd = removed ? .machineRemoved : .hostKeyMismatch
+                #expect(received.withLock { $0 } == .closed(expected), "before \(before), removed \(removed)")
                 #expect(await link.loss == .access(removed ? .machineRemoved : .hostKeyMismatch(FakeKey.c.display)))
                 ssh.holdsClosing = false
-                await leaving.value
+                await leaving?.value
                 await link.close()
                 #expect(ssh.closeCalls == 1 && ssh.channels[0].written.count <= choice.count)
             }

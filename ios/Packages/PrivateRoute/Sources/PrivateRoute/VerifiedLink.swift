@@ -79,17 +79,7 @@ public final class VerifiedLink: Sendable, Redacted {
 
     func watch() {
         watching = Task { [weak self, changes = record.changes] in
-            for await cause in changes {
-                switch cause {
-                case .access(.dropped), .access(.unreachable), .access(.hostKeyMismatch), .access(.identityReplaced):
-                    await self?.recorded(cause)
-                default: break
-                }
-            }
-        }
-        // Keep the original close ordering for other causes.
-        Task { [weak self, ssh] in
-            if case .failed(let reason) = await ssh.end() { await self?.recorded(.access(reason)) }
+            for await cause in changes { await self?.recorded(cause) }
         }
         Task { await receive() }
         alarm = Task {

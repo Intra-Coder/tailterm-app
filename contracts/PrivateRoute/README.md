@@ -45,10 +45,11 @@ await screen.close()
   toma o fluxo, inicia um motor e recebe até uma perda anterior à chamada. O segundo
   devolve nil. O fluxo fica restrito à interface de integração do motor. A perda
   invalida o uso, libera leitura, escrita e canal, fecha SSH e permanece em `link.loss`.
-  A consulta de perda usa apenas registros locais. Assim que o registro informa
-  queda ou mudança da identidade, a rota avisa o motor. A espera pelo SSH é
-  separada dessa notícia, inclusive se uma divergência substituir a primeira
-  causa durante o fechamento.
+  A consulta de perda usa apenas registros locais. A rota entrega ao motor
+  as perdas assim que a causa fica registrada, inclusive a remoção da Máquina.
+  A espera pelo SSH é separada dessa notícia, inclusive se uma divergência
+  substituir a primeira causa durante o fechamento. Durante a leitura do
+  resultado da senha, o leitor conserva a ordem dos bytes e da queda genérica.
   O observador da rota identifica a tentativa e guarda a causa detalhada. O evento
   terminal do motor encerra a visita uma vez. O adaptador conserva a resposta revogável
   até a vez de escrever em Access. O empréstimo síncrono dos 16 bytes termina
@@ -235,7 +236,7 @@ python3 contracts/PrivateRoute/mutations.py pinFirst seedQuestion seedPin seedAu
 python3 contracts/PrivateRoute/mutations.py lateBanner lateCommand latePublication publicationFirst publishedInTime lateHandOver lateRouteLimit
 python3 contracts/PrivateRoute/mutations.py port origin attempt destination reason loss late deadline
 python3 contracts/PrivateRoute/mutations.py rekey consumer approval padding retained missingRelease secondRelease
-python3 contracts/PrivateRoute/mutations.py backpressure password eof refusedDrop emptyResult owner ownerWrite next lateRelease drainReply priority
+python3 contracts/PrivateRoute/mutations.py backpressure password eof refusedDrop emptyResult owner ownerWrite next lateRelease removalRelease mismatchWhileClosing drainReply priority
 python3 contracts/PrivateRoute/mutations.py loopback ssh text
 ```
 
@@ -258,7 +259,7 @@ verde antes e depois e a falha do teste escolhido com o defeito ativo.
 | P1 | `blockedIOCannotKeepAnAbandonedLoginAlive`, `anUnclaimedLinkReleasesAllWatchers` |
 | P2-1 e P2-2 | `refusedPasswordFollowedByEOF`, `refusedPasswordFollowedByADrop`, `eofWithoutAPasswordResultIsALoss`, `cancellationAndDeadlineKeepTheirOriginInEveryPhase`, `releaseAfterDeadlineKeepsTheOriginalFailure`, `rekeyBeforeChannelConfirmationOutranksTheAlarm` |
 | Junção com o motor | `retainedVisitReasonsOnlyExplainGenericFailures`, `aQueuedResponseCanBeRevokedBeforeItsTurn`, `revokingTheResponseDoesNotRecordLostCancellation`, `rejectionPrecedesBlockedSSHRelease`, `liveFrameIsInvalidatedBeforeSSHRelease` e [RL1 a RL8](../RemoteScreen/README.md) |
-| Uma só causa | `theFirstCauseStaysExceptForAnotherKey` (os 42 pares ordenados em três fases), `theLinkKeepsItsFirstCauseUntilTheHandoff`, `cancellingAndWithdrawingAtOnceNeverBlocks` |
+| Uma só causa | `theFirstCauseStaysExceptForAnotherKey` (os 42 pares ordenados em três fases), `theLinkKeepsItsFirstCauseUntilTheHandoff`, `machineRemovalIsReportedBeforeSSHRelease`, `mismatchReplacesTheAnnouncedCauseBeforeSSHRelease`, `cancellingAndWithdrawingAtOnceNeverBlocks` |
 | Causa desde que acontece | `theLastFailedDialIsTheCauseBeforeTheDialsClose`, `whatEndsALoginBeforeItBeginsKeepsItsOrder`, `aKeyAfterTheLimitIsNeverAskedAbout`, em Access |
 | Conferência antes de cada efeito | `aTapAfterTheEndSavesNothing`, `aTapAfterTheEndDoesNotAnswerForAnotherWindow`, `anAnswerAfterTheQuestionPassedOnIsNobodys`, `anEndWhileMachinesIsBusyChangesNothing`, `anotherKeyOutranksALateLimitWithABusyStore`, `aLateAnswerOfTheSeedPublishesNothing`, `anExpiredDialIsTheCauseBeforeItCloses`, `aLateLimitOfTheRouteAcceptsNoKeyAndLogsNobodyIn`, em Access |
 | Entrega ao motor | `theHandoffIsWhereTheMotorBeginsToDecide`, `everyPairOfCausesWithTheScreenOpen` |

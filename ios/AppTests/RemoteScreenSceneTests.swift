@@ -1,5 +1,6 @@
 import Access
 import PrivateRoute
+import RemoteControl
 import RemoteScreen
 import XCTest
 @testable import Tailterm
@@ -84,6 +85,59 @@ final class RemoteScreenSceneTests: XCTestCase {
             XCTAssertEqual(scene.ending?.retry, !rekey)
             XCTAssertEqual(scene.ending?.closeOnly, rekey)
         }
+    }
+
+    func testMachineRemovalClearsPasswordAndImageBeforeSSHRelease() async throws {
+        for hasFrame in [false, true] {
+            let lab = ScreenLab()
+            let (scene, ssh) = try await opening(lab)
+            if hasFrame {
+                try await showFrame(scene, ssh: ssh)
+            } else {
+                scene.password = String(repeating: "x", count: 3)
+            }
+            ssh.holdsClosing = true
+            defer { ssh.holdsClosing = false }
+
+            try await lab.withdrawTrust()
+
+            try await reaches { ssh.closeCalls == 1 && scene.stage == .ended }
+            XCTAssertTrue(ssh.holdsClosing)
+            XCTAssertTrue(scene.password.isEmpty)
+            XCTAssertNil(scene.frame)
+            XCTAssertNil(scene.control)
+            XCTAssertEqual(scene.ending?.title, "desk foi removida")
+            XCTAssertEqual(scene.ending?.retry, false)
+        }
+    }
+
+    func testRekeyClearsImageWithInputAndSSHReleaseBlocked() async throws {
+        let lab = ScreenLab()
+        let (scene, ssh) = try await opening(lab)
+        try await showFrame(scene, ssh: ssh)
+        let displayed = try XCTUnwrap(scene.frame)
+        let input = try XCTUnwrap(scene.control)
+        let channel = try XCTUnwrap(ssh.channels.first)
+        channel.holdsWrites = true
+        ssh.holdsClosing = true
+        defer {
+            channel.holdsWrites = false
+            ssh.holdsClosing = false
+        }
+        input.handle(.edit(.commit("abc")))
+        try await reaches { ssh.blockedCalls == 3 }
+        XCTAssertTrue(input.hasPendingText)
+
+        ssh.present(FakeKey.b, rekey: true)
+
+        try await reaches { ssh.closeCalls == 1 && scene.stage == .ended }
+        XCTAssertTrue(ssh.holdsClosing)
+        XCTAssertNil(displayed.pixels)
+        XCTAssertNil(scene.frame)
+        XCTAssertNil(scene.control)
+        XCTAssertTrue(scene.unsentText.isEmpty)
+        XCTAssertEqual(scene.ending?.title, "A identidade de desk mudou")
+        XCTAssertEqual(scene.ending?.closeOnly, true)
     }
 
     private func opening(_ lab: ScreenLab, vpn: VPNRoute = .present) async throws -> (RemoteScreenScene, FakeConnection) {

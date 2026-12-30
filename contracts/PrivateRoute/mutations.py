@@ -118,7 +118,7 @@ cases = [
     ("handoff", "RemoteScreen", "theHandoffIsWhereTheMotorBeginsToDecide",
      "RemoteScreen/Sources/RemoteScreen/RemoteScreen.swift",
      "let reason = earlier?.reason ?? reason", "let reason = (FAULT ? nil : earlier?.reason) ?? reason"),
-    ("handoffLate", "RemoteScreen", "theHandoffIsWhereTheMotorBeginsToDecide",
+    ("handoffLate", "RemoteScreen", "retainedVisitReasonsOnlyExplainGenericFailures",
      "RemoteScreen/Sources/RemoteScreen/RemoteScreen.swift",
      "default: reason\n", "default: (FAULT ? loss?.reason : nil) ?? reason\n"),
     ("priority", "RemoteScreen", "retainedVisitReasonsOnlyExplainGenericFailures",
@@ -165,7 +165,17 @@ cases = [
     ("ownerWrite", "PrivateRoute", "revokingTheResponseDoesNotRecordLostCancellation", route + "VerifiedLink.swift",
      "&& (error != .cancelled || loss != nil)", "&& (FAULT || error != .cancelled || loss != nil)"),
     ("lateRelease", "RemoteScreen", "liveFrameIsInvalidatedBeforeSSHRelease", route + "VerifiedLink.swift",
-     "for await cause in changes {", "for await cause in changes where !FAULT {"),
+     "for await cause in changes { await self?.recorded(cause) }",
+     """if FAULT {
+                if case .failed(let reason) = await self?.ssh.end() { await self?.recorded(.access(reason)) }
+            } else {
+                for await cause in changes { await self?.recorded(cause) }
+            }"""),
+    ("removalRelease", "PrivateRoute", "machineRemovalIsReportedBeforeSSHRelease", route + "VerifiedLink.swift",
+     "await self?.recorded(cause)",
+     """if FAULT, cause == .access(.machineRemoved) { _ = await self?.ssh.end() }; await self?.recorded(cause)"""),
+    ("mismatchWhileClosing", "PrivateRoute", "mismatchReplacesTheAnnouncedCauseBeforeSSHRelease", route + "VerifiedLink.swift",
+     "else { announceLoss() }", "else if !FAULT { announceLoss() }"),
     ("owner", "RemoteScreen", "abandoningTheVisitClosesSSH", screen,
      "deinit { visit?.cancel() }", "deinit { if !FAULT { visit?.cancel() } }"),
     ("next", "RemoteScreen", "cancellingTheEventConsumerClosesSSH", screen,

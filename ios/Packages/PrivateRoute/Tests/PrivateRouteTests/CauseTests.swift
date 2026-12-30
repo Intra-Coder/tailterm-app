@@ -203,3 +203,62 @@ extension CauseTests {
         #expect(ssh.closeCalls == 1)
     }
 }
+
+extension CauseTests {
+    @Test func machineRemovalIsReportedBeforeSSHRelease() async throws {
+        let lab = ScreenLab()
+        let losses = Mutex<[RouteError]>([])
+        let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui) { _, cause in
+            losses.withLock { $0.append(cause) }
+        }
+        let ssh = try #require(lab.transport.connections.first)
+        ssh.holdsClosing = true
+        defer { ssh.holdsClosing = false }
+
+        try await lab.withdrawTrust()
+        try await until { ssh.closeCalls == 1 && losses.withLock { !$0.isEmpty } }
+        #expect(losses.withLock { $0 } == [.access(.machineRemoved)])
+        #expect(await link.loss == .access(.machineRemoved))
+        #expect(ssh.holdsClosing)
+
+        ssh.holdsClosing = false
+        await link.waitForRelease()
+    }
+
+    @Test func mismatchReplacesTheAnnouncedCauseBeforeSSHRelease() async throws {
+        let lab = ScreenLab()
+        lab.transport.script.closeReason = .hostKeyChanged
+        let losses = Mutex<[RouteError]>([])
+        let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui) { _, cause in
+            losses.withLock { $0.append(cause) }
+        }
+        let stream = try #require(link.consume())
+        let motorLosses = Mutex<[RouteError]>([])
+        let earlier = await stream.attach { cause in motorLosses.withLock { $0.append(cause) } }
+        try #require(earlier == nil)
+        let ssh = try #require(lab.transport.connections.first)
+        ssh.holdsEnd = true
+        ssh.holdsClosing = true
+        defer {
+            ssh.holdsEnd = false
+            ssh.holdsClosing = false
+        }
+        let closing = Task { await link.close() }
+
+        let first = RouteError.access(.cancelled)
+        let mismatch = RouteError.access(.hostKeyMismatch(nil))
+        try await until { ssh.closeCalls == 1 && losses.withLock { $0 == [first] } }
+        #expect(motorLosses.withLock { $0 } == [first])
+
+        // Give the transport's final verdict to Access while close still cannot return.
+        ssh.holdsEnd = false
+        try await until { losses.withLock { $0 == [first, mismatch] } }
+        #expect(motorLosses.withLock { $0 } == [first, mismatch])
+        #expect(await link.loss == mismatch)
+        #expect(ssh.holdsClosing)
+
+        ssh.holdsClosing = false
+        await closing.value
+        #expect(losses.withLock { $0 } == [first, mismatch])
+    }
+}

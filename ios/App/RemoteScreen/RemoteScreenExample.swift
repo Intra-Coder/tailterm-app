@@ -146,10 +146,10 @@ struct RemoteScreenExample: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 Text("Página de exemplo").font(.title2.bold())
-                Button("Aprovar") { network.approve() }.remoteTarget()
-                Button("Negar") { network.deny() }.remoteTarget()
-                Button("Expirar") { network.end(.loginTimeout) }.remoteTarget()
-                Button("Interromper") { network.end(.dropped) }.remoteTarget()
+                Button("Aprovar") { self.network.approve() }.remoteTarget()
+                Button("Negar") { self.network.deny() }.remoteTarget()
+                Button("Expirar") { self.network.end(.loginTimeout) }.remoteTarget()
+                Button("Interromper") { self.network.end(.dropped) }.remoteTarget()
                 Button("Falha na página") { close(true) }.remoteTarget()
                 Button("Fechar") { close(false) }.remoteTarget()
             }
@@ -160,34 +160,34 @@ struct RemoteScreenExample: View {
     var controls: some View {
         ScrollView(.horizontal) {
             HStack {
-                if scene.stage == .password {
+                if self.scene.stage == .password {
                     Button("Continuar exemplo") {
                         // This peer accepts any response. Only the app process handles the field.
-                        scene.password = String(repeating: "x", count: 1)
-                        scene.submit()
+                        self.scene.password = String(repeating: "x", count: 1)
+                        self.scene.submit()
                     }.remoteTarget()
                 }
-                if scene.stage == .verifying {
-                    Button("Responder") { network.releaseProbe() }.remoteTarget()
+                if self.scene.stage == .verifying {
+                    Button("Responder") { self.network.releaseProbe() }.remoteTarget()
                 }
-                if scene.stage == .live {
+                if self.scene.stage == .live {
                     Button("Aguardar escrita") {
-                        network.holdWrites()
-                        scene.control?.handle(.edit(.commit("exemplo")))
+                        self.network.holdWrites()
+                        self.scene.control?.handle(.edit(.commit("exemplo")))
                     }.remoteTarget()
                 }
-                if scene.stage == .live {
+                if self.scene.stage == .live {
                     Button("Aguardar setas") {
-                        network.holdWrites()
-                        scene.control?.handle(.edit(.control(.left)))
+                        self.network.holdWrites()
+                        self.scene.control?.handle(.edit(.control(.left)))
                     }.remoteTarget()
-                    Button("Compor exemplo") { scene.control?.handle(.edit(.compose("abc"))) }.remoteTarget()
-                    Button("Descartar composição") { scene.control?.handle(.focusLost) }.remoteTarget()
+                    Button("Compor exemplo") { self.scene.control?.handle(.edit(.compose("abc"))) }.remoteTarget()
+                    Button("Descartar composição") { self.scene.control?.handle(.focusLost) }.remoteTarget()
                 }
                 Button("Interromper conexão") {
-                    network.drop()
+                    self.network.drop()
                 }.remoteTarget()
-                Button("Trocar chave") { network.changeKey() }.remoteTarget()
+                Button("Trocar chave") { self.network.changeKey() }.remoteTarget()
             }
             .padding(.horizontal, 12)
         }
