@@ -108,7 +108,7 @@ para as duas alças de seleção, e a borda é desenhada fora do UITextField.
 
 FilesAccessTests e FilesLoginTests usam AccessTesting só no alvo de testes.
 [check-client.sh](../PrivateRoute/check-client.sh) recusa a menção a eles no app e em qualquer outro alvo.
-`check.sh` procura no binário Release a marca `TailtermAccessDoubles`, que só os dublês têm, e
+`test-code.sh` procura no app de Release e no de Prova a marca `TailtermAccessDoubles`, que só os dublês têm, e
 `test-ci.sh` prova que ela o reprova.
 FilesBridgeTests e FilesUITests usam a Ponte e o servidor SSH de loopback,
 com árvore fictícia em memória e sem escrita. A pasta Interrompida perde a

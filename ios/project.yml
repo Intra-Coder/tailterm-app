@@ -145,8 +145,73 @@ schemes:
       targets:
         Tailterm: [run, test]
         TailtermProvaUITests: [test]
+        TailtermUITests: [test]
     run:
       config: Prova
     test:
       config: Prova
-      targets: [TailtermProvaUITests]
+      targets:
+        - TailtermProvaUITests
+        - name: TailtermUITests
+          skippedTests:
+            - ConnectionUITests/testApprovalIsGrantedOrCancelled
+            - ConnectionUITests/testChangedIdentityHasNoWayPast
+            - ConnectionUITests/testChoosingTheMachineIsLeftToTheOwner
+            - ConnectionUITests/testDisconnectClearsTheSelectedMachineInTheSidebar
+            - ConnectionUITests/testEachRefusalSaysWhy
+            - ConnectionUITests/testLargestTextReachesEveryButton
+            - ConnectionUITests/testNoRowIsTheCurrentOneWhileInDoubt
+            - ConnectionUITests/testOnlyTheTrustButtonTrusts
+            - ConnectionUITests/testReleaseSaysThatLoginIsNotAvailable
+            - ConnectionUITests/testSeedQuestionButtonsAnswerByTouch
+            - ConnectionUITests/testSeedQuestionReturnLeavesTheQuestionOpen
+            - ConnectionUITests/testTrustLoginAndDisconnect
+            - FilesUITests/testApprovalResumesAndCancellationLeaves
+            - FilesUITests/testChoosingTheMachineIsLeftToTheOwner
+            - FilesUITests/testFilesWidths
+            - FilesUITests/testJumpHiddenLinksFailuresAndReconnect
+            - FilesUITests/testLargestApprovalShowsThatTheTextContinues
+            - FilesUITests/testNoRowIsTheCurrentOneWhileInDoubt
+            - FilesUITests/testProtectionNoticeBesideAnOpenFolder
+            - FilesUITests/testRotationAndEmptyFolders
+            - FilesUITests/testSiblingReadsWakeThroughRealBridge
+            - FilesUITests/testSwitchingToSessionKeepsTheOpenFolder
+            - FilesUITests/testTheFolderBelowTheNoticeScrolls
+            - FilesUITests/testVisitAndBack
+            - HomonymUITests/testAddingARepeatedShortNameAsksFirst
+            - HomonymUITests/testAddingAnAddressOfTheListAsksFirst
+            - HomonymUITests/testIdentityShowsTheWholeName
+            - HomonymUITests/testRowsAndOptionsTellThemApart
+            - HomonymUITests/testRowsThatDoNotConnectSayWhy
+            - HomonymUITests/testTheLongestNameFits
+            - ListStateUITests/testLargestTextAndDarkForms
+            - ListStateUITests/testListStatesAndRecovery
+            - ListStateUITests/testResizeWhileSearching
+            - MachineUITests/testMachinePreferencesSurviveRelaunch
+            - ManualNoticeUITests/testAddingIsOfferedOnlyWhenItWorks
+            - PreferenceFailureUITests/testANameOfDigitsNeedsTheRest
+            - PreferenceFailureUITests/testOptionsOfAMachineThatLeftSaveNothing
+            - PreferenceFailureUITests/testRejectedOptionsKeepTheDraft
+            - PreferenceFailureUITests/testSeedRepairConflictKeepsDraftOrOpensCurrentList
+            - ProtectionInterruption/testReopenAtEachCommitBoundary
+            - ProtectionUITests/testOtherStatesAndSizes
+            - ProtectionUITests/testResetKeepsTheAddedMachines
+            - RemovalUITests/testARemovalElsewhereSaysThatTheEditWasNotSaved
+            - RemovalUITests/testASearchThatNamesItCancels
+            - RemovalUITests/testASeedLeavesTheSeedsFirst
+            - RemovalUITests/testAnEditOutlivesTheRowTakenOutElsewhere
+            - RemovalUITests/testBothWaysOutOfTheList
+            - RemovalUITests/testRemoverAsksAndRemoves
+            - RemovalUITests/testTheLongestNameFits
+            - RemovalUITests/testTheManualMarkGoes
+            - RemovalUITests/testTheTitleComesBackAfterTheLastRow
+            - RemovalUITests/testWhatWasTypedOutlivesTheRow
+            - RemovalUITests/testWithoutAnEditOptionsClosesByItself
+            - SessionUITests/testCommandHistoryTurnAndEnds
+            - SessionUITests/testKeysCopyPasteAndReturn
+            - SessionUITests/testReconnectAgainAndAgain
+            - SessionUITests/testTheKeyboardOfTheIPadLeavesTheExtraKeysWhole
+            - WorkspaceUITests/testDesignWidths
+            - WorkspaceUITests/testNavigationAndAppearance
+            - WorkspaceWindowUITests/testTheQuestionIsShownAndPassesOn
+            - WorkspaceWindowUITests/testTheWindowWithAnEditHearsAboutTheRemoval

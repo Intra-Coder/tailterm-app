@@ -1,29 +1,4 @@
 CONFIGURATION	config	O nome da configuração selecionada identifica o build.
-BUILT_PRODUCTS_DIR	config	A pasta dos produtos inclui o nome da configuração.
-CONFIGURATION_BUILD_DIR	config	O Xcode separa os produtos por configuração.
-CONFIGURATION_TEMP_DIR	config	O Xcode separa os intermediários por configuração.
-CODESIGNING_FOLDER_PATH	config	O caminho do produto a assinar acompanha a pasta dos produtos.
-DERIVED_FILES_DIR	config	Os arquivos gerados ficam nos intermediários.
-DERIVED_FILE_DIR	config	Os arquivos gerados ficam nos intermediários.
-DERIVED_SOURCES_DIR	config	As fontes geradas ficam nos intermediários.
-DWARF_DSYM_FOLDER_PATH	config	Os símbolos acompanham a pasta dos produtos.
-EAGER_LINKING_INTERMEDIATE_TBD_DIR	config	As interfaces para link antecipado ficam nos intermediários.
-FRAMEWORK_SEARCH_PATHS	config	A busca pelos frameworks gerados acompanha a pasta dos produtos.
-LIBRARY_SEARCH_PATHS	config	A busca pelas bibliotecas geradas acompanha a pasta dos produtos.
-LD_DEPENDENCY_INFO_FILE	config	As dependências de link ficam nos intermediários.
-LD_MAP_FILE_PATH	config	O mapa de link fica nos intermediários.
-LINK_FILE_LIST_normal_arm64	config	A lista de objetos fica nos intermediários de arm64.
-LINK_FILE_LIST_normal_x86_64	config	A lista de objetos fica nos intermediários de x86_64.
-OBJECT_FILE_DIR	config	Os objetos ficam nos intermediários.
-OBJECT_FILE_DIR_normal	config	Os objetos da variante normal ficam nos intermediários.
-PER_ARCH_MODULE_FILE_DIR	config	Os módulos ficam nos intermediários da arquitetura.
-PER_ARCH_OBJECT_FILE_DIR	config	Os objetos ficam nos intermediários da arquitetura.
-PKGINFO_FILE_PATH	config	O PkgInfo acompanha a pasta dos produtos.
-REZ_COLLECTOR_DIR	config	Os recursos compilados ficam nos intermediários.
-REZ_OBJECTS_DIR	config	Os objetos de recursos ficam nos intermediários.
-SWIFT_RESPONSE_FILE_PATH	config	A lista de fontes Swift fica nos intermediários.
-TARGET_BUILD_DIR	config	O app fica na pasta dos produtos.
-TARGET_TEMP_DIR	config	Os intermediários do app ficam separados por configuração.
 PRODUCT_BUNDLE_IDENTIFIER	identity	A Prova usa outro contêiner de app.
 TAILTERM_DISPLAY_NAME	name	A Prova aparece com outro nome na tela de início.
 SUPPORTED_PLATFORMS	simulator	A configuração Prova tem destino exclusivo de simulador.
