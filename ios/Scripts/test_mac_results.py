@@ -434,6 +434,24 @@ Test Suite 'EndedShellTests' passed at 12."""
             fewer = mac.share(family, self.family_keys(family), set(mac.MODULES), len(parts) - 1)
             self.assertGreater(max(mac.estimate(family, part) for part in fewer), mac.TARGET)
 
+    def test_connection_estimate_and_network_reserve(self):
+        count = len(mac.methods(self.files)["ConnectionUITests"])
+        planned = mac.matrix(self.files, {}, True)
+        workflow = self.files[".github/workflows/ios.yml"].decode()
+        step = workflow.split("ios/Scripts/prova-network.sh", 1)[0].rsplit("timeout-minutes:", 1)[1]
+        build = int(step.split()[0])
+        probe = int(re.search(r"timeout=(\d+)\*60", step)[1])
+        self.assertEqual(mac.summary(self.files, planned).count("ConnectionUITests: estimativa não medida"), 2)
+        for family in mac.RECORDINGS:
+            self.assertEqual(mac.seconds(family, "ConnectionUITests"), count * 33)
+            first, *others = self.entries(planned, family)
+            self.assertIn("Prova", first)
+            self.assertFalse(any("Prova" in part for part in others))
+            normal = mac.estimate(family, first - {"Prova"}) + mac.PROVA_SECONDS[family]
+            self.assertEqual(mac.estimate(family, first), normal + mac.NETWORK_SECONDS)
+            self.assertLessEqual(normal + probe * 60, (build - 10) * 60)
+            self.assertLessEqual(mac.TARGET - mac.NETWORK_SECONDS + probe * 60, (build - 10) * 60)
+
     def test_prova_leaves_less_debug_work_in_the_first_part(self):
         for family in mac.RECORDINGS:
             parts = mac.split(family, self.family_keys(family))

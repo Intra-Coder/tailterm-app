@@ -349,7 +349,7 @@ def batch(folder, family, names, complete):
 # Seconds that each class took on the arm64 runners.
 TIMES = {
     "iPhone": {
-        "HomonymUITests": 505, "ConnectionUITests": 392, "PreferenceFailureUITests": 248, "ListStateUITests": 210,
+        "HomonymUITests": 505, "PreferenceFailureUITests": 248, "ListStateUITests": 210,
         "ManualNoticeUITests": 188, "ProtectionUITests": 178, "MachineUITests": 99, "ProtectionInterruption": 73,
         "SessionRowTests": 61, "WorkspaceUITests": 59, "SessionTests": 43, "ConnectionGalleryTests": 43,
         "BridgeTests": 31, "SessionGalleryTests": 24, "SessionTableTests": 14, "FilesGalleryTests": 13,
@@ -361,7 +361,7 @@ TIMES = {
     },
     "iPad": {
         # Removal is the figure of the iPhone: the iPad run stopped before its end.
-        "RemovalUITests": 900, "HomonymUITests": 795, "PreferenceFailureUITests": 317, "ConnectionUITests": 315,
+        "RemovalUITests": 900, "HomonymUITests": 795, "PreferenceFailureUITests": 317,
         "ListStateUITests": 306, "MachineUITests": 190, "ProtectionUITests": 164, "ManualNoticeUITests": 129,
         "ProtectionInterruption": 76, "BridgeTests": 35, "ConnectionGalleryTests": 90,
         # The figure of the iPhone, not yet measured on the iPad.
@@ -373,6 +373,11 @@ TIMES = {
         "FilesWindowsTests": 20, "ReopeningTests": 15,
     },
 }
+# Estimated from the method count until the complete class has been timed on both devices.
+CONNECTION_SECONDS = 19 * 33
+for times in TIMES.values():
+    times["ConnectionUITests"] = CONNECTION_SECONDS
+
 # The other hosted classes of today take about a second each.
 for name in """ConnectionScenesTests ConnectionTests ConnectionWindowTests DeviceCompositionTests
 DeviceStorageTests EndedShellTests FilesAccessTests FilesBridgeTests FilesCompositionTests
@@ -408,6 +413,9 @@ def once(family):
 # Prova installs and tests the app on both devices. The first iPhone job also
 # builds the configurations whose Swift compiler settings are compared.
 PROVA_SECONDS = {"iPhone": 2 * 60, "iPad": 6 * 60}
+# The probe always runs with Prova. Charge four minutes against the 45-minute target:
+# even at the 19-minute network timeout, the part keeps ten of the build's 70 minutes free.
+NETWORK_SECONDS = 4 * 60
 
 
 def seconds(family, name):
@@ -421,7 +429,7 @@ def estimate(family, pending):
         return 0
     names = pending - ONCE
     return ((SETUP[family] if "Release" in pending else SETUP[family] - RELEASE[family])
-            + (PROVA_SECONDS[family] if "Prova" in pending else 0)
+            + (PROVA_SECONDS[family] + NETWORK_SECONDS if "Prova" in pending else 0)
             + (TERMINAL_SECONDS if "Terminal" in pending else 0)
             + sum(seconds(family, n) for n in names))
 
@@ -476,6 +484,8 @@ def summary(files, planned):
         minutes = round(estimate(family, pending) / 60)
         note = " — acima do alvo" if estimate(family, pending) > TARGET else ""
         lines.append(f"- {family} {entry['part']}: {len(names - ONCE)} classes, {minutes} min previstos{note}")
+        if "ConnectionUITests" in pending:
+            lines.append(f"  - ConnectionUITests: estimativa não medida de {CONNECTION_SECONDS} s")
         if new := unmeasured(family, pending):
             lines.append(f"  - não medida: {', '.join(new)}")
     return "\n".join(lines)
