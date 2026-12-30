@@ -229,7 +229,7 @@ internal fun SeedSettingsScreen(
                     ) {
                         OutlinedTextField(
                             state = nameInput,
-                            labelPosition = TextFieldLabelPosition.Attached(alwaysMinimize = true),
+                            labelPosition = TextFieldLabelPosition.Cutout(isAlwaysMinimized = true),
                             label = { Text(stringResource(R.string.seeds_name)) },
                             placeholder = { Text(stringResource(R.string.seeds_name_example)) },
                             supportingText = {

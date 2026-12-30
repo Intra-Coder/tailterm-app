@@ -1,7 +1,7 @@
 """Seed settings acceptance on a disposable Android emulator.
 
 Requires adb, Python 3 and the trial APK. Pass a directory outside the repository
-for the screenshots. The script resets the trial app and changes emulator settings.
+for the screenshots and recording. The script resets the trial app and changes emulator settings.
 """
 import argparse
 import json
@@ -42,23 +42,23 @@ def reset():
 
 
 def matching(node, text):
-    return text in (node.get("text"), node.get("content-desc"))
+    return any(text in node.get(attribute, "") for attribute in ("text", "content-desc"))
 
 
-def screen(predicate):
-    deadline = time.monotonic() + 35
+def screen(predicate, expected="the next screen state", rotation=None):
+    deadline = time.monotonic() + 30
+    nodes = []
     while time.monotonic() < deadline:
         try:
-            dump = shell("uiautomator", "dump", "/dev/tty")
+            dump = shell("uiautomator dump /sdcard/tailterm-ui.xml >/dev/null && cat /sdcard/tailterm-ui.xml")
         except subprocess.CalledProcessError:
             continue
-        start_xml = dump.find("<?xml")
-        end_xml = dump.find("</hierarchy>")
-        if start_xml != -1 and end_xml != -1:
-            nodes = list(ET.fromstring(dump[start_xml:end_xml + len("</hierarchy>")]).iter("node"))
-            if predicate(nodes):
-                return nodes
-    raise AssertionError("Expected screen state did not appear")
+        tree = ET.fromstring(dump)
+        nodes = [node for node in tree.iter("node") if node.get("package") == PACKAGE]
+        if (rotation is None or tree.get("rotation") == str(rotation)) and predicate(nodes):
+            return nodes
+    labels = [node.get("text") or node.get("content-desc") for node in nodes]
+    raise AssertionError(f"Expected {expected}; visible labels: {list(filter(None, labels))}")
 
 
 def has(nodes, text):
@@ -66,7 +66,7 @@ def has(nodes, text):
 
 
 def require(text):
-    return screen(lambda nodes: has(nodes, text))
+    return screen(lambda nodes: has(nodes, text), text)
 
 
 def tap(node):
@@ -88,8 +88,8 @@ def field(index):
     return editables(nodes)[index]
 
 
-def assert_unconfigured():
-    nodes = require(NOTICE)
+def assert_unconfigured(rotation=None):
+    nodes = screen(lambda nodes: has(nodes, NOTICE), NOTICE, rotation=rotation)
     assert has(nodes, CONFIGURE)
     assert not has(nodes, SEARCHING)
     assert not has(nodes, "Tentar de novo")
@@ -127,13 +127,24 @@ def screenshot(output, name):
     (output / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
 
 
-def verify_settings_round_trip():
+def wait_for_ime():
+    until = time.monotonic() + 10
+    while time.monotonic() < until:
+        if "mInputShown=true" in shell("dumpsys", "input_method"):
+            return
+        time.sleep(0.2)
+    raise AssertionError("The name field did not open the keyboard")
+
+
+def verify_settings_round_trip(output):
+    print("Verifying Configure, discard, validation, and legacy preferences", flush=True)
     reset()
     start()
     assert_unconfigured()
     press(CONFIGURE, last=True)
     screen(lambda nodes: any(node.get("focused") == "true" and
                              node.get("class") == "android.widget.EditText" for node in nodes))
+    wait_for_ime()
     press("Voltar")
     assert_unconfigured()
 
@@ -142,6 +153,7 @@ def verify_settings_round_trip():
     shell("input", "text", "servidor.exemplo")
     press(SAVE)
     require("Digite o nome curto no MagicDNS, sem o domínio da tailnet.")
+    screenshot(output, "campo-seeds-erro")
     press("Voltar")
     press("Descartar")
     assert_unconfigured()
@@ -154,7 +166,8 @@ def verify_settings_round_trip():
     tap(editables(nodes)[-1])
     shell("input", "text", "tester")
     press(SAVE)
-    screen(lambda nodes: not has(nodes, SAVE) and has(nodes, CONFIGURE) and not has(nodes, NOTICE))
+    screen(lambda nodes: not has(nodes, SAVE) and has(nodes, CONFIGURE) and not has(nodes, NOTICE),
+           "Machines after saving")
     press(CONFIGURE)
     require("1. cedar")
     require("tester")
@@ -174,45 +187,119 @@ def verify_settings_round_trip():
     assert has(nodes, "Tentar de novo") and not has(nodes, NOTICE)
 
 
+def set_layout(font_scale, rotation):
+    shell("settings", "put", "system", "font_scale", font_scale)
+    shell("wm", "user-rotation", "lock", str(rotation))
+
+
+def scroll(down):
+    size = shell("wm", "size").splitlines()[-1]
+    width, height = (int(value) for value in size.split()[-1].split("x"))
+    rotation = shell("settings", "get", "system", "user_rotation")
+    if rotation in ("1", "3"):
+        width, height = height, width
+    x = str(width // 2)
+    positions = [str(height * 2 // 5), str(height * 3 // 4)]
+    if not down:
+        positions.reverse()
+    shell("input", "swipe", x, positions[0], x, positions[1], "350")
+
+
+def seed_fixture(scenario):
+    if scenario != "vazio":
+        preferences("seeds", [("order", 5, "")])
+    if scenario == "manual":
+        preferences("manual_machines", [("names", 5, "homelab")])
+        preferences("machine_options", [("login/homelab", 5, "tester")])
+        preferences("recent_machines", [("names", 5, "homelab")])
+    if scenario == "cache":
+        machines = json.dumps([{"address": "cedar", "online": True}])
+        preferences("machine_cache", [
+            ("machines", 5, machines), ("source_seed", 5, "acorn"),
+            ("source_updated_at", 4, int(time.time() * 1000)),
+        ])
+
+
 def capture_states(output):
-    for mode in ("no", "yes"):
+    for mode, theme in (("no", "claro"), ("yes", "escuro")):
         shell("cmd", "uimode", "night", mode)
-        for font_scale in ("1.0", "2.0"):
-            shell("settings", "put", "system", "font_scale", font_scale)
-            suffix = f"{'escuro' if mode == 'yes' else 'claro'}-{font_scale}"
+        for font_scale, rotation, layout in (
+            ("1.0", 0, "100-em-pe"), ("2.0", 0, "200-em-pe"), ("2.0", 1, "200-deitado"),
+        ):
+            set_layout(font_scale, rotation)
             for scenario in ("vazio", "manual", "cache"):
+                suffix = f"{scenario}-{theme}-{layout}"
+                print(f"Capturing {suffix}", flush=True)
                 reset()
-                if scenario != "vazio":
-                    preferences("seeds", [("order", 5, "")])
-                if scenario == "manual":
-                    preferences("manual_machines", [("names", 5, "homelab")])
-                    preferences("machine_options", [("login/homelab", 5, "tester")])
-                    preferences("recent_machines", [("names", 5, "homelab")])
-                if scenario == "cache":
-                    machines = json.dumps([{"address": "cedar", "online": True}])
-                    preferences("machine_cache", [
-                        ("machines", 5, machines), ("source_seed", 5, "acorn"),
-                        ("source_updated_at", 4, int(time.time() * 1000)),
-                    ])
+                seed_fixture(scenario)
                 start()
-                nodes = assert_unconfigured()
-                if scenario == "manual":
-                    assert has(nodes, "homelab")
-                if scenario == "cache":
-                    assert any("Lista obtida de acorn" in node.get("content-desc", "") or
-                               "Lista obtida de acorn" in node.get("text", "") for node in nodes)
-                    assert has(nodes, "cedar")
-                screenshot(output, f"maquinas-{scenario}-{suffix}")
-                if scenario == "vazio":
-                    shell("input", "swipe", "180", "300", "180", "640", "500")
+                nodes = assert_unconfigured(rotation=rotation)
+                explanation = "Configure uma para ver aqui as máquinas da sua tailnet."
+                assert has(nodes, explanation) == (scenario == "vazio")
+                screenshot(output, f"maquinas-{suffix}")
+                if scenario != "vazio":
+                    machine = "homelab" if scenario == "manual" else "cedar"
+                    if not has(nodes, machine):
+                        scroll(down=False)
+                        require(machine)
+                        screenshot(output, f"maquinas-linhas-{suffix}")
+                    if scenario == "cache" and rotation == 0:
+                        assert has(nodes, "Lista obtida de acorn")
+                elif rotation == 0 and font_scale == "1.0":
+                    scroll(down=True)
                     assert_unconfigured()
                     shell("input", "keyevent", "KEYCODE_HOME")
                     start()
                     assert_unconfigured()
                     press(CONFIGURE, last=True)
                     require("Ex.: servidor")
-                    screenshot(output, f"campo-seeds-{suffix}")
+                    screenshot(output, f"campo-seeds-{theme}-{layout}")
+                else:
+                    press(CONFIGURE, last=True)
+                    wait_for_ime()
+                    shell("input", "keyevent", "KEYCODE_BACK")
+                    require("Ex.: servidor")
+                    screenshot(output, f"campo-seeds-{theme}-{layout}")
                 stop()
+
+
+def record_save(output):
+    print("Recording Configure, type, Save, and return", flush=True)
+    shell("cmd", "uimode", "night", "no")
+    set_layout("1.0", 0)
+    reset()
+    preferences("seeds", [("login_user", 5, "tester")])
+    start()
+    assert_unconfigured()
+    remote = "/sdcard/tailterm-seeds.mp4"
+    shell("rm", "-f", remote)
+    recorder = subprocess.Popen(
+        ["adb", "-e", "shell", "screenrecord", "--size", "720x1520", "--time-limit", "75", remote],
+        stdout=subprocess.DEVNULL,
+    )
+    try:
+        until = time.monotonic() + 10
+        while shell(f"if test -f {remote}; then echo yes; fi") != "yes":
+            if time.monotonic() >= until or recorder.poll() is not None:
+                raise RuntimeError("The recorder did not start")
+            time.sleep(0.2)
+        press(CONFIGURE, last=True)
+        require("Ex.: servidor")
+        shell("input", "text", "cedar")
+        press(SAVE)
+        screen(lambda nodes: not has(nodes, SAVE) and has(nodes, CONFIGURE) and not has(nodes, NOTICE),
+               "Machines after saving the recorded draft")
+        press(CONFIGURE)
+        require("1. cedar")
+        press("Voltar")
+        screen(lambda nodes: not has(nodes, SAVE) and has(nodes, CONFIGURE), "return to Machines")
+    finally:
+        if recorder.poll() is None:
+            shell('pid=$(pidof screenrecord); if [ -n "$pid" ]; then kill -INT "$pid"; fi')
+        recorder.wait(timeout=15)
+        adb("pull", remote, str(output / "configurar-e-salvar.mp4"))
+        shell("rm", "-f", remote)
+    assert (output / "configurar-e-salvar.mp4").stat().st_size > 1024
 
 
 def main():
@@ -222,9 +309,15 @@ def main():
     assert shell("getprop", "ro.kernel.qemu") == "1"
     assert shell("pm", "path", PACKAGE).startswith("package:")
     args.artifacts.mkdir(parents=True, exist_ok=True)
-    shell("settings", "put", "system", "font_scale", "1.0")
-    verify_settings_round_trip()
-    capture_states(args.artifacts)
+    shell("cmd", "uimode", "night", "no")
+    set_layout("1.0", 0)
+    try:
+        verify_settings_round_trip(args.artifacts)
+        record_save(args.artifacts)
+        capture_states(args.artifacts)
+    except Exception:
+        screenshot(args.artifacts, "falha-aceitacao")
+        raise
 
 
 if __name__ == "__main__":

@@ -24,6 +24,8 @@ the last valid answer in memory.
 | `fallsBackInTheEditedOrder` | Reordered Seeds stop at the second | `editedSeedsAndFailedRefresh` |
 | `neverQueriesARemovedSeed` | Next call omits a previous Seed entirely | `editedSeedsAndFailedRefresh` |
 | `reportsNoSeedsWithoutQueryingAnyMachine` | Empty order makes no calls | `noSeeds` |
+| `aDirectoryWithoutASeedListStartsDiscoveryOnlyAfterSavingNames` | Missing configuration, then a saved order and Login user on the same directory | `noSeeds` and `savingSeedsRefreshesOnlyAddedNamesAndKeepsEmptyPreference` |
+| `requiringExplicitLoginKeepsSavedUserAndTmuxChoicesWithoutInventingAccounts` | User-only and tmux-only options stay intact when explicit login is required | Android Login user policy |
 | `stopsAtTheFirstSeedThatAnswers` | Two valid answers, one call | `testDiscoveryThroughSeeds` |
 | `failsWhenNoSeedAnswers` | Missing answer, missing Self and empty text yield no source | `noUsableAnswer` |
 | `aSeedQueryThatThrowsIsSkipped` | Error followed by a valid answer | `skipsQueryErrors` |
