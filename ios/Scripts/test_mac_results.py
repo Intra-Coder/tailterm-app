@@ -570,6 +570,11 @@ Test Suite 'EndedShellTests' passed at 12."""
                 self.assertIn(reason, summary)
                 self.assertFalse((output / "package.json").exists())
 
+    def test_the_package_builds_only_the_architecture_of_the_test_server(self):
+        script = Path(__file__).with_name("package.sh").read_text()
+        build = next(line for line in script.splitlines() if line.endswith("build-for-testing") and "build[@]" in line)
+        self.assertIn('ARCHS="$(uname -m)"', build)
+
     def test_a_run_by_hand_takes_the_commit_from_git(self):
         head = mac.subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=mac.ROOT, text=True).strip()
         with patch.dict(os.environ):

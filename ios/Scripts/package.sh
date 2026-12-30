@@ -10,5 +10,6 @@ destination=$(cd "$destination" && pwd)
 started=$SECONDS
 generate
 "$ios/Scripts/transport.sh" "$work" test
-"${build[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' build-for-testing
+# The test server's framework has only this Mac's architecture, and a generic destination asks for every one.
+"${build[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" build-for-testing
 python3 -B "$ios/Scripts/mac_results.py" pack "$work" "$destination" $(( SECONDS - started ))
