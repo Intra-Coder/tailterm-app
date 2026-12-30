@@ -18,28 +18,42 @@ enum DeviceCheckpoint: String, CaseIterable {
 }
 
 /// The same lock covers installation bootstrap, trust and draft-key reservations.
-/// Never call an actor from inside the lock. The vault contains only random keys.
-final class DeviceStorage: TrustStorage, Sendable {
+/// Never call an actor from inside the lock, and wait for it only in a thread that no task shares:
+/// the queues of the stores and `desk`. Whoever has it may be waiting for the disk. The vault contains only random keys.
+final class DeviceStorage: TrustStorage, DraftStatusProviding, Sendable {
     let root: URL
+    private let owners: DraftOwners
     let vault: AppleVault
     let unlocked: @Sendable () -> Bool
     /// What development builds left in the clear. It is never read, only noticed: see the contract.
     let previous: [URL]
     let checkpoint: @Sendable (DeviceCheckpoint) throws -> Void
+    let markerOperation: @Sendable (DurableFile.Step) throws -> Void
     let operation: @Sendable (DurableFile.Step) throws -> Void
     // A cold reader must finish the directory barrier even if the previous
     // process died after rename, before its in-memory retry could run.
     private let lock = Mutex(false)
+    /// The folder has its protection and is on the disk. Finding it there does not prove either.
+    private let settled = Mutex(false)
+    /// The files of a development build at the last reading. The owner agreed over these.
+    private let compared = Mutex<Data?>(nil)
+    private let desk = DiskDesk()
+    let settling: @Sendable () throws -> Void
 
     init(root: URL, service: String, unlocked: @escaping @Sendable () -> Bool, previous: [URL] = [],
-         checkpoint: @escaping @Sendable (DeviceCheckpoint) throws -> Void = { _ in },
+         owners: DraftOwners = .shared, checkpoint: @escaping @Sendable (DeviceCheckpoint) throws -> Void = { _ in },
+         markerOperation: @escaping @Sendable (DurableFile.Step) throws -> Void = { _ in },
+         settling: @escaping @Sendable () throws -> Void = {},
          operation: @escaping @Sendable (DurableFile.Step) throws -> Void = { _ in }) {
         self.root = root
+        self.owners = owners
         vault = AppleVault(service: service)
         self.unlocked = unlocked
         self.previous = previous
         self.checkpoint = checkpoint
+        self.markerOperation = markerOperation
         self.operation = operation
+        self.settling = settling
     }
 
     func url(_ name: String) -> URL { root.appendingPathComponent(name) }
@@ -51,31 +65,94 @@ final class DeviceStorage: TrustStorage, Sendable {
         _ = try lock.withLock { _ in try contents() }
     }
 
-    private func hasPrevious() throws -> Bool {
-        try previous.contains { file in
-            do { _ = try FileManager.default.attributesOfItem(atPath: file.path) }
-            catch CocoaError.fileReadNoSuchFile { return false }
-            return true
+    /// Which files a development build left, never what they say. Empty when there is none.
+    private func previousMark() throws -> Data {
+        var mark = ""
+        for (index, file) in previous.enumerated() {
+            guard let item = try stamp(file) else { continue }
+            mark += "\(index):\(item)\n"
+            // Rewriting a file changes nothing in the folder that has it.
+            guard try FileManager.default.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType == .typeDirectory
+            else { continue }
+            for name in try FileManager.default.subpathsOfDirectory(atPath: file.path).sorted() {
+                guard let item = try stamp(file.appendingPathComponent(name)) else { throw StorageFailure.load }
+                mark += "\(index):\(item):\(name)\n"
+            }
         }
+        return Data(mark.utf8)
+    }
+
+    /// nil when there is no such file. Any change sets the last date, and no app can set it back.
+    private func stamp(_ file: URL) throws -> String? {
+        var info = stat()
+        guard lstat(file.path, &info) == 0 else {
+            if errno == ENOENT { return nil }
+            throw StorageFailure.load
+        }
+        #if canImport(Darwin)
+        let changed = info.st_ctimespec
+        #else
+        let changed = info.st_ctim
+        #endif
+        return "\(info.st_ino):\(info.st_size):\(changed.tv_sec):\(changed.tv_nsec)"
+    }
+
+    /// Such a build may run again after this one. What it leaves then is noticed too,
+    /// until the owner resets the trust over exactly those files.
+    private func unseenPrevious() throws -> Data? {
+        let mark = try previousMark()
+        guard !mark.isEmpty else { return nil }
+        do { return try Data(contentsOf: url("previous")) == mark ? nil : mark }
+        catch CocoaError.fileReadNoSuchFile { return mark }
+    }
+
+    private func present() throws { guard unlocked() else { throw StorageFailure.load } }
+
+    /// The device may lock in the middle of a write. The file in use is not exchanged after that.
+    private func exchange(_ check: @escaping (DurableFile.Step) throws -> Void) -> (DurableFile.Step) throws -> Void {
+        { [self] step in
+            try check(step)
+            if step == .rename { try present() }
+        }
+    }
+
+    private func swap(_ bytes: Data, at name: String) throws {
+        let check = exchange { _ in }
+        try DurableFile.replace(bytes, at: url(name)) { step, execute in
+            try check(step)
+            try execute()
+        }
+    }
+
+    private func mark(_ item: Installation) throws {
+        try item.write(to: url("installation"), check: exchange(markerOperation))
     }
 
     private func contents() throws -> Set<String> {
-        guard unlocked() else { throw StorageFailure.load }
+        try present()
         let manager = FileManager.default
         let parent = root.deletingLastPathComponent()
         let names = try manager.contentsOfDirectory(atPath: parent.path)
-        if !names.contains(root.lastPathComponent) {
-            try manager.createDirectory(at: root, withIntermediateDirectories: false)
-            try DurableFile.protect(root, directory: true)
-            try DurableFile.synchronize(parent, directory: true)
-        }
+        let missing = !names.contains(root.lastPathComponent)
+        if missing { try manager.createDirectory(at: root, withIntermediateDirectories: false) }
         let attributes = try manager.attributesOfItem(atPath: root.path)
         guard attributes[.type] as? FileAttributeType == .typeDirectory else { throw StorageFailure.load }
-        return Set(try manager.contentsOfDirectory(atPath: root.path))
+        try settled.withLock { done in
+            guard missing || !done else { return }
+            done = false
+            try settling()
+            try present()
+            try DurableFile.protect(root, directory: true)
+            try DurableFile.synchronize(parent, directory: true)
+            done = true
+        }
+        let files = Set(try manager.contentsOfDirectory(atPath: root.path))
+        try present()
+        return files
     }
 
     private func write<T: Encodable>(_ value: T, _ name: String) throws {
-        try DurableFile.replace(JSONEncoder().encode(value), at: url(name))
+        try swap(JSONEncoder().encode(value), at: name)
     }
 
     private func probe(_ file: String) throws {
@@ -97,6 +174,8 @@ final class DeviceStorage: TrustStorage, Sendable {
         let decision: InstallationDecision
         let record: Data?
         let identity: Data
+        /// What a development build left and the owner did not see yet.
+        let unseen: Data?
     }
 
     private func evidence() throws -> Evidence {
@@ -105,29 +184,33 @@ final class DeviceStorage: TrustStorage, Sendable {
         let record = files.contains("trust") ? try Data(contentsOf: url("trust")) : nil
         var item = marker.flatMap { try? JSONDecoder().decode(Installation.self, from: $0) }
         let other = files.subtracting(["installation", "trust", "drafts"]).contains { !$0.hasSuffix(".staging") }
-        let traces = try other || DraftFootprint.exists(in: url("drafts")) || (marker == nil && hasPrevious())
-        var decision = InstallationDecision.decide(item?.phase, record: record != nil, traces: traces)
-        if marker != nil && item == nil { decision = .damage }
+        let traces = try other || DraftFootprint.exists(in: url("drafts"))
+        let unseen = try unseenPrevious()
+        var decision = InstallationDecision.decide(item?.phase, record: record != nil, traces: traces || unseen != nil)
+        if unseen != nil || (marker != nil && item == nil) { decision = .damage }
         if decision == .initialize {
+            try present()
             do { try vault.remove() }
             catch { throw TrustError.orphanKey }
             let fresh = Installation(phase: .never)
-            try write(fresh, "installation")
+            try mark(fresh)
             try checkpoint(.installed)
             item = fresh
             decision = .clean
         }
         var hash = SHA256()
-        for part in [marker, record] {
+        for part in [marker, record, unseen] {
             hash.update(data: Data([part == nil ? 0 : 1]))
             if let part { hash.update(data: Data(SHA256.hash(data: part))) }
         }
-        return Evidence(installation: item, decision: decision, record: record, identity: Data(hash.finalize()))
+        return Evidence(installation: item, decision: decision, record: record, identity: Data(hash.finalize()),
+                        unseen: unseen)
     }
 
     func read() throws -> TrustContainer {
         try lock.withLock { synchronized in
             let evidence = try evidence()
+            compared.withLock { $0 = evidence.unseen }
             if !synchronized {
                 try DurableFile.synchronize(root, directory: true)
                 synchronized = true
@@ -155,7 +238,7 @@ final class DeviceStorage: TrustStorage, Sendable {
             } catch CryptoKitError.authenticationFailure { return damaged() }
             if evidence.decision == .finish {
                 item.phase = .written
-                try write(item, "installation")
+                try mark(item)
             }
             return TrustContainer(marker: true, record: .verified(clear), integrityKey: true,
                                   matchesInstallation: true, contentIdentity: evidence.identity)
@@ -175,15 +258,18 @@ final class DeviceStorage: TrustStorage, Sendable {
     func replace(_ value: Data) throws {
         try lock.withLock { _ in
             let evidence = try evidence()
+            // Another file came after the last comparison. Nobody agreed to start again over it.
+            guard compared.withLock({ $0 }) == evidence.unseen else { throw TrustError.stale }
             var item = evidence.installation ?? Installation(phase: .written)
             // Damage does not grant another first use. A reset repairing a
             // missing marker publishes an already-used marker before the key.
-            if evidence.installation == nil { try write(item, "installation") }
+            if evidence.installation == nil { try mark(item) }
             let account = "trust." + item.id.uuidString
             if item.phase == .writing && evidence.record == nil { try vault.remove(account) }
-            if item.phase == .never {
+            // Beside a trust file, this mark would accept the old identities if the write stopped here.
+            if item.phase == .never && evidence.record == nil {
                 item.phase = .writing
-                try write(item, "installation")
+                try mark(item)
                 try checkpoint(.writing)
             }
             let material: Data
@@ -198,51 +284,111 @@ final class DeviceStorage: TrustStorage, Sendable {
             defer {
                 Task { @MainActor in NotificationCenter.default.post(name: .deviceStorageChanged, object: nil) }
             }
-            try DurableFile.replace(combined, at: url("trust")) { step, execute in
-                try operation(step)
-                try execute()
-            }
+            let check = exchange(operation)
+            var late = false
+            do {
+                try DurableFile.replace(combined, at: url("trust")) { step, execute in
+                    try check(step)
+                    if step == .rename, try unseenPrevious() != evidence.unseen {
+                        late = true
+                        throw TrustError.stale
+                    }
+                    try execute()
+                }
+            } catch { throw late ? TrustError.stale : error }
             do {
                 try checkpoint(.published)
                 if item.phase != .written {
                     item.phase = .written
-                    try write(item, "installation")
+                    try mark(item)
                 }
+                // The owner has just agreed to start again over these files, and not over any that came later.
+                if let unseen = evidence.unseen { try swap(unseen, at: "previous") }
                 try checkpoint(.written)
             } catch { throw DurableFile.Failure.published }
         }
     }
 
-    private func ledger() throws -> DraftLedger {
-        let files = try contents()
-        if files.contains("draft-ledger") {
-            return try JSONDecoder().decode(DraftLedger.self, from: Data(contentsOf: url("draft-ledger")))
+    private var journal: DraftJournal { DraftJournal(root: root) }
+
+    var draftStatus: RecordCondition {
+        lock.withLock { _ in
+            do {
+                let files = try contents()
+                guard try journal.damage() == nil else { return .damaged }
+                // A good ledger says nothing about the folder of the texts, nor about each one.
+                _ = try DraftFootprint.exists(in: url("drafts"))
+                guard files.contains("drafts"), files.contains("draft-ledger"),
+                      try FileManager.default.contentsOfDirectory(atPath: url("drafts").path)
+                          .contains(where: { !$0.hasSuffix(".staging") }) else { return .intact }
+                return try readsDrafts() ? .intact : .unavailableNow
+            } catch { return .unavailableNow }
         }
-        guard try !DraftFootprint.exists(in: url("drafts")) else { throw StorageFailure.load }
-        let fresh = DraftLedger()
-        try write(fresh, "draft-ledger")
-        return fresh
     }
 
-    func drafts() throws -> DraftStore {
-        let id = try lock.withLock { _ in
-            if try !contents().contains("draft-ledger") {
-                // Initial bootstrap must precede the UUID. Reopening an existing
-                // draft ledger must not depend on reading the trust record.
-                let current = try evidence()
-                guard current.installation != nil else { throw StorageFailure.load }
-            }
-            return try ledger().installation
+    /// Only looks: a missing key is not replaced here, and no copy is touched.
+    private func readsDrafts() throws -> Bool {
+        var ledger = try JSONDecoder().decode(DraftLedger.self, from: Data(contentsOf: url("draft-ledger")))
+        return try DraftStore.allReadable(directory: url("drafts"), installation: ledger.installation) {
+            try ledger.resolve(save: { _ in }, read: draftKey, create: { _ in
+                SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
+            })
         }
-        return try DraftStore.open(directory: url("drafts"), installation: id) { [self] in
+    }
+
+    private func draftKey(_ name: String) throws -> Data? {
+        try provenKey(probe: { try probe("draft-ledger") }, query: { try vault.read(name) })
+    }
+
+    var draftChanges: AsyncStream<UUID> { owners.changes(directory: url("drafts")) }
+
+    func separateDrafts(confirm: @Sendable () async -> Bool) async throws {
+        let damage = try await desk.run {
             try lock.withLock { _ in
-                let path = url("draft-ledger")
-                var current = try JSONDecoder().decode(DraftLedger.self, from: Data(contentsOf: path))
-                guard current.installation == id else { throw StorageFailure.load }
-                try probe("draft-ledger")
-                return try current.resolve(save: { try write($0, "draft-ledger") }, read: { name in
-                    try provenKey(probe: { try probe("draft-ledger") }, query: { try vault.read(name) })
-                }, create: vault.create)
+                _ = try contents()
+                guard let damage = try journal.damage() else { throw TrustError.stale }
+                return damage
+            }
+        }
+        guard await confirm() else { throw TrustError.declined }
+        try await owners.separate(directory: url("drafts"), spare: desk) { [self] in
+            try lock.withLock { _ in
+                _ = try contents()
+                try journal.separate(damage)
+                return try journal.open().installation
+            }
+        }
+    }
+
+    private func draftIdentity() throws -> UUID {
+        try lock.withLock { _ in
+            let files = try contents()
+            if !files.contains("draft-ledger") && !files.contains("draft-transition") {
+                if let error = try journal.damage() { throw error }
+                // Bootstrap before creating a new ledger, never before reopening.
+                guard try evidence().installation != nil else { throw StorageFailure.load }
+            }
+            return try journal.open().installation
+        }
+    }
+
+    /// For a view or a task: `work` may wait for the disk, or for the lock, in the thread of the desk.
+    func apart<Value: Sendable>(_ work: @Sendable () throws -> Value) async rethrows -> Value {
+        try await desk.run(work)
+    }
+
+    /// Reads the disk in the thread of whoever calls: never the main one, nor one of a task. See `apart`.
+    func drafts() throws -> DraftStore {
+        try owners.open(directory: url("drafts"), installation: try draftIdentity()) { id in
+            return try DraftStore.open(directory: url("drafts"), installation: id) { [self] in
+                try lock.withLock { _ in
+                    guard try !contents().contains("draft-transition") else { throw StorageFailure.load }
+                    let path = url("draft-ledger")
+                    var current = try JSONDecoder().decode(DraftLedger.self, from: Data(contentsOf: path))
+                    guard current.installation == id else { throw StorageFailure.load }
+                    try probe("draft-ledger")
+                    return try current.resolve(save: { try write($0, "draft-ledger") }, read: draftKey, create: vault.create)
+                }
             }
         }
     }
@@ -257,39 +403,49 @@ final class DeviceStorage: TrustStorage, Sendable {
                           cache: Cache(storage: self), unlocked: unlocked, hasDrafts: hasDrafts)
     }
 
-    @Sendable func hasDrafts() throws -> Bool { try DraftFootprint.exists(in: url("drafts")) }
+    /// The same.
+    @Sendable func hasDrafts() throws -> Bool {
+        try lock.withLock { _ in
+            _ = try contents()
+            return try journal.hasTraces()
+        }
+    }
 
-    struct Names: MachineStore {
+    var manualNames: any RecoverableNames { Names(storage: self) }
+
+    /// The only way to read, extend or replace the added Machines.
+    struct Names: RecoverableNames {
         let storage: DeviceStorage
 
         func load() throws -> [String]? {
-            guard let bytes = try storage.sealedNames() else { return nil }
-            if PreferenceFiles.Damage.replaces(.manual, bytes) { return [] }
-            guard let names = try storage.openNames(bytes) else { throw StorageFailure.load }
-            return names
+            try storage.lock.withLock { _ in
+                _ = try storage.contents()
+                // Any list here would hide the one that a development build saved.
+                if try storage.unseenPrevious() != nil { throw StorageFailure.load }
+                return try ManualFile(root: storage.root).read(open: storage.openManual)
+            }
         }
 
-        func save(_ value: [String]) throws {
-            try PreferenceFiles.Damage.validate(.manual) { try storage.sealedNames() }
-            try storage.saveLocal(value, name: "manual")
-        }
-    }
+        func save(_ value: [String]) throws { try storage.saveLocal(value, name: "manual") }
+        func synchronizeManual() throws { try storage.synchronize() }
 
-    /// The manual Machines as they are on the disk, to recognize the same damage later.
-    func sealedNames() throws -> Data? {
-        try lock.withLock { _ in
-            let files = try contents()
-            if files.contains("manual") { return try Data(contentsOf: url("manual")) }
-            // An empty list here would hide the one that a development build saved.
-            if try !files.contains("installation") && hasPrevious() { throw StorageFailure.load }
-            return nil
+        func replace(_ evidence: ManualDamage, with name: String) throws {
+            try storage.lock.withLock { _ in
+                _ = try storage.contents()
+                try ManualFile(root: storage.root).replace(evidence, open: storage.openManual) {
+                    try storage.writeLocal([name], name: "manual")
+                }
+            }
         }
     }
 
-    /// nil only for proved damage. A locked device or any other failure throws.
-    func openNames(_ bytes: Data) throws -> [String]? {
-        guard let clear = try lock.withLock({ _ in try open(bytes, name: "manual") }) else { return nil }
-        return try? PreferenceFiles.names(clear, for: .manual)
+    private func openManual(_ bytes: Data) throws -> Data? {
+        let material = try provenKey(probe: { try probe("manual") }, query: { try vault.read("local.manual") })
+        guard let material else { return nil }
+        do {
+            return try AES.GCM.open(AES.GCM.SealedBox(combined: bytes), using: SymmetricKey(data: material),
+                                    authenticating: Data("manual".utf8))
+        } catch CryptoKitError.authenticationFailure { return nil }
     }
 
     struct Cache: MachineCacheStorage {
@@ -329,16 +485,18 @@ final class DeviceStorage: TrustStorage, Sendable {
     }
 
     private func saveLocal<Value: Encodable & Sendable>(_ value: Value, name: String) throws {
-        try lock.withLock { _ in
-            let current = try evidence()
-            guard current.decision != .damage else { throw StorageFailure.save }
-            let account = "local." + name
-            let material = try key(account) ?? vault.create(account)
-            let box = try AES.GCM.seal(JSONEncoder().encode(value), using: SymmetricKey(data: material),
-                                       authenticating: Data(name.utf8))
-            guard let bytes = box.combined else { throw StorageFailure.save }
-            try DurableFile.replace(bytes, at: url(name))
-        }
+        try lock.withLock { _ in try writeLocal(value, name: name) }
+    }
+
+    private func writeLocal<Value: Encodable>(_ value: Value, name: String) throws {
+        let current = try evidence()
+        guard current.decision != .damage else { throw StorageFailure.save }
+        let account = "local." + name
+        let material = try key(account) ?? vault.create(account)
+        let box = try AES.GCM.seal(JSONEncoder().encode(value), using: SymmetricKey(data: material),
+                                   authenticating: Data(name.utf8))
+        guard let bytes = box.combined else { throw StorageFailure.save }
+        try swap(bytes, at: name)
     }
 }
 

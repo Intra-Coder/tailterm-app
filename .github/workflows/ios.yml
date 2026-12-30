@@ -1,30 +1,67 @@
 name: iOS
+
 on:
   pull_request:
+    types: [opened, synchronize, reopened, labeled]
   merge_group:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 5 * * *'
   push:
     branches: [main]
+
 permissions:
   contents: read
+  actions: read
+
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: true
+  # Each main push proves its own diff. Sharing a group can evict a pending
+  # push even with cancellation off. Unrelated labels also need their own group.
+  group: >-
+    ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id ||
+    github.event.action == 'labeled' &&
+    github.event.label.name != 'ios-full' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
+
 jobs:
   directory:
+    name: ${{ github.event.action == 'labeled' && 'directory (etiqueta)' || 'directory' }}
+    if: github.event.action != 'labeled' || github.event.label.name == 'ios-full'
+    outputs:
+      mac: ${{ steps.mac.outputs.run }}
+      full: ${{ steps.mac.outputs.full }}
+    runs-on: ubuntu-latest
     # Above the time of every package together. Each one has its own limit in test-packages.sh.
     timeout-minutes: 45
-    runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          persist-credentials: false
           fetch-depth: 0
+          persist-credentials: false
+
+      - name: Test and decide whether the app needs a Mac
+        id: mac
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          GH_TOKEN: ${{ github.event_name == 'schedule' && github.token || '' }}
+          FULL: ${{ contains(github.event.pull_request.labels.*.name, 'ios-full') }}
+        run: |
+          if ! /usr/bin/python3 -c 'import yaml' 2>/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq --no-install-recommends python3-yaml
+          fi
+          /usr/bin/python3 -B ios/Scripts/test_mac_selection.py
+          /usr/bin/python3 -B ios/Scripts/test_mac_results.py
+          /usr/bin/python3 -B ios/Scripts/mac_selection.py
+
       # Keep the check on every PR. Compare the tested merge with its base.
       - name: Check for changes to discovery or its contracts
         id: changes
         shell: bash
         env:
-          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
         run: |
           # Always check the packages on main, independently of the Mac decision.
           if [[ $GITHUB_EVENT_NAME == pull_request ]] && git cat-file -e "$BASE^{commit}"; then
@@ -79,28 +116,83 @@ jobs:
               ios/Scripts/test-packages.sh
             '
 
+  # Only scheduled code from main can remove old snapshots. Other caches are untouched.
+  prune:
+    if: github.event_name == 'schedule'
+    permissions:
+      actions: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Remove superseded iOS results older than two days
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python3 {0}
+        run: |
+          import datetime, json, os, urllib.request
+          url = os.environ["GITHUB_API_URL"] + "/repos/" + os.environ["GITHUB_REPOSITORY"] + "/actions/caches"
+          headers = {"Authorization": "Bearer " + os.environ["GH_TOKEN"]}
+          cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=2)
+          listing = url + "?key=ios-results-v1-&sort=created_at&direction=asc&per_page=100"
+          with urllib.request.urlopen(urllib.request.Request(listing, headers=headers), timeout=20) as response:
+              entries = json.load(response)["actions_caches"]
+          for entry in entries:
+              if entry["key"].startswith("ios-results-v1-") and datetime.datetime.fromisoformat(entry["created_at"].replace("Z", "+00:00")) < cutoff:
+                  target = url + "/" + str(int(entry["id"]))
+                  urllib.request.urlopen(urllib.request.Request(target, headers=headers, method="DELETE"), timeout=20).close()
 
   simulator:
-    timeout-minutes: 25
+    needs: directory
+    if: needs.directory.result == 'success' && (github.event_name != 'schedule' || needs.directory.outputs.mac == 'true')
+    name: simulator (${{ matrix.family }})
     runs-on: macos-26
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         family: [iPhone, iPad]
     env:
-      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
       FAMILY: ${{ matrix.family }}
-      JOB_FOLDER: simulation
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      MAC_RESULTS: ${{ github.workspace }}/.mac-results.json
+      PREFIX: ios-results-v1-${{ matrix.family }}-${{ github.ref }}-
+      JOB_FOLDER: tailterm-${{ github.run_id }}-${{ github.run_attempt }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
         with:
+          path: ${{ env.JOB_FOLDER }}/source
+          fetch-depth: 0
           persist-credentials: false
-          path: simulation/source
+      # Stable relative path for the cache version, never use files left by the runner.
+      - name: Check prior attempts and failed daily runs after leaving the queue
+        id: history
+        if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          rm -f -- "$MAC_RESULTS"
+          python3 -B "$JOB_FOLDER/source/ios/Scripts/mac_selection.py" history
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        timeout-minutes: 2
+        continue-on-error: true
+        id: restore
+        if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.history.outcome == 'success' && steps.history.outputs.previous != 'missing' && needs.directory.outputs.full != 'true'
+        with:
+          path: .mac-results.json
+          key: ios-results-v1-${{ matrix.family }}-${{ steps.history.outputs.scope }}-${{ steps.history.outputs.epoch }}-${{ steps.history.outputs.previous }}-end
       - name: Build unsigned and run simulator tests
-        # Leave room for cancellation and cleanup before the 25-minute job cutoff.
-        timeout-minutes: 20
+        env:
+          FULL: ${{ needs.directory.outputs.full }}
+          MAC_SCOPE: ${{ steps.history.outputs.scope }}
+          RESTORED: ${{ steps.history.outcome == 'success' && steps.restore.outputs.cache-hit }}
+        # Leave time for history, checkout, cleanup, results and media.
+        timeout-minutes: 70
         shell: bash
         run: |
+          if [[ $RESTORED != true ]]; then rm -f -- "$MAC_RESULTS"; fi
           cd "$GITHUB_WORKSPACE/$JOB_FOLDER/source"
           export TAILTERM_WORK_ROOT="$GITHUB_WORKSPACE/$JOB_FOLDER"
           ios/Scripts/check.sh "$TAILTERM_WORK_ROOT/results" "$FAMILY"
@@ -116,12 +208,44 @@ jobs:
             python3 "$root/source/ios/Scripts/simulator-owner.py" clean-job "$root"
           fi
       - name: Print bounded JPEG contact sheets from synthetic screens
+        if: always()
         shell: bash
         run: |
           cd "$GITHUB_WORKSPACE/$JOB_FOLDER"
           selection=$(cat results/ui-classes)
           [[ -n $selection ]] || exit 0
-          xcrun swift source/ios/Scripts/contact-sheets.swift "$PWD/results"
+          # The extractor also reads the runner's copy of this script.
+          printf '%s %s\n' "TAILTERM-UI" "$selection"
+          status=0
+          for phase in first rest; do
+            folder="results/$phase"
+            for family in iPhone iPad; do
+              [[ -s $folder/ui-classes-$family && -e $folder/$family.log ]] || continue
+              mode=strict
+              if [[ -f $folder/partial-$family || ! -f $folder/ok-$family ]]; then mode=partial; fi
+              if xcrun swift source/ios/Scripts/contact-sheets.swift "$PWD/results" "$mode" "$phase" "$family"; then
+                if [[ $mode == strict ]]; then touch "$folder/sheets-ok-$family"; fi
+              else
+                status=$?
+              fi
+            done
+          done
+          exit "$status"
+      - name: Require every class and keep completed results even on cancellation
+        if: always()
+        timeout-minutes: 1
+        shell: bash
+        run: |
+          cd "$GITHUB_WORKSPACE/$JOB_FOLDER"
+          rm -f -- "$MAC_RESULTS"
+          python3 -B source/ios/Scripts/mac_results.py finish "$PWD/results"
+      - uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.history.outcome == 'success' && steps.history.outputs.epoch != 'unknown'
+        timeout-minutes: 2
+        continue-on-error: true
+        with:
+          path: .mac-results.json
+          key: ${{ env.PREFIX }}${{ steps.history.outputs.epoch }}-${{ github.run_id }}-${{ github.run_attempt }}-end
       - name: Save screenshots and build log
         id: upload
         if: always()
@@ -137,11 +261,24 @@ jobs:
         run: |
           echo "::warning::Falha no envio do artefato. Consulte as folhas de contato no log do job."
           echo "O envio do artefato falhou. As folhas de contato das telas sintéticas ficam no log após os testes." >> "$GITHUB_STEP_SUMMARY"
+      - name: Remove checkout and exported results
+        if: always()
+        shell: bash
+        run: |
+          rm -f -- "$MAC_RESULTS"
+          folder="${GITHUB_WORKSPACE:?}/${JOB_FOLDER:?}"
+          if [[ -d $folder ]]; then chmod -R u+w "$folder" || true; fi
+          rm -rf -- "$folder"
 
   macos:
-    timeout-minutes: 3
-    if: always()
-    needs: simulator
+    needs: [directory, simulator]
+    name: >-
+      ${{ github.event.action == 'labeled' && github.event.label.name != 'ios-full' && 'Mac (etiqueta ignorada)' ||
+      github.event_name == 'schedule' && needs.directory.result == 'success' && needs.directory.outputs.mac != 'true' && 'Mac (sem alterações)' || 'macos' }}
+    if: >-
+      always() && (github.event.action != 'labeled' || github.event.label.name == 'ios-full') &&
+      (github.event_name != 'schedule' || needs.directory.result != 'success' || needs.directory.outputs.mac == 'true')
     runs-on: ubuntu-latest
+    timeout-minutes: 3
     steps:
-      - run: test "${{ needs.simulator.result }}" = success
+      - run: test "${{ needs.directory.result }}" = success && test "${{ needs.simulator.result }}" = success

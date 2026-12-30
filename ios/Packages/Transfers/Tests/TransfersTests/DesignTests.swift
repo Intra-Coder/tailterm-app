@@ -8,7 +8,7 @@ import Transfers
 @Test func latestOnly() async throws {
     let disk = try Disk()
     let last = Gate()
-    let visit = Transfers(cache: disk.cache(), source: { _ in
+    let visit = Transfers(cache: await disk.cache(), source: { _ in
         Source(Array(repeating: Data([1]), count: 12), last: last)
     })
     let states = await visit.states()
@@ -34,7 +34,7 @@ import Transfers
     let last = Gate(), closing = Gate()
     let source = Source(last: last, closing: closing)
     let attempts = Mutex(0)
-    let visit = Transfers(cache: disk.cache(), source: { _ in
+    let visit = Transfers(cache: await disk.cache(), source: { _ in
         attempts.withLock { $0 += 1 }
         return source
     })
@@ -67,7 +67,7 @@ import Transfers
     let disk = try Disk()
     let file = try await intent()
     for reason: VisitEnd in [.sftpUnavailable, .approvalDenied, .approvalExpired, .unreachable, .refused] {
-        let visit = Transfers(cache: disk.cache(), reconnect: { _ in .failure(reason) },
+        let visit = Transfers(cache: await disk.cache(), reconnect: { _ in .failure(reason) },
                               source: { _ in Source(error: .ended(.dropped)) })
         await visit.send(.open(file))
         #expect(await visit.state.canRetry)
@@ -85,7 +85,7 @@ import Transfers
 
 @Test func openSurvivesDrop() async throws {
     let disk = try Disk()
-    let visit = Transfers(cache: disk.cache(), source: { _ in Source() })
+    let visit = Transfers(cache: await disk.cache(), source: { _ in Source() })
     await visit.send(.open(try await intent()))
     let opened = try #require(await visit.takeOpening())
     await visit.send(.ended(.dropped))
@@ -101,7 +101,7 @@ import Transfers
 @Test func retrySharingLink() async throws {
     let disk = try Disk()
     let privacy = SharePrivacy()
-    let visit = Transfers(cache: TransferCache(in: disk.base, privacy: privacy), source: { _ in Source() })
+    let visit = Transfers(cache: await TransferCache(in: disk.base, privacy: privacy), source: { _ in Source() })
     let file = try await intent("atual", link: "relatorio.pdf")
     await visit.send(.open(file))
     let pdf = try #require(await visit.takeOpening())
@@ -135,7 +135,7 @@ private final class SharePrivacy: FilePrivacy {
 
 @Test func appCleanup() async throws {
     let disk = try Disk()
-    let cache = disk.cache()
+    let cache = await disk.cache()
     let visit = Transfers(cache: cache, source: { _ in Source() })
     let fm = FileManager.default
     let file = try await intent()
@@ -153,7 +153,7 @@ private final class SharePrivacy: FilePrivacy {
     let another = Transfers(cache: cache, source: { _ in Source() })
     await another.send(.open(file))
     let active = try #require(await another.takeOpening())
-    cache.retryCleanup()
+    await cache.retryCleanup()
     #expect(!cache.cleanupWarning)
     #expect(disk.files == [active.url.lastPathComponent])
     await another.send(.close)
@@ -162,7 +162,7 @@ private final class SharePrivacy: FilePrivacy {
 @Test func rejectOtherActions() async throws {
     let disk = try Disk()
     let calls = Mutex(0)
-    let visit = Transfers(cache: disk.cache(), source: { _ in
+    let visit = Transfers(cache: await disk.cache(), source: { _ in
         calls.withLock { $0 += 1 }
         return Source()
     })
@@ -178,7 +178,7 @@ private final class SharePrivacy: FilePrivacy {
     let disk = try Disk()
     let last = Gate()
     let calls = Mutex(0)
-    let visit = Transfers(cache: disk.cache(), source: { _ in
+    let visit = Transfers(cache: await disk.cache(), source: { _ in
         let first = calls.withLock { $0 += 1; return $0 == 1 }
         return first ? Source(last: last) : Source()
     })

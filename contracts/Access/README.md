@@ -20,7 +20,8 @@ encerra a tentativa em qualquer fase. Quem recebe o enlace o fecha.
   que lia foi cancelada, e nada se perde: a próxima leitura recebe o dado. Um leitor por vez.
 - `write` volta quando os bytes cabem na janela da Máquina. As chamadas saem na ordem. Cancelar a
   tarefa larga a espera em qualquer fase, e os bytes ainda podem sair.
-- `channelEnded`, em `write` e `resize`, diz que a Máquina encerrou aquele canal. O enlace continua
+- `channelEnded`, em `write` e `resize`, diz que a Máquina encerrou aquele canal. Em `openPTY`, que ela
+  o fechou sem responder, e o comando pode ter rodado: só `channelRefused` diz que não. O enlace continua
   usável, e a causa do fim do canal vem por `read()`. Não é queda.
 - `end()` devolve o fim retido do enlace, também a quem chega tarde. `nil` só se a tarefa que
   observava foi cancelada. `close()` volta quando tudo foi liberado e pode se repetir.
@@ -41,7 +42,8 @@ correspondem a `RemoteFiles`. `end()` avisa também a visita ociosa.
 exige. `confirm` e `confirmSeed` só devolvem `true` depois de um toque explícito. Se a tarefa da
 pergunta for cancelada, a folha fecha e a resposta não conta. Janela que fecha cancela a tarefa do
 `connect` em vez de responder `false`, que é recusa e vale para todos os que esperam a mesma chave.
-`approval` e `progress` só avisam. O aviso de Aprovação acaba quando `connect` ou `status` retorna.
+`approval` e `progress` só avisam. O aviso de Aprovação acaba quando `connect` ou `status` retorna: um
+aviso que ainda esperava a vez não chega depois disso (`aWaitingPageNeverComesAfterTheEnd`).
 
 - **Uma `AccessUI` por tentativa.** `connect` não devolve o `AttemptID`: a tentativa se reconhece pelo
   objeto que a recebeu.
@@ -79,13 +81,17 @@ de [Transport.objc.h](../Transport/Transport.objc.h). O adaptador em Swift só c
 - Os textos dos erros de Go e `SSHCode` são o mesmo conjunto: `everyCodeOfTheTransportIsKnown` compara
   com `codes.go` e com a tabela do contrato do transporte.
 - `Output.end`: `exited`, `signal` e `eof` têm caso próprio. Qualquer outro é `.ended(código)`.
-- As chamadas bloqueiam. Access já as tira da linha principal e do conjunto cooperativo.
+- As chamadas bloqueiam. Access já as tira da linha principal e do conjunto cooperativo. A exceção é `probe` até o sim à
+  chave: ele só informa o estado, e a conferência antes de cada efeito o chama de onde estiver. A ponte exige thread
+  própria para `probe` só depois do sim (`aProbeNeedsAThreadOfItsOwnOnlyAfterTheYes`).
 
 Quem adapta **não** implementa `SSHAdapter`: o de produção, `TransportLogin`, está no pacote, disputa os
 endereços e segue os eventos. Os tipos gerados se chamam `Transport…`, por isso os daqui não.
 
 ## O que Access decide
 
+- **Quem é discado.** O `MachineID` inteiro. Uma Seed digitada pelo nome curto que Machines já vinculou a um DNS
+  completo é discada por ele (`theFullNameIsDialledOnceItIsKnown`). A confiança continua na entrada digitada.
 - **Endereços.** Um literal nunca vai ao resolvedor. Um nome é resolvido uma vez, em até 30 s. Só os
   endereços da tailnet são discados, em ordem, a cada 250 ms ou antes por falha. Os perdedores fecham
   antes do primeiro byte de SSH, e depois dele não há outro endereço. A porta 22 é do transporte.
@@ -98,6 +104,8 @@ endereços e segue os eventos. Os tipos gerados se chamam `Transport…`, por is
 - **VPN desligada** só com ausência de rota observada e sem que a Máquina tenha apresentado chave.
 - **Pergunta.** Uma por Máquina, época e chave. Se a janela que perguntou sai, a próxima pergunta. A
   resposta é gravada por Machines antes de seguir para o login. Falha ao gravar encerra sem login.
+  O transporte percebe a queda com a pergunta aberta: a folha fecha e a resposta não grava nada.
+  A resposta de uma tentativa que já acabou também não vale para as outras janelas: a próxima é perguntada.
 - **Aprovação.** A primeira URL válida sai na hora. Outra, diferente, só se o login seguir retido por
   1 s. Aviso anterior à chave não é lido. Uma janela lenta, ou que nunca volta, não atrasa login nenhum:
   `progress` e `approval` são chamados em ordem, numa thread fora da principal e das tarefas do Swift.
@@ -144,6 +152,48 @@ cancelamento escrevem nele antes de fechar, e só ele decide.
 | Qualquer, menos divergência | Divergência, com a conexão ainda fechando | Divergência, a única exceção |
 | Qualquer | Qualquer outra | A já registrada |
 
+**Para a junção com o PR.** `TrustNews.receive` casa `.removed(machine)` com a mesma identidade que `run` entrega a
+`begin(for:scene:)`. Se `begin` passar a receber outra, `TrustNews(about:)` recebe a mesma. Senão a remoção ocorrida antes
+de `begin` voltar não encerra o login. O conflito de texto fica em `SSHAccess.swift`, em `login`: preservar a condição
+`purpose.approvalWait == nil` nos dois `attempt.limit`, sem a qual a Tela remota ganha um segundo prazo, e o uso de
+`snapshot.links` que o PR traz para achar as chaves salvas. Ainda em `SSHAccess`, `begin` recebe a marca da linha
+que a pessoa tocou. Em `InteractiveTrust`, `registrations.accepted` passa para o novo `accept`, logo depois de `save`: em
+`acceptIfUnpinned`, que Access já não usa, a marca de remoção ficaria para sempre.
+
+A causa vale desde que acontece, e não de quando alguém olha: a falha do último endereço antes de as
+discagens fecharem, a remoção ou o cancelamento antes de `begin` voltar, e o limite vencido quando a
+chave chega antes do alarme atrasado. Nesse último caso ninguém é perguntado.
+
+**Uma conferência antes de cada efeito.** `EndRecord.check()` responde pela causa registrada e pelo prazo no relógio, sem
+depender do alarme. Até a chave ser aceita, `LinkCore.over()` soma o fim que o transporte já conhece e ainda não entregou:
+antes do login, `probe` só informa o estado e volta na hora. A conferência fica imediatamente antes do efeito, sem
+suspensão entre os dois.
+
+| Efeito | Onde confere |
+| --- | --- |
+| Discar um endereço | `TransportLogin.reach`, em `next()` e de novo na fila, logo antes de `connect` |
+| Fechar a última discagem | A causa entra antes do fechamento, na falha e na expiração dos 15 s |
+| Começar o SSH no endereço vencedor | `LinkCore.start` |
+| Mostrar a pergunta da identidade | `Questions.present`, a cada janela, na tarefa que a mostra |
+| Distribuir a resposta às janelas | `Questions.decide` |
+| Gravar a chave aceita | `TrustStore.accept`, antes de `save` |
+| Mostrar a pergunta da primeira Seed | `TrustStore.seedDecision`, depois da última leitura, e `LoginAttempt.decide`, na tarefa que a mostra. Se ninguém a viu, a próxima consulta pergunta sem novo pedido |
+| Gravar a primeira Seed, ou a chave automática de outra | `TrustStore.verifySeed`, antes de cada gravação |
+| Responder ao transporte, que então autentica | `LinkCore.answer` |
+| Levar a página de Aprovação e o andamento à janela | `LoginAttempt.banner`, e `tell` quando o aviso sai da fila |
+| Abrir canal ou rodar comando | `LinkCore.call`, na fila, logo antes da chamada ao transporte. Na Tela remota, também `PrivateRoute.connect` |
+| Publicar a resposta da Seed | `TrustStore.commit`, antes da primeira mudança |
+| Entregar o enlace | `LoginAttempt.handOver` |
+
+- O prazo da consulta corre também enquanto Machines confere a chave. Só para com a pergunta da primeira Seed aberta, e volta
+  a correr com a resposta. Nos outros logins, o prazo até a primeira chave termina quando ela chega.
+- Publicada a tempo, a resposta da Seed é sucesso, mesmo que o prazo vença durante a gravação.
+- A chave divergente é comparada mesmo com a tentativa encerrada ou cancelada, e vence a causa registrada.
+- **O que sobra.** Uma queda que o transporte ainda não leu do sistema, ou que acontece depois da conferência e antes de a
+  gravação terminar, não impede a gravação. A chave gravada é a que a pessoa viu e aceitou, com a conexão de pé até onde se
+  sabia. O mesmo vale para o sim já distribuído às outras janelas enquanto quem respondeu estava de pé. Depois do login, a
+  publicação da Seed confere a causa registrada e o prazo, e não pergunta ao transporte: a resposta já chegou inteira.
+
 Na Tela remota a rota escreve no mesmo registro, com os seus casos em
 [PrivateRoute](../PrivateRoute/README.md#uma-só-causa).
 
@@ -152,18 +202,19 @@ Na Tela remota a rota escreve no mesmo registro, com os seus casos em
 | Ponto | Uso |
 | --- | --- |
 | `TrustStore`, recebido na construção | A composição usa `TrustStore.shared(storage:manual:hasDrafts:)` com o adaptador `TrustStorage`. Sem o argumento, `SSHAccess` não compila. Não há versão em memória no código de produção |
-| `begin(for:scene:)` | Início de cada tentativa. `unavailableNow` ou `corrupt` encerram antes do DNS |
+| `begin(for:scene:as:)`, e `begin(for:scene:)` para as Seeds | Início de cada tentativa. `unavailableNow` ou `corrupt` encerram antes do DNS |
 | `origin(of:for:)` | Conferência da chave antes do login e de novo antes de entregar o enlace |
-| `acceptIfUnpinned` | Grava a resposta da pergunta de Access. Machines compara outra vez |
+| `accept(_:for:unless:)` | Grava a resposta da pergunta de Access. Machines compara outra vez e confere, na mesma seção, se a tentativa acabou. `acceptIfUnpinned`, com pergunta própria, não é usado por Access |
 | `verifySeed`, `commit`, `invalidate` | Bilhete da Seed, gasto só pelo exec que terminou com status 0 no mesmo enlace |
-| `observe(_:)` | Avisa redefinição, remoção e substituição confirmada, depois de valerem e antes de a operação voltar. O observador só registra a causa: não espera, não chama Machines e não faz E/S. O que decorre dela roda em outra tarefa. `cancel()` o desliga na hora |
+| `observe(_:)` | Avisa redefinição, remoção e substituição confirmada, depois de valerem e antes de a operação voltar. O observador só registra a causa: não espera, não chama Machines e não faz E/S. O que decorre dela roda em outra tarefa. `cancel()` o desliga na hora, inclusive para o aviso que está sendo dado a outros |
 | `events()` | Os mesmos avisos, na mesma ordem, para quem pode esperar. Access não o usa |
 | `requestReset`, `recoveryStates()`, `requestSeedConfirmation`, `requestIdentityConfirmation`, `requestReplacement` | A tela usa direto. Access só vê o efeito |
 
 A remoção completa de Máquina ainda não existe. Quando existir, ela deve passar por
 `invalidateForRemoval`, que já emite o aviso.
 
-Depois de cancelar a pergunta da primeira Seed, Machines exige `retry: true`, como depois de recusar.
+Depois de cancelar a pergunta da primeira Seed com ela na tela, Machines exige `retry: true`, como depois de recusar. Se
+nenhuma janela chegou a recebê-la, o cancelamento não é recusa, e a próxima consulta pergunta sem novo pedido.
 A tela passa `retry` quando a pessoa toca em Tentar de novo.
 
 ## Lista de Máquinas
@@ -175,7 +226,8 @@ Recusa ou silêncio param a busca. Falha de rede segue para a próxima, inclusiv
 da primeira Seed aberta: ela não conta como recusa, e a próxima Seed pode perguntar.
 
 **Condição para a fatia Consulta real.** Hoje Aprovação expirada ou negada, política, login recusado e
-usuário inexistente viram `nil`: a busca segue sem dizer o motivo e pode abrir uma segunda página de
+usuário inexistente viram `nil`, como a queda com a pergunta da primeira Seed aberta, cujo texto já existe em
+`ConnectionEnding`: a busca segue sem dizer o motivo e pode abrir uma segunda página de
 Aprovação. Antes de ligar a lista, essa fatia precisa levar o motivo por Máquina até a lista e, depois
 de uma Aprovação não concluída, parar à espera de um toque.
 
@@ -290,6 +342,18 @@ suíte o limite de 1 min a transforma em falha.
 | 6 | Pôr a impressão no texto do erro | `nothingPrivateReachesADescription` |
 | 6 | Descartar a pergunta antes de registrar a queda | `aDropWhileAskingIsADrop` |
 | 6 | Tomar a queda na pergunta da Seed por recusa | `aDropWhileAskingAboutTheFirstSeedIsNotARefusal` |
+| 6 | Registrar a falha do último endereço só depois de fechar as discagens | `theLastFailedDialIsTheCauseBeforeTheDialsClose` |
+| 6 | Guardar a remoção ou o cancelamento anterior a `begin` em vez de registrar | `whatEndsALoginBeforeItBeginsKeepsItsOrder` |
+| 6 | Perguntar por uma chave que chegou depois do limite | `aKeyAfterTheLimitIsNeverAskedAbout` |
+| 6 | Parar o prazo da consulta durante a conferência sem pergunta | `timeInMachinesWithoutAQuestionCounts` |
+| 6 | Discar, ou abrir canal, com o prazo vencido na fila | `aDialThatWaitsPastTheLimitNeverBegins`, `aChannelThatWaitsPastTheLimitNeverOpens` |
+| 6 | Perguntar pela primeira Seed quando o fim já é conhecido | `anEndBeforeTheFirstSeedIsShownAsksNobody`; `anEndDuringTheLastReadAsksNobody`, em Machines |
+| 6 | Tomar por recusa o cancelamento antes de a pergunta da Seed aparecer | `aCancellationBeforeTheFirstSeedIsShownIsNotARefusal` |
+| 6 | Mostrar a pergunta da Seed depois de contá-la como não vista | `theFirstSeedIsNotShownOnceItCountsAsUnseen` |
+| 6 | Não tomar por recusa o cancelamento com a pergunta da Seed na tela | `aCancellationWithTheFirstSeedShownIsARefusal` |
+| 6 | Dar uma resposta a quem espera enquanto a janela que pergunta já acabou | `nothingHappensWhileTheOthersPointToAWindowThatIsOver` |
+| 6 | Deixar de comparar a chave quando a tarefa já foi cancelada | `anotherKeySavedDuringTheQuestionOutranksTheEnd` |
+| 6 | Avisar quem saiu durante o aviso | `whoLeavesDuringANoticeIsNotCalled`, em Machines |
 | 7 | Gravar a lista apesar da chave trocada na consulta | `aKeyThatChangesDuringTheQuerySavesNothing` |
 | 7 | Devolver a lista sem gravar | `aDropOrAFailedWriteReturnsNoList` |
 | 7 | Aceitar status de erro | `onlyAWholeAnswerOfACommandThatEndedWellIsSaved` |

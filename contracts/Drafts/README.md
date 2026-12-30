@@ -11,7 +11,7 @@ Fatia de alto risco. Este mapa cobre armazenamento local no Linux, sem declarar 
 - `DeviceStorage` reserva cada número no registro protegido antes de criar o par local no Keychain. O número reservado não volta a ficar livre se uma das operações falhar. Se o UUID estiver ausente com qualquer rascunho, a abertura falha. A consulta de chaves de outras gerações e a proteção das chaves seguem o [contrato de Machines](../Machines/README.md). O teste de composição `deviceDraftCompositionReopensWithoutCache` cobre o Linux. `encryptedTrustContract` e `publishedVectors` integram o alvo de teste do app.
 - A tela mantém o editor único, o texto em memória, a gravação a cada segundo e ao sair, a comparação após leitura remota e os avisos S5, H7 e H10. `load` retorna rascunho opcional e geração ou lança um caso de `DraftError`. Só emite geração após leitura ou ausência comprovada. `store` aceita uma edição estritamente posterior. `discard` exige a origem e a revisão atuais da cópia, sem pendência, e invalida a abertura. `DraftOpen.origin` é o registro lido ou, sem rascunho, o que a primeira gravação vai criar. Reabrir depois de exclusão. O Kotlin em `FileBrowserDrafts.inOrder` absorve erro local e pode tratar a cópia como ausente. R12 exige erro explícito e quarentena no iOS.
 - `pending(scope, destination:)` unifica os dois inventários da seção 5.3. O escopo inclui a época. Sem destino, retorna também tentativas de arquivos fechados da Máquina. Com destino, consulta caminho e destino resolvido em todas as gerações. Arquivos apresenta `unattributed` uma vez por visita e Ajustes usa `unreadableCopies`. O índice não revela o nome de uma Máquina quando falta a chave de conteúdo. A composição pode identificar as cópias atribuídas por UUID ao consultar os escopos conhecidos.
-- A remoção interna `removeAll` invalida as aberturas desse cadastro e apaga apenas vínculos autenticados no escopo. Não está disponível à UI. Antes de expor a operação a Removal, Machines precisará reservar a Máquina e emitir `RemovalToken` de uso único, ligado ao processo, Máquina, época e conjunto exato revalidado de `PendingStamp` (registro, revisão, estado e tentativa). Sem origem comprovada não há marca nem remoção. Reserva, confirmação, cancelamento e repetição após erro parcial ficam com Removal. Não há token provisório.
+- `removeAll(_:epoch:)` roda dentro de `MachineList.remove(_:drafts:)`, que já relê a Máquina depois do último toque. Recebe o `DraftInventory` mostrado por `inventory(_:roster:)` e a época atual (`TrustStore.currentEpoch`). Recusa com `.stale` se o conjunto mudou ou se outra máquina tomou o nome, sem ter apagado nada: nesse caso os textos já são rascunhos guardados. Depois da primeira exclusão, toda falha é `.storage`. Invalida as aberturas desse cadastro e só toca em vínculos autenticados no escopo. Detalhes em **Remover**.
 
 ## Gravação, índice e recuperação
 
@@ -62,17 +62,21 @@ A operação grava no próprio registro escolhido, preservando a base e o format
 | D9 · quarentena e isolamento | `quarantineDuringChoice` |
 | D10 · negativos e fronteira pública | `mutations.py --choice`, `check-client.sh` |
 
-## Rascunhos guardados e envio de outra época
+## Rascunhos guardados e envio incerto
 
-O Editor recebe `DraftScope(attempt)` de uma abertura do cadastro atual. A lista em Ajustes usa `savedDrafts(current:)` com o mapa completo de Máquinas e épocas válidas. A composição fornece `nil` se não souber quais são válidas. Isso dá `.unavailableNow`. Um mapa vazio é uma leitura bem-sucedida de um cadastro vazio. Uma falha de inventário dá `.storage`. Os ilegíveis, inclusive os de origem desconhecida, continuam em `unreadableCopies()`.
+O Editor recebe `DraftScope(attempt)` de uma abertura do cadastro atual. A lista em Ajustes usa `savedDrafts(_:)` com `TrustStore.roster()`. `nil` é desconhecido e dá `.unavailableNow`. Entram as cópias de uma época encerrada e as de uma Máquina que a lista não mostra mais. Se a lista manual não puder ser lida, as da época atual ficam de fora. Uma falha de inventário dá `.storage`. Os ilegíveis, inclusive os de origem desconhecida, continuam em `unreadableCopies()`.
 
-Cada `SavedDraft` contém a referência opaca exata, Máquina, caminho em bytes, texto integral para copiar, fase, destino e temporário. A lista guarda cópias distintas sem compará-las por revisão. Não há abertura para editar ou religar. `.reserved` ainda não saiu do aparelho. Só `.uncertain` mostra “Pode ter sido salvo”. A tela não oferece descarte enquanto a edição estiver aberta. `discardSaved(_:current:confirm:)` relê os bytes e consulta as épocas antes e depois do alerta. Uma alteração invalida a escolha. A composição precisa fornecer uma leitura atual a cada consulta, sem converter uma falha em mapa vazio.
+Cada `SavedDraft` contém a referência opaca exata, Máquina, caminho em bytes, texto integral para copiar, fase, destino e temporário. A lista guarda cópias distintas sem compará-las por revisão. Não há abertura para editar ou religar. `.reserved` ainda não saiu do aparelho. Só `.uncertain` mostra “Pode ter sido salvo”. A tela não oferece descarte enquanto a edição estiver aberta. `discardSaved(_:roster:confirm:)` relê os bytes e consulta o cadastro antes e depois do alerta. Uma alteração invalida a escolha.
 
-Ao confirmar o descarte de uma publicação incerta, o corpo cifrado perde o campo de edição e ganha `erasedRevision`. Apenas uma tentativa marcada admite esse estado. `text == nil` significa “Texto apagado”, enquanto `text == ""` ainda permite copiar ou descartar. A linha sem texto preserva os detalhes da tentativa e não oferece novo descarte. Uma falha mantém a incerteza recuperável. O descarte de uma reserva sem marca ou de um texto sem tentativa remove o registro.
+Ao confirmar o descarte de uma publicação incerta, o corpo cifrado perde o campo de edição e ganha `erasedRevision`. Apenas uma tentativa marcada admite esse estado. `text == nil` significa “Texto apagado”, enquanto `text == ""` ainda permite copiar ou descartar. A linha sem texto preserva os detalhes da tentativa, inclusive o temporário e as escolhas já feitas, e não oferece novo descarte. O que for digitado depois no mesmo arquivo não continua aquele envio.
 
-`hasPreviousPublication(_:path:destination:)` cruza os dois caminhos em bytes da nova abertura com os dois da tentativa anterior, sob o mesmo nome de Máquina e uma época diferente. A reserva e a marca repetem a consulta independentemente. O bloqueio persiste sem texto, mas não impede edição local nem atinge outra Máquina ou arquivo. Sem conteúdo legível da outra época não há como atribuir o caminho. É o limite aceito no item 7. A consulta não substitui a checagem por Salvar de que a própria visita ainda pode iniciar um envio.
+**Quem o envio bloqueia.** `blocking(_:path:destination:)` cruza os dois caminhos da visita com os dois da tentativa. A Máquina visitada (`MachineStanding`) é reconhecida pelo nome, pelo ID do nó se os dois lados o têm ou, na falta dele, por qualquer chave aceita, não só a negociada. `beginSave` e `markPublishing` repetem a consulta e exigem que a Máquina da visita seja a da abertura. Outro caminho nunca é bloqueado. Sem conteúdo legível não há como atribuir o caminho. É o limite aceito.
 
-A integração de Salvar fornecerá `PreviousVerification` de uma visita autenticada atual, vinculada à referência e à tentativa exatas, e `RecordedChoice` da mesma verificação. A primeira exige Verificar ou Abandonar após verificação inconclusiva. A segunda só pode nascer depois de a escolha da pessoa estar gravada. A operação interna `finishPrevious` recusa divergência, preserva a edição e sua base se ainda houver texto e remove a linha se ele já tiver sido apagado. Repetir depois de uma falha exige reler o inventário. Nenhum desses tipos de prova é público. A tela, autenticação, limpeza do temporário, releitura e decisão de conflito pertencem a outras fatias.
+**O que conclui.** `BlockingSave.concludes` só é verdadeiro no mesmo nome, na mesma época e com o mesmo ID (ou, sem ID, a chave do envio ainda aceita). Com o ID em disputa (`isDisputed`), nunca é. Aí `finishSave` conclui. Em qualquer outro caso, inclusive com o temporário ausente, ninguém pode dizer se foi salvo. A pessoa vê o arquivo atual e escolhe, e `finishPrevious` grava a escolha na própria tentativa. Ela libera Salvar só naquela Máquina, época e destino. A tentativa continua com “Pode ter sido salvo” e segue bloqueando as demais. `chosenIn` e `blockedIn` dizem onde. Se a tentativa estiver no próprio arquivo aberto, ela sai para um registro à parte, sem texto, e o rascunho fica.
+
+`PreviousVerification` e `RecordedChoice` não são públicos. A tela, a autenticação, a limpeza do temporário, a releitura e a decisão de conflito pertencem a Salvar.
+
+Uma Máquina renomeada, mesmo reconhecida pelo ID, tem outra época. Por isso também passa pela escolha e nunca conclui sozinha.
 
 ## Rodada 2 · integração e testes
 
@@ -80,8 +84,8 @@ A integração de Salvar fornecerá `PreviousVerification` de uma visita autenti
 - **Salvar**. A conclusão de uma publicação fixa a base para gravações atrasadas daquela abertura. Uma releitura que adote outra versão exige nova geração por `load`. A escolha renova a referência e preserva a base independente quando `continuesPublication` é falso. Na conclusão, uma sombra legível da própria tentativa recebe a base publicada. Com chave ausente só se registra o comprovante de conclusão. Comprovante adulterado vai para a quarentena e não retira a tentativa.
 - **Ajustes**. `SavedDraft.differsFromSent` compara os bytes formatados da cópia com o hash enviado. Se verdadeiro, avisar que o texto guardado difere do envio antes de consentir com o descarte. O valor ausente significa que não há texto ou tentativa para comparar. Um corpo ilegível sem atribuição entre os remanescentes conta em `unattributed`, mesmo com cabeçalho autenticado.
 - **Salvar**. A tentativa carrega a base, o hash e a revisão enviados. Ao confirmar, só um texto que continua aquela tentativa adota a versão publicada. Uma escolha de outra origem, inclusive uma edição independente em memória, mantém a base em que começou. Isso prevalece sobre a regra antiga de sempre atualizar a base. O próximo Salvar compara essa base com a Máquina, conforme o ADR 0003. Uma edição enfileirada na mesma abertura conserva a base já confirmada. Uma reserva com base anterior é recusada. Depois de confirmar, o Editor deve adotar a versão correta.
-- **Remover**. `removeAll` devolve `RemovalRemainder` com as contagens sem atribuição e da mesma Máquina em outras épocas. Só remove os vínculos comprovados do cadastro indicado. A composição ainda precisa obter a autorização de Remover e mostrar o que continua neste aparelho.
-- **Proteção em revisão anterior**. Manter a fábrica de chaves de dispositivo daquele PR e uma única implementação de `DraftScope(attempt)`. Nesta base o vínculo deriva diretamente de `attempt.epoch.persistentID`. Ao juntar os PRs, manter a emissão de épocas de teste em cadastro temporário por laboratório e adaptar o inicializador de Machines. Manter também a distinção de falha temporária do provedor de chaves. A fábrica de dispositivo não faz parte deste PR.
+- **Remover**. `inventory(_:roster:)` recusa com `.stale` um cadastro de outra época que a da folha. Conta textos e ilegíveis da época atual, ilegíveis sem Máquina conhecida (`unattributed`, que ficam) e cada envio incerto feito com esse nome, de qualquer época, com temporário, onde já houve escolha e onde ainda bloqueia. `removeAll` apaga os textos da época atual e mantém, sem texto, cada envio que pode ter saído. `RemovalRemainder` relata tudo o que ficou: envios, ilegíveis desta Máquina (com destino ou de formato posterior), ilegíveis sem Máquina conhecida e rascunhos de identidades anteriores, que conservam o texto. Readicionar o mesmo DNS não libera o arquivo.
+- **Proteção **. Juntado. Há uma única implementação de `DraftScope(attempt)`, derivada de `attempt.epoch.persistentID`. O produto abre os rascunhos por `DeviceStorage.drafts()`, com as chaves do aparelho, e separa a falha temporária do provedor de chaves da perda da chave. Os testes emitem épocas em um cadastro temporário por laboratório.
 
 Na escolha, a tentativa cifrada prepara comprovantes das cópias anteriores com o índice de cada uma. Se uma exclusão falhou e a chave da cópia ficou indisponível, a conclusão grava o comprovante antes de retirar a tentativa vigente. Ele contém somente UUIDs aleatórios de registros, impressão dos bytes cifrados e HMAC vinculado à instalação. Não reescreve a quarentena. Quando a chave retorna, a validação retira a tentativa somente da cópia exata e muda a referência exibida. O comprovante permanece independente da edição escolhida e fica sem efeito após a cópia alvo mudar ou sair.
 
@@ -96,6 +100,8 @@ Na escolha, a tentativa cifrada prepara comprovantes das cópias anteriores com 
 | B3 e B4 · G22, G23 e H11 | `keptDraftsAreNeverReattached`, `revalidateDuringSavedDiscard`, `erasedTextKeepsUncertainty` |
 | C1 a C5 · escolha da memória | `staleChoices`, `independentChoice`, `independentChoiceRechecksCopies`, `interruptedChoice`, `check-client.sh` |
 | D2 · quatro regressões e reserva junto de publicação | `unrelatedPublicationPreservesConflict`, `publicationProofBeforeClearingShadows`, `markCannotUseAnotherOpening`, `combineReservationAndPublication` |
+| Envio incerto por identidade | `recognizesByNameThenByNodeThenByAnyKey`, `theChoiceFreesOnlyWhereItWasMade`, `theSameMachineConcludesAndAChangedKeyDoesNot`, `aDisputedNodeNeverConcludes`, `aVisitCannotSaveAsAnotherMachine`, `previousChoiceCoversAllShadows` |
+| Guardados fora da lista e remoção | `draftsOfAnUnlistedMachineAreSaved`, `removalErasesTextAndKeepsWhatMayHaveBeenSent`, `typingAfterAnInterruptedRemovalIsAnotherText`, `unreadableRecordsThatStayAreReported` |
 | D3 · abertura sem texto, sincronização, estágio e 0700 | `selectiveRemoval`, `privateDirectoryAndAbandonedStage`, `existingDirectoryIsPrivate` |
 
 ## Mapa do contrato
@@ -106,7 +112,7 @@ Na escolha, a tentativa cifrada prepara comprovantes das cópias anteriores com 
 | P-126 · S5 · T22 | `publishedVectors`, `encryptedFramesHaveFreshNonces`, `bindingAndTamper`, `refusesSharedKeys`, `privateDiagnosticsAndInventoryErrors` | Compilar e repetir vetores no Mac com CryptoKit. Nos aparelhos, Application Support privado, proteção completa e exclusão de backup a cada troca, Keychain WhenUnlockedThisDeviceOnly sem sincronização, bloqueio, com e sem código, remoção do código, reinstalação e restauração em outro aparelho. Sem código, quem pode abrir o app pode ler o texto. |
 | P-127 · S5 e H10 · T35/T39 | `temporaryLossAndExactConsent`, `unknownDoesNotBlockOrOverwrite`, `recoveredIndexRequiresReopen`, `attributedDamageAndMixedInventory`, `discardedQuarantineCannotReturnFromDelayedWrite`, `changedWhileAsking`, `failedDiscardConsumesConsentWithoutLeaking`, `mixedLossPreservesTemporaryCopies` | No Mac e nos aparelhos, preservar texto na tela, releitura e conflito, só oferecer descarte das perdas definitivas, confirmar e criar chave nova quando necessário. Validar restauração de UI e diagnósticos do app sem nome, caminho ou texto. |
 | P-128 · H7 e H10 · T25/T36 | `noEmptySaveAfterWriteFailure`, `localConclusionAndLateMark`, `uncertainAcrossRotation`, `publicationRechecksDestination`, `proofAndNewerEdit`, `definitiveResults` | Mac e dispositivo com Arquivos e RemoteSave. Testar faixa com editor fechado, blocos, close, exec, reconciliação e Salvar e fechar. Os pontos de queda antes da marca têm o mesmo estado local. |
-| P-128 · H7 e H10 · T23/T37 | `selectiveRemoval`, `resetDoesNotDependOnTrust` | Integrar redefinição, novo login, confirmação de remoção, consulta das épocas atuais e recuperação após falha parcial. |
+| P-128 · H7 e H10 · T23/T37 | `selectiveRemoval`, `resetDoesNotDependOnTrust` | Integrar redefinição, novo login e a tela de remoção. |
 
 ## Kotlin
 
@@ -165,3 +171,46 @@ Usar `mutations.py --choice` para executar só os negativos da escolha. Cada exe
 `publishedVectors` usa [NIST, AES-GCM de 256 bits, exemplo 5](https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/AES_GCM.pdf#page=27) e [RFC 4231, caso 1](https://www.rfc-editor.org/rfc/rfc4231.html#section-4.2). No Linux, o adaptador usa libcrypto.so.3. No sistema Apple usa [CryptoKit](https://developer.apple.com/documentation/cryptokit/aes/gcm), ainda sem execução neste ambiente.
 
 Os controles da integração com o Editor usam `python3 contracts/Drafts/mutations.py --editor` após `swift test --package-path ios/Packages/Drafts -j 2`. Executar sob o mesmo teto de recursos do [Editor](../Editor/README.md#reprodução-no-linux). Esses controles recompilam Drafts em duas pastas descartáveis e ligam os objetos de teste do SwiftPM. O [mapa da segunda rodada](../Editor/README.md#segunda-rodada-do-editor) identifica o teste de cada nota.
+
+## Separação confirmada dos rascunhos · Proteção 3
+
+A composição do app mantém um único `DraftStore` vivo por instalação e pasta
+no processo. Abrir uma segunda janela não recolhe temporários do escritor em
+curso. A abertura mais recente invalida a geração da visita anterior, mesmo
+quando a revisão que chega por último é maior.
+
+Consultar `DeviceStorage.draftStatus` ao abrir um arquivo ou os rascunhos
+guardados. Uma falha de leitura, de listagem ou de acesso às chaves manda
+esperar. Um registro lido com conteúdo inválido, ou ausente com arquivos
+`.draft` depois de uma listagem bem-sucedida, permite oferecer a separação.
+Um UUID de geração inclui o identificador do registro e o número reservado
+naquele registro. Um registro novo usa outro UUID e, portanto, outra família
+de contas do Keychain. Nenhuma geração antiga é reatribuída.
+
+| Situação | Texto e ações |
+| --- | --- |
+| Sem leitura agora | “Não foi possível ler os rascunhos deste aparelho” e “O que você digitar ainda não fica guardado. Salvar espera essa leitura.” Tentar de novo e Copiar todo o texto. |
+| Dano | “Os rascunhos deste aparelho não podem ser abertos” e “O que você digitar ainda não fica guardado. Para voltar a salvar, separe os rascunhos antigos.” Separar rascunhos… e Copiar todo o texto. |
+| Confirmação | “Separar os rascunhos antigos?” e “O Tailterm não consegue abrir os textos não salvos que estavam aqui. Eles não serão apagados, mas talvez não abram mais. Se um salvamento ficou sem confirmação, confira o arquivo antes de salvar de novo.” Cancelar e Separar rascunhos. |
+| Falha | “Não foi possível separar os rascunhos” e “Os textos antigos não foram apagados.” Tentar de novo e Fechar. |
+
+Em Ajustes, omitir Copiar. A ação `separateDrafts(confirm:)` relê o dano sob
+exclusão com o escritor. Preserva o registro ilegível e a pasta inteira em
+`draft-recovery/<UUID>`, sem retenção máxima nem prazo, e conserva as chaves.
+O destino persistido em `draft-transition` permite concluir a operação após
+uma interrupção. Esse acervo continua sendo vestígio da instalação e do
+cadastro. A redefinição da confiança com ou sem cadastro não o remove.
+
+Cada janela do Editor deve observar `draftChanges`, obter o novo ator por
+`drafts()` e reapresentar o texto em memória com `resumeAfterSeparation`.
+Preservar o cursor, a rolagem, o texto e toda tentativa incerta conhecida na
+visita. Se outra janela já gravou ali, preservar o conteúdo local e tratar
+`stale`. O escritor anterior não ganha acesso ao novo registro. O indicador
+`saveBlocked` mantém o bloqueio conhecido mesmo quando a nova pasta está
+vazia. Essa passagem é testada com um editor simulado. A tela e Salvar ainda
+precisam consumi-la.
+
+**Risco aceito (PR18).** Um envio incerto conhecido exclusivamente pela pasta
+separada deixa de bloquear Salvar, porque já não é possível determinar de
+qual arquivo se trata. A confirmação pede conferir o arquivo antes de salvar
+outra vez. Nenhuma dessas ações descarta o texto antigo.

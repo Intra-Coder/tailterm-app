@@ -70,7 +70,7 @@ import Testing
 
     private func abandon(_ access: TestAccess, screen: Bool, explicit: Bool) async throws -> DispatchQueue {
         let purpose: LoginPurpose = screen ? .remoteScreen(port: LoopbackPort(5900)!) : .session
-        let link = try await access.connect(Target(machine: World.desk, loginUser: "test"), purpose: purpose, ui: TestUI())
+        let link = try await access.connect(Target(machine: World.desk, loginUser: "test", mark: nil), purpose: purpose, ui: TestUI())
         let ssh = access.transport.connections[0]
         let read: @Sendable () async -> ChannelOutput?
         let write: @Sendable () async throws -> Void
@@ -131,7 +131,7 @@ import Testing
                 return .connects
             }
             #expect(await world.cause(World.desk, purpose) == nil)
-            #expect(world.last.loginUsers == ["alex"])
+            #expect(world.last.loginUsers == ["demo"])
         }
     }
 }
@@ -139,7 +139,7 @@ import Testing
 extension RouteTests {
     @Test func aQueuedResponseCanBeRevokedBeforeItsTurn() async throws {
         let access = TestAccess()
-        let link = try await access.connect(Target(machine: World.desk, loginUser: "test"),
+        let link = try await access.connect(Target(machine: World.desk, loginUser: "test", mark: nil),
                                             purpose: .remoteScreen(port: LoopbackPort(5900)!), ui: TestUI())
         let channel = try await link.openLoopback()
         let ssh = access.transport.connections[0]
@@ -171,7 +171,7 @@ extension RouteTests {
 /// A check of the key that is held until the test lets it answer.
 private struct HeldCheck: LoginChecks {
     let started = Promise<Void>(), answer = Promise<AccessError?>()
-    func verify(_ presented: HostKeyBlob) async throws(AccessError) {
+    func verify(_ presented: HostKeyBlob, over: @escaping @Sendable () -> AccessError?) async throws(AccessError) {
         started.resolve(())
         if let error = await answer.wait() { throw error }
     }

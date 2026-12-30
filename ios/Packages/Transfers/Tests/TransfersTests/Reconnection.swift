@@ -21,7 +21,7 @@ private func reconnectBrowser(pdf: Bool) async throws {
         active.withLock { $0 = first ? Source() : fresh }
         return .success(first ? old : Listing(size: nil, link: nil))
     }
-    let visit = Transfers(cache: disk.cache(), reconnect: { _ in
+    let visit = Transfers(cache: await disk.cache(), reconnect: { _ in
         Issue.record("A preview must not reconnect the visit")
         return .failure(.dropped)
     }, source: { target in
@@ -70,7 +70,7 @@ func dropDuringChoice() async throws {
             let gate = Gate()
             let reads = Mutex<[RemotePath]>([])
             let connected = Mutex(false)
-            let visit = Transfers(cache: disk.cache(), reconnect: { _ in
+            let visit = Transfers(cache: await disk.cache(), reconnect: { _ in
                 await gate.wait()
                 if Task.isCancelled { return .success(()) }
                 connected.withLock { $0 = true }
@@ -123,7 +123,7 @@ func mismatchDuringChoice() async throws {
             let gate = Gate()
             let ends = Mutex(0), opens = Mutex(0)
             let notify = Mutex<(@Sendable (VisitWait?) async -> Void)?>(nil)
-            let visit = Transfers(cache: disk.cache(), reconnect: { update in
+            let visit = Transfers(cache: await disk.cache(), reconnect: { update in
                 notify.withLock { $0 = update }
                 await gate.wait()
                 return .failure(.identityMismatch)
@@ -183,7 +183,7 @@ func lateReadIdentity() async throws {
             let disk = try Disk()
             let old = LateRead(.ended(.identityMismatch))
             let ends = Mutex(0), opens = Mutex(0)
-            let visit = Transfers(cache: disk.cache(), identityChanged: { ends.withLock { $0 += 1 } }) { _ in
+            let visit = Transfers(cache: await disk.cache(), identityChanged: { ends.withLock { $0 += 1 } }) { _ in
                 let first = opens.withLock { $0 += 1; return $0 == 1 }
                 if first { return old }
                 return Source()
@@ -215,7 +215,7 @@ func stalePreviewFailure() async throws {
     let disk = try Disk()
     let old = LateRead(.ended(.dropped))
     let reads = Mutex(0), sibling = Gate()
-    let visit = Transfers(cache: disk.cache()) { target in
+    let visit = Transfers(cache: await disk.cache()) { target in
         if target == path("/loading.png") { return Source(last: sibling) }
         if target == path("/offline.png") { return Source([], error: .ended(.dropped)) }
         if reads.withLock({ $0 += 1; return $0 == 1 }) { return old }
@@ -252,7 +252,7 @@ func previewAcrossCleanup() async throws {
     for exit: PreviewEnd? in [nil, .document, .cancel, .close, .identity, .drop] {
         let disk = try Disk()
         let gate = Gate(), calls = Mutex(0)
-        let visit = Transfers(cache: disk.cache()) { target in
+        let visit = Transfers(cache: await disk.cache()) { target in
             if target != borrowed { calls.withLock { $0 += 1 } }
             return Source()
         }
@@ -303,7 +303,7 @@ func retryAfterBrowserReconnect() async throws {
         available.withLock { $0 = true }
         return .success(first ? old : Listing(size: nil, link: nil))
     }
-    let visit = Transfers(cache: disk.cache(), reconnect: { _ in
+    let visit = Transfers(cache: await disk.cache(), reconnect: { _ in
         reconnects.withLock { $0 += 1 }
         if !available.withLock({ $0 }) { await browser.send(.reconnect) }
         return .success(())
@@ -339,7 +339,7 @@ func staleReconnect() async throws {
     for result: Result<Void, VisitEnd> in [.success(()), .failure(.dropped)] {
         let disk = try Disk()
         let gate = Gate(), attempts = Mutex(0), reads = Mutex<[RemotePath]>([])
-        let visit = Transfers(cache: disk.cache(), reconnect: { _ in
+        let visit = Transfers(cache: await disk.cache(), reconnect: { _ in
             attempts.withLock { $0 += 1 }
             await gate.wait()
             return result
@@ -371,7 +371,7 @@ func staleReconnect() async throws {
 func previewEndsVisit() async throws {
     let disk = try Disk()
     let ends = Mutex(0), opens = Mutex(0)
-    let visit = Transfers(cache: disk.cache(), identityChanged: { ends.withLock { $0 += 1 } }) { _ in
+    let visit = Transfers(cache: await disk.cache(), identityChanged: { ends.withLock { $0 += 1 } }) { _ in
         let first = opens.withLock { $0 += 1; return $0 == 1 }
         return first ? Source() : Source(error: .ended(.identityMismatch))
     }

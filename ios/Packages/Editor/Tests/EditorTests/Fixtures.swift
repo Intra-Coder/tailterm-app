@@ -198,7 +198,7 @@ final class Lab: Sendable {
 
     convenience init() async throws {
         let attempt = TrustAttempt(machine: MachineID("lab")!, epoch: MachineEpoch(persistentID: UUID()),
-                                   scene: UUID(), generation: UUID())
+                                   scene: UUID(), generation: UUID(), search: UUID())
         self.init(scope: DraftScope(attempt),
                   disk: Memory(), installation: UUID())
     }

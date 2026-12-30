@@ -78,9 +78,13 @@ public final class TrustObservation: Sendable {
         }
     }
 
-    /// Nothing is called under the lock, so an observer may leave from inside its own call.
+    /// Nothing is called under the lock, so an observer may leave from inside its own call, and take
+    /// others with it: who left before its turn is not called.
     fileprivate static func tell(_ store: TrustStore, _ event: TrustEvent) {
-        for entry in entries.withLock({ $0.all }) where entry.store === store { entry.record(event) }
+        for entry in entries.withLock({ $0.all }) where entry.store === store {
+            guard entries.withLock({ $0.all.contains { $0.id == entry.id } }) else { continue }
+            entry.record(event)
+        }
     }
 
     static func count(for store: TrustStore) -> Int { entries.withLock { $0.all.count { $0.store === store } } }

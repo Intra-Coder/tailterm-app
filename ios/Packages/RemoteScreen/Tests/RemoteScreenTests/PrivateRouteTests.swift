@@ -115,11 +115,37 @@ private func withinVisit(_ ready: () async -> Bool) async throws {
     let end = ContinuousClock.now + .seconds(3)
     while !(await ready()) {
         try #require(ContinuousClock.now < end)
-        try await Task.sleep(for: .milliseconds(1))
+        await Task.yield()
     }
 }
 
 extension PrivateRouteTests {
+    @Test func cancelBeforeAndAfterLinkDelivery() async throws {
+        let opening = ScreenLab()
+        opening.transport.script.trusted = { _ in }
+        let login = Task {
+            try await PrivateRoute(access: opening.access).connect(RouteAttempt(opening.machine), ui: opening.ui)
+        }
+        try await withinVisit { opening.transport.connections.first?.decisions == [true] }
+        login.cancel()
+        let failure = await login.result
+        guard case .failure(let error as RouteError) = failure else {
+            Issue.record("Expected a cancelled route")
+            return
+        }
+        #expect(error == .access(.cancelled))
+        #expect(!error.canRetry)
+
+        let lab = ScreenLab()
+        lab.transport.script.loopback = { $0.send(greeting) }
+        let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui)
+        let screen = try #require(await RemoteScreen.open(link))
+        try #require(await screen.next() == .passwordRequired)
+        await screen.close()
+        #expect(await screen.next() == .closed(.closedByOwner))
+        #expect(ScreenEnd.closedByOwner.canRetry)
+    }
+
     @Test func refusedPasswordFollowedByEOF() async throws {
         for index in 0..<100 {
             let lab = ScreenLab()
@@ -306,5 +332,63 @@ extension PrivateRouteTests {
                 #expect(ssh.closeCalls == 1 && ssh.channels[0].written.count <= choice.count)
             }
         }
+    }
+}
+
+extension PrivateRouteTests {
+    @Test func sceneKeepsPasswordAndDictationAcrossViews() async throws {
+        let lab = ScreenLab()
+        lab.transport.script.loopback = { $0.send(success + setup()) }
+        let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui)
+        let screen = try #require(await RemoteScreen.open(link))
+        let ssh = lab.transport.connections[0]
+        let channel = ssh.channels[0]
+        final class Scene: Sendable {
+            let events = Mutex<[ScreenEvent]>([])
+        }
+        let state = Scene()
+        let scene = Task {
+            while let event = await screen.next() {
+                state.events.withLock { $0.append(event) }
+                if case .closed = event { break }
+            }
+        }
+        defer { scene.cancel() }
+
+        // Each view reads the scene's snapshot and waits for local callbacks.
+        func recreate(_ expected: ScreenEvent) async throws {
+            try await withinVisit { state.events.withLock { $0.last } == expected }
+            let callbacks = AsyncStream<Void>.makeStream()
+            let ready = AsyncStream<Void>.makeStream()
+            let view = Task {
+                let snapshot = state.events.withLock { $0.last }
+                ready.continuation.yield()
+                for await _ in callbacks.stream {}
+                return snapshot
+            }
+            for await _ in ready.stream { break }
+            view.cancel()
+            #expect(await view.value == expected)
+            let replacement = Task { state.events.withLock { $0.last } }
+            #expect(await replacement.value == expected)
+        }
+
+        try await recreate(.passwordRequired)
+        await submit(screen)
+        let connected = ScreenEvent.connected(width: 4, height: 3)
+        try await withinVisit { state.events.withLock { $0.last } == connected && ssh.blockedCalls == 2 }
+        channel.holdsWrites = true
+        defer { channel.holdsWrites = false }
+        let pair: [RemoteInput] = [.key(keysym: 65, pressed: true), .key(keysym: 65, pressed: false)]
+        let sending = Task { await screen.admit(Array(repeating: pair, count: 500).flatMap { $0 }) }
+        try await withinVisit { ssh.blockedCalls == 3 }
+        try await recreate(connected)
+        channel.holdsWrites = false
+        #expect(await sending.value)
+        let packets = Array(repeating: hex("04010000000000410400000000000041"), count: 500).flatMap { $0 }
+        try await withinVisit { channel.written.suffix(packets.count).elementsEqual(packets) }
+        await screen.close()
+        await scene.value
+        #expect(state.events.withLock { $0 } == [.passwordRequired, connected, .closed(.closedByOwner)])
     }
 }

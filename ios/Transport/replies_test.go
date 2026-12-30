@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -360,6 +361,7 @@ func TestEndBeforeData(t *testing.T) {
 		// The reader is behind, so nothing after this block was asked for yet.
 		{"newest", 40, window - 2, false, "", CodeFileFailed, true},
 		{"then-failure", 4, 1, false, "status-permission", CodePermission, false},
+		{"then-bytes-and-failure", 4, 1, false, "bytes-permission", CodeFileFailed, false},
 		{"then-ok", 4, 1, false, "status-ok", CodeFileFailed, false},
 		{"then-end", 4, 1, false, "status-end", "", false}, // the file shrank
 		{"then-end-reversed", 4, 1, true, "status-end", "", false},
@@ -369,6 +371,11 @@ func TestEndBeforeData(t *testing.T) {
 				switch {
 				case request[0] == 5 && offset(request) == test.at*blockSize:
 					return answerNamed("status-end").make(request)
+				case request[0] == 5 && offset(request) > test.at*blockSize && test.after == "bytes-permission":
+					if offset(request)%blockSize != 0 { // the rest of a block that began with bytes
+						return answerNamed("status-permission").make(request)
+					}
+					return [][]byte{append(be.AppendUint32(append([]byte{103}, request[1:5]...), 100), make([]byte, 100)...)}
 				case request[0] == 5 && offset(request) > test.at*blockSize && test.after != "":
 					return answerNamed(test.after).make(request)
 				}
@@ -638,6 +645,8 @@ func TestCloseFreesBlocks(t *testing.T) {
 		}
 		shut(t, c)
 		freed(t, d)
+		_, err := d.Next()
+		fails(t, err, CodeClosed)
 	})
 	t.Run("alive", func(t *testing.T) { // while read still queues, or has just begun
 		c, files, _ := begin(t)
@@ -889,4 +898,50 @@ func TestManyRequests(t *testing.T) {
 			})
 		}
 	}
+}
+
+// A late request never makes the server of these tests close a channel twice, in
+// either order with the close from the other side. A second one ends the connection.
+func TestSendClosedOnce(t *testing.T) {
+	inbound := &watched{held: held{pass: make(chan struct{})}}
+	sent := make(chan error, 1)
+	var writes, open atomic.Int32
+	p := &peer{wrap: func(conn net.Conn) net.Conn { inbound.Conn = conn; return inbound }}
+	p.early = func(name string, ch ssh.Channel, _ *ssh.Request) bool {
+		if name != "exec" {
+			return false
+		}
+		// A close from the other side during any of these writes would be answered if the
+		// channel looked open. The one who writes holds the lock of that field.
+		sentClose := (*bool)(reflect.ValueOf(ch).Elem().FieldByName("sentClose").Addr().UnsafePointer())
+		inbound.written = func() {
+			writes.Add(1)
+			if !*sentClose {
+				open.Add(1)
+			}
+		}
+		inbound.on.Store(true) // the close from the other side waits
+		ch.Close()
+		err := sendClosed(ch, "exit-status", make([]byte, 4))
+		inbound.on.Store(false)
+		close(inbound.pass)
+		ch.Read(make([]byte, 1)) // ends after that close was answered, if it was
+		if err == nil {
+			err = sendClosed(ch, "exit-status", make([]byte, 4))
+		}
+		sent <- err
+		return true
+	}
+	c := accept(t, dial(t, start(t, p).address, 0), "demo")
+	ch, err := c.Run([]byte("true"))
+	check(t, err)
+	late := soon(t, "sendClosed", func() error { return <-sent })
+	equal(t, writes.Load(), 2) // the close and the request
+	if open.Load() != 0 {
+		t.Fatal("the closed channel was open during a write")
+	}
+	check(t, c.Probe()) // its answer comes after a second close, if there was one
+	check(t, late)
+	_, _, last := collect(t, ch)
+	equal(t, last.End, EndEOF)
 }

@@ -33,25 +33,35 @@ public actor DraftStore {
 
     /// One reserved pair per generation, oldest first. nil is a proved
     /// loss of that individual key. Throw on a transient or unknown status.
+    /// Without the last pair the saved texts still open, and none is written.
     public static func open(
         directory: URL, installation: UUID,
         generations: @escaping @Sendable () throws -> [(index: Data?, content: Data?)]
     ) throws -> DraftStore {
-        DraftStore(disk: LateFolder(directory), installation: installation) {
-            let pairs: [(index: Data?, content: Data?)]
-            do { pairs = try generations() } catch { throw DraftError.unavailableNow }
-            guard !pairs.isEmpty, pairs.last?.index != nil, pairs.last?.content != nil else {
-                throw DraftError.unavailableNow
-            }
-            let active = UInt64(pairs.count)
-            var ring = KeyRing(index: [:], content: [:], activeIndex: active, activeContent: active)
-            for (offset, pair) in pairs.enumerated() {
-                let generation = UInt64(offset + 1)
-                ring.index[generation] = pair.index.map(KeyState.available) ?? .lost
-                ring.content[generation] = pair.content.map(KeyState.available) ?? .lost
-            }
-            return ring
+        DraftStore(disk: LateFolder(directory), installation: installation) { try ring(generations) }
+    }
+
+    /// Whether every saved text can be opened now. Changes nothing, and needs no store.
+    public static func allReadable(
+        directory: URL, installation: UUID, generations: () throws -> [(index: Data?, content: Data?)]
+    ) throws -> Bool {
+        let codec = try Records(installation: installation, keys: ring(generations))
+        try codec.keys.validate()
+        return try codec.inventory(DraftFolder.snapshot(of: directory)).failures.isEmpty
+    }
+
+    private static func ring(_ generations: () throws -> [(index: Data?, content: Data?)]) throws -> KeyRing {
+        let pairs: [(index: Data?, content: Data?)]
+        do { pairs = try generations() } catch { throw DraftError.unavailableNow }
+        guard !pairs.isEmpty else { throw DraftError.unavailableNow }
+        let active = UInt64(pairs.count)
+        var ring = KeyRing(index: [:], content: [:], activeIndex: active, activeContent: active)
+        for (offset, pair) in pairs.enumerated() {
+            let generation = UInt64(offset + 1)
+            ring.index[generation] = pair.index.map(KeyState.available) ?? .lost
+            ring.content[generation] = pair.content.map(KeyState.available) ?? .lost
         }
+        return ring
     }
 
     private func scan() throws(DraftError) -> Inventory {
@@ -65,12 +75,26 @@ public actor DraftStore {
 
     public func pending(_ scope: DraftScope, destination: Data? = nil) throws(DraftError) -> PendingInventory {
         do { return try scan().pending(scope, destination: destination) }
+        catch DraftError.unavailableNow { throw .unavailableNow }
         catch { throw .storage }
     }
 
-    public func hasPreviousPublication(_ scope: DraftScope, path: Data, destination: Data) throws(DraftError) -> Bool {
+    /// Every uncertain save that keeps this file of the visited Machine from being saved.
+    public func blocking(_ visitor: MachineStanding, path: Data, destination: Data) throws(DraftError) -> [BlockingSave] {
         guard Identity.absolute(path), Identity.absolute(destination) else { throw .invalid }
-        return try scan().previousPublication(Identity(scope, path), destination: destination)
+        return try scan().blocking(visitor, path: path, destination: destination).compactMap(\.shown)
+    }
+
+    /// nil means unknown: the trust or the registrations could not be read.
+    public func uncertainSaves(_ roster: MachineRoster?) throws(DraftError) -> [UncertainSave] {
+        guard let roster else { throw .unavailableNow }
+        return try scan().uncertainSaves(roster)
+    }
+
+    /// For the question of a replacement. nil when it cannot be known now.
+    public func hasDrafts(_ machine: MachineID, _ epoch: MachineEpoch) -> Bool? {
+        guard let snapshot = try? scan() else { return nil }
+        return try? !snapshot.owned(by: DraftScope(machine: machine, epoch: epoch)).isEmpty
     }
 
     public func unreadableCopies() throws(DraftError) -> [UnreadableRef] {
@@ -101,53 +125,96 @@ public actor DraftStore {
         }
     }
 
-    /// Internal until Machines can authorize the exact inventory under a removal reservation.
-    @discardableResult
-    func removeAll(_ scope: DraftScope) throws(DraftError) -> RemovalRemainder {
+    /// What the removal of a Machine will erase and keep. The set shown is the only one it erases.
+    public func inventory(_ removal: Removal, roster: MachineRoster?) throws(DraftError) -> DraftInventory {
+        guard let roster else { throw .unavailableNow }
+        let machine = removal.machine
+        // Read before or after another machine took the name: what one of them counts is not of the other.
+        guard roster.standings[machine]?.epoch == removal.epoch else { throw .stale }
         let snapshot = try scan()
-        do {
-            let owned = try snapshot.entries.filter {
-                guard let header = $0.header else { return false }
-                return try snapshot.codec.belongs(header, to: scope)
-            }
-            openings = openings.filter { $0.value.generation.scope != scope }
-            for item in owned { try delete(item.id) }
-            let removed = Set(owned.map(\.id))
-            return RemovalRemainder(unattributed: snapshot.entries.filter {
-                                        $0.identity == nil && !removed.contains($0.id)
-                                    }.count,
-                                    otherEpochs: snapshot.entries.filter {
-                                        $0.identity?.machine == scope.machine.name && $0.identity?.epoch != scope.persistentID
-                                    }.count)
-        } catch { throw .storage }
+        // Without an epoch there are no current drafts, as when an interrupted removal is finished.
+        let scope = roster.standings[machine].map { DraftScope(machine: machine, epoch: $0.epoch) }
+        let owned = try scope.map { scope throws(DraftError) in try snapshot.owned(by: scope) } ?? []
+        return DraftInventory(machine: machine, scope: scope, records: Set(owned.map(\.reference)),
+                              texts: owned.filter { $0.payload?.edit != nil }.count,
+                              uncertain: snapshot.uncertainSaves(roster).filter { $0.machine == machine },
+                              unreadable: owned.filter { $0.failure != nil }.count,
+                              unattributed: snapshot.unattributed(besides: owned))
     }
 
+    /// Runs inside the removal in Machines, after the last touch. Erases the text of the current
+    /// drafts. A save that may have happened stays without it, and so does what cannot be read and
+    /// may hold one: both keep blocking the same file. Interrupted, it is asked and done again.
+    /// `.stale` says that nothing was erased. After the first change the only failure is `.storage`.
+    /// `epoch` is `TrustStore.currentEpoch`, asked here and before each record because a replacement may have come in the
+    /// wait before this turn: what it leaves behind is a saved draft, and keeps its text.
+    @discardableResult
+    public func removeAll(_ shown: DraftInventory,
+                          epoch: @Sendable (MachineID) throws -> MachineEpoch?) throws(DraftError) -> RemovalRemainder {
+        func check(_ failure: DraftError) throws(DraftError) {
+            let now: MachineEpoch?
+            do { now = try epoch(shown.machine) } catch { throw failure == .stale ? .unavailableNow : failure }
+            guard now == shown.scope?.epoch else { throw failure }
+        }
+        let snapshot = try scan()
+        // Only after the reading: a replacement during it leaves saved drafts, which keep their text.
+        try check(.stale)
+        let owned = try shown.scope.map { scope throws(DraftError) in try snapshot.owned(by: scope) } ?? []
+        guard Set(owned.map(\.reference)) == shown.records else { throw .stale }
+        openings = openings.filter { $0.value.generation.scope != shown.scope }
+        let earlier = snapshot.entries.filter {
+            $0.identity?.machine == shown.machine.name && $0.identity?.epoch != shown.scope?.persistentID
+        }
+        var uncertain = Set(earlier.filter { $0.payload?.edit == nil }.compactMap { $0.payload?.pending?.id })
+        var unreadable = 0
+        for (index, item) in owned.enumerated() {
+            if index > 0 { try check(.storage) }
+            if let value = item.payload, let identity = item.identity, let attempt = value.pending, attempt.publishing {
+                uncertain.insert(attempt.id)
+                guard value.edit != nil else { continue }
+                do { _ = try eraseText(of: value, attempt, at: identity, replacing: item, in: snapshot) }
+                catch { throw .storage }
+            } else if let reason = item.failure?.reason,
+                      ![.lost, .damaged].contains(reason) || item.header?.destination != nil {
+                unreadable += 1
+            } else { try delete(item.id) }
+        }
+        return RemovalRemainder(
+            uncertain: uncertain.count, unreadable: unreadable,
+            unattributed: snapshot.unattributed(besides: owned),
+            otherEpochs: earlier.filter { $0.payload?.edit != nil }.count)
+    }
 
-    /// nil means the registration ledger could not be read, never an empty ledger.
-    public func savedDrafts(current: [MachineID: MachineEpoch]?) throws(DraftError) -> [SavedDraft] {
-        guard let current else { throw .unavailableNow }
-        return try scan().entries.compactMap { $0.saved(excluding: current) }
+    private func eraseText(of value: Payload, _ attempt: Attempt, at identity: Identity, replacing record: Entry,
+                           in snapshot: Inventory) throws(DraftError) -> UUID {
+        guard attempt.binding < .max else { throw .invalid }
+        var kept = attempt
+        kept.choice = attempt.binding + 1
+        return try commit(Payload(edit: nil, pending: kept, erasedRevision: value.revision),
+                          at: identity, replacing: record, in: snapshot)
+    }
+
+    /// nil means the trust or the registrations could not be read, never that there are none.
+    public func savedDrafts(_ roster: MachineRoster?) throws(DraftError) -> [SavedDraft] {
+        guard let roster else { throw .unavailableNow }
+        return try scan().entries.compactMap { $0.saved(outside: roster) }
     }
 
     /// The caller supplies the live registrations again after the confirmation.
-    public func discardSaved(_ shown: SavedDraft, current: @Sendable () -> [MachineID: MachineEpoch]?,
+    public func discardSaved(_ shown: SavedDraft, roster: @Sendable () async -> MachineRoster?,
                              confirm: @Sendable (SavedDraft) async -> Bool) async throws(DraftError) {
-        guard let registrations = current() else { throw .unavailableNow }
         guard shown.text != nil,
-              try savedDrafts(current: registrations).contains(where: { $0.reference == shown.reference })
+              try await savedDrafts(roster()).contains(where: { $0.reference == shown.reference })
         else { throw .stale }
         guard await confirm(shown) else { throw .declined }
-        guard let latest = current() else { throw .unavailableNow }
+        guard let latest = await roster() else { throw .unavailableNow }
         let snapshot = try scan()
         guard !Task.isCancelled,
               let record = snapshot.entries.first(where: { $0.reference == shown.reference }),
-              record.saved(excluding: latest) != nil, let identity = record.identity
+              record.saved(outside: latest) != nil, let identity = record.identity
         else { throw .stale }
-        if let value = record.payload, var attempt = value.pending, attempt.publishing {
-            guard attempt.binding < .max else { throw .invalid }
-            attempt.choice = attempt.binding + 1
-            let erased = Payload(edit: nil, pending: attempt, erasedRevision: value.revision)
-            _ = try commit(erased, at: identity, replacing: record, in: snapshot)
+        if let value = record.payload, let attempt = value.pending, attempt.publishing {
+            _ = try eraseText(of: value, attempt, at: identity, replacing: record, in: snapshot)
         } else {
             try delete(record.id)
         }
@@ -202,6 +269,12 @@ public actor DraftStore {
         return try load(scope, path: path)
     }
 
+    /// Whether there is a record, without taking it from the window that opened it.
+    public func hasDraft(_ scope: DraftScope, path: Data) throws(DraftError) -> Bool {
+        guard Identity.absolute(path) else { throw .invalid }
+        return try scan().single(Identity(scope, path)) != nil
+    }
+
     public func load(_ scope: DraftScope, path: Data) throws(DraftError) -> DraftOpen {
         guard Identity.absolute(path) else { throw .invalid }
         let identity = Identity(scope, path)
@@ -254,7 +327,10 @@ public actor DraftStore {
         // Keystrokes queued before the acknowledgement still belong to this
         // opening. Keep them, but never undo the acknowledged remote version.
         if let confirmed = openings[identity]?.publishedBase { latest.base = confirmed }
-        let next = Payload(edit: latest, pending: old?.payload?.pending)
+        var pending = old?.payload?.pending
+        // Its text was erased, so what is typed now never continues what was sent.
+        if old?.payload?.erasedRevision != nil { pending?.detached = true }
+        let next = Payload(edit: latest, pending: pending)
         return try DraftOrigin(record: commit(next, at: identity, replacing: old, in: snapshot, creating: reserved))
     }
 
@@ -270,29 +346,31 @@ public actor DraftStore {
     }
 
     func beginSave(_ edit: Edit, destination: Data, host: HostKeyBlob, sentHash: Data,
-                   generation: DraftGeneration) throws(DraftError) -> PendingRef {
+                   to visitor: MachineStanding, generation: DraftGeneration) throws(DraftError) -> PendingRef {
         let identity = try current(generation)
         guard Identity.absolute(destination) else { throw .invalid }
+        guard identity.belongs(to: visitor), visitor.keys.contains(host) else { throw .stale }
         guard let reserved = openings[identity]?.reserved else { throw .stale }
         let snapshot = try scan()
         let old = try existing(identity, in: snapshot)
-        try snapshot.allow(identity, destination: destination)
+        try snapshot.allow(identity, destination: destination, by: visitor)
         if let prior = old?.payload?.edit, prior != edit && prior.revision >= edit.revision { throw .stale }
         if let confirmed = openings[identity]?.publishedBase, confirmed != edit.base { throw .stale }
         let attempt = Attempt(destination: destination, host: Data(host.bytes), base: edit.base,
-                              sentHash: sentHash, revision: edit.revision)
+                              sentHash: sentHash, revision: edit.revision, node: visitor.node)
         let record = try commit(Payload(edit: edit, pending: attempt), at: identity, replacing: old, in: snapshot,
                                 creating: reserved)
         return PendingRef(scope: generation.scope, original: identity.path, record: record, attempt: attempt)
     }
 
-    func markPublishing(_ ref: PendingRef, generation: DraftGeneration) throws(DraftError) {
+    func markPublishing(_ ref: PendingRef, to visitor: MachineStanding, generation: DraftGeneration) throws(DraftError) {
         let identity = try current(generation)
-        guard ref.scope == generation.scope, ref.original == generation.path, !ref.publishing else { throw .stale }
+        guard ref.scope == generation.scope, ref.original == generation.path, !ref.publishing,
+              identity.belongs(to: visitor), visitor.keys.contains(ref.host) else { throw .stale }
         let snapshot = try scan()
         guard try existing(identity, in: snapshot)?.id == ref.record else { throw .stale }
         let (old, value) = try snapshot.pendingRecord(ref)
-        try snapshot.allow(identity, destination: ref.destination, excluding: old.id)
+        try snapshot.allow(identity, destination: ref.destination, by: visitor, excluding: old.id)
         var next = value
         next.pending?.publishing = true
         _ = try commit(next, at: identity, replacing: old, in: snapshot)
@@ -335,24 +413,44 @@ public actor DraftStore {
         try retireHiddenShadows(attempt, in: snapshot)
     }
 
+    /// Another machine under this name, another name of the Machine or only the same key: nobody can
+    /// say whether that was saved. The choice frees this file, in this Machine and epoch, from this
+    /// one attempt. The attempt stays, and keeps blocking everybody else that it recognizes.
     func finishPrevious(_ proof: PreviousVerification, choice: RecordedChoice) throws(DraftError) {
         guard proof == choice.verification else { throw .stale }
+        let visitor = proof.visitor
         let snapshot = try scan()
-        guard let old = snapshot.entries.first(where: { $0.reference == proof.copy }),
-              let identity = old.identity, identity.machine == proof.current.machine.name,
-              identity.epoch != proof.current.persistentID,
-              let value = old.payload, let attempt = value.pending, attempt.publishing, attempt.id == proof.attempt
-        else { throw .stale }
-        let copies = try snapshot.readable(identity)
+        let blocked = snapshot.blocking(visitor, path: proof.path, destination: proof.destination)
+        guard let live = blocked.first(where: { $0.entry.reference == proof.copy }), live.attempt.id == proof.attempt,
+              !live.concludes, let value = live.entry.payload else { throw .stale }
+        let copies = try snapshot.readable(live.source)
         guard !copies.contains(where: {
             guard let other = $0.payload?.pending else { return false }
-            return other.id == attempt.id && other.binding > attempt.binding
+            return other.id == live.attempt.id && other.binding > live.attempt.binding
         }) else { throw .stale }
-        try clearShadows(of: attempt, keeping: old, identity: identity, copies: copies, in: snapshot)
+        var kept = live.attempt
+        kept.choices = Array(snapshot.choices(for: kept.id).union([
+            Attempt.Choice(machine: visitor.machine.name, epoch: visitor.epoch.persistentID, destination: proof.destination)
+        ])).sorted { $0.machine < $1.machine }
+        guard live.source.belongs(to: visitor) else {
+            var next = value
+            next.pending = kept
+            _ = try commit(next, at: live.source, replacing: live.entry, in: snapshot)
+            return
+        }
+        // The attempt is in the way of this very file, so it goes apart, without the text, before it
+        // leaves here. Interrupted in between, the same choice finishes.
+        if !snapshot.entries.contains(where: { $0.payload?.pending?.id == kept.id && $0.identity?.belongs(to: visitor) == false }) {
+            kept.shadows = nil
+            _ = try commit(Payload(edit: nil, pending: kept, erasedRevision: value.revision),
+                           at: live.source.apart, replacing: nil, in: snapshot)
+        }
+        try clearShadows(of: live.attempt, keeping: live.entry, identity: live.source, copies: copies, in: snapshot)
         if let edit = value.edit {
-            _ = try commit(Payload(edit: edit), at: identity, replacing: old, in: snapshot)
+            _ = try commit(Payload(edit: edit), at: live.source, replacing: live.entry, in: snapshot)
         } else {
-            try delete(old.id)
+            try delete(live.entry.id)
+            if openings[live.source]?.record == live.entry.id { openings[live.source]?.record = nil }
         }
     }
 
@@ -363,8 +461,14 @@ public actor DraftStore {
         let identity = Identity(ref.scope, ref.original)
         let copies = try snapshot.readable(identity)
         if case .published(let version) = evidence.result, version.sha256 != ref.sentHash { throw .stale }
+        // Another machine under the same name says nothing about what the first one received.
+        if let visitor = evidence.visitor, !identity.concludes(ref.attempt, by: visitor) { throw .stale }
         try clearShadows(of: ref.attempt, keeping: old, identity: identity, copies: copies, in: snapshot, result: evidence.result)
-        guard var edit = value.edit else { throw .stale }
+        guard var edit = value.edit else {
+            try delete(old.id)
+            if openings[identity]?.record == old.id { openings[identity]?.record = nil }
+            return
+        }
         if case .published(let version) = evidence.result, ref.attempt.detached != true {
             if copies.count == 1 && edit.revision == ref.revision {
                 try delete(old.id)

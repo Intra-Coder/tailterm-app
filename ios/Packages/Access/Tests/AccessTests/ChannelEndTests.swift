@@ -142,7 +142,7 @@ import Testing
     @Test func aLoginNeedsAUserAsInTheRealTransport() async {
         let access = TestAccess()
         await #expect(throws: AccessError.wrongPurpose) {
-            _ = try await access.connect(Target(machine: desk.machine, loginUser: ""), purpose: .session, ui: TestUI())
+            _ = try await access.connect(Target(machine: desk.machine, loginUser: "", mark: nil), purpose: .session, ui: TestUI())
         }
         #expect(access.transport.connections[0].loginUsers == [] && access.transport.connections[0].closeCalls > 0)
     }

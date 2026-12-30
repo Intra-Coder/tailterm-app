@@ -58,12 +58,12 @@ struct ReviewTests {
     func writeFailureIsNotAnImpostorWarning(previouslyPublished: Bool) async throws {
         let memory = TrustMemory()
         let store = TrustStore(storage: memory)
-        let affected = MachineID(defaultSeeds[0])!
-        let healthy = MachineID(defaultSeeds[1])!
+        let affected = MachineID(fullSeeds[0])!
+        let healthy = MachineID(fullSeeds[1])!
         _ = try await store.ticket(healthy)
         if previouslyPublished { try await store.publish([affected: [a, b]], from: healthy) }
         let calls = Memory<[String]>()
-        let list = Stores().list { item in
+        let list = Stores.full().list { item in
             try calls.save((calls.load() ?? []) + [item.name])
             let id = MachineID(item.name)!
             if id == affected && memory.failWrites { return nil } // Offline on the first attempt.
@@ -184,8 +184,11 @@ extension ReviewTests {
         let ticket = try await store.ticket()
         let candidate = try await DiscoveryCandidate(json, from: first, ticket: ticket)
         try await store.commit(candidate, ticket: ticket)
-        #expect(try await store.snapshot().machines.map(\.name) == ["desk"])
-        #expect(try await store.snapshot().pins[MachineID("shared")!] == nil)
+        #expect(try await store.snapshot().machines.map(\.id)
+            == [id("1234.lab.ts.net"), id("desk.lab.ts.net"), id("shared.lab.ts.net"), id("shared.other.ts.net")])
+        #expect(try await store.snapshot().pins[id("shared.lab.ts.net")]?.keys.map(\.self) == [c])
+        #expect(try await store.snapshot().pins[id("shared.other.ts.net")]?.keys.map(\.self) == [a])
+        #expect(try await store.snapshot().pins[id("1234.lab.ts.net")]?.keys.map(\.self) == [c])
         try await store.check(desk, c)
         await #expect(throws: TrustError.mismatch(b.display)) { try await store.check(desk, b) }
     }

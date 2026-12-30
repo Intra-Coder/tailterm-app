@@ -123,7 +123,7 @@ private final class Builder {
             guard let alert = Document.Alert(rawValue: name) else { return 1 }
             kind = .alert(alert)
         case MD_BLOCK_CODE:
-            let value = decode(detail!.load(as: MD_BLOCK_CODE_DETAIL.self).lang)
+            let value = decode(detail!.load(as: MD_BLOCK_CODE_DETAIL.self).lang, nul: "�")
             language = value.isEmpty ? nil : value
             kind = .code
         case MD_BLOCK_TABLE: kind = .table(columns: Int(detail!.load(as: MD_BLOCK_TABLE_DETAIL.self).col_count))
@@ -215,7 +215,11 @@ private final class Builder {
         switch type {
         case MD_TEXT_SOFTBR: text = " "
         case MD_TEXT_BR: text = "\n"
-        case MD_TEXT_NULLCHAR: text = frame.block.kind == .code ? "\0" : "�"
+        case MD_TEXT_NULLCHAR: text = "�"
+        case MD_TEXT_CODE:
+            // Inline code may contain literal NULs without a separate event.
+            let literal = string(bytes, count)
+            text = literal.utf8.contains(0) ? literal.replacingOccurrences(of: "\0", with: "�") : literal
         case MD_TEXT_ENTITY: text = entity(bytes!, count, image: false)
         default: text = string(bytes, count)
         }
@@ -237,7 +241,7 @@ private func string(_ bytes: UnsafePointer<CChar>?, _ count: Int) -> String {
 
 // Escapes have already been processed by MD4C. Only its entity segments
 // are eligible for expansion, so neither \&amp; nor &amp;amp; is rescanned.
-private func decode(_ attribute: MD_ATTRIBUTE, image: Bool = false) -> String {
+private func decode(_ attribute: MD_ATTRIBUTE, image: Bool = false, nul: String = "\0") -> String {
     var result = ""
     var index = 0
     while attribute.size > 0 && attribute.substr_offsets[index] < attribute.size {
@@ -246,6 +250,8 @@ private func decode(_ attribute: MD_ATTRIBUTE, image: Bool = false) -> String {
         let bytes = attribute.text.advanced(by: start)
         if attribute.substr_types[index] == MD_TEXT_ENTITY {
             result += entity(bytes, length, image: image)
+        } else if attribute.substr_types[index] == MD_TEXT_NULLCHAR {
+            result += nul
         } else {
             result += string(bytes, length)
         }

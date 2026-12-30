@@ -1,5 +1,5 @@
 import Foundation
-import Machines
+@testable import Machines
 import Testing
 
 struct DiscoveryTests {
@@ -20,7 +20,8 @@ struct DiscoveryTests {
         let list = stores.list()
         await list.refresh()
         let state = await list.state
-        #expect(state.machines == cached.machines)
+        // The cache keeps no mark: whose the name is comes from the registrations.
+        #expect(state.machines.map { row in var row = row; row.mark = nil; return row } == cached.machines)
         #expect(state.source == nil)
         #expect(state.age == nil)
         #expect(state.phase == .failed(.noAnswer(defaultSeeds), hasCache: true))

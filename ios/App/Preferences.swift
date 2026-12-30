@@ -8,7 +8,7 @@ extension SeedDraft {
         switch validation {
         case .empty: return true
         case .valid: add(); return true
-        case .duplicate, .invalid: return false
+        case .duplicate, .invalid, .numeric: return false
         }
     }
 }
@@ -27,12 +27,11 @@ private struct Options: Codable {
 
 struct PreferenceFiles: Sendable {
     /// The manual Machines are not here: the device storage keeps them, encrypted.
-    enum File: String { case seeds, manual, options, recent, keys }
+    enum File: String { case seeds, options, recent, keys }
     let root: URL
     let device: DeviceStorage
 
     func read(_ file: File) throws -> Data? {
-        if file == .manual { return try device.sealedNames() }
         do { return try Data(contentsOf: root.appendingPathComponent(file.rawValue)) }
         catch CocoaError.fileReadNoSuchFile { return nil }
         catch { throw StorageFailure.load }
@@ -53,7 +52,6 @@ struct PreferenceFiles: Sendable {
     }
 
     func write(_ data: Data, to file: File, using io: FileIO = FileIO()) throws {
-        guard file != .manual else { throw StorageFailure.save }
         let manager = FileManager.default
         do {
             try manager.createDirectory(at: root, withIntermediateDirectories: true)
@@ -70,24 +68,20 @@ struct PreferenceFiles: Sendable {
         } catch { throw StorageFailure.save }
     }
 
-    static func names(_ bytes: Data, for file: File) throws -> [String] {
+    private static func names(_ bytes: Data, for file: File) throws -> [String] {
         let values = try JSONDecoder().decode([String].self, from: bytes)
-        if file == .seeds { return try MachineArchive.seeds(values).names }
-        guard Set(values).count == values.count,
-              values.allSatisfy({ (try? ManualAddress($0).name) == $0 }) else { throw StorageFailure.load }
-        return values
+        return try MachineArchive.seeds(values).names
     }
 
-    private func options(_ bytes: Data) throws -> [String: MachineOptions] {
+    private func options(_ bytes: Data) throws -> [MachineID: MachineOptions] {
         let values = try JSONDecoder().decode([String: Options].self, from: bytes)
-        guard values.keys.allSatisfy(MachineArchive.acceptsOptionKey) else { throw StorageFailure.load }
-        return values.mapValues { MachineOptions(loginUser: $0.user ?? "", autoTmux: $0.tmux) }
+        return try MachineArchive.options(values.mapValues { MachineOptions(loginUser: $0.user ?? "", autoTmux: $0.tmux) })
     }
 
     private func namesStore(_ file: File) -> Store<[String]> {
         Store(readValue: {
             guard let data = try read(file) else { return nil }
-            if file == .recent { return try? Self.names(data, for: file) }
+            if Damage.replaces(file, data) { return [] }
             return try Self.names(data, for: file)
         }, replace: { values in
             try Damage.validate(file) { try read(file) }
@@ -101,17 +95,26 @@ struct PreferenceFiles: Sendable {
         })
     }
 
+    /// A damaged list of recents is only forgotten: the next Session replaces it.
+    private var recentStore: Store<[MachineID]> {
+        Store(readValue: {
+            guard let data = try read(.recent) else { return nil }
+            return try? MachineArchive.ids(JSONDecoder().decode([String].self, from: data))
+        }, replace: { try write(JSONEncoder().encode($0.map(\.name)), to: .recent) })
+    }
+
     func machines(trust: TrustStore) -> MachineStores {
         MachineStores(
-            trust: trust, recent: namesStore(.recent),
+            trust: trust, recent: recentStore,
             options: Store(readValue: {
                 guard let data = try read(.options) else { return nil }
                 if Damage.replaces(.options, data) { return [:] }
                 return try options(data)
             }, replace: { choices in
-                guard choices.keys.allSatisfy(MachineArchive.acceptsOptionKey) else { throw StorageFailure.save }
                 try Damage.validate(.options) { try read(.options) }
-                let stored = choices.mapValues { Options(user: $0.loginUserOverride, tmux: $0.autoTmux) }
+                let stored = Dictionary(uniqueKeysWithValues: choices.map {
+                    ($0.key.name, Options(user: $0.value.loginUserOverride, tmux: $0.value.autoTmux))
+                })
                 try write(JSONEncoder().encode(stored), to: .options)
             }),
             seeds: namesStore(.seeds)
@@ -121,8 +124,9 @@ struct PreferenceFiles: Sendable {
     // Only confirmed, reproducible decoding failures offer replacement. A locked
     // device, missing file or other I/O error cannot grant that permission.
     func damaged(_ file: File) throws -> Damage? {
+        // KeyPreferences reads the keys and tells their damage itself.
+        guard file != .keys else { return nil }
         guard let bytes = try read(file) else { return nil }
-        if file == .manual { return try device.openNames(bytes) == nil ? Damage(file: file, bytes: bytes) : nil }
         do {
             switch file {
             case .seeds: _ = try Self.names(bytes, for: file)
@@ -131,13 +135,6 @@ struct PreferenceFiles: Sendable {
             }
             return nil
         } catch { return Damage(file: file, bytes: bytes) }
-    }
-
-    /// Offer to add the Machines again only when saving can work. The trust or the
-    /// registrations being unreadable, or a locked device, refuses every new name.
-    func canReplaceManual(trust: TrustStore) async -> Bool {
-        guard (try? damaged(.manual)) != nil else { return false }
-        return await trust.recoveryStatus().problem == nil
     }
 
     struct Damage: Sendable {
@@ -164,14 +161,9 @@ struct PreferenceFiles: Sendable {
 
         func changed(in files: PreferenceFiles) throws -> Bool { try files.read(file) != bytes }
 
-        func add(_ name: String, in list: MachineList) async throws {
-            guard file == .manual else { throw StorageFailure.save }
-            try await Self.$replacement.withValue(self) { try await list.addManual(name) }
-        }
-
-        func editOptions(_ name: String, in list: MachineList) async throws -> OptionsDraft {
+        func editOptions(_ id: MachineID, in list: MachineList) async throws -> OptionsDraft {
             guard file == .options else { throw StorageFailure.load }
-            return try await Self.$replacement.withValue(self) { try await list.editOptions(for: name) }
+            return try await Self.$replacement.withValue(self) { try await list.editOptions(for: id) }
         }
 
         func save(_ draft: OptionsDraft, in list: MachineList) async throws {
@@ -181,14 +173,18 @@ struct PreferenceFiles: Sendable {
     }
 
     struct SaveFeedback {
+        /// What another window did first. Nothing of this edition was written.
+        enum Change { case edited, removed }
         var failed = false
-        var conflict = false
+        var change: Change?
     }
 
-    func saveFeedback(for file: File, damage: Damage?, keyRevision: Data?) -> SaveFeedback {
+    func saveFeedback(damage: Damage?, error: (any Error)? = nil) -> SaveFeedback {
+        // Another window saved this, or another machine took the name.
+        if error as? StorageFailure == .stale { return SaveFeedback(change: .edited) }
+        if error as? StorageFailure == .removed { return SaveFeedback(change: .removed) }
         do {
-            if let damage, try damage.changed(in: self) { return SaveFeedback(conflict: true) }
-            if file == .keys, try read(.keys) != keyRevision { return SaveFeedback(conflict: true) }
+            if let damage, try damage.changed(in: self) { return SaveFeedback(change: .edited) }
         } catch {
             // A read failure alone does not prove that another window saved.
         }
@@ -196,34 +192,14 @@ struct PreferenceFiles: Sendable {
     }
 }
 
-actor KeyPreferences {
-    private struct Stored: Codable {
-        let layout: String
-        let physical: Bool
+extension KeyPreferences {
+    init(files: PreferenceFiles) {
+        self.init(store: Store(readValue: { try files.read(.keys) }, replace: { try files.write($0, to: .keys) }))
     }
 
-    struct Selection: Sendable {
-        var editor = KeyEditor()
-        var physical = false
-        var damaged = false
-        var revision: Data?
-    }
-
-    private let files: PreferenceFiles
-    init(files: PreferenceFiles) { self.files = files }
-
-    func load() throws -> Selection {
-        guard let data = try files.read(.keys) else { return Selection() }
-        guard let value = try? JSONDecoder().decode(Stored.self, from: data) else {
-            return Selection(damaged: true, revision: data)
-        }
-        let layout = KeyLayout(stored: value.layout)
-        return Selection(editor: KeyEditor(saved: layout), physical: value.physical,
-                         damaged: layout.encoded != value.layout, revision: data)
-    }
-
-    func save(_ layout: String, physical: Bool, replacing selection: Selection = Selection()) throws {
-        guard try files.read(.keys) == selection.revision else { throw StorageFailure.save }
-        try files.write(JSONEncoder().encode(Stored(layout: layout, physical: physical)), to: .keys)
+    func saveFeedback(replacing selection: Selection) -> PreferenceFiles.SaveFeedback {
+        // A read failure alone does not prove that another window saved.
+        let edited = (try? changed(since: selection)) == true
+        return PreferenceFiles.SaveFeedback(failed: !edited, change: edited ? .edited : nil)
     }
 }

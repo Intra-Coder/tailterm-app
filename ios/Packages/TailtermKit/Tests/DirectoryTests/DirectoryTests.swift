@@ -46,7 +46,7 @@ struct DirectoryTests {
             #expect(machine.os == (mac ? .macOS : .linux))
             #expect(machine.loginUser == (mac ? "macuser" : "alex"))
             #expect(machine.online == online.contains(machine.name))
-            #expect(machine.address == machine.name)
+            #expect(machine.address == machine.magicDNSName)
             #expect(machine.magicDNSName == "\(machine.name).example.ts.net")
             #expect(machine.hostKeyCount == (machine.name == "acorn" ? 0 : 3))
         }

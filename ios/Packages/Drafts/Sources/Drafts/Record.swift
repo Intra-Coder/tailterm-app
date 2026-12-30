@@ -83,6 +83,15 @@ struct Identity: Codable, Hashable, Sendable, PrivateValue {
         self.path = path
     }
 
+    /// The same Machine and file, outside every identity that was or will be registered.
+    var apart: Self { Self(machine: machine, epoch: UUID(), path: path) }
+
+    private init(machine: String, epoch: UUID, path: Data) {
+        self.machine = machine
+        self.epoch = epoch
+        self.path = path
+    }
+
     static func absolute(_ path: Data) -> Bool {
         path.first == 47 && path.last != 47 && !path.contains(0)
     }
@@ -115,7 +124,7 @@ struct Payload: Codable, Sendable, PrivateValue {
             guard erasedRevision != nil, pending?.publishing == true else { return false }
         }
         guard let pending else { return true }
-        return pending.revision <= revision && pending.sentHash.count == 32
+        return (pending.detached == true || pending.revision <= revision) && pending.sentHash.count == 32
             && pending.base.sha256.count == 32 && HostKeyBlob(Array(pending.host)) != nil
             && Identity.absolute(pending.destination)
     }

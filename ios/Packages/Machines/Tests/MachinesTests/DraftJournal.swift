@@ -1,0 +1,1 @@
+../../../../App/Protection/DraftJournal.swift

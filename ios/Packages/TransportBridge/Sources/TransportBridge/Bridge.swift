@@ -35,9 +35,13 @@ public struct TestDialer: SSHDialer {
 }
 #endif
 
-/// A failed call always has one of the codes as its text.
 private func bridged<Value>(_ call: StaticString = #function, _ work: () throws -> Value) throws(SSHCode) -> Value {
     Blocking.check(call)
+    return try coded(work)
+}
+
+/// A failed call always has one of the codes as its text.
+private func coded<Value>(_ work: () throws -> Value) throws(SSHCode) -> Value {
     do { return try work() } catch let code as SSHCode { throw code } catch { throw SSHCode(error) }
 }
 
@@ -48,6 +52,7 @@ private func bytes(_ data: Data?) throws(SSHCode) -> [UInt8] {
 
 private final class BridgedConnection: SSHConnection, @unchecked Sendable {
     private let go: TransportConnection
+    private let probing = ProbeRule()
 
     init(_ go: TransportConnection?, _ error: NSError?) throws(SSHCode) {
         if let error { throw SSHCode(error) }
@@ -70,9 +75,14 @@ private final class BridgedConnection: SSHConnection, @unchecked Sendable {
     }
 
     func answer(_ question: Int64, trusted: Bool) throws(SSHCode) {
+        probing.answer(trusted)
         try bridged { try go.answer(question, trusted: trusted) }
     }
-    func probe() throws(SSHCode) { try bridged { try go.probe() } }
+    /// Access asks for the state from its own tasks until it accepts the key.
+    func probe() throws(SSHCode) {
+        probing.check()
+        try coded { try go.probe() }
+    }
 
     func openTerminal(command: [UInt8], columns: Int32, rows: Int32) throws(SSHCode) -> any SSHChannel {
         try bridged { BridgedChannel(try go.openTerminal(Data(command), columns: columns, rows: rows)) }

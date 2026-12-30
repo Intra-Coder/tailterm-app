@@ -39,8 +39,9 @@ aceita espaços internos, como no Kotlin. Apenas as pontas são aparadas.
    inicia outra consulta. Nas opções, se a leitura para salvar falhar, `save` lança
    `StorageFailure.load` sem substituir as escolhas das outras Máquinas.
 
-Duas janelas podem editar Seeds a partir da mesma preferência. A última gravação
-substitui a lista inteira, sem aviso de conflito. `addManual` aceita repetir um
+Duas janelas podem editar Seeds a partir da mesma preferência. A segunda a salvar recebe
+`StorageFailure.stale`, ou `.load` se a lista não puder ser relida, e nada é gravado. Só a troca
+confirmada de uma lista ilegível dispensa essa leitura. `addManual` aceita repetir um
 cadastro já salvo sem duplicá-lo nem distinguir esse sucesso do primeiro. Uma
 Máquina também reportada pela Seed continua aparecendo apenas com os dados dela.
 
@@ -121,8 +122,8 @@ Provas: `aSlowTrustRecordLeavesTheRestOfTheAppRunning`,
 
 O registro de confiança usa um único ator, `TrustStore.shared(storage:directory:manual:cache:unlocked:hasDrafts:)`. O armazenamento
 síncrono mantém a exclusão até a troca completa. Os testes injetam falhas no
-adaptador e recriam o ator sobre a mesma memória para simular reinício. Não há
-persistência dos pins nesta etapa. O cadastro de épocas usa disco e independe
+adaptador e recriam o ator sobre a mesma memória para simular reinício. No app, o adaptador Apple
+persiste os pins cifrados e autenticados. O cadastro de épocas usa disco e independe
 da confiança. O adaptador em memória só existe nos testes.
 
 ### Contrato com Acesso
@@ -131,7 +132,9 @@ da confiança. O adaptador em memória só existe nos testes.
    opaca reúne Máquina, época do cadastro, janela, operação e revisão da
    redefinição. Cada abertura precisa de uma nova tentativa. Chamar
    `close(scene:)` ao fechar a janela e cancelar a tarefa ao sair da operação.
-2. Em Sessão e Arquivos, `acceptIfUnpinned` centraliza comparação e pergunta.
+2. Em Sessão e Arquivos, Access pergunta uma vez por todas as janelas e grava com `accept(_:for:unless:)`, que compara
+   outra vez e confere se a tentativa acabou, sem suspensão antes da gravação. `verifySeed` e `commit` recebem a mesma
+   conferência. Para quem não tem pergunta própria, `acceptIfUnpinned` centraliza comparação e pergunta.
    A origem vem do registro ou do aceite naquele pedido. O chamador não pode
    fornecê-la. A mesma Máquina e o mesmo blob compartilham uma pergunta. A
    função `waiting` identifica a janela responsável. Falha anterior à troca
@@ -168,9 +171,9 @@ da confiança. O adaptador em memória só existe nos testes.
 - Só um contêiner comprovadamente vazio admite `absent` e descarte do item
   órfão. `unavailableNow` pede nova leitura. `corrupt` admite apenas nova leitura
   ou confirmação separada de redefinição. O sucesso gera `present` vazio.
-  O adaptador Apple ainda deve autenticar a instalação e excluir o registro de
-  backup. A época fica separada. `invalidateForRemoval` é o ponto interno para
-  retirar a época e invalidar tentativas. Não apaga a lista ou os rascunhos.
+  O adaptador Apple autentica o registro com o UUID da instalação e pede
+  exclusão de backup. A época fica separada. `invalidateForRemoval` só
+  retira a época e invalida tentativas, e hoje serve apenas aos testes. O produto usa `MachineList.remove`.
 - **Diferença do Android em P-043/P-044.** Além do toque inicial, uma Seed
   automática nunca acrescenta nem retira uma chave existente. Com continuidade,
   uma publicação estabelecida substitui o conjunto inteiro. Sem continuidade,
@@ -304,13 +307,13 @@ o valor. Quem extrai o UUID bruto também precisa excluí-lo dos logs.
   da lista ou da confiança. Não autoriza conexão e a repetição conserva o UUID.
 - Redefinir só a confiança troca a geração das tentativas e preserva o cadastro.
   `invalidateForRemoval` exige a época vigente e só revoga após gravar a
-  retirada. Readicionar o nome gera outra época. A remoção completa ainda
-  precisa coordenar essa etapa com os rascunhos e as operações abertas.
+  retirada. Readicionar o nome gera outra época. A remoção completa está em
+  **Identidade da Máquina**.
 - No Linux, um processo filho grava e termina. O pai abre o mesmo diretório e
   confere os 16 bytes do UUID. Faltam a integração com Drafts e Salvar, a
   interrupção durante a troca, perda de energia, proteção e restauração no
   aparelho. Para perda da pasta, valem as verificações de vestígios da parte B.
-  Não há autenticação do cadastro em disco nesta etapa.
+  O adaptador do app cifra e autentica o cadastro em disco.
 
 ### Publicações, recuperação e janelas · P-013, P-019, P-043 a P-046
 
@@ -329,10 +332,9 @@ o valor. Quem extrai o UUID bruto também precisa excluí-lo dos logs.
   fonte estabelecida. A falha antes da troca devolve `writeFailed` e para. Na próxima
   busca, `refreshRequired` pula o nome ainda bloqueado. Somente `mismatch`
   alimenta `changedSeeds`.
-- Nomes numéricos e rótulos ambíguos em domínios diferentes ficam de fora da
-  publicação confiável. As demais linhas seguem. Duas linhas para o mesmo
-  nome completo continuam invalidando a resposta, pois não há como atribuir
-  as chaves com segurança. A lista sintética e o Android podem exibir mais linhas.
+- Nomes numéricos e homônimos em domínios diferentes são publicados, cada um
+  pelo DNS completo. O mesmo DNS repetido vira uma linha que não conecta e não
+  publica chave. As demais linhas seguem. Ver **Identidade da Máquina**.
 - P3-4 exige **UUID novo a cada abertura de janela**. Nunca usar o identificador
   persistente da cena do iOS. O ator conserva os identificadores encerrados até
   o fim do processo para impedir que tentativas atrasadas reabram a janela.
@@ -496,7 +498,7 @@ sem oferecer promoção.
 
 A retirada da época revoga as tentativas, mas não conclui a remoção dos pins.
 Se a gravação de uma rotação falhou, o bloqueio permanece mesmo após readicionar
-o nome. Até a limpeza atômica dos pins pela remoção completa, só uma publicação
+o nome. Antes da remoção completa, que limpa os pins, só uma publicação
 válida pode resolver a rotação. Uma chave retirada não volta a valer porque
 mudou a época.
 
@@ -509,8 +511,8 @@ mudou a época.
   entregar `declined` a quem esperava em outra janela.
 - **P3-2.** Interromper a criação inicial do cadastro pode deixar a pasta
   temporária. A leitura ignora o resíduo. A limpeza ainda está pendente.
-- **P3-3.** Dois nomes completos com o mesmo rótulo saem da lista confiável sem
-  indicação individual. A decisão de apresentação fica para a lista integrada.
+- **P3-3.** Resolvido. Homônimos são Máquinas separadas, com o rótulo curto de
+  `MachineListState.names(sessions:)`.
 - **N3.** A releitura do cache durante a busca pode fazer as linhas reaparecerem
   e sumirem de novo após `unavailableNow` ou `corrupt`. A integração com a tela
   deve decidir o que mostrar durante essa transição.
@@ -573,7 +575,8 @@ grava somente marcadores sintéticos. Nem ela nem `TrustMemory` entram no produt
    `protectedDataDidChange()` ao desbloquear ou mudar o armazenamento para
    reler e publicar a transição, sem sondagem periódica. `damaged(.trust)`
    usa o texto de 11.3. `damaged(.trustAndRegistrations)` usa o de 16.1,
-   mesmo quando só o cadastro está danificado.
+   mesmo quando só o cadastro está danificado. Com a lista das adicionadas
+   também danificada, esse texto não promete as Máquinas.
 2. Cadastro ausente só permite a primeira época se não houver pasta marcada,
    marca ou registro de confiança, Máquina manual ou rascunho. Erro ao verificar
    um vestígio impede criação. Arquivo ausente na pasta, bytes inválidos,
@@ -589,8 +592,8 @@ grava somente marcadores sintéticos. Nem ela nem `TrustMemory` entram no produt
    nova confirmação. Nunca dizer que nada mudou após uma falha parcial.
 4. Redefinir só a confiança mantém o cadastro e a revisão das visitas.
    **Exceção a R03 e ao critério 4**. Se o cadastro está danificado, a
-   confirmação conjunta é a única outra forma de mudar épocas além de remover
-   e readicionar. Sob a mesma exclusão da leitura final, revogar tentativas,
+   confirmação conjunta muda todas as épocas. Fora dela, só mudam a remoção
+   completa e a troca confirmada por outro aparelho. Sob a mesma exclusão da leitura final, revogar tentativas,
    bilhetes e autorizações, copiar os bytes legíveis, apagar o cache, aguardar
    a confiança vazia durável e trocar atomicamente o cadastro por um dicionário
    vazio válido. A época nasce só no primeiro uso seguinte. Até a troca final
@@ -611,8 +614,9 @@ grava somente marcadores sintéticos. Nem ela nem `TrustMemory` entram no produt
 ### Contrato com Drafts, Salvar, Editor e Remover · P-128 e T37
 
 7. Antes de reservar e antes de publicar, Drafts e Salvar procuram tentativas
-   incertas de todas as épocas pelo nome da Máquina e caminho original ou destino
-   resolvido, inclusive por alias. Uma pendência impede o envio só daquele
+   incertas de todas as épocas pela Máquina (mesmo nome, mesmo ID do nó ou, sem ID
+   em um dos lados, qualquer chave aceita) e caminho original ou destino resolvido,
+   inclusive por alias. Uma pendência impede o envio só daquele
    arquivo. Se o próprio registro for ilegível e não revelar o destino, esse
    bloqueio não consegue identificar o arquivo. É o risco aceito.
 8. Não apagar nem religar rascunhos. Drafts lista os de épocas anteriores
@@ -631,8 +635,8 @@ grava somente marcadores sintéticos. Nem ela nem `TrustMemory` entram no produt
     rascunho e registrando o resultado de envio anterior, sem iniciar outro.
     Orientar a copiar e reabrir Arquivos.
 12. Remover mantém os registros das outras épocas no bloco **Continua neste
-    aparelho**. O código dos itens 7 a 12 e as provas integradas de G22, G23,
-    H11 e T28 pertencem às fatias consumidoras.
+    aparelho**. O código dos itens 7 a 9 e 12 está em Drafts. As provas integradas
+    de G22, G23, H11 e T28 pertencem às fatias consumidoras.
 
 ### Provas da parte B · Linux, Swift 6.2.4
 
@@ -689,9 +693,8 @@ de `16-cadastro-danificado.md`.
 - A4. Uma única composição fornece o cache removível ao ator de confiança.
   `MachineStores` usa o mesmo controle. A remoção e a troca de geração são
   exclusivas com a publicação da resposta. O cache é limpo antes da confiança,
-  mesmo na redefinição simples. Se isso falhar, confirmar de novo. Quando
-  `recoveryStates()` passar de problema a disponível, a composição da lista
-  inicia outra busca com `refresh()`. A VPN desligada não recupera linhas
+  mesmo na redefinição simples. Se isso falhar, confirmar de novo. Se a busca for descartada, o próprio ator refaz a consulta uma vez
+  para as janelas ativas. Sem janela, a próxima assinatura começa a busca. A VPN desligada não recupera linhas
   esquecidas. Nenhuma lista em cache autoriza login.
 - A5. A abertura seguinte ou a ação explícita
   `protectedDataDidChange(retry: true)` pode confirmar a mesma falha de
@@ -735,17 +738,25 @@ pasta e serviço próprios.
 
 **Bloqueado.** Antes do primeiro desbloqueio nada é lido, criado nem chamado de dano.
 `recoveryStatus()` diz `unavailableNow`, a lista diz que não leu as Máquinas adicionadas
-e adicionar é recusado. Quando o problema passa, `DeviceEvents` chama `refresh()` da
-lista uma vez (A4).
+e adicionar é recusado. Para a tela, `DeviceEvents.locked` é um estado próprio: a última
+tela fica como estava e `problem` guarda a última resposta com o aparelho desbloqueado.
+Quando o problema passa, `DeviceEvents` chama `refresh()` da
+lista uma vez (A4). Se outro problema continua, a lista íntegra volta a aparecer
+abaixo dele.
 
 **Sem migração.** O app nunca foi publicado nem entregue. Os builds de desenvolvimento
 gravavam sem cifra `Preferences/manual` e `registrations/epochs`. Nada converte, lê ou
-apaga esses arquivos. Sem a marca `installation`, qualquer um deles conta como vestígio
-anterior (item 2 abaixo) e o app cai no dano já previsto: a lista diz que não foi possível
+apaga esses arquivos. Qualquer um deles conta como dano até a pessoa redefinir a confiança,
+também quando um build antigo roda depois deste. A redefinição guarda em `previous` só o
+número, o tamanho e a data da última mudança de cada arquivo que existia, também dos que
+estão dentro da pasta `registrations`, estes com o caminho relativo a ela. Essa data é a do
+sistema, que nenhum app consegue restaurar. Um arquivo novo ou alterado volta a ser avisado.
+A marca só é comparada por inteiro. A de um build anterior, sem os caminhos e com outra data,
+não coincide com a nova e pede a confirmação mais uma vez. Enquanto isso o app cai no dano já previsto: a lista diz que não foi possível
 ler as Máquinas adicionadas e que elas não foram apagadas, e adicionar é recusado. O
 cadastro fica `unavailableNow` na primeira leitura e `damaged(.trustAndRegistrations)` depois
-de Tentar de novo ou de reabrir (A5). A saída é Redefinir confiança, que ainda não tem
-tela, ou reinstalar. `Preferences/cache` desses builds é só ignorado, porque o cache se refaz.
+de Tentar de novo ou de reabrir (A5). A saída é Redefinir confiança
+ou reinstalar. `Preferences/cache` desses builds é só ignorado, porque o cache se refaz.
 
 ### Identidade e autoridade
 
@@ -794,13 +805,64 @@ tela, ou reinstalar. `Preferences/cache` desses builds é só ignorado, porque o
    UUID se houver um arquivo de rascunho.
 6. A composição repassa a disponibilidade dos dados protegidos, as mudanças de
    armazenamento e a volta da cena a `protectedDataDidChange()`. Apenas o toque
-   em Tentar de novo, no aviso das Máquinas adicionadas, chama `DeviceEvents.retry()`. Não encerrar Sessões
-   abertas nem sondar periodicamente. Não há outra tela para este item.
+   em Tentar de novo chama `DeviceEvents.retry()`. O botão aparece nos avisos de
+   armazenamento, de identidades e das Máquinas adicionadas. Não encerrar Sessões
+   abertas nem sondar periodicamente. Cada evento faz uma conferência
+   da confiança, que lê o arquivo uma vez, ou duas se ainda não há cadastro: a
+   ausência do cadastro só é aceita sem vestígio de confiança. O que ela anuncia depois é mostrado sem ler de novo. Só o
+   primeiro evento depois de abrir ou de desbloquear pode conferir mais uma vez, se a
+   confiança anunciar algo enquanto ele lê, e o primeiro de todos também confere ao
+   começar a ouvi-la.
 7. O aviso das Máquinas adicionadas só oferece adicioná-las de novo quando a
-   lista está danificada e `recoveryStatus().problem` é nulo
-   (`PreferenceFiles.canReplaceManual`). Com a confiança ou o cadastro ilegíveis,
-   ou o aparelho bloqueado, a gravação seria recusada: o aviso só diz que elas
-   não foram apagadas e oferece Tentar de novo.
+   lista está danificada e `recoveryStatus().problem` é nulo. Com a confiança ou
+   o cadastro ilegíveis, com a lista sem leitura agora ou com o aparelho
+   bloqueado, a gravação seria recusada. Pela mesma regra (`AddedNotice.canAdd`)
+   o "+" fica desabilitado e o convite da lista vazia some.
+8. A pasta protegida só conta como pronta depois de receber a proteção e de a
+   pasta de cima ser sincronizada. Encontrá-la no disco não prova nenhuma das
+   duas. Uma falha no meio repete os dois passos na próxima tentativa, e cada
+   processo os refaz uma vez.
+9. `DeviceEvents` termina toda releitura com o aparelho desbloqueado em
+   `reread()` da lista, ou em `refresh()` quando algo estava impedido. `reread()`
+   republica as Máquinas adicionadas e só consulta de novo se o cache mudou de
+   revisão, como depois de uma redefinição que nenhum evento viu.
+10. O aparelho pode bloquear no meio de uma gravação. `DeviceStorage` confere o
+    desbloqueio logo antes de cada troca de arquivo e, se ele bloqueou, nada muda.
+    Uma lista lida durante o bloqueio não aparece depois dele: até a primeira
+    leitura completa, a janela fica com o que tinha (`DeviceEvents.holds`).
+11. Uma marca `never` ao lado de um registro de confiança é dano. A redefinição
+    só troca essa marca depois de publicar a confiança nova. Interrompida antes,
+    continua dano e nunca volta às identidades antigas.
+12. A evidência que a pessoa aprova inclui os arquivos em claro de um build
+    anterior. Outro que apareça antes da gravação exige nova pergunta.
+    `DeviceStorage` confere de novo ao gravar: se eles mudaram depois da última
+    leitura, lança `TrustError.stale` sem trocar a confiança, e a tela pergunta
+    outra vez. Compara ao começar e logo antes da troca. O que mudar depois disso
+    não fica marcado como visto e volta a ser avisado. A lista
+    guardada e, na redefinição só da confiança, os IDs dos nós já podem ter saído: a
+    próxima consulta os refaz.
+13. A pergunta só promete os rascunhos se todos podem ser abertos agora
+    (`DraftStore.allReadable`). A conferência só lê: não cria chave nem geração.
+    Com a pasta vazia, não consulta chaves. Um `draft-ledger` com 256 gerações ou
+    mais é dano (`DraftLedger.limit`): cada número é uma chave perdida.
+14. A pergunta pertence à janela, e não à tela que a mostra. Girar ou
+    redimensionar troca uma tela por outra em qualquer ordem, uma ou mais vezes.
+    Só responde não por conta própria depois de meio segundo seguido sem tela.
+    Quando uma tela troca, a pergunta aberta é mostrada de novo na que ficou.
+
+15. A trava de `DeviceStorage` pode esperar o disco. Só a esperam as filas de
+    `TrustStore`, `MachineList` e `DraftStore`, a de `ProtectedFolder` e a de
+    `DiskDesk`, que faz a separação quando não há `DraftStore` aberto. Nenhuma fila é chamada com a trava na mão.
+    A preparação da pasta também tem a sua fila, a de `ProtectedFolder`: a tela
+    fica livre, `DeviceEvents.start()` espera por ela e um bloqueio no meio
+    descarta a resposta. Só `drafts()` e `hasDrafts()` ficam fora, porque são
+    síncronos: quem os chamar não pode estar na principal nem numa tarefa. Uma tela
+    ou tarefa usa `apart(_:)`, que espera na fila de `DiskDesk`. Provas:
+    `aSlowSeparationLeavesTheRestOfTheAppRunning`,
+    `aSlowProtectedFolderLeavesTheRestOfTheAppRunning`,
+    `readingForRemoverLeavesTheRestOfTheAppRunning` e
+    `theQueuesShareTheStorageWithoutStopping`, também com um e dois núcleos, e
+    `SlowDeviceTests` no app.
 
 ### Provas e limites
 
@@ -882,3 +944,377 @@ Não usar esses testes como prova de login ou paridade de tela.
 | 91 P2-2 a P2-4 | `oldReadMarkerCannotPromoteIsolatedFailure`, `interruptedMarkerDeletionDoesNotCountAsFailure`, `consentCannotMoveDifferentUnreadableOriginal` e `successfulResetReleasesOnlySeed` sem falha |
 | 88 P3-2 e P3-3 | `recoveryIsPublicOnlyForSavedKeyAfterAutomaticConflict`, `savedAutomaticConflictStillOffersIndependentConfirmation` e `orphanFailureHasOneVisibleReason` |
 | 91 P3-2, P3-3 e P3-5 | `resetDefeatsCacheAndSuspendedAnswer`, `quarantinePointerSurvivesFailedDirectoryBarrier` e `interruptedWriteCleansOnlyOwnStaging` |
+
+## Proteção no aparelho, rodada 3 · P-013, P-019, P-043, P-044, P-126 a P-128
+
+### Ordem, escopo e textos para a tela
+
+Uma pergunta por vez. O primeiro passo é recuperar a confiança ou o cadastro.
+Só Adicionar máquina oferece substituir a lista manual. Só abrir um arquivo ou
+os rascunhos guardados oferece separar os antigos. Cancelar termina aquela ação.
+Nenhuma confirmação inicia a próxima. Esta rodada entrega os estados e as ações
+da composição. PP1 a PP6 são verificações das telas.
+
+1. `requestReset` entrega `ResetQuestion` com alcance, `manual` e `drafts`.
+   Cada registro pode estar íntegro, sem leitura agora ou danificado. Uma
+   mudança de estado no toque ou na gravação invalida a autorização. Reler e
+   perguntar de novo. O dano comprovado da lista conta como vestígio presente.
+   Se a pasta do cadastro sumiu e não foi possível ler um vestígio, vale A5
+   somente para decidir sobre o cadastro. Essa espera nunca autoriza substituir
+   a lista ou separar rascunhos. Com o cadastro presente, falhas dos outros
+   dois registros não impedem redefinir a confiança.
+2. Na pergunta, substituir a promessa sobre Máquinas manuais por “As opções
+   continuam. A lista das máquinas que você adicionou já está ilegível e não
+   muda agora.” ou “As opções continuam. A lista das máquinas que você
+   adicionou não pôde ser lida agora e não muda.” Com a lista ilegível, usar
+   “e as que adicionar de novo à mão”. Com rascunhos indisponíveis ou
+   danificados, dizer “Pode haver textos não salvos que não abrem agora. Nenhum
+   é apagado.”
+3. Observar `DeviceEvents.shared.preparation`. Manter a última tela
+   durante o bloqueio. Uma tentativa ativa e desbloqueada pode produzir “O
+   Tailterm não conseguiu preparar o armazenamento”. Só ENOSPC ou o erro
+   equivalente do Cocoa dão “Falta espaço neste aparelho. Libere espaço e tente
+   de novo.” Nos demais casos, “Suas máquinas não podem ser lidas agora. Se
+   continuar, bloqueie e desbloqueie o aparelho.” Oferecer Tentar de novo
+   (`retry()`). Desbloquear e voltar ao app também tentam. Não oferecer
+   redefinição, exibir caminho nem registrar a mensagem do sistema.
+4. Com `manualCondition == .unavailableNow`, mostrar “Não foi possível ler as
+   máquinas que você adicionou” e “Elas não foram apagadas.” com Tentar de
+   novo. Dano comprovado exige perda da chave entre duas leituras protegidas,
+   falha de autenticação, arquivo curto ou conteúdo autenticado inválido.
+   Mostrar “A lista das máquinas que você adicionou está ilegível” e “Para
+   usá-las, adicione-as de novo.” com Adicionar máquina. Se a confiança ou o
+   cadastro também estiverem danificados, usar “Primeiro, redefina a confiança.”
+   sem ação.
+5. Usar `addManual(_:confirm:)`. Perguntar “Substituir a lista ilegível?” e
+   “O Tailterm não consegue mais ler as máquinas que você tinha adicionado.
+   A nova lista começa com {máquina}.” com Cancelar e Substituir. A composição
+   relê o original, guarda seus bytes cifrados em `manual-recovery` e publica a
+   lista já com a Máquina registrada. Não instala lista vazia. A autorização
+   não serve para outra janela ou outro conteúdo.
+6. A marca “gravando” nunca publica confiança. A troca de `trust` é o ponto de
+   publicação. Na adição manual, uma barreira pendente apenas no cadastro
+   significa que a lista não mudou. Só depois de trocar a lista,
+   `DurableFile.Failure.published` pede “Falta concluir a gravação” e
+   “{máquina} pode já estar na lista. Tente de novo para confirmar.” Manter o
+   campo digitado e oferecer Tentar de novo e Fechar. Com esse nome no campo,
+   Cancelar e arrastar a folha fecham sem perguntar, porque ele pode já estar
+   salvo. Com outro nome, a pergunta continua.
+   Se outra janela concluir a gravação, o aviso some da folha aberta, e fechar
+   com um nome que já está na lista não pergunta
+   (`aWriteFinishedInAnotherWindowEndsTheWarning`).
+   Se a lista passou a ser outra, sem esse nome, vale o que se vê nela. Enquanto o
+   nome puder estar lá, uma nova falha continua a dizer “Falta concluir a
+   gravação”. Cancelar a troca da lista ilegível devolve o foco ao campo. Repetir sincroniza a
+   pasta antes de confirmar o nome presente, sem duplicação. A lista lembra
+   os nomes pendentes (`isListed`), então vale redigitar, fechar a folha ou usar
+   outra janela. Se outra janela trocou a lista ilegível antes, mostrar “A lista
+   mudou enquanto você editava” e “Nada foi substituído. Tente de novo para
+   adicionar {máquina}.” só com Tentar de novo, sem apagar o nome. Os três
+   avisos rolam até ficar à vista, sem abrir o teclado, e o título recebe o foco
+   do VoiceOver depois que o alerta sai da tela. A ordem de leitura do VoiceOver
+   ainda precisa de um aparelho.
+7. Uma resposta anterior à redefinição mantém “Buscando a lista de máquinas…”
+   até a nova resposta ou até o motivo de falha já previsto. Só consulta
+   válida sem linhas dá “Nenhuma máquina ainda”.
+
+8. Se a pasta `registrations` sumir com a lista manual válida, nada pode ser
+   adicionado e a tela oferece Redefinir confiança. A redefinição cria um
+   cadastro novo e não toca no arquivo da lista. As Máquinas continuam lá e
+   perguntam a identidade de novo.
+
+**Roteiro do aparelho.** Pendente, só um aparelho prova:
+
+1. No iPad, com o aviso de dano na tela, girar e tocar em Redefinir confiança.
+   A pergunta abre. Repetir ao redimensionar a janela.
+2. Girar o iPad com a pergunta aberta, uma vez e depois duas vezes seguidas. Ela
+   volta sozinha, e Cancelar e Redefinir confiança respondem.
+3. Ao adicionar com a lista ilegível, o VoiceOver lê o título do aviso depois que
+   o alerta fecha, e de novo se a tentativa seguinte falhar.
+4. Com a gravação pendente, arrastar a folha para baixo fecha sem perguntar.
+5. Com VoiceOver, "Essa máquina já está na lista." é lido por inteiro, mesmo com
+   o foco voltando ao campo.
+
+### Mapa dos testes e mutações
+
+| Critério | Teste ou verificação |
+| --- | --- |
+| Telas 11.3, 19.1–19.3 e 19.6 | `oneProblemAtATimeAndOnlyDamageOffersTheReset`, `theNoticePromisesOnlyWhatCanBeRead`, `theQuestionNeverPromisesWhatCannotBeRead`, `declinedFailedAndChangedResets`, `anUnfinishedWriteIsNotTheSameAsNone` e `ProtectionUITests` |
+| Uma só recuperação da lista manual | `onlyAReadableRegistryLetsTheListBeReplaced`, `aLockedDeviceIsUnavailableAndNeverDamaged`, `examplesOfTheNotices` |
+| Cadastro ausente, lista válida | `losingTheRegistrationsKeepsTheAddedMachines` |
+| P2-1 | `markerIsNeverATrustPublication` nas quatro operações e `encryptedTrustContract` com a primeira Seed no simulador |
+| PR1–PR5, P2-2 | `resetQuestionRechecksBothNeighbours`, `damagedManualIsEvidenceAndResetLeavesItAlone` |
+| PR6, PR13–PR15, P2-7 | `interruptedSeparationPreservesEveryByte`, `listingFailureNeverGrantsSeparation` |
+| PR7–PR9, P2-5, P3-8 | `startupWaitsForActiveUnlockAndPublishesRecovery`, `startupRetriesOnlyOnAvailableEvents` |
+| PR10–PR12 | `manualDamageRequiresProofAndPreservesOriginal`, `secondWindowCannotReplaceFirstAnswer`, `recoverOnlyDamagedManualFile` |
+| PR16–PR18, P2-3 | `oneDraftWriterForTwoWindows`, `openingAnotherWindowKeepsActiveDraftStaging`, `editorMovesToFreshWriterAndKeepsKnownUncertainty`. Risco aceito e ações do Editor em [Drafts](../Drafts/README.md) |
+| PR19, P2-6 | `discardedSearchRestartsInNewWindow`, `activeWindowRefreshesOnceAfterReset` |
+| PR20–PR21, P3-9 | `registrationOnlyPublicationDoesNotReportNewName`, `manualRetryMustCompleteBarrier` |
+| Parecer do 95, 1 | `oneProblemAtATimeAndOnlyDamageOffersTheReset` |
+| Parecer do 95, 2 e 7 | `addingNeverHidesOtherDamage` |
+| Parecer do 95, 3 | `manualRetryMustCompleteBarrier`, `publishedReplacementReachesTheWindow` |
+| Parecer do 95, 4 | `anUnfinishedFolderIsFinishedByTheNextAttempt` |
+| Parecer do 95, 5 e 13 | `unlockingShowsAnIntactListBelowTheDamage`, `tryingAgainReadsTheTrust`, `onlyTryingAgainConfirmsUnreadableRegistrations`, `lockingDuringAReadingIsNotAProblem` |
+| Parecer do 95, 6 | `filesOfALaterDevelopmentBuildAreNoticedToo` |
+| Parecer do 95, 8 | `markerIsNeverATrustPublication`, `encryptedTrustContract` |
+| Parecer do 95, 9 | `rereadAsksAgainAfterAnUnseenReset` |
+| Parecer do 102, 1 | `aClosedWindowIsNeverAsked` |
+| Parecer do 102, 2 | `aStorageThatComesAndGoesIsNotReadForever` |
+| Parecer do 102, 3 | `aListFromTheLockIsNotShownAfterUnlocking`, `lockingDuringAReadingIsNotAProblem` |
+| Parecer do 102, 4 | `lockingInTheMiddleOfAWriteChangesNothing` |
+| Parecer do 102, 5 | `declinedFailedAndChangedResets` |
+| Parecer do 102, 6 | `editingDoesNotTurnAnUnfinishedAdditionIntoADuplicate` |
+| Parecer do 102, 7 | `aConflictKeepsTheTypedName`, `ManualNoticeUITests` |
+| Parecer do 102, 8 | `theQuestionNoticesAFolderOfDraftsThatDoesNotOpen` |
+| Parecer do 102, 9 | `addedMachinesStayApartFromWhatAQueryReports` |
+| Parecer do 102, 10 | `aReadingAcrossTheResetForgetsTheRows` |
+| Parecer do 102, 11 | `anInterruptedResetNeverBringsTheOldIdentitiesBack` |
+| Parecer do 102, 12 | `aLaterFileNeedsItsOwnAnswer` |
+| Parecer do 102, 13 | `finishingASeparationTellsTheOtherWindows` |
+| Parecer do 102, 14 | `aRefusedResumeLeavesTheFirstWindowAlone` |
+| Parecer do 102, 15 | cenário `draft-protection` de `test-ci.sh` |
+| Segundo parecer do 102, 1 e 2 | `aConflictKeepsTheTypedName`, `editingDoesNotTurnAnUnfinishedAdditionIntoADuplicate`, `ManualNoticeUITests` |
+| Segundo parecer do 102, 4 | `turningTheDeviceNeverRefusesTheReset`, `ProtectionUITests` |
+| Segundo parecer do 102, 5 | `aFileThatComesDuringTheResetNeedsItsOwnAnswer` |
+| Segundo parecer do 102, 6 | `rewritingAnOldFileNeedsItsOwnAnswer` |
+| Segundo parecer do 102, 7 | `theQuestionNeverPromisesAnUnreadableDraft` |
+| Segundo parecer do 102, 8 | `eachEventReadsTheTrustOnce` |
+| Segundo parecer do 102, 9 | `editingDoesNotTurnAnUnfinishedAdditionIntoADuplicate` |
+| Terceiro parecer do 102, 1 | `onlyAContinuousAbsenceAnswersNo`, `theOpenQuestionComesBackAfterTurning`, `ProtectionUITests` |
+| Terceiro parecer do 102, 2 | `aFileThatComesDuringTheWriteNeedsItsOwnAnswer` |
+| Terceiro parecer do 102, 3 e 6 | `whatIsKnownOfAnUnfinishedNameFollowsTheList` |
+| Terceiro parecer do 102, 4 | `anAnomalousLedgerDoesNotHoldTheStorage` |
+| Terceiro parecer do 102, 7 | `theQuestionNeverPromisesWhatCannotBeRead` |
+| Terceiro parecer do 102, 8 | `whatIsKnownOfAnUnfinishedNameFollowsTheList`, `ManualNoticeUITests` |
+| Quarto parecer do 102, 1 | `theLastGenerationIsNeverSpent`, `theLastGenerationKeepsTheGoodTexts` |
+| Quarto parecer do 102, 2 | `aReplacementInAnotherWindowGivesTheTextBack` |
+| Quarto parecer do 102, 3 | `aSecondSheetKnowsTheUnfinishedName` |
+| Design do 102: maior texto do sistema e cor da ação | `testOtherStatesAndSizes`, `testResetKeepsTheAddedMachines` |
+| P2-4 | `pendingRegistrationBarrierRevokesOldOpenings` para barreira e revogação em mutações separadas, `failedReadMarkerInvalidationBlocksUse`, `concurrentReplacementKeepsActiveStaging` |
+| P3-1, P3-2, P3-4, P3-7 | `successfulFileReadInvalidatesMarkerEvenWhenKeyIsBusy`, `deviceDraftCompositionReopensWithoutCache`, `firstRegistrationReapsOnlyItsReservedStage`, `firstRereadFailureDoesNotStrandAutomaticConflict` |
+| P3-3, P3-6 | `ios/Scripts/test-ci.sh` injeta cada marcador de teste no binário sintético. As seções anteriores descrevem a autenticação de produção. |
+
+Em Linux, definir TMPDIR em uma pasta privada no disco e executar
+`python3 contracts/Machines/mutations.py Machines` e o mesmo comando com
+`Drafts`. A cópia isolada compila uma vez por pacote. Cada processo habilita
+um único defeito. Controles antes e depois exigem sucesso. Erro de compilação,
+ausência de teste e estouro de tempo não contam como detecção.
+
+**Limites.** P3-1, se o sistema recusar inclusive a invalidação da marca de
+leitura, o uso fica bloqueado e uma abertura fria pode reencontrar a marca
+antiga. P3-4, só a pasta temporária com sufixo reservado é recolhida. Não é
+seguro apagar um UUID avulso do formato anterior. P3-5 fica para a decisão de
+migração de formato e volta de versão. A confiança autentica o UUID, os
+registros locais autenticam a finalidade com chaves distintas. A troca de
+marca por redefinição não invalida arquivos locais autênticos antigos.
+Uma versão futura pode parecer dano a uma anterior. Não há proteção contra
+reposição de um arquivo antigo autêntico. O simulador não comprova bloqueio,
+proteção efetiva, backup, reinstalação, perda de energia ou comportamento do
+Keychain em aparelho físico.
+
+## Identidade da Máquina
+
+Vale a decisão de identidade, revisões 5 e 6 (regras 1 a 13). Onde uma seção anterior falar em
+nome normalizado pelo primeiro rótulo, vale esta.
+
+**Forma canônica.** `Directory.CanonicalName` é a única. Só ASCII, minúsculas, sem o ponto final. Um DNS
+completo termina em `.ts.net`, um nome curto não tem ponto, um endereço é um IPv4 da tailnet. `MachineID`
+só nasce dela, na consulta, no cadastro manual e nas Seeds. Confiança, Opções, Recentes, rascunhos e
+cache usam o `MachineID` inteiro. Nome curto, IP e DNS completo digitados são entradas separadas, sem
+cópia de confiança. O nome curto serve só para mostrar.
+
+**Linhas.** `Machine.id == nil` é uma linha que não conecta e não tem Opções nem Recentes. `problem` dá o
+motivo (`.invalidName`, `.repeated`). Um nome que só erra nas pontas, como um espaço, conta como repetição do certo e,
+sozinho, continua inválido. O `rowID` é a posição estável. `MachineListState.nameless` conta as sem nome
+legível. `names(sessions:)` diz se há repetição, dá o rótulo curto e, em `named(_:)`, as que já têm o nome.
+
+**ID do nó.** Entra no cadastro só quando uma Seed confirmada publica a chave vigente, e só depois de a chave estar gravada. Dois IDs para a mesma
+época anulam a evidência. O ID sai do cadastro antes da chave com que veio, na remoção e na redefinição só da confiança
+(`aNodeNeverOutlivesItsKey`). O ID nunca dispensa pergunta nem autoriza conexão. Ele só decide se a troca
+confirmada conserva a época e reconhece um envio feito com outro nome.
+
+**Vínculo da Seed.** `TrustSnapshot.links` liga a Seed digitada pelo nome curto ao DNS completo quando
+**outra** Seed confirmada publica, para uma única linha com esse nome, a chave que a pessoa confirmou
+nela. `Self` não vincula. A publicação da outra passa a valer também para o nome curto, e R04 o libera.
+Um vínculo novo encerra a busca em andamento, também a que ainda não mostrou a chave da Seed, e renova o cache.
+
+**Troca.** `requestReplacement(_:drafts:ask:)` entrega `keepsEpoch`, `hasOptions` e `hasDrafts`.
+`replaceIdentity(_:drafts:)` recusa com `stale` se algo mudou. Uma única gravação do registro decide.
+Com outro ID, ou sem ID, ela leva a sucessão da época, e `Settlement` zera as Opções e muda a época antes
+de qualquer leitura seguinte, no mesmo processo ou no próximo. Quem lê Opções e épocas passa por ele. Quem lê
+durante a gravação vê tudo como antes e não encerra a troca.
+
+**O que foi lido para uma Máquina não serve à próxima.** `IdentityMark` acompanha cada linha da lista e cada
+`OptionsDraft`: diz qual máquina tinha o nome e quantas vezes ele mudou de mãos neste processo. Acesso passa a da linha
+a `begin(for:scene:as:)`, e uma linha lida antes da troca, ou sem marca, recebe `stale` em vez de entrar com o
+usuário da antiga. As linhas de `added` também a levam. `begin(for:scene:)`, sem marca, é só para nome que nenhuma
+linha mostrou, como o de uma Seed. `Target` não tem marca padrão: quem monta um a partir de uma linha passa a dela.
+Opções e marcas são lidas cada uma por si: com Opções ilegíveis a linha ainda abre e entra em Recentes, e
+`knowsOptions` falso diz que `loginUser` é só o padrão. A lista se relê em todo `.replaced`.
+Opções e Seeds abertas antes de outra janela salvar recebem `StorageFailure.stale`. Repetir nunca resolve: a tela
+diz que a lista ou as opções mudaram e oferece abrir as atuais. `.removed`, em `editOptions` e em `save`, diz que a
+Máquina saiu deste aparelho: nada é gravado para ela. Tirada só da lista manual, ela não saiu.
+
+**Remoção.** `MachineList.removal(of:)` diz o que a consulta disse da Máquina, quem respondeu e quando, e se ela é
+Seed (`SeedRole.names` são todos os nomes dela na lista de Seeds, `isOnlySeed` se não há outra Máquina ali).
+`isAllowed` só vale sem papel de Seed e com `.omitted`, `.neverReported` ou `.withoutIdentity`:
+
+| `presence` | Quando | Remover |
+| --- | --- | --- |
+| `.neverReported` | Só digitada, nenhuma consulta a citou | sim |
+| `.omitted` | A última resposta completa de Seed confirmada não a citou | sim |
+| `.withoutIdentity` | Essa resposta a citou sem chave SSH. A folha nunca diz que ela não apareceu | sim |
+| `.reported` | Uma resposta válida trouxe uma chave para ela desde então, de qualquer Seed, com ou sem linha. Ou a lista ainda mostra a linha, como `Self` sem chave | não |
+| `.unknown` | Falta uma resposta completa de Seed confirmada. Só cabe Tirar da lista manual | não |
+
+`Peer` de tipo inválido, com uma entrada que não é objeto ou com uma Máquina sem nome legível, não é resposta
+completa, nem a que traz um `BackendState` diferente do texto `Running`. O nome de `Self` não conta: é quem respondeu. `removeManualMark(_:)` tira só
+a marca que a folha mostrou. `remove(_:drafts:beginning:)` confere tudo, espera `drafts`, confere tudo outra vez e
+apaga Opções e Recentes. Depois marca o nome como removido, tira pins e vínculos, encerra a época e, por último, tira a
+marca manual. Conferir e apagar é um passo só, sem espera e sem gravação de outra janela no meio. A chave antiga nunca
+serve a uma época nova. Interrompida, a Máquina continua na lista e basta remover de novo. O nome fica marcado como
+removido. Até um toque ou uma Seed confirmada, chave de Seed não confirmada não é aceita nele.
+
+`TrustError.stale` diz sempre que nada além dos rascunhos foi apagado. Se `drafts` não chegou a ser chamado, nada foi.
+Se foi, vale o que `removeAll` devolveu: esses textos já saíram. `beginning` roda antes da primeira mudança do resto e sob todas as travas: só anota. Chamar dali `currentEpoch`, a
+lista ou a confiança derruba o processo.
+
+Uma gravação que ficou sem confirmação (`DurableFile.Failure.published`) se conclui de dois jeitos: Tirar repete
+`removeManualMark` com a mesma folha, e Remover pede uma `removal(of:)` nova antes de repetir. Se a última resposta não
+pôde ser gravada, Remover também tira a Máquina da anterior, que ainda está no disco.
+
+**Quem é a Máquina.** `standing(of:)` dá época, ID e chaves aceitas da visita, e `roster()` dá as de todas as
+cadastradas e quais a lista mostra. `nil` é desconhecido, nunca vazio. São a entrada de Drafts. `isDisputed` diz que
+dois aparelhos usaram o nome com a mesma chave nesta época. Aí nenhuma verificação conclui sozinha. Salvar deve
+pedir um `standing(of:)` novo logo antes de `beginSave` e de `markPublishing`, sem reaproveitar um anterior.
+
+**Para as próximas fatias**
+
+- `MachineList.reopening` (PR) compara identidades em particular. Com esta base, basta igualdade de
+  `Machine.id`, e `TrustSnapshot.links` quando um dos lados é uma Seed por nome curto.
+- `ReplacementPrompt`, `Removal`, `MachineStanding` e `MachineRoster` não têm construtor público.
+- **Tentar de novo** (`ConnectionWindow.retry`) ainda procura a Máquina pelo nome curto e pode abrir a homônima.
+  A correção é do PR. É condição para ligar o login.
+- Se o tailnet mudar de nome, as Seeds curtas já vinculadas passam a discar o DNS antigo. É preciso cadastrar
+  uma pelo nome novo.
+- Um arquivo de épocas do formato antigo é dano. O app não foi publicado, então não há migração.
+- Um registro de confiança de versão anterior também fica ilegível e pede Redefinir uma vez. Nada é apagado antes do toque.
+
+| Critério | Provas |
+| --- | --- |
+| 3, 14 · marca manual e remoção | `theManualMarkGoesAloneAndNothingElse`, `onlyAConfirmedWholeAnswerShowsAnOmission`, `aSearchThatNamesItBeforeTheLastTouchCancels`, `aSeedLeavesTheSeedsFirst`, `interruptedRemovalIsFinishedByRemovingAgain` |
+| 4 · vínculo | `onlyAnotherConfirmedSeedWithTheSameKeyLinks`, `linkedSeedIsBlockedAndReleasedByTheOther`, `linkEndsTheSearchInProgress` |
+| 1 · Opções | `optionsOfAShortNameReachNoHomonym`. As do nome curto não passam a nenhuma homônima |
+| 5 · troca | `aReplacementStillToSynchronizeIsFinishedLater`, `optionsOfTheNewMachineSurviveAReset`, `resetAndOptionsDoNotWaitForEachOther`, `onlyTheSameNodeKeepsTheEpoch`, `interruptedReplacementIsAllBeforeOrAllAfter`, `nothingIsWrittenWhenWhatWasShownChanged`, `resetFinishesWhatAReplacementLeft` |
+| 8 · ID do nó | `onlyAConfirmedSeedVouchesForANode` |
+| 10 · nomes | `aRepeatedNameHasAShortLabelThatTellsItApart`, `withoutOneDifferentPartTheLabelIsTheWholeName` |
+| 13 · nome removido | `removalErasesAllAndAsksAgainAsFirstContact`, `aConfirmedSeedBringsTheKeyBack` |
+
+| Duas janelas | `twoWindowsFollowTheRules` (gerado, contra o modelo `Rules`), `readingOptionsDuringAReplacementDoesNotEndIt`, `aLateRemovalErasesNothingThatAnotherWindowMade`, `aRemovalStopsWhenAnythingShownChangesInTheWait`, `whatArrivesDuringTheErasingComesAfterIt` |
+| 11 · o que é informada | `namedWithoutAKeyIsNotInformed`, `anotherPresenceIsAChange`, `onlyAKeyOrAListedRowInforms` |
+
+### Lê, espera e depois grava ou apaga
+
+Todo ponto do pacote com essa forma, e o que o protege de uma janela atrasada.
+
+| Ponto | Espera | Proteção |
+| --- | --- | --- |
+| `TrustStore.remove` | `drafts` | Compara a folha inteira outra vez e apaga no mesmo passo: `mark`, `addition` e `sighting` distinguem o que saiu e voltou |
+| `removeManualMark` | A folha aberta | Só a adição manual que a folha mostrou, na mesma identidade |
+| `requestReplacement`, `replaceIdentity` | `drafts`, `ask` | Publicação, versão, época e prévia iguais. Grava sem suspender |
+| `Settlement` durante essa gravação | A gravação, em outra thread | `writing`: quem lê não encerra a troca. Opções salvas nesse instante são da máquina antiga e saem com ela |
+| `verifySeed` | Login, pergunta | Época, geração, versão dos pins e `search`, conferido ao entrar e depois da pergunta. Já encerrada ao entrar, a busca não grava a chave da Seed. Encerrada durante a pergunta, ainda grava a chave aceita da Seed perguntada, e só dela, mas não recebe bilhete |
+| `commit` | Consulta | Bilhete gasto uma vez, versão da Seed, ordem da resposta. Vínculo e remoção anulam os bilhetes |
+| `requestSeedConfirmation`, `requestIdentityConfirmation`, `acceptIfUnpinned` | Pergunta | Época, versão e chave conferidas depois da resposta. A remoção cancela a pergunta |
+| `requestReset`, `reset` | Pergunta | Mesma evidência e geração, sem suspender até a troca |
+| `MachineList.addManual`, `replaceManual` | Pergunta sobre a lista danificada | Mesma evidência do dano. `TypedNames` faz uma mudança por vez, qualquer que seja o ator |
+| `MachineList.save(OptionsDraft)`, `save(SeedDraft)` | A folha aberta | `IdentityMark` (só Opções) e o valor original. Outro valor salvo recusa. Conferir e gravar não se cruza com Remover |
+| `MachineList.opened` | O login | `IdentityMark` da linha tocada, que quem chama guarda e devolve |
+| `MachineList.refresh` | Consulta | `cache.revision` e cancelamento, sem suspender até publicar |
+| `begin(for:scene:as:)` | A lista na tela | `IdentityMark` da linha. Sem ela, recusa |
+| `DraftStore.inventory`, `removeAll` | A folha aberta e a vez no ator | Mesma época no cadastro e na folha. `removeAll` pergunta a época atual depois de ler a pasta e antes de cada registro |
+| `DraftStore.requestDiscard`, `discardSaved` | Pergunta | Mesmo conjunto, ou a mesma referência e um cadastro novo |
+| `DraftStore.store`, `discard`, `reconcile` | O editor aberto | Geração, revisão e referências. Gravam na época em que o texto foi escrito, nunca na nova |
+| `beginSave`, `markPublishing`, `finishSave`, `finishPrevious` | A visita | Época e chave do visitante e referência da cópia. As notas 15 a 18 abaixo são da fatia Salvar |
+
+As mutações de cada critério estão em `mutations.py`, com o número do critério no código.
+
+### Homônimas, retirar e remover na tela
+
+A decisão de cada tela fica em `ios/App/Machines`, sem SwiftUI, e os testes deste pacote a compilam por vínculo.
+A view só desenha. As mutações usam o número do HM. As provas de interface só rodam no CI.
+
+| HM | Decisão | Prova no Linux | Prova no simulador |
+| --- | --- | --- | --- |
+| HM1 a HM6, HM9 a HM11, HM13, HM14 | `MachineText`, `MachineNames` | `MachineTextTests`, `NamesTests` | `HomonymUITests` |
+| HM12 | `HomonymQuestion`, `AddMachine`, `EditingText`. O endereço se compara só com `tailnetAddresses`, e só com linha que conecta | `HomonymQuestionTests`, `theSheetsThatEditSayWhatToDo` | `testAddingARepeatedShortNameAsksFirst`, `testAddingAnAddressOfTheListAsksFirst`, `testANameOfDigitsNeedsTheRest` |
+| HM16 a HM18 | `MachineText.problem`, `MachineBrowser.Groups` | `MachineTextTests` | `testRowsThatDoNotConnectSayWhy` |
+| HM28 a HM32 | `MachineRemoval`, `RemovalText` | `MachineRemovalTests` | `RemovalUITests` |
+| 14.1 | `EditingText`, `SaveFeedback.change` | `aRemovedMachineTakesNoOptions`, `aChangeInAnotherWindowSaysWhereItWas` | `testOptionsOfAMachineThatLeftSaveNothing`, `testSeedRepairConflictKeepsDraftOrOpensCurrentList` |
+
+A linha sem a marca manual (`MachineRemoval.row`): `.stays` se a lista obtida a traz, `.leaves` se não, `.notOffered`
+se a consulta a informa sem oferecer conexão. Se ela sai com Opções editadas, a folha pergunta uma vez e Salvar ainda
+vale. HM32 cita só os nomes da lista de Seeds diferentes do nome da Máquina.
+
+`MachineRemoval` lê `Removal` e os rascunhos a cada mudança da lista e de novo depois do toque. Só apaga se o que a
+folha disse ainda vale. Dos textos compara as marcas (`DraftInventory.marks`), que mudam a cada gravação, e não a quantidade.
+O botão leva a revisão que estava na tela no toque, e `remove(_:)` não faz nada se ela já é outra: a pergunta nova fica.
+
+**`stale` em Remover.** É recusa por mudança, nunca falha. A tela relê e volta à pergunta, só com o que ainda existe, com
+nova espera e uma frase no topo:
+
+| `Change` | Quando | O que a frase diz |
+| --- | --- | --- |
+| `.afterPart` | A remoção passou dos textos (`beginning`), ou os rascunhos falharam no meio | "Parte do que havia dela pode já ter sido apagada." |
+| `.afterTexts`, com texto agora | Só os textos foram apagados, e o que há veio depois | "Os textos não salvos de antes já foram apagados, e há texto novo." |
+| `.afterTexts`, sem texto agora | Só os textos foram apagados | "Os textos não salvos já foram apagados." |
+| `.deciding` | Nada foi apagado | "Algo mudou enquanto você decidia. Confira de novo." |
+
+Se a leitura nova traz a Máquina informada, vale HM31. Se ela virou Seed, HM32, com a mesma parte da frase no topo. `.unfinished` fica só para falha, e
+Terminar remoção só apaga sem perguntar o que a folha já tinha mostrado (`Removal.isPart(of:)`). Fechada a folha, Opções relê
+o que está guardado, se nada estiver sendo editado (`reread`). Com a Máquina já removida, mostra Opções vazias.
+
+**Outra janela tirou a Máquina com a folha Remover aberta** (`.gone`, `afterGone(editing:)`). A folha Remover fecha antes de
+qualquer pergunta. Ao fechar Opções, o foco vai para a linha seguinte ou, sem ela, para o título da lista.
+
+| Edição em Opções | A outra janela | O que acontece |
+| --- | --- | --- |
+| Pendente | Removeu (`editOptions` devolve `removed`) | Alerta "{máquina} não está mais na lista", só com Fechar |
+| Pendente | Só tirou da lista manual | "Descartar as alterações?". Continuar editando ainda pode salvar |
+| Nenhuma | Qualquer das duas | Opções fecha, e o VoiceOver diz "{máquina} não está mais na lista" |
+
+Nos tamanhos de acessibilidade, só o botão que não muda nada (`Action.isSafe`) fica fixo na folha. O outro vem depois do texto.
+
+"Nada foi apagado." exige prova: nenhum rascunho nem gravação começou (`beginning`).
+`DurableFile.Failure.published` diz que só falta confirmar a saída da lista, e repetir sincroniza o arquivo mesmo
+sem o nome nele. Enquanto os rascunhos não puderem ser verificados, **Remover…** não aparece.
+
+**Falta ligar**
+
+- A verificação de envio (Editor sobre Access) e as telas de Rascunhos guardados e ilegíveis. Até lá, envio incerto
+  ou rascunho ilegível da Máquina troca **Remover…** pelo texto de 14.2, e a folha não cita Ajustes.
+- As Sessões do PR. A contagem usa `ConnectionScenes`, que conhece uma conexão por janela.
+- Sem tela: HM15 e HM26 (`savedDrafts`, `uncertainSaves`), HM19 a HM22 (`ReplacementPrompt`, `replaceIdentity`),
+  HM23 a HM25 e HM27 (`BlockingSave`), e a parte de HM33 em Rascunhos guardados.
+
+**Fonte de cada HM no pacote**
+
+| HM | Fonte no pacote |
+| --- | --- |
+| HM1 a HM11 | `magicDNSName`, `MachineNames`, `rowID`. Ordem estável já vem da lista |
+| HM12 | `MachineNames.named(_:)` antes de `addManual`, com o nome já normalizado por `ManualAddress` |
+| HM13, HM14 | Nada além da lista. A linha já é uma só, ou nova |
+| HM15, HM26, HM27, HM33 | `DraftStore.savedDrafts` ligado a `uncertainSaves` por `reference`. `chosenIn`, `blockedIn` e `roster.listed` também são fontes de HM26 e HM27. Escolha interrompida pode deixar uma cópia sem par: "Pode ter sido salvo", sem botão |
+| HM16 a HM18 | `problem`, `nameless` |
+| HM19 a HM22 | `ReplacementPrompt`, `replaceIdentity`, aviso `.replaced`. O aviso não diz se a época mudou nem se havia rascunhos: a faixa depende do `ReplacementPrompt` guardado pela janela que perguntou, e as outras mostram só título e Fechar. `hasDrafts` conta também registro sem texto ou ilegível |
+| HM23 a HM25, HM27 | `BlockingSave` |
+| HM28 a HM33 | `Removal`, `removeManualMark`, `remove`, `DraftStore.inventory`, `removeAll`, `RemovalRemainder`. Em `.unknown`, só Tirar da lista manual |
+
+### Para a fatia Salvar
+
+Notas 15 a 18 do parecer do PR, sem correção aqui:
+
+- `DraftStore.finishPrevious`: a escolha feita em B se perde se a de A parou no meio, e a pessoa escolhe de novo em B.
+- `chosenIn` ignora a época e pode incluir a própria Máquina. `blockedIn` ignora o destino e inclui Máquinas fora da lista.
+- Um ID do nó aprendido depois da reserva não entra na tentativa.
+- `finishSave`: uma escolha feita em outra Máquina invalida a resposta a caminho. Basta reler a tentativa e verificar de novo.

@@ -3,10 +3,10 @@ import Machines
 import Synchronization
 import Testing
 
-let first = MachineID("first")!
-let other = MachineID("other")!
-let desk = MachineID("desk")!
-let mac = MachineID("mac")!
+let first = MachineID("first.lab.ts.net")!
+let other = MachineID("other.lab.ts.net")!
+let desk = MachineID("desk.lab.ts.net")!
+let mac = MachineID("mac.lab.ts.net")!
 
 func ed(_ byte: UInt8) -> HostKeyBlob {
     HostKeyBlob([0, 0, 0, 11] + Array("ssh-ed25519".utf8) + [0, 0, 0, 32] + Array(repeating: byte, count: 32))!
@@ -17,7 +17,7 @@ func status(_ rows: [MachineID: [HostKeyBlob]], bad: [MachineID] = []) -> String
     var peers: [String: Any] = [:]
     for id in Set(rows.keys).union(bad) {
         let keys = (rows[id] ?? []).map { "\($0.algorithm) \(Data($0.bytes).base64EncodedString())" }
-        peers[id.name] = ["DNSName": "\(id.name).lab.ts.net.", "OS": "linux",
+        peers[id.name] = ["DNSName": "\(id.name).", "OS": "linux",
                           "sshHostKeys": keys + (bad.contains(id) ? ["broken"] : [])]
     }
     return String(decoding: try! JSONSerialization.data(withJSONObject: ["Self": [:], "Peer": peers]), as: UTF8.self)

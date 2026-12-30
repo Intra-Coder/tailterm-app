@@ -41,7 +41,7 @@ Se há uma edição posterior no diário, a gravação de 1 s verifica a cópia 
 
 Depois de uma publicação confirmada, a releitura local já adota a base, antes de comparar com a Máquina. A comparação com o hash enviado decide sozinha quando a tentativa terminou em recusa e a Máquina tem exatamente os bytes enviados. A edição posterior continua esses bytes e adota a versão lida, sem pergunta de conflito. Repetir a conferência após quedas não equivale a abandoná-la. `sentBytesOnMachineSettleRefusal` e `repeatedDropsKeepAttempt` cobrem os dois casos.
 
-A recriação usa uma distinção de `DraftStore.finishSave` no PR. A recusa deixa a edição no disco, a publicação consome o único registro da revisão enviada e o abandono é sinalizado separadamente. Para proteger a cópia recriada, o Editor usa o hash da tentativa marcada e a contagem dos bytes formatados da mesma revisão e base. Se a chave ocultou a tentativa ao receber `unknown`, o Editor calcula tamanho e hash a partir da edição imutável enviada nesta visita, desde que ainda corresponda à origem consumida. Não se usa o tamanho da edição posterior. Os segundos ficam desconhecidos até a leitura. A ausência no inventário não libera Salvar. Se a Máquina voltou ao conteúdo original, a divergência com a base de publicação exige conflito. Uma referência que não permite comprovar a revisão exige nova conferência.
+A recriação usa uma distinção de `DraftStore.finishSave`. A recusa deixa a edição no disco, a publicação consome o único registro da revisão enviada e o abandono é sinalizado separadamente. Para proteger a cópia recriada, o Editor usa o hash da tentativa marcada e a contagem dos bytes formatados da mesma revisão e base. Se a chave ocultou a tentativa ao receber `unknown`, o Editor calcula tamanho e hash a partir da edição imutável enviada nesta visita, desde que ainda corresponda à origem consumida. Não se usa o tamanho da edição posterior. Os segundos ficam desconhecidos até a leitura. A ausência no inventário não libera Salvar. Se a Máquina voltou ao conteúdo original, a divergência com a base de publicação exige conflito. Uma referência que não permite comprovar a revisão exige nova conferência.
 
 Do início ao retorno da confirmação de uma cópia guardada, `confirmingStoredCopy` indica somente leitura. A composição bloqueia a entrada e `replace` recusa a tecla sem enfileirá-la. Confirmar a memória mantém a edição disponível. A falha libera a entrada e mantém o texto para nova escolha.
 
@@ -73,7 +73,7 @@ Se o envio terminou sem resposta, o texto desfeito conta como edição posterior
 | Editor `loadDraft` → `reconcile` automático | Textos idênticos byte a byte e sem tentativa. Um exemplar fica, ainda sem posse. | `identicalCopies` |
 | Editor `submit` → Salvar → `beginSave`, `markPublishing` | A geração de `Possession`. Salvar exige `copies` vazio e nenhum erro local. Regravam o mesmo texto com a tentativa. | `newBlockBeforeSave`, `staleOpening` |
 | Drafts `finishSave` | Tentativa e prova da publicação. Só apaga a revisão enviada e publicada. Uma revisão posterior fica com a nova base. | `proofAndNewerEdit`, `noGhostAfterVerifiedSave` |
-| Drafts `finishNotSent`, `finishPrevious`, `clearShadows` | Tentativa exata. Só tiram a tentativa ou mudam a base, e o texto fica. O registro só sai se já não tinha texto. | `previousSettlesAllShadows`, `publishedShadowKeepsItsOwnBase` |
+| Drafts `finishNotSent`, `finishPrevious`, `clearShadows` | Tentativa exata. Só tiram a tentativa ou mudam a base, e o texto fica. O registro só sai se já não tinha texto. | `previousChoiceCoversAllShadows`, `publishedShadowKeepsItsOwnBase` |
 | Drafts `retireHiddenShadows` | Cria um comprovante novo e não altera cópia. | `tamperedReceiptIsIsolated` |
 | Drafts `discardSaved` | Referência exibida, com impressão digital dos bytes, conferida de novo após a confirmação. | `registrationReturnsDuringDiscard` |
 | Drafts `discardUnreadable` | Inventário ilegível exibido, igual antes e depois da confirmação. | `temporaryLossAndExactConsent`, `changedWhileAsking` |
@@ -83,7 +83,7 @@ Se o envio terminou sem resposta, o texto desfeito conta como edição posterior
 
 ### Segunda rodada do Editor
 
-Os números remetem aos pareceres finais dos PRs 86, 97 e 85.
+A tabela resume os pareceres finais sobre o Editor.
 
 | Ponto | Situação | Teste |
 |---|---|---|
@@ -101,7 +101,7 @@ Os números remetem aos pareceres finais dos PRs 86, 97 e 85.
 | 86.12, faixa e saída | Contrato atualizado, tela futura | `reopenedRetryGate`, `journalDuringRead`, `mismatchOnSuccessfulResponse` |
 | 97.2, remoção com cabeçalho válido e corpo ilegível | Corrigido | `oldUnreadableRemainder`, `selectiveRemoval` |
 | 97.3, distinguir texto posterior pelos bytes enviados | Corrigido | `recoveryComparesSentBytes` |
-| 97.4, origem após repetir, conclusão anterior, cadastro, autenticação e pasta | Proteções existentes, testes novos | `repeatedTransferKeepsOrigin`, `previousSettlesAllShadows`, `registrationReturnsDuringDiscard`, `tamperedReceiptIsIsolated`, `rejectLinkedFolder` |
+| 97.4, origem após repetir, conclusão anterior, cadastro, autenticação e pasta | Proteções existentes, testes novos | `repeatedTransferKeepsOrigin`, `previousChoiceCoversAllShadows`, `registrationReturnsDuringDiscard`, `tamperedReceiptIsIsolated`, `rejectLinkedFolder` |
 | 97.5, base da cópia anterior legível | Corrigido | `publishedShadowKeepsItsOwnBase` |
 | 97.6, comprovante adulterado | Corrigido | `tamperedReceiptIsIsolated` |
 | 97.7, base fixada pela abertura | Proteção existente, contrato atualizado | `queuedAutosaveKeepsPublishedBase`, `journalKeepsSettledBase` |
@@ -217,7 +217,7 @@ Outros pontos para acompanhamento.
 ## Limites e diferenças
 
 - O Kotlin absorve falhas locais. R12 exige aviso e proíbe tratar falha de leitura como ausência. Digitar o texto da Máquina limpa o estado, mas não atualiza silenciosamente a versão original do rascunho. A confirmação de descarte usa a última leitura. A edição exige leitura remota. Arquivo ausente admite consulta da cópia local.
-- A composição recebe `DraftScope(attempt)` e o ator de Drafts da instalação. Só os testes usam acesso interno para preparar dados sintéticos e simular o resultado da publicação.
+- A composição obtém `DraftScope(attempt)` da mesma inscrição em Machines e o `DraftStore` de `DeviceStorage.drafts()`. Nenhuma tela liga os dois ainda. Só os testes usam acesso interno para preparar dados sintéticos e simular o resultado da publicação. Não se cria identidade alternativa no produto.
 - Não se exercitou rede, SFTP, armazenamento físico, comandos de publicação, escolha de sobrescrita, autenticação ou tela. As provas sobre não envio, remoção seletiva e sobrevivência à rotação das chaves em disco estão em [Drafts](../Drafts). Os testes daqui observam a repercussão no Editor. T20, T22, T23, T25, T35, T36 e T39 ainda exigem as integrações descritas no mapa.
 
 ## Mapa de aceitação

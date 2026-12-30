@@ -5,6 +5,13 @@ import Machines
 /// about it.
 struct ConnectionEnding: Equatable {
     enum Second { case back, options }
+    /// The question of the identity was open, nobody answered it, and the identity is not saved.
+    /// Nothing else may say so.
+    enum Asking: Equatable {
+        case session
+        /// The first Machine asked for the list, on the page of Machines.
+        case firstSeed
+    }
     let title: String
     var text: String?
     /// nil when there is nothing left to connect to.
@@ -15,7 +22,8 @@ struct ConnectionEnding: Equatable {
         Self(title: "Desconectado de \(machine)", retry: "Reconectar")
     }
 
-    static func failed(_ error: AccessError, machine: String, wasOpen: Bool = false, approving: Bool = false) -> Self {
+    static func failed(_ error: AccessError, machine: String, wasOpen: Bool = false, approving: Bool = false,
+                       asking: Asking? = nil) -> Self {
         func failed(_ text: String) -> Self { Self(title: "Não foi possível conectar a \(machine)", text: text) }
         let notIn = "O Tailterm não entrou na máquina."
         switch error {
@@ -41,6 +49,11 @@ struct ConnectionEnding: Equatable {
         case .dropped where approving:
             return Self(title: "A conexão caiu durante a aprovação",
                         text: "O aparelho pode interromper o Tailterm quando você abre outro app. Conecte de novo e, se pegar um código em outro app, volte logo. Talvez seja preciso aprovar outra vez.",
+                        retry: "Conectar de novo")
+        case .dropped where asking != nil:
+            return Self(title: "A conexão caiu durante a confirmação",
+                        text: asking == .firstSeed ? "A lista não foi buscada. Conecte de novo e responda logo."
+                            : "A identidade não foi salva. A máquina pode encerrar a espera após alguns minutos. Conecte de novo e responda logo.",
                         retry: "Conectar de novo")
         case .machineRemoved:
             return Self(title: "\(machine) foi removida", text: "A conexão foi encerrada.", retry: nil)

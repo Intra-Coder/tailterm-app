@@ -3,6 +3,21 @@ import Machines
 import Testing
 
 struct MachineArchiveTests {
+    /// A name with a space at the end neither hides a repetition nor keeps the list from being saved,
+    /// and the Machine typed by hand does not connect in the place of a repeated one.
+    @Test(arguments: [0, 1, 2]) func anInvalidEndIsSavedAndHidesNothing(_ valid: Int) async throws {
+        let stores = Stores.full()
+        let rows = Array(repeating: "desk.lab.ts.net", count: valid) + ["desk.lab.ts.net "], repeated = valid > 0
+        let list = stores.list { _ in answer(rows.map { ($0, nil, [a]) }) }
+        try await list.addManual("desk.lab.ts.net")
+        await list.refresh()
+        let state = await list.state
+        #expect(state.machines.map(\.problem) == (repeated ? [.repeated] : [nil, .invalidName]))
+        #expect(state.machines.compactMap(\.id) == (repeated ? [] : [desk]))
+        let cached = try #require(try stores.cache.load())
+        #expect(try MachineArchive.decode(MachineArchive.encode(cached)).machines == cached.machines)
+    }
+
     @Test func sharedShortNameSurvivesReopeningWithoutAnAnswer() async throws {
         let stores = Stores()
         let live = stores.list { _ in

@@ -49,7 +49,8 @@ func newChannel(c *Connection) *Channel {
 }
 
 // OpenTerminal starts a command in an xterm-256color terminal, or the login shell
-// if the command is empty.
+// if the command is empty. After EndEOF, or the end of the connection, the command
+// may have run. After CodeChannelRefused it did not.
 func (c *Connection) OpenTerminal(command []byte, columns, rows int32) (_ *Channel, err error) {
 	defer c.guard(&err)
 	if !dimensions(columns, rows) {
@@ -80,10 +81,15 @@ func (c *Connection) OpenTerminal(command []byte, columns, rows int32) (_ *Chann
 			name    string
 			payload []byte
 		}{{"pty-req", terminal}, {start, payload}} {
-			if ok, err := ch.SendRequest(request.name, true, request.payload); err != nil || !ok {
-				ch.Close()
-				return nil, c.verdict(CodeChannelRefused)
+			ok, err := ch.SendRequest(request.name, true, request.payload)
+			if err == nil && ok {
+				continue
 			}
+			ch.Close()
+			if err != nil && request.name == start { // closed without an answer: it may have run
+				return nil, c.verdict(EndEOF)
+			}
+			return nil, c.verdict(CodeChannelRefused)
 		}
 		channel.start(ch, true)
 		return channel, nil
@@ -301,7 +307,8 @@ func (ch *Channel) copy(from io.Reader, stderr, keep bool) {
 	}
 }
 
-// put queues bytes, joining small ones, and waits while too many are unread.
+// put queues bytes, joining small ones, and waits while too many are unread. After
+// Close it drops them: the Machine sends until it learns of the close.
 func (ch *Channel) put(data []byte, stderr bool) {
 	for {
 		ch.mu.Lock()
@@ -320,6 +327,11 @@ func (ch *Channel) put(data []byte, stderr bool) {
 	}
 	ch.mu.Lock()
 	defer ch.mu.Unlock()
+	select {
+	case <-ch.closed: // under the lock, so Close empties what came before it
+		return
+	default:
+	}
 	if n := len(ch.queue); n > 0 && ch.queue[n-1].IsError == stderr && len(ch.queue[n-1].Data)+len(data) <= maxOutput {
 		ch.queue[n-1].Data = append(ch.queue[n-1].Data, data...)
 	} else {
@@ -418,7 +430,7 @@ func (ch *Channel) Close() {
 		close(ch.closed)
 		ch.mu.Lock()
 		defer ch.mu.Unlock()
-		ch.queue = nil
+		ch.queue, ch.unread = nil, 0
 		if to := ch.ssh; to != nil {
 			ch.c.spawn(func() { to.Close() })
 		}

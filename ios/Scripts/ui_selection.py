@@ -21,21 +21,23 @@ DECLARATION = re.compile(r";|\b(?:class|struct|enum|actor|protocol|extension|fun
 MARKER = re.compile(r'"tailterm-([\w-]+)-"|"([\w-]+)-start"|\bclip:(?:\s*String\s*=)?\s*"([\w-]+)"')
 # What the full suite records on each family. The tests themselves say which class marks each clip.
 RECORDINGS = {
-    "iPhone": ("add", "connect"),
-    "iPad": ("navigation", "keys", "seeds", "connect", "windows"),
+    "iPhone": ("add", "connect", "reset", "unmark", "remove"),
+    "iPad": ("navigation", "keys", "seeds", "connect", "windows", "taken"),
 }
 
 
-def shares_code(path):
+def shares_code(path, text=None):
     """False only when we can tell that other test files use nothing from this one.
 
     This is not a Swift parser. It knows the plain layout of this folder: final test classes and private
     declarations at the margin, their contents indented. Anything else counts as shared.
     """
-    if re.search(r'/\*|#"', TEXT[path]):
+    if text is None:
+        text = TEXT[path]
+    if re.search(r'/\*|#"', text):
         return True  # block comments and raw strings could hide a declaration
     names, depth, quoted = [], 0, False
-    for line in map(str.rstrip, TEXT[path].splitlines()):
+    for line in map(str.rstrip, text.splitlines()):
         if not line or line.lstrip().startswith("//"):
             continue  # prose such as "the last class to run"
         if quoted and not line.lstrip().startswith('"""'):
@@ -60,7 +62,7 @@ def shares_code(path):
             names.append(found[1])
         elif not re.fullmatch(r"import \w+", line) and (not LOCAL.match(line) or DECLARATION.search(rest)):
             return True
-    return quoted or depth != 0 or names != SOURCES[path]
+    return quoted or depth != 0 or names != CLASS.findall(text)
 
 
 def marked(text):

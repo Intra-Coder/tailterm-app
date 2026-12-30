@@ -7,6 +7,7 @@ import WorkspaceLayout
 /// sheet has been still for half a second.
 struct IdentityQuestionSheet: View {
     let question: ConnectionWindow.Question
+    var names: MachineNames?
     let trust: () -> Void
     let refuse: () -> Void
     @State private var ready = false
@@ -22,8 +23,11 @@ struct IdentityQuestionSheet: View {
         return .milliseconds(500)
     }()
 
+    private var machine: MachineText? { MachineID(question.machine).map { MachineText($0, among: names) } }
+
     var body: some View {
-        DecisionSheet(title: "Confirmar a identidade de \(question.machine)", escape: refuse, appeared: {
+        DecisionSheet(title: "Confirmar a identidade de \(machine?.name ?? question.machine)",
+                      machine: machine?.identity, escape: refuse, appeared: {
             #if TAILTERMTEST && targetEnvironment(simulator)
             TestWindows.asked()
             #endif
@@ -32,13 +36,14 @@ struct IdentityQuestionSheet: View {
                 ready = true
             }
         }) {
-            Text("É a primeira conexão com \(question.machine). A impressão digital deve ser igual à que a própria máquina mostra.")
+            if let machine { Text(machine.unknownIdentity).accessibilityIdentifier("identity-unknown") }
             Fingerprint(label: "Impressão digital", key: question.key)
             Text("Depois disso, o Tailterm não pergunta de novo e recusa outra identidade.")
-        } buttons: {
-            // The safe action answers Esc and ⌘ with a period. No button answers Enter.
+        } safe: {
+            // It answers Esc and ⌘ with a period. No button answers Enter.
             WideButton(title: "Recusar", perform: refuse)
                 .keyboardShortcut(.cancelAction).accessibilityIdentifier("identity-refuse")
+        } action: {
             WideButton(title: "Confiar e conectar") { if ready { trust() } }
                 .accessibilityIdentifier("identity-trust")
         }
@@ -48,54 +53,96 @@ struct IdentityQuestionSheet: View {
 /// Another key than the trusted one. There is no way past it here.
 struct IdentityMismatchSheet: View {
     let mismatch: ConnectionWindow.Mismatch
+    var names: MachineNames?
+    /// What the list says now. It may take Remover away with the sheet open.
+    var list: MachineListState?
+    /// Whether Options offers Remover for it.
+    var removable: () async -> Bool = { false }
     let close: () -> Void
+    @State private var canRemove = false
 
     var body: some View {
-        DecisionSheet(title: "A identidade de \(mismatch.machine.name) mudou", warning: true, escape: close) {
+        DecisionSheet(title: "A identidade de \(mismatch.machine.name) mudou",
+                      machine: MachineText(mismatch.machine, among: names).identity, warning: true, escape: close) {
             Text((mismatch.wasOpen ? "A conexão foi encerrada." : "A conexão foi recusada antes de entrar.")
                 + " Pode ser outra máquina no lugar dela.")
-            // A Machine added by hand needs Remover, which the app does not have yet.
-            if mismatch.machine.status != .unknown {
-                Text("Se você a reinstalou, atualize a lista. O Tailterm vai mostrar a nova identidade para você conferir.")
+            if let text = RemovalText.reinstalled(reported: mismatch.machine.status != .unknown, canRemove: canRemove) {
+                Text(text).accessibilityIdentifier("mismatch-reinstalled")
             }
             if let key = mismatch.key { Fingerprint(label: "Impressão digital recebida", key: key) }
-        } buttons: {
+        } safe: {
             WideButton(title: "Fechar", perform: close)
                 .keyboardShortcut(.cancelAction).accessibilityIdentifier("mismatch-close")
+        } action: {}
+        .task(id: list) {
+            let now = await removable()
+            if !Task.isCancelled { canRemove = now }
         }
     }
 }
 
-private struct DecisionSheet<Content: View, Buttons: View>: View {
+/// At the accessibility sizes just the safe button stays in sight. The other one comes after all that
+/// the person has to read, because the text and both buttons do not fit together.
+struct DecisionSheet<Content: View, Safe: View, Action: View>: View {
     let title: String
+    /// The full name, always in sight before what the person decides.
+    var machine: String?
     var warning = false
+    /// Above the title. While it is there, the focus goes to it.
+    var notice: String?
+    /// The same sheet with something else to say takes the focus again.
+    var revision = 0
     let escape: () -> Void
     var appeared: () -> Void = {}
     @ViewBuilder let content: Content
-    @ViewBuilder let buttons: Buttons
+    @ViewBuilder let safe: Safe
+    @ViewBuilder let action: Action
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var type
     @AccessibilityFocusState private var titleFocused: Bool
+    @AccessibilityFocusState private var noticeFocused: Bool
     private var palette: WorkspacePalette { scheme == .dark ? .dark : .light }
 
     var body: some View {
+        ScrollViewReader { reader in
+            sheet.onChange(of: revision) {
+                // What it says now starts at the top, and the button just touched may be at the end.
+                reader.scrollTo("top", anchor: .top)
+                if notice == nil { titleFocused = true } else { noticeFocused = true }
+            }
+        }
+    }
+
+    private var sheet: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if warning {
                     Image(systemName: "exclamationmark.shield").font(.largeTitle)
                         .foregroundStyle(palette.color(.error)).accessibilityHidden(true)
                 }
-                Text(verbatim: title).font(.title2.bold())
+                if let notice {
+                    Text(verbatim: notice).font(.headline)
+                        .accessibilityFocused($noticeFocused).accessibilityIdentifier("sheet-notice")
+                }
+                Text(verbatim: MachineText.breaking(title)).font(.title2.bold())
+                    .accessibilityLabel(title)
                     .accessibilityAddTraits(.isHeader).accessibilityFocused($titleFocused)
                     .accessibilityIdentifier("sheet-title")
+                if let machine { MachineIdentity(text: machine) }
                 content
+                if type.isAccessibilitySize { VStack(spacing: 8) { action }.buttonStyle(.bordered) }
             }
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(24)
+            .id("top")
         }
         .foregroundStyle(palette.color(.onSurface))
         .safeAreaInset(edge: .bottom) {
-            VStack(spacing: 8) { buttons }.buttonStyle(.bordered)
+            VStack(spacing: 8) {
+                safe
+                if !type.isAccessibilitySize { action }
+            }.buttonStyle(.bordered)
                 .padding(.horizontal, 24).padding(.vertical, 12)
                 .background(Color("Surface"))
         }
@@ -143,6 +190,18 @@ private struct Appeared: UIViewControllerRepresentable {
             action?()
             action = nil
         }
+    }
+}
+
+/// Which Machine a sheet is about. It breaks into lines and never loses a letter.
+struct MachineIdentity: View {
+    let text: String
+
+    var body: some View {
+        Text(verbatim: MachineText.breaking(text)).font(.body)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityLabel(text)
+            .accessibilityIdentifier("machine-identity")
     }
 }
 

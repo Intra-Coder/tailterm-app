@@ -52,13 +52,27 @@ A tentativa mantém um consumidor de `next()` até `closed`. Depois recebe
 sem consumir o evento. No motor em memória, a tarefa que iniciou o motor
 continua como dona e o substituto pode começar imediatamente. Na visita
 aberta por `RemoteScreen.open`, o consumidor é dono da visita. Cancelar sua
-espera ou descartar a visita encerra o SSH. O aviso
+espera encerra o SSH. Descartar a visita só garante o fechamento do SSH
+sem tarefa suspensa em `next()` ou na admissão. O aviso
 de disponibilidade apenas acorda as tarefas. O evento, inclusive
 `passwordRequired`, continua na fila até um consumidor ativo retirá-lo.
 A cena, e não a vista, mantém uma única tarefa de `next()` até `closed`. Uma
 tarefa ligada à vista, como `.task`, terminaria com ela ao girar ou recriar a
 janela e derrubaria a visita como `cancelled`, até com a senha pendente.
-A tentativa deve conservar o estado já retirado ao recriar a vista.
+A cena conserva o estado já retirado, inclusive o pedido de senha com o campo
+novamente vazio. É também dona da mesma [`ControlAttempt`](../RemoteControl/README.md)
+desde o primeiro quadro até `closed`, mesmo em janela dividida.
+
+Ao destruir a janela, a cena deve encerrar explicitamente a visita, mesmo
+sem Voltar. Cancelar a conexão em curso ou chamar `leave` no Controle
+(`screen.close()` antes do primeiro quadro) e concluir o laço de eventos.
+O pacote não recebe o evento de destruição. Uma tarefa suspensa em `next()`
+ou na admissão pode reter a visita e impedir que `deinit` cancele o SSH.
+Recriar apenas a vista mantém a visita.
+
+Os diagnósticos de `RemoteScreen` ocultam o motor, a senha e a fila de teclas
+em descrição, depuração, reflexão e `dump`.
+
 A UI só deve aceitar senha não vazia em `passwordRequired`, entregar suas unidades
 UTF-16 mutáveis a `SecretBuffer` e limpar o campo em todas as saídas. O pacote
 zera o vetor recebido, a chave de oito bytes, o desafio montado e a resposta.
@@ -87,6 +101,39 @@ deixa apenas o evento final. Ao recebê-lo, a vista deve liberar suas próprias
 cópias. No fundo real, chamar `background()`. No limite são 32 MiB por matriz, até 64 MiB
 para o quadro em edição e o pendente, mais 32 MiB do quadro exibido.
 Esta é uma conta de pixels, não uma medição no aparelho.
+
+## Ações depois de `closed`
+
+`ScreenEnd.canRetry` permite oferecer nova tentativa por ação da pessoa.
+No Android, [RemoteScreen.kt](../../app/src/main/kotlin/tech/intrador/tailterm/remote/RemoteScreen.kt)
+usa `retryable` e escolhe `remote_reconnect` para `ClosedByOwner`, inclusive
+no fundo. No iOS vale a mesma oferta de **Reconectar** e **Voltar** após
+Desconectar. Registrar na cena qual ação iniciou a saída, pois ambas podem
+produzir `closedByOwner`. **Voltar** encerra e sai sem tela de fim e sem aviso
+de entrada, mesmo se houver perda. **Desconectar** mantém a tela de fim.
+
+- Antes da entrega do enlace, **Cancelar** cancela a tarefa de `connect`.
+  O fim `cancelled` mostra “Conexão cancelada” e apenas Voltar.
+- Depois da entrega do enlace ao motor, **Cancelar** chama `screen.close()`, inclusive
+  com senha pendente. Como no Android, `closedByOwner` oferece Reconectar e Voltar.
+- `inputOverflow` mostra “Fila de entrada cheia”, Reconectar e Voltar.
+- Em toda tela de fim, se [o Controle](../RemoteControl/README.md) indicar
+  `lastInputMayNotHaveReachedMachine`, acrescentar “Parte da última entrada pode não ter chegado a {máquina}. Confira antes de repetir.”
+  Usar o nome da Máquina. Nunca mostrar a entrada nem repeti-la automaticamente.
+
+| Fim | Pode repetir |
+| --- | --- |
+| `closedByOwner`, `background`, `inputOverflow` | Sim |
+| `dropped`, `routeLost`, `unreachable`, `timeout`, `authenticationFailed` | Sim |
+| `hostKeyMismatch`, `identityReplaced`, `machineRemoved`, `cancelled` | Não |
+| `unsupportedVersion`, `unauthenticatedRefused`, `unsupportedAuthentication`, `unsupportedEncoding`, `protocolError` | Não |
+
+Antes do primeiro pedido de senha, orientar a conferir a porta se a conexão
+fechar. A partir do pedido, queda oferece Reconectar e Voltar. Só em
+`routeLost` consultar a VPN e, se desligada, oferecer a ação do Tailscale.
+Recusa completa da senha mantém a orientação de senha recusada. Em todo fim,
+retirar a imagem e fechar o campo vazio. Divergência oferece Fechar, troca
+pela pessoa e remoção oferecem Voltar.
 
 ## Admissão de entrada com espera
 

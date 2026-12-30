@@ -239,3 +239,68 @@ private let files = Route.files(visit: 17, origin: .session(42))
     #expect(window.arrange(wide).files == .replacingTerminal)
     #expect(window.arrange(wide).terminalColumns == nil)
 }
+
+@Test func remoteScreenIgnoresTheSidebarOpening() {
+    for size in [metrics(834), metrics(375, compact: true)] {
+        for center in [Route.machines, .session(42), files] {
+            for openBefore in [false, true] {
+                var window = Workspace(route: center)
+                _ = window.arrange(size)
+                if openBefore { window.openSidebar() }
+                window.route = .remoteScreen(visit: 7)
+                var untouched = window
+                let before = window.arrange(size)
+                window.openSidebar()
+                #expect(window.arrange(size) == before)
+                #expect(window.route == .remoteScreen(visit: 7))
+                for step in [Route.remoteScreen(visit: 8), center, .session(43)] {
+                    window.route = step
+                    untouched.route = step
+                    #expect(window.arrange(metrics(834)) == untouched.arrange(metrics(834)))
+                }
+            }
+        }
+    }
+    var window = Workspace(route: .session(42))
+    _ = window.arrange(metrics(834))
+    window.route = .remoteScreen(visit: 7)
+    window.openSidebar()
+    window.route = .session(42)
+    #expect(window.arrange(metrics(834)).sidebar == .overlay(open: false))
+}
+
+@Test func remoteScreenKeepsAnEarlierOpening() {
+    for center in [Route.session(42), files] {
+        var window = Workspace(route: center)
+        _ = window.arrange(metrics(834))
+        window.openSidebar()
+        window.route = .remoteScreen(visit: 7)
+        #expect(window.arrange(metrics(834)).sidebar == .overlay(open: false))
+        window.route = .remoteScreen(visit: 8)
+        window.route = center
+        #expect(window.arrange(metrics(834)).sidebar == .overlay(open: true))
+    }
+}
+
+@Test func compactResizeEndsAnExplicitOpening() {
+    var window = Workspace(route: .session(42))
+    _ = window.arrange(metrics(834))
+    window.openSidebar()
+    #expect(window.arrange(metrics(834)).sidebar == .overlay(open: true))
+    #expect(window.arrange(metrics(375, compact: true)).sidebar == .stack)
+    #expect(window.arrange(metrics(834)).sidebar == .overlay(open: false))
+}
+
+@Test func resizeUnderTheRemoteScreenEndsAnExplicitOpening() {
+    for narrow in [metrics(700), metrics(375, compact: true)] {
+        var window = Workspace(route: .session(42))
+        _ = window.arrange(metrics(834))
+        window.openSidebar()
+        window.route = .remoteScreen(visit: 7)
+        #expect(window.arrange(metrics(834)).sidebar == .overlay(open: false))
+        _ = window.arrange(narrow)
+        _ = window.arrange(metrics(834))
+        window.route = .session(42)
+        #expect(window.arrange(metrics(834)).sidebar == .overlay(open: false))
+    }
+}

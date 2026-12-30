@@ -60,6 +60,13 @@ private final class Erasures: @unchecked Sendable {
             #expect(audit.seen.contains(.challenge))
             #expect(audit.seen.contains(.key))
             #expect(audit.seen.contains(.response) == !stalled)
+            var output = ""
+            dump(screen, to: &output)
+            let safe = output == "- <redacted> #0\n"
+            #expect(safe)
+            #expect(Mirror(reflecting: screen).children.isEmpty)
+            #expect(String(describing: screen) == "<redacted>")
+            #expect(String(reflecting: screen) == "<redacted>")
             let closing = Task { await screen.close() }
             #expect(await screen.next() == .closed(.closedByOwner))
             #expect(audit.seen.contains(.response))

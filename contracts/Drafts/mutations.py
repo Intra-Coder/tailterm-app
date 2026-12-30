@@ -38,19 +38,19 @@ cases = [
     ("mixedLoss", "DraftStore", "for item in approved.shown", "for item in approved.inventory", "mixedLossPreservesTemporaryCopies"),
     ("asking", "DraftStore", "!Task.isCancelled, try unreadableCopies() == inventory", "!Task.isCancelled", "changedWhileAsking"),
     ("spentGrant", "DraftStore", "consent = nil", "/* reused grant */", "failedDiscardConsumesConsentWithoutLeaking"),
-    ("removal", "DraftStore", "return try snapshot.codec.belongs(header, to: scope)", "return header.version == 1", "selectiveRemoval"),
-    ("unknownRemoval", "DraftStore", "guard let header = $0.header else { return false }", "guard let header = $0.header else { return true }", "selectiveRemoval"),
+    ("removal", "Uncertain", "try codec.belongs($0, to: scope)", "$0.version == 1", "selectiveRemoval"),
+    ("unknownRemoval", "Uncertain", "to: scope) } ?? false", "to: scope) } ?? true", "selectiveRemoval"),
     ("reservation", "DraftStore", "Payload(edit: edit, pending: attempt)", "Payload(edit: edit, pending: nil)", "localConclusionAndLateMark"),
     ("mark", "DraftStore", "next.pending?.publishing = true", "next.pending?.publishing = false", "uncertainAcrossRotation"),
-    ("admission", "DraftStore", "try snapshot.allow(identity, destination: destination)", "/* bypass admission */", "uncertainAcrossRotation"),
-    ("recheck", "DraftStore", "try snapshot.allow(identity, destination: ref.destination, excluding: old.id)", "/* bypass recheck */", "publicationRechecksDestination"),
+    ("admission", "DraftStore", "try snapshot.allow(identity, destination: destination, by: visitor)", "/* bypass admission */", "uncertainAcrossRotation"),
+    ("recheck", "DraftStore", "try snapshot.allow(identity, destination: ref.destination, by: visitor, excluding: old.id)", "/* bypass recheck */", "publicationRechecksDestination"),
     ("notSent", "Inventory", "guard !ref.publishing else", "guard true else", "uncertainAcrossRotation"),
     ("evidence", "DraftStore", "evidence.attempt == ref, ref.publishing", "ref.publishing", "proofAndNewerEdit"),
     ("preparation", "DraftStore", "evidence.attempt == ref, ref.publishing", "evidence.attempt == ref", "localConclusionAndLateMark"),
     ("proofHash", "DraftStore", "version.sha256 != ref.sentHash", "false", "proofAndNewerEdit"),
     ("attempt", "Inventory", "value.pending == ref.attempt", "value.pending != nil", "proofAndNewerEdit"),
     ("pendingDiscard", "DraftStore", "payload.pending == nil", "true", "proofAndNewerEdit"),
-    ("autosave", "DraftStore", "pending: old?.payload?.pending", "pending: nil", "proofAndNewerEdit"),
+    ("autosave", "DraftStore", "var pending = old?.payload?.pending", "var pending: Attempt?", "proofAndNewerEdit"),
     ("later", "DraftStore", "edit.revision == ref.revision", "edit.revision >= ref.revision", "proofAndNewerEdit"),
     ("base", "DraftStore", "            edit.base = version\n        }", "            edit.base = ref.base\n        }", "proofAndNewerEdit"),
 ]
@@ -90,8 +90,15 @@ choice_cases = [
 
 # Round 2. Run just this list with --round2. Each case is applied in isolation.
 finish_guard = "if case .published(let version) = evidence.result, version.sha256 != ref.sentHash { throw .stale }"
+visited = """
+        // Another machine under the same name says nothing about what the first one received.
+        if let visitor = evidence.visitor, !identity.concludes(ref.attempt, by: visitor) { throw .stale }"""
 clear = "try clearShadows(of: ref.attempt, keeping: old, identity: identity, copies: copies, in: snapshot, result: evidence.result)"
-late = """        guard var edit = value.edit else { throw .stale }
+late = """        guard var edit = value.edit else {
+            try delete(old.id)
+            if openings[identity]?.record == old.id { openings[identity]?.record = nil }
+            return
+        }
         if case .published(let version) = evidence.result, ref.attempt.detached != true {
             if copies.count == 1 && edit.revision == ref.revision {
                 try delete(old.id)
@@ -109,17 +116,17 @@ round2 = [
     ("A3-folder", "DraftDisk", "try syncDirectory()\n        try checkpoint(.durable)", "try checkpoint(.durable)", "durableOrderAndFailures"),
     ("A3-remove", "DraftDisk", "try FileManager.default.removeItem(at: file(id))\n        try syncDirectory()", "try FileManager.default.removeItem(at: file(id))", "durableOrderAndFailures"),
     ("A4-format", "Record", "format.version > 1", "format.version > 2", "futureFormatIsNotDamage"),
-    ("A5-hidden", "DraftStore", "$0.identity == nil && !removed.contains($0.id)", "$0.identity == nil && false", "selectiveRemoval"),
-    ("A5-old", "DraftStore", "$0.identity?.epoch != scope.persistentID", "false", "keptDraftsAreNeverReattached"),
+    ("A5-hidden", "Uncertain", "$0.identity == nil && !known.contains($0.id)", "$0.identity == nil && false", "selectiveRemoval"),
+    ("A5-old", "DraftStore", "$0.identity?.epoch != shown.scope?.persistentID", "false", "keptDraftsAreNeverReattached"),
     ("A6-shadow", "DraftStore", "try retireHiddenShadows(attempt, in: snapshot)", "/* missing receipt */", "recoveredShadowStaysFinished"),
     ("B1-epoch", "Models", "var persistentID: UUID { epoch.persistentID }", "var persistentID: UUID { UUID() }", "registrationDefinesScope"),
-    ("B2-previous", "Inventory", "if previousPublication(identity, destination: destination)", "if false", "previousEpochBlocksBothTransitions"),
-    ("B2-alias", "Inventory", "|| attempt.destination == destination", "|| false", "previousEpochBlocksBothTransitions"),
-    ("B2-mark", "DraftStore", "try snapshot.allow(identity, destination: ref.destination, excluding: old.id)", "/* no recheck */", "previousEpochBlocksBothTransitions"),
-    ("B3-unknown", "DraftStore", "guard let current else { throw .unavailableNow }", "let current = current ?? [:]", "keptDraftsAreNeverReattached"),
+    ("B2-previous", "Inventory", "if others.contains(where: { !$0.source.belongs(to: visitor) })", "if others.isEmpty && false", "previousEpochBlocksBothTransitions"),
+    ("B2-alias", "Uncertain", "!Set([source.path, attempt.destination]).isDisjoint(with: [path, destination])", "source.path == path", "previousEpochBlocksBothTransitions"),
+    ("B2-mark", "DraftStore", "try snapshot.allow(identity, destination: ref.destination, by: visitor, excluding: old.id)", "/* no recheck */", "previousEpochBlocksBothTransitions"),
+    ("B3-unknown", "DraftStore", "guard let roster else { throw .unavailableNow }\n        return try scan().entries", "guard let roster else { return [] }\n        return try scan().entries", "keptDraftsAreNeverReattached"),
     ("B3-cancel", "DraftStore", "guard await confirm(shown)", "guard true", "keptDraftsAreNeverReattached"),
-    ("B4-text", "DraftStore", "if let value = record.payload, var attempt = value.pending, attempt.publishing", "if let value = record.payload, var attempt = value.pending, false", "erasedTextKeepsUncertainty"),
-    ("B4-proof", "DraftStore", "attempt.id == proof.attempt", "true", "erasedTextKeepsUncertainty"),
+    ("B4-text", "DraftStore", "if let value = record.payload, let attempt = value.pending, attempt.publishing", "if let value = record.payload, let attempt = value.pending, attempt.publishing && false", "erasedTextKeepsUncertainty"),
+    ("B4-proof", "DraftStore", "live.attempt.id == proof.attempt", "true", "erasedTextKeepsUncertainty"),
     ("C1-seen", "DraftStore", r"Set(seen) == Set(copies.map(\.reference))", "true", "independentChoiceRechecksCopies"),
     ("C2-base", "DraftStore", "let source = memory ?? winner?.payload?.edit", "let source = winner?.payload?.edit ?? copies.first?.payload?.edit", "independentChoice"),
     ("C2-revision", "DraftStore", "max(source.revision, copies.compactMap", "max(0, copies.compactMap", "independentChoice"),
@@ -129,10 +136,10 @@ round2 = [
     ("C5-quarantine", *next(row[1:4] for row in choice_cases if row[0] == "D9-quarantine"), "independentChoiceRechecksCopies"),
     ("D1-registration", "Support", "x = DraftScope(try await trust.begin(for: MachineID(name)!, scene: UUID()))", "x = Lab.scope(name, epoch: UUID(uuidString: \"00000000-0000-0000-0000-000000000001\")!)", "registrationDefinesScope"),
     ("D2-only", "DraftStore", "copies.count == 1 && edit.revision == ref.revision", "edit.revision == ref.revision", "unrelatedPublicationPreservesConflict"),
-    ("D2-hash", "DraftStore", finish_guard + "\n        " + clear, clear + "\n        " + finish_guard, "publicationProofBeforeClearingShadows"),
+    ("D2-hash", "DraftStore", finish_guard + visited + "\n        " + clear, clear + "\n        " + finish_guard + visited, "publicationProofBeforeClearingShadows"),
     ("D2-authority", "DraftStore", clear + "\n" + late, late + "\n        " + clear, "publicationProofBeforeClearingShadows"),
     ("D2-mark", "DraftStore", "guard try existing(identity, in: snapshot)?.id == ref.record else { throw .stale }", "/* detached writer */", "markCannotUseAnotherOpening"),
-    ("D3-empty", "DraftStore", "openings = openings.filter { $0.value.generation.scope != scope }", "/* stale writer */", "selectiveRemoval"),
+    ("D3-empty", "DraftStore", "openings = openings.filter { $0.value.generation.scope != shown.scope }", "/* stale writer */", "selectiveRemoval"),
     ("D3-fsync", "DraftDisk", "guard fsync(fd) == 0", "guard true", "privateDirectoryAndAbandonedStage"),
     ("D3-stage", "DraftDisk", "try FileManager.default.removeItem(at: url)", "/* keep stage */", "privateDirectoryAndAbandonedStage"),
     ("D3-mode", "DraftDisk", "0o700", "0o755", "privateDirectoryAndAbandonedStage"),
@@ -145,11 +152,11 @@ round2 = [
 editor = [
     ("single", "DraftStore", "guard !copies.isEmpty, seen.count", "guard copies.count > 1, seen.count", "independentChoiceWithOneCopy"),
     ("detached", "DraftStore", " || original?.detached == true", "", "repeatedTransferKeepsOrigin"),
-    ("previous", "DraftStore", "try clearShadows(of: attempt, keeping: old, identity: identity, copies: copies, in: snapshot)", "", "previousSettlesAllShadows"),
-    ("registration", "DraftStore", "record.saved(excluding: latest)", "record.saved(excluding: registrations)", "registrationReturnsDuringDiscard"),
+    ("previous", "DraftStore", "try clearShadows(of: live.attempt, keeping: live.entry, identity: live.source, copies: copies, in: snapshot)", "", "previousChoiceCoversAllShadows"),
+    ("registration", "DraftStore", "record.saved(outside: latest) != nil", "record.payload != nil", "registrationReturnsDuringDiscard"),
     ("receipt", "ShadowReceipt", "try Platform.verified(tag, data: Self.message(codec.installation, marker, record, fingerprint),\n                                    key: key.read())", "true", "tamperedReceiptIsIsolated"),
     ("linked", "DraftDisk", "guard current[.type] as? FileAttributeType == .typeDirectory", "guard true", "rejectLinkedFolder"),
-    ("remainder", "DraftStore", "$0.identity == nil && !removed.contains($0.id)", "$0.header == nil", "oldUnreadableRemainder"),
+    ("remainder", "Uncertain", "$0.identity == nil && !known.contains($0.id)", "$0.header == nil", "oldUnreadableRemainder"),
     ("sentBytes", "SavedDraft", "!= $0.sentHash", "== $0.sentHash", "recoveryComparesSentBytes"),
     ("shadowBase", "DraftStore", "if case .published(let version) = result,", "if case .published(let version) = result, false,", "publishedShadowKeepsItsOwnBase"),
     ("isolate", "ShadowReceipt", "catch DraftError.damaged", "catch DraftError.invalid", "tamperedReceiptIsIsolated"),

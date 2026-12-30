@@ -38,13 +38,27 @@ final class LinkCore: Sendable {
 
     var key: HostKeyBlob? { state.withLock { $0.key } }
 
+    /// The one check before each effect of the login: the cause on record, a limit that ran out by the
+    /// clock and, until the key is accepted, an end that the transport knows and has yet to report.
+    /// Never waits: before the login, a probe only tells the state of the connection.
+    @Sendable func over() -> AccessError? {
+        if let cause = record.check() { return cause.accessError }
+        guard key == nil else { return nil }
+        do throws(SSHCode) { try connection.probe() } catch {
+            // `wrongState` is the answer while the connection stands.
+            if error.endsConnection { return record.record(.access(error.accessError)).accessError }
+        }
+        return nil
+    }
+
     /// Known as soon as something ends the connection, before the end is complete.
     var cause: AccessError? { record.cause?.accessError }
 
     // MARK: Login
 
     func start(user: String, checks: any LoginChecks) async throws(AccessError) {
-        let started = await blocking { [connection] () -> SSHCode? in
+        let started = await blocking { [connection, record] () -> SSHCode? in
+            guard record.check() == nil else { return .closed }
             do throws(SSHCode) { try connection.login(user: user) } catch { return error }
             return nil
         }
@@ -100,9 +114,9 @@ final class LinkCore: Sendable {
 
     private func verify(_ presented: HostKeyBlob, _ question: Int64, _ checks: any LoginChecks) async {
         do throws(AccessError) {
-            try await checks.verify(presented)
+            try await checks.verify(presented, over: over)
             let accepted = state.withLock { state in
-                guard record.cause == nil, !state.closing else { return false }
+                guard !state.closing else { return false }
                 state.key = presented
                 return true
             }
@@ -112,6 +126,7 @@ final class LinkCore: Sendable {
 
     private func answer(_ question: Int64) {
         blockingLater { connection in
+            guard self.over() == nil else { return self.shut() }
             do throws(SSHCode) { try connection.answer(question, trusted: true) } catch {
                 // Any other cause is how the connection ended, which the next event reports.
                 if !error.endsConnection || error == .internal { self.fail(.dropped) }
@@ -173,14 +188,20 @@ final class LinkCore: Sendable {
 
     /// Cancelling gives up the wait. A channel that opens afterwards goes to `discard`.
     func call<Value: Sendable>(
+        on queue: DispatchQueue = DispatchQueue(label: "tailterm.ssh"),
         discard: @escaping @Sendable (Value) -> Void = { _ in },
         _ work: @escaping @Sendable (any SSHConnection) throws(SSHCode) -> Value
     ) async -> Result<Value, CallFailure> {
-        if let cause { return .failure(.link(cause)) }
-        let result = await attempt(discard: discard) { [connection] () throws(SSHCode) in try work(connection) }
+        let result = await attempt(on: queue, discard: { if let value = $0 { discard(value) } }) {
+            [connection, record] () throws(SSHCode) -> Value? in
+            // Here, and not before the queue: the limit may run out while the work waits for its turn.
+            guard record.check() == nil else { return nil }
+            return try work(connection)
+        }
         switch result {
         case nil: return .failure(.link(.cancelled))
-        case .success(let value): return .success(value)
+        case .success(nil): return .failure(.link(cause ?? .cancelled))
+        case .success(let value?): return .success(value)
         case .failure(let code):
             return .failure(code.endsConnection ? .link(await failure(code)) : .code(code))
         }

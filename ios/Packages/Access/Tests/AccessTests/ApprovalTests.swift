@@ -23,7 +23,7 @@ private let page = "https://login.tailscale.com/a/1234abcd"
         await until { ui.approvals.map(\.text) == [page] }
         world.last.emit(.loggedIn)
         #expect(await login.value == nil)
-        #expect(world.transport.connections.count == 1 && world.last.loginUsers == ["alex"])
+        #expect(world.transport.connections.count == 1 && world.last.loginUsers == ["demo"])
     }
 
     @Test func otherTextNeverHoldsOrFailsALogin() async {
@@ -55,13 +55,48 @@ private let page = "https://login.tailscale.com/a/1234abcd"
         }
         let world = World(), ui = Stuck()
         world.transport.script.trusted = { $0.banner(page) }
-        let login = Task { try await world.access.connect(Target(machine: World.desk, loginUser: "alex"), purpose: .session, ui: ui) }
+        let login = Task { try await world.access.connect(world.row(), purpose: .session, ui: ui) }
         await until { ui.reached.withLock { $0 } }
         world.last.emit(.loggedIn)
         await (try login.value).close()
         ui.release.signal()
         // There, one such window per core would stop every login of the app.
         #expect(!ui.onATask.withLock { $0 })
+    }
+
+    enum End: CaseIterable { case none, loggedIn, dropped }
+
+    /// The page already waited for its turn when the login ended.
+    @Test(arguments: End.allCases) func aWaitingPageNeverComesAfterTheEnd(_ end: End) async throws {
+        let world = World(), ui = SlowUI(accepts: true)
+        world.transport.script.trusted = { _ in }
+        let login = Task { () -> Result<AuthenticatedLink, AccessError> in
+            do throws(AccessError) {
+                let target = world.row()
+                return .success(try await world.access.connect(target, purpose: .session, ui: ui))
+            } catch { return .failure(error) }
+        }
+        await until { world.transport.connections.first?.decisions == [true] }
+        #expect(ui.isHeld)
+        world.last.banner(page)
+        world.last.banner(page + "2")
+        // The second page waits its second, so the first one is in the queue.
+        await until { world.clock.waits == [.seconds(1)] }
+        switch end {
+        case .none:
+            // It is there: without an end it comes.
+            ui.release()
+            await until { ui.approvals == 1 }
+            login.cancel()
+            _ = await login.value
+        case .loggedIn, .dropped:
+            if end == .loggedIn { world.last.emit(.loggedIn) } else { world.last.end(.dropped) }
+            let result = await login.value
+            ui.release()
+            await world.checks.delivered()
+            #expect(ui.approvals == 0)
+            if case .success(let link) = result { await link.close() }
+        }
     }
 
     @Test func aSecondPageWaitsOneSecond() async {

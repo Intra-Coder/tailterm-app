@@ -40,7 +40,7 @@ private let drag = ControlEvent.move(1, Point(210, 405))
 }
 
 @Test func interruptedDragReleasesOnce() {
-    for stop in [ControlEvent.cancel, .focusLost, .inactive, .background, .leave, .down(2, Point(300, 400))] {
+    for stop in [ControlEvent.cancel, .focusLost, .inactive, .background, .leave, .zoom(by: 2), .down(2, Point(300, 400))] {
         let c = RemoteControl(viewport: fitted())
         #expect(c.run(down, drag, stop, .cancel, .up(1, centre), .leave) == [
             pointer(500, 250, 1), pointer(525, 262, 1), pointer(525, 262, 0)])
@@ -208,4 +208,17 @@ private let drag = ControlEvent.move(1, Point(210, 405))
     let previous = c.viewport
     #expect(c.run(.inactive, .pan(by: Point(200, 200)), .zoom(by: 0.125)).isEmpty)
     #expect(c.viewport == previous)
+}
+
+@Test func upwardWheelCapsAndKeepsRemainder() {
+    let c = RemoteControl(viewport: fitted())
+    let step = [pointer(500, 250, 8), pointer(500, 250, 0)]
+    #expect(c.run(.scrollPoints(-415)) == Array(repeating: step, count: 8).flatMap { $0 })
+    #expect(c.run(.scrollPoints(-25)) == step)
+}
+
+@Test func panReleasesZoomedDrag() {
+    let c = RemoteControl(viewport: fitted())
+    #expect(c.run(.zoom(by: 2), down, drag, .pan(by: Point(10, 0)), .up(1, centre)) == [
+        pointer(500, 250, 1), pointer(512, 256, 1), pointer(512, 256, 0)])
 }

@@ -9,8 +9,9 @@ consulta possível não há gesto de atualizar ou botão de repetição da rede.
 Tentar de novo relê uma preferência após falha local.
 
 Tocar na linha abre a página da conexão, descrita em [Conexão](#conexão). O botão ⋯
-e o menu de contexto abrem Opções. Não há consulta real, Sessão, Arquivos,
-Tela remota ou Remover.
+e o menu de contexto abrem Opções. Não há consulta real, Sessão, Arquivos
+nem Tela remota. Tirar da lista manual e Remover ficam em Opções, conforme
+[Machines](../Machines/README.md#homônimas-retirar-e-remover-na-tela).
 O cache serve à apresentação da lista. Não autoriza conexão.
 A lista de Recentes só muda ao abrir uma Sessão, nunca ao abrir Opções.
 
@@ -32,8 +33,7 @@ cache é privado de Machines. Uma falha de leitura nunca autoriza substituição
 Se a leitura completa revelar dano, o editor oferece começar de novo. A lista
 de consultas começa vazia. A troca só ocorre em Salvar → Substituir e exige
 os mesmos bytes sob o ator que serializa as escritas. Nas opções, substituir
-afeta todas as Máquinas. As manuais recomeçam com o novo cadastro. Nas teclas,
-o aviso acompanha o padrão recuperado. Uma nova gravação de outra janela
+afeta todas as Máquinas. Nas teclas, o aviso acompanha o padrão recuperado. Uma nova gravação de outra janela
 invalida a autorização. Cache e Recentes são refeitos pelo uso. Nada disso
 redefine confiança.
 
@@ -43,6 +43,15 @@ também relê a marca de exclusão na pasta e no arquivo publicado. A proteção
 efetiva com o aparelho bloqueado e o resultado de um backup real exigem aparelho.
 `testRejectedOptionsKeepTheDraft` e `testSeedRepairConflictKeepsDraftOrOpensCurrentList`
 cobrem a falha e o conflito nas folhas com dados de exemplo em Debug.
+
+`ProtectionNotice` ocupa o lugar da lista quando o armazenamento ou a confiança não
+podem ser usados: um problema por vez, sem a lista que ninguém verificou, com as Máquinas
+adicionadas à vista e sem adicionar outras. Só o dano comprovado oferece Redefinir
+confiança. `AddedNotice` fica abaixo dele. As frases da confirmação saem de
+`ResetQuestion.message`, que nunca promete manter o que já não pode ser lido. A lista
+adicionada à mão tem uma única recuperação, `addManual(_:confirm:)`, descrita em
+[Machines](../Machines/README.md#ordem-escopo-e-textos-para-a-tela). As faixas de rascunhos
+(19.4) entram com o Editor.
 
 V1–V3 seguem a ordem de [Machines](../Machines/README.md). O sucesso fecha
 a folha inteira mesmo com a consulta pendente. Se falhar, o texto original
@@ -109,7 +118,11 @@ nenhum pode existir, e no build de teste todos têm de existir. Assim, um nome q
 
 `check.sh` inicia [o servidor de teste](../../ios/Transport/README.md#servidor-de-teste-do-app) para cada família e o liga à
 própria vida por um descritor aberto. Se `check.sh` termina, mesmo morto, o servidor também termina. `test-ci.sh` prova
-isso no Linux em cinco cenários.
+isso no Linux, em todos os cenários.
+
+Se os testes, a exportação ou o mínimo de imagens falham no iPhone, `check.sh` guarda a falha, limpa o simulador e segue
+para o iPad. No fim, imprime as folhas de contato que existem, diz qual aparelho falhou e sai com o primeiro código de
+erro. Um sinal, como o do cancelamento, encerra na hora. Para o log de uma falha, `extract-sheets.py PASTA partial`.
 
 ## Conexão
 
@@ -139,11 +152,19 @@ teste. Esses nomes só existem com `TAILTERMTEST`, e `test-code.sh` os procura n
   atrasado de uma página não fecha a seguinte. Só a
   URL aceita por Access abre, e nunca vai a log.
 - Na identidade trocada não há como prosseguir.
+- As duas folhas de identidade têm o nome curto no título e o DNS completo logo abaixo, ou "Conecta por" e o que foi
+  digitado (HM6).
+- Se a conexão cai com a pergunta da identidade aberta e sem toque, nesta janela ou na outra
+  por quem ela espera, a página diz que a identidade não foi salva, e só quando o registro lido naquele instante confirma
+  isso. Depois de um toque, com a identidade já salva por outra janela
+  ou pela lista, ou com o registro ilegível, vale o texto comum de queda. A decisão fica em `ConnectionEnding` e
+  `ConnectionWindow`. O texto da primeira máquina de consulta já existe em `ConnectionEnding` (`.firstSeed`), ainda sem
+  quem o use: a lista não faz login no app, e `listQuery` ainda precisa levar a ela o motivo.
 
 | ID | Design | Teste no iPhone e no iPad | Limite a conferir |
 | --- | --- | --- | --- |
 | P-042 | 6 | `testEachRefusalSaysWhy` (fora do ar), `testEndingsSayWhatHappenedAndWhatToDo`, `testEveryPageDrawsInBothThemes` | VPN desligada e endereço fora da tailnet têm só texto e desenho aqui. A decisão é de [Access](../Access/README.md), e a rede real fica para o aparelho |
-| P-045 | 1.3 | `testTrustLoginAndDisconnect`, `testOnlyTheTrustButtonTrusts`, `testFingerprintKeepsEveryCharacterInGroups`, `ConnectionWindowTests` (várias janelas), `ConnectionScenesTests`. Só no iPad: `testTheQuestionIsShownAndPassesOn`, com duas janelas reais | Gravação durável e VoiceOver no aparelho. Esc e Enter num teclado físico: o XCTest só entrega ⌘. ao app, que recusa como o Esc |
+| P-045 | 1.3 | `testTrustLoginAndDisconnect`, `testOnlyTheTrustButtonTrusts`, `testFingerprintKeepsEveryCharacterInGroups`, `ConnectionWindowTests` (várias janelas), `QuestionDropTests`, `ConnectionScenesTests`. Só no iPad: `testTheQuestionIsShownAndPassesOn`, com duas janelas reais | Gravação durável e VoiceOver no aparelho. Esc e Enter num teclado físico: o XCTest só entrega ⌘. ao app, que recusa como o Esc |
 | P-046 | 1.3, 11.3 | `testChangedIdentityHasNoWayPast` | Falta mostrar a identidade esperada. A orientação de remover e adicionar de novo depende de Remover e tem de existir antes de o login ser ligado em Release. A das máquinas de consulta depende da consulta real |
 | P-047 | 6 | `testEachRefusalSaysWhy` (login e política) | Usuário inexistente tem só texto e desenho |
 | P-048 | 1.4, 11.6 | `testApprovalIsGrantedOrCancelled` | A página do Tailscale e os outros apps, no aparelho. O teste usa uma página local |
@@ -215,8 +236,8 @@ private work directory. It records the UUID there directly from simctl.
 The EXIT trap and an independent `always()` step use the same cleanup.
 Only a unique match for the reserved name and, when available, the recorded
 UUID can be deleted. Pre-existing Tailterm names are listed for diagnosis
-because an owner may be running a local check. The build step has a 20-minute
-limit inside the 25-minute job to leave time for cleanup. On Linux,
+because an owner may be running a local check. The build step has a 70-minute
+limit inside the 90-minute job to leave time for cleanup. On Linux,
 `timeout 240 ios/Scripts/test-ci.sh` exercises both success and failure,
 including SIGKILL during creation and testing, with simulated Apple tools.
 `test_sheets.py` runs `contact-sheets.swift` there without AppKit and compares
@@ -236,9 +257,10 @@ temporary directory. The Mac records this interval on the disposable simulator,
 then compresses it with `avconvert`. No physical device or desktop is recorded.
 
 The log holds 14 JPEG sheets (180 KiB each at most), individual PNGs
-(320 KiB each at most) and seven MP4 recordings (3.9 MB each at most) in
+(320 KiB each at most) and ten MP4 recordings (3.9 MB each at most) in
 collapsed groups. The recordings cover the sidebar, adding a Machine,
-saving Seeds, moving a key, connecting on each device, and two windows at the same question. The allowlist in `extract-sheets.py`
+saving Seeds, moving a key, connecting on each device, two windows at the same question,
+leaving the manual list, removing a Machine, and a removal in the window beside an edit. The allowlist in `extract-sheets.py`
 enumerates the expected names.
 Each file uses 4096-character base64 chunks and its own SHA-256 digest. To extract them, use the numeric job IDs for both simulator jobs and a new directory.
 

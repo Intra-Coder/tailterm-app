@@ -30,10 +30,11 @@ await screen.close()
   Antes de entregar o enlace, cancelar a tarefa de `connect`. Depois, chamar
   `link.close()`, ou `screen.close()` e `screen.background()` conforme a saída.
   Ao receber resultado atrasado, fechá-lo. O segundo consumidor não fecha o enlace
-  que já tem dono. Cancelar a tarefa em `next()` ou descartar a visita também fecha
-  o SSH. Sair do laço sempre passa por `screen.close()`, inclusive ao mudar de tentativa.
-  Cancelar em `link.close()` avisa `lost` com `cancelled`. O fechamento voluntário
-  em `screen.close()` encerra o motor sem anunciar uma perda. Nunca há nova discagem automática.
+  que já tem dono. Cancelar a tarefa em `next()` fecha o SSH. Descartar a visita
+  só garante o fechamento do SSH sem tarefa suspensa em `next()` ou na admissão.
+  Sair do laço sempre passa por `screen.close()`, inclusive ao mudar de tentativa.
+  `link.close()` avisa `lost` com `cancelled`. Após a entrega ao motor, Cancelar
+  usa `screen.close()` e encerra com `closedByOwner` sem anunciar uma perda. Nunca há nova discagem automática.
 - Só `SSHAccess` recebe o destino SSH e o usuário configurado. A finalidade leva a porta
   uma vez. `openLoopback()` não recebe parâmetros. A verificação do blob em Machines
   e Access precede a autenticação. Um login dedicado abre só `direct-tcpip` para
@@ -78,6 +79,12 @@ Só ele decide a causa, e registrar não espera nem fecha nada: o fechamento vem
    [Tela remota](../RemoteScreen/README.md), e aqui vale desde o toque.
 3. O prazo conta pelo relógio, não pelo alarme. Se ele venceu antes de outra causa ser
    registrada, a causa é `timeout`, ainda que o alarme acorde depois.
+4. **A causa vale desde que acontece.** A falha do último endereço é registrada antes de as
+   discagens fecharem. Remoção da Máquina, redefinição e cancelamento contam mesmo antes de
+   Machines abrir a tentativa. O limite de 30 s do login conta quando a chave chega: chave
+   depois dele não abre pergunta nem grava nada, e só a divergência ainda vale. O teto externo de
+   30 s da rota, vencido com o alarme atrasado, também não confirma chave nem começa o login: ver
+   [a conferência antes de cada efeito](../Access/README.md#uma-só-causa).
 
 | Primeira causa | Chega depois, com a conexão fechando | Causa final |
 | --- | --- | --- |
@@ -132,7 +139,9 @@ detalhes de identidade previstos no contrato de Acesso.
 | `timeout` | Sim | Explicar prazo esgotado e oferecer conferir ou mudar a porta |
 | Porta aceita e fechada antes do primeiro byte RFB, ou perda após aceitar o canal e antes do primeiro `passwordRequired` (`routeLost`, `unreachable` ou `dropped`) | Sim | Conferir se é a porta da Tela remota, se a Máquina aceita a conexão nela mesma em 127.0.0.1 e oferecer mudar a porta. Não afirmar recusa |
 | Queda a partir do primeiro `passwordRequired` (`routeLost` ou `dropped`) ou queda do SSH antes do canal | Sim | Informar perda da conexão e consultar a causa retida. Um fim após a senha sem resultado é queda, uma recusa completa é senha incorreta |
-| `cancelled`, fechamento da pessoa | Não | Voltar, preservando a porta durante a visita |
+| Cancelar antes da entrega do enlace (`cancelled`) | Não | Só Voltar |
+| Cancelar após a entrega do enlace, inclusive com senha pendente, ou Desconectar (`closedByOwner`) | Sim | Reconectar e Voltar |
+| Voltar | Não | Voltar sai sem tela de fim. Preservar a porta durante a visita |
 | `alreadyUsed` | Não | Descartar chamada duplicada |
 | Senha incorreta, fundo real ou fila de entrada cheia | Sim | Limpar senha e imagem. Reabrir só por toque |
 | Versão, autenticação ou codificação incompatível, erro de protocolo | Não | Indicar incompatibilidade e oferecer conferir ou mudar a porta |
@@ -202,7 +211,11 @@ python3 contracts/PrivateRoute/mutations.py close tcp retain session15 queued do
 python3 contracts/PrivateRoute/mutations.py rearm origins release beforeChannel abandon expire readCancel
 python3 contracts/PrivateRoute/mutations.py withdrawn lastCause exception inverted lateAlarm linkCause
 python3 contracts/PrivateRoute/mutations.py handoff handoffLate
+python3 contracts/PrivateRoute/mutations.py lastDial earlyNews earlyCancel lateKey leftObserver
 python3 contracts/PrivateRoute/mutations.py io preserve inquiry
+python3 contracts/PrivateRoute/mutations.py lateDial expiredFirst lateStart knownDrop overAnswer staleAnswer overQuestion overPin
+python3 contracts/PrivateRoute/mutations.py pinFirst seedQuestion seedPin seedAutomatic seedOpen lateAnswer busyMismatch cancelledMismatch
+python3 contracts/PrivateRoute/mutations.py lateBanner lateCommand latePublication publicationFirst publishedInTime lateHandOver lateRouteLimit
 python3 contracts/PrivateRoute/mutations.py port origin attempt destination reason loss late deadline
 python3 contracts/PrivateRoute/mutations.py rekey consumer approval padding retained missingRelease secondRelease
 python3 contracts/PrivateRoute/mutations.py backpressure password eof refusedDrop emptyResult owner next drainReply priority
@@ -229,6 +242,8 @@ verde antes e depois e a falha do teste escolhido com o defeito ativo.
 | P2-1 e P2-2 | `refusedPasswordFollowedByEOF`, `refusedPasswordFollowedByADrop`, `eofWithoutAPasswordResultIsALoss`, `cancellationAndDeadlineKeepTheirOriginInEveryPhase`, `releaseAfterDeadlineKeepsTheOriginalFailure`, `rekeyBeforeChannelConfirmationOutranksTheAlarm` |
 | Junção com o motor | `retainedVisitReasonsOnlyExplainGenericFailures`, `aQueuedResponseCanBeRevokedBeforeItsTurn`, `rejectionPrecedesBlockedSSHRelease` e [RL1 a RL8](../RemoteScreen/README.md) |
 | Uma só causa | `theFirstCauseStaysExceptForAnotherKey` (os 42 pares ordenados em três fases), `theLinkKeepsItsFirstCauseUntilTheHandoff`, `cancellingAndWithdrawingAtOnceNeverBlocks` |
+| Causa desde que acontece | `theLastFailedDialIsTheCauseBeforeTheDialsClose`, `whatEndsALoginBeforeItBeginsKeepsItsOrder`, `aKeyAfterTheLimitIsNeverAskedAbout`, em Access |
+| Conferência antes de cada efeito | `aTapAfterTheEndSavesNothing`, `aTapAfterTheEndDoesNotAnswerForAnotherWindow`, `anAnswerAfterTheQuestionPassedOnIsNobodys`, `anEndWhileMachinesIsBusyChangesNothing`, `anotherKeyOutranksALateLimitWithABusyStore`, `aLateAnswerOfTheSeedPublishesNothing`, `anExpiredDialIsTheCauseBeforeItCloses`, `aLateLimitOfTheRouteAcceptsNoKeyAndLogsNobodyIn`, em Access |
 | Entrega ao motor | `theHandoffIsWhereTheMotorBeginsToDecide`, `everyPairOfCausesWithTheScreenOpen` |
 | P2-3 | `abandoningTheVisitClosesSSH`, `cancellingTheEventConsumerClosesSSH` |
 | P2-5 | `aLargeFrameResumesTheReaderAfterThePassword`, `approvalRestartsDeadlineBeforeTheChannelOpens`, `onlyScreenDialsExpireAtFifteenSeconds` |

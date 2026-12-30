@@ -19,6 +19,41 @@ ignore_route = "let cause = loss == .hostKeyMismatch ? ScreenEnd.hostKeyMismatch
 
 # package, source, test, exact original, single defect
 cases = [
+    (control, "ControlAttempt", "viewportNotifiesOnZoom",
+     "public private(set) var viewport:", "@ObservationIgnored public private(set) var viewport:"),
+    (control, "RemoteScreen/RemoteScreen", "blockedKeyReleaseStillAtRisk",
+     "try await wire.link.write(packet.bytes)\n                packet.progress?.settled()",
+     "packet.progress?.settled()\n                try await wire.link.write(packet.bytes)"),
+    (control, "RemoteScreen/RemoteInput", "writtenDragLeavesNoPendingTransition",
+     "if mask == buttons {\n                progress?.settled()", "if mask == buttons {"),
+    (control, "ControlAttempt", "rejectedTailNeverReachesMachine",
+     "pending.removeAll()\n                return", "return"),
+    (control, "ControlAttempt", "writtenBeforeAdmissionReply",
+     "if progress.hasUnwrittenTransitions", "if hasPendingInput"),
+    (control, "ControlAttempt", "admittedTextStillAtRisk",
+     "if progress.hasUnwrittenTransitions", "if hasPendingInput"),
+    (control, "ControlAttempt", "pendingNotifiesBothEdges",
+     "private var sender:", "@ObservationIgnored private var sender:"),
+    (control, "ControlAttempt", "prematureInputCannotDisableExit",
+     "public private(set) var lastInput", "@ObservationIgnored public private(set) var lastInput"),
+    (screen, "PrivateRoute", "authenticationWipesBeforeTransportReturns",
+     "Mirror(self, children: [:])", "Mirror(self, children: [(nil, engine)])"),
+    (screen, "ScreenEvent", "retryPolicyForEveryEnd",
+     "case .closedByOwner, .authenticationFailed", "case .authenticationFailed"),
+    (screen, "SecretBuffer", "revokedResponseRefusesBorrow",
+     "guard !bytes.isEmpty else { throw ScreenEnd.dropped }", ""),
+    (control, "Gestures", "upwardWheelCapsAndKeepsRemainder",
+     "max(-8, min(8,", "max(-16, min(8,"),
+    (control, "Gestures", "interruptedDragReleasesOnce",
+     "layout(viewport.zoomed", "reset(); layout(viewport.zoomed"),
+    (control, "Gestures", "panReleasesZoomedDrag",
+     "layout(viewport.panned", "reset(); layout(viewport.panned"),
+    (control, "ControlAttempt", "prematureInputCannotDisableExit",
+     "lastInputMayNotHaveReachedMachine = true\n                pending.removeAll()", "handle(.closed)"),
+    (control, "ControlAttempt", "exitWithBlockedDictation",
+     "if progress.hasUnwrittenTransitions { lastInputMayNotHaveReachedMachine = true }", ""),
+    (control, "ControlAttempt", "exitWithBlockedDictation",
+     "!ended && sender != nil", "!ended && !pending.isEmpty"),
     (screen, screen, "retainedRouteLossBeforeReadFailure", precedence, ignore_route),
     (screen, screen, "retainedRouteLossBeforeWriteFailure", precedence, ignore_route),
     (screen, screen, "retainedRouteLossBeforeReadFailure",
@@ -134,7 +169,9 @@ def check(package):
         for target, source, test, before, after in cases:
             if target != package:
                 continue
-            path = root / target / "Sources" / target / (source + ".swift")
+            module, _, file = source.rpartition("/")
+            module = module or target
+            path = root / module / "Sources" / module / (file + ".swift")
             original = path.read_text()
             if original.count(before) != 1:
                 raise SystemExit(f"Expected one mutation site for {test}: {before}")

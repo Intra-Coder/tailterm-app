@@ -2,9 +2,9 @@
 
 Status: accepted
 
-Four defects of the terminal component, termlib 0.4.0, cannot be fixed from the app: copied text loses spaces and gains line breaks, only typing returns to the end of the output, a program that opens a full screen can leave the view stuck in the history, and the history stops at 1,000 lines and slips under the reader once full. The module `:termlib` therefore compiles termlib's published Kotlin sources with the patches in `termlib/patches/`, and takes the native libraries and the resources unchanged from the published AAR. Both files come from Maven Central and are checked against the SHA-256 in `termlib/build.gradle.kts`.
+When Tailterm used termlib 0.4.0, it patched four problems in the terminal component: copied text loses spaces and gains line breaks, only typing returns to the end of the output, a program that opens a full screen can leave the view stuck in the history, and the history stops at 1,000 lines and slips under the reader once full. The module `:termlib` therefore compiles termlib's published Kotlin sources with the patches in `termlib/patches/`, and takes the native libraries and the resources unchanged from the published AAR. Both files come from Maven Central and are checked against the SHA-256 in `termlib/build.gradle.kts`.
 
-Tailterm now builds against termlib 0.5.2. The app supplies the 10,000-line
+Tailterm builds against termlib 0.5.2. The app supplies the 10,000-line
 limit through `TerminalEmulatorFactory.create`. The history patch retains
 the eviction count used to anchor the view when history is full.
 
@@ -32,7 +32,7 @@ Each patch is one subject. They apply in name order, so the ones after a dropped
 - `termlib/check-apk.sh` compares the debug APK, or the trial copy given as an argument, with the published AAR: the native libraries, one copy of each class, and the classes and functions the native side uses. Run it after changing a patch or the version.
 - The native library reports a column left empty by a wide character that did not fit as a space. Copy drops one blank last column before such a character, so a real space in exactly that column is lost, as before the patch.
 - `termlib/src/test` runs without the native library. It cannot cover lines that arrive in parts, a drag or fling under arriving output, or the count of dropped lines inside the emulator; these were checked with the native library on a Mac and need a try on the phone after each change.
-- termlib's own tests are not run by our build. Its `TerminalAccessibleOutputTest` assumes 1,000 lines and needs 10,000 with our patches.
+- termlib's own tests are not run by our build. Its `TerminalAccessibleOutputTest` uses the upstream factory default of 1,000 lines. Tailterm sets 10,000 at the app's factory call.
 - Tailterm leaves inline images off. In 0.5.2 the image store also uses the configured history limit. With images on, updates can copy the whole history, so measure before enabling them.
 
 Measured on 2026-12-25 on a Mac JVM with the real native library, 50 columns, 10 lines per update, history full:
@@ -50,7 +50,7 @@ An update shares the unchanged pages of the history instead of copying them. The
 1. Change `termlib` in `gradle/libs.versions.toml` and both checksums in `termlib/build.gradle.kts`, computed from the files on Maven Central.
 2. Compare the dependencies with the new POM and `consumer-rules.pro` with `proguard.txt` in the new AAR.
 3. Delete each patch the new version already contains; check #393 and #381 first. Regenerate the others from a checkout of the new tag: `git diff` there gives the paths the build expects. Check that `0004` still tracks evictions from the published history.
-4. Run `./gradlew test assembleDebug lintDebug` and `termlib/check-apk.sh`, then try on the phone: copying a long command as it is typed, dragging the history while output arrives, reading with more than 10,000 lines of output, and opening a full-screen program from the history.
+4. Update the source pin in `termlib/check-session.sh` and run the reconnect and history checks. Run `./gradlew test assembleDebug lintDebug` and `termlib/check-apk.sh`, then try on the phone: copying a long command as it is typed, dragging the history while output arrives, reading with more than 10,000 lines of output, and opening a full-screen program from the history.
 5. Update the modification notice in `app/src/main/assets/licenses/termlib_apache_2_0.txt` and the termlib section of `docs/agents/libraries.md`.
 
 ## How to leave

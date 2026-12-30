@@ -6,9 +6,10 @@ let package = Package(
     name: "KeySettings",
     platforms: [.iOS("26.0"), .macOS(.v15)],
     products: [.library(name: "KeySettings", targets: ["KeySettings"])],
+    dependencies: [.package(path: "../Machines")],
     targets: [
-        .target(name: "KeySettings"),
-        .testTarget(name: "KeySettingsTests", dependencies: ["KeySettings"]),
+        .target(name: "KeySettings", dependencies: ["Machines"]),
+        .testTarget(name: "KeySettingsTests", dependencies: ["KeySettings", "Machines"]),
     ],
     swiftLanguageModes: [.v6]
 )

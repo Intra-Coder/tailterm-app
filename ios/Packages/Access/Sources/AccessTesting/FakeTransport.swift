@@ -21,6 +21,8 @@ public final class FakeTransport: SSHDialer {
         public var opening: @Sendable (FakeConnection) throws(SSHCode) -> Void = { _ in }
         /// Runs when Access answers about a key, before the answer counts.
         public var answering: @Sendable (FakeConnection) throws(SSHCode) -> Void = { _ in }
+        /// Runs when `close` begins.
+        public var closing: @Sendable (FakeConnection) -> Void = { _ in }
         public var files = FakeFiles()
         public init() {}
     }
@@ -63,7 +65,7 @@ public final class FakeConnection: SSHConnection, @unchecked Sendable {
     private var blocked = 0
     private var connected = false
     private var forwarded = false
-    private var holds: (probes: Bool, closing: Bool) = (false, false)
+    private var holds: (probes: Bool, closing: Bool, end: Bool) = (false, false, false)
 
     init(_ address: String, forwardPort: UInt16, script: FakeTransport.Script) {
         self.address = address
@@ -99,6 +101,16 @@ public final class FakeConnection: SSHConnection, @unchecked Sendable {
         set {
             locked {
                 holds.probes = newValue
+                lock.broadcast()
+            }
+        }
+    }
+    /// While true, the connection is over, but `next` has yet to say so.
+    public var holdsEnd: Bool {
+        get { locked { holds.end } }
+        set {
+            locked {
+                holds.end = newValue
                 lock.broadcast()
             }
         }
@@ -183,7 +195,7 @@ public final class FakeConnection: SSHConnection, @unchecked Sendable {
             blocked += 1
             defer { blocked -= 1 }
             while events.isEmpty {
-                if let code { return .ended(code) }
+                if let code, !holds.end { return .ended(code) }
                 lock.wait()
             }
             return events.removeFirst()
@@ -257,8 +269,12 @@ public final class FakeConnection: SSHConnection, @unchecked Sendable {
     }
 
     public func close() {
+        script.closing(self)
         locked { closings += 1 }
         end(script.closeReason)
+        // The real one only wakes the calls on its channels. This one also waits until they have let
+        // go, so that a test may count them as soon as the connection is closed.
+        for channel in channels { channel.settle() }
         locked {
             // Only a real wait counts: two threads may close at once.
             guard holds.closing else { return }
@@ -338,10 +354,21 @@ public final class FakeChannel: SSHChannel, @unchecked Sendable {
         }
     }
 
+    /// Guarded by lock.
+    private func letGo() {
+        blocked -= 1
+        lock.broadcast()
+    }
+
+    /// After the end, which wakes every call.
+    fileprivate func settle() {
+        locked { while blocked > 0 { lock.wait() } }
+    }
+
     public func read() -> SSHOutput {
         locked {
             blocked += 1
-            defer { blocked -= 1 }
+            defer { letGo() }
             while true {
                 if closed { return .ended(.closed) }
                 if !output.isEmpty { return output.removeFirst() }
@@ -354,7 +381,7 @@ public final class FakeChannel: SSHChannel, @unchecked Sendable {
     public func write(_ bytes: [UInt8]) throws(SSHCode) {
         let failure = locked { () -> SSHCode? in
             blocked += 1
-            defer { blocked -= 1 }
+            defer { letGo() }
             attempts += 1
             while full, last == nil, !closed { lock.wait() }
             if let over { return over }

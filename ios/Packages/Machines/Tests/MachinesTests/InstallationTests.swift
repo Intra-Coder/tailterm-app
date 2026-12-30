@@ -75,6 +75,21 @@ extension InstallationTests {
         #expect(saved.installation == previous.installation)
     }
 
+    /// The next number could not be read again, and every copy would close with it.
+    @Test func theLastGenerationIsNeverSpent() throws {
+        let last = DraftLedger.limit - 1
+        let text = #"{"installation":"\#(UUID().uuidString)","last":\#(last),"lost":[]}"#
+        var ledger = try JSONDecoder().decode(DraftLedger.self, from: Data(text.utf8))
+        let good = Data(repeating: 7, count: 32)
+        for _ in 0..<2 {
+            let pairs = try ledger.resolve(save: { #expect($0.last == last) }, read: { $0.contains(".1.") ? good : nil },
+                                           create: { _ in Issue.record("Created a key"); return good })
+            #expect(pairs.count == Int(last) && pairs.first?.index == good && pairs.last?.index == nil)
+            ledger = try JSONDecoder().decode(DraftLedger.self, from: JSONEncoder().encode(ledger))
+        }
+        #expect(ledger.last == last)
+    }
+
     @Test func proofOfMissingKeyRequiresBothProtectedReads() throws {
         for failure in 0...2 {
             var reads = 0
@@ -93,4 +108,21 @@ extension InstallationTests {
             try provenKey(probe: {}, query: { throw StorageFailure.load })
         }
     }
+}
+
+@Test(arguments: DurableFile.Step.allCases)
+func markerIsNeverATrustPublication(_ fault: DurableFile.Step) throws {
+    let root = try recoveryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let marker = root.appendingPathComponent("installation")
+    let waiting = Installation(phase: .writing)
+    #expect(throws: DurableFile.Failure.unchanged) {
+        try waiting.write(to: marker) { step in
+            if fault == step { throw StorageFailure.save }
+        }
+    }
+    #expect(!FileManager.default.fileExists(atPath: root.appendingPathComponent("trust").path))
+    try waiting.write(to: marker)
+    let bytes = try Data(contentsOf: marker)
+    #expect(try JSONDecoder().decode(Installation.self, from: bytes).id == waiting.id)
 }

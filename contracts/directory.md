@@ -13,7 +13,7 @@ the last valid answer in memory.
 | `listsLinuxAndMacPeersWithSshPlusTheAnsweringSeed` | Shared status yields exactly 12 Machines | `testDiscoveryThroughSeeds` |
 | `excludesWindowsPhonesTabletsAndFunnelNodes` | Shared status excludes every other name and OS | `testDiscoveryThroughSeeds`, `filtersPeersAndHonorsExpiry` |
 | `theAnsweringSeedIsListedFromItsSelfEntryWithoutHostKeys` | Self is online with both addresses and zero keys | `testDiscoveryThroughSeeds` |
-| `machinesAreNamedAndAddressedByTheFirstLabelOfTheirMagicDnsName` | DNSName supplies name and address even when HostName differs | `testDiscoveryThroughSeeds` |
+| `machinesAreNamedAndAddressedByTheFirstLabelOfTheirMagicDnsName` | DNSName supplies the name even when HostName differs. **iOS differs on purpose:** the address is the whole MagicDNS name, so Machines with one short name in different tailnets stay apart | `testDiscoveryThroughSeeds` |
 | `onlineMachinesComeFirstAndExpiredKeyMachinesAreOffline` | Shared status gives two groups in name order | `testDiscoveryThroughSeeds` |
 | `aMachineWithAnExpiredKeyIsOfflineEvenWhenReportedOnline` | Both flags true means offline | `filtersPeersAndHonorsExpiry` |
 | `loginUserIsMacuserOnMacOsAndAlexOnLinux` | Default Login user for each OS | `testDiscoveryThroughSeeds` |

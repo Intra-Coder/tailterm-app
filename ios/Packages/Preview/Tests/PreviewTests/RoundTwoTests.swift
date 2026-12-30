@@ -1,10 +1,11 @@
 import FileBrowser
 import FileListing
 import Foundation
-import Preview
+@testable import Preview
 import Testing
+import Synchronization
 
-private let copy = URL(fileURLWithPath: "/private/preview-local.png")
+private let copy = URL(string: "file:///preview-local.png")!
 
 private enum Cause: CaseIterable {
     case io, missing, disconnected, permission, type, large, growth, interrupted, transfer, space, decode
@@ -32,15 +33,17 @@ private actor Source: PreviewDownloads {
     var cleared = false
     var hold: Bool
     let cause: Cause?
+    let finishAfterCancel: Bool
     var drop: Bool
 
-    init(hold: Bool = false, cause: Cause? = nil, drop: Bool = false) {
+    init(hold: Bool = false, cause: Cause? = nil, drop: Bool = false, finishAfterCancel: Bool = false) {
+        self.finishAfterCancel = finishAfterCancel
         self.hold = hold
         self.cause = cause
         self.drop = drop
     }
 
-    func stat(_ path: RemotePath) async throws(FileError) -> Entry {
+    func stat(_ path: RemotePath) async throws(FileError) -> Entry? {
         stats += 1
         let name = Array(path.bytes.split(separator: 47).last ?? [])
         if stats == 1 {
@@ -63,6 +66,12 @@ private actor Source: PreviewDownloads {
         defer { active -= 1 }
         started.append(String(decoding: path.bytes, as: UTF8.self))
         if started.count == 1 && hold {
+            if finishAfterCancel {
+                guard await accept(1) else { throw .dropped }
+                return await withCheckedContinuation { continuation in
+                    lateCopy = continuation
+                }
+            }
             await withTaskCancellationHandler {
                 await withCheckedContinuation { gate = $0 }
             } onCancel: { Task { await self.recordCancellation() } }
@@ -81,6 +90,11 @@ private actor Source: PreviewDownloads {
         return copy
     }
 
+    private(set) var lateCopy: CheckedContinuation<URL, Never>?
+    func finishCopy() {
+        lateCopy?.resume(returning: URL(string: "file:///late.png")!)
+        lateCopy = nil
+    }
     private var gate: CheckedContinuation<Void, Never>?
     private func recordCancellation() { cancelled = true }
     func release() { hold = false; gate?.resume(); gate = nil }
@@ -94,7 +108,7 @@ private actor Source: PreviewDownloads {
 
 func until(_ condition: () async -> Bool) async throws {
     let end = ContinuousClock.now + .seconds(2)
-    while !(await condition()), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(2)) }
+    while !(await condition()), ContinuousClock.now < end { await Task.yield() }
     try #require(await condition())
 }
 
@@ -109,7 +123,7 @@ func show(_ session: MarkdownPreview, _ text: String = "![](a.png)") async throw
     for cause in Cause.allCases {
         for event in ["reconnect", "edit", "reopen", "reinsert"] {
             let source = Source(cause: cause)
-            let session = MarkdownPreview(at: markdown, downloads: source)
+            let session = MarkdownPreview(at: markdown, downloads: source, clock: .immediate)
             var image = try await show(session).images[0]
             await session.request(image)
             if cause == .decode {
@@ -129,10 +143,15 @@ func show(_ session: MarkdownPreview, _ text: String = "![](a.png)") async throw
             }
             await session.request(image)
             if event == "edit" && [.permission, .type, .large, .growth, .space].contains(cause) {
+                // A check would still show the failure, so look for the read itself.
+                await session.delay?.value
+                await session.request(image)
+                #expect(await session.running.isEmpty)
                 #expect(await session.state.image(image) == .unavailable(cause.expected))
                 #expect(await source.stats == 1)
             } else if event == "edit" && cause == .decode {
                 // Only the metadata is read again. See undecodableSameFile.
+                try await until { await source.stats == 2 }
                 try await until { await session.state.image(image) == .unavailable(.undecodable) }
                 #expect(await source.stats == 2)
                 #expect(await source.started.count == 1)
@@ -276,7 +295,7 @@ func show(_ session: MarkdownPreview, _ text: String = "![](a.png)") async throw
     #expect(await !source.clearedWhileActive)
 }
 
-private actor ParseGate {
+actor ParseGate {
     var waiting = false
     var gate: CheckedContinuation<Void, Never>?
 
@@ -289,7 +308,7 @@ private actor ParseGate {
         return result
     }
 
-    func release() { gate?.resume(); gate = nil }
+    func release() { waiting = false; gate?.resume(); gate = nil }
 }
 
 @Test func stalePublication() async throws {
@@ -350,4 +369,132 @@ private actor ParseGate {
         #expect(doc.position(of: Anchor(path: [0, -1])) == nil)
         #expect(doc.position(of: Anchor(path: [0], codeLine: Int.max)) == nil)
     }
+}
+
+@Test func closeForgetsSources() async throws {
+    let session = MarkdownPreview(at: markdown, downloads: Source())
+    let image = try await show(session).images[0]
+    await session.request(image)
+    try await until { await session.state.image(image) == .ready(copy) }
+    #expect(await session.sources.count == 1)
+    await session.close()
+    #expect(await session.sources.isEmpty)
+}
+
+@Test func nulPositions() throws {
+    let text = "```\nx\0y\nz\n```\n\n`x\0y`\n\nx\0y"
+    let doc = try #require(PreviewDocument.parse(text, at: markdown).document)
+    let code = try #require(doc.blocks.first?.code)
+    #expect(code.lines == ["x�y", "z"])
+    #expect(code.copy() == "x�y\nz")
+    #expect(doc.position(of: .init(path: [0], codeLine: 1)) == 8)
+    #expect(doc.anchor(at: 8) == .init(path: [0], codeLine: 1))
+    #expect(doc.blocks.dropFirst().map(\.plainText) == ["x�y", "x�y"])
+    #expect(doc.blocks.map(\.source.lowerBound) == [0, 15, 22])
+}
+
+@Test func cancelledCopyReturns() async throws {
+    let source = Source(hold: true, finishAfterCancel: true)
+    let session = MarkdownPreview(at: markdown, downloads: source)
+    let image = try await show(session).images[0]
+    await session.request(image)
+    try await until { await source.lateCopy != nil }
+    await session.leave()
+    let next = try await show(session).images[0]
+    await session.request(next)
+    #expect(await session.state.image(next) == .queued)
+    await source.finishCopy()
+    try await until {
+        let state = await session.state.image(next)
+        return state == .ready(copy) || state == .unavailable(.undecodable)
+    }
+    #expect(await session.state.image(next) == .ready(copy))
+    #expect(await source.started.count == 2)
+}
+
+extension RetryClock {
+    static var immediate: Self {
+        var clock = Self()
+        clock.sleep = { _ in }
+        return clock
+    }
+}
+
+actor RetryGate {
+    private var waits: [CheckedContinuation<Void, Never>] = []
+    var deadlines: [ContinuousClock.Instant] = []
+
+    func sleep(until deadline: ContinuousClock.Instant) async {
+        deadlines.append(deadline)
+        await withCheckedContinuation { waits.append($0) }
+    }
+
+    func release() { waits.removeFirst().resume() }
+}
+
+@Test func retryAfterEdit() async throws {
+    for reopen in [false, true] {
+        let start = ContinuousClock.now
+        let now = Mutex(start)
+        let gate = RetryGate()
+        var clock = RetryClock()
+        clock.now = { now.withLock { $0 } }
+        clock.sleep = gate.sleep
+        let source = Source(cause: .missing)
+        let session = MarkdownPreview(at: markdown, downloads: source, clock: clock)
+        let image = try await show(session).images[0]
+        await session.request(image)
+        try await until { await session.state.image(image) == .unavailable(.missing) }
+
+        let next = try await show(session, "novo ![](a.png)").images[0]
+        #expect(await session.state.image(next) == .unavailable(.missing))
+        await session.request(next)
+        try await until { await gate.deadlines.count == 1 }
+        let first = await session.delay
+        now.withLock { $0 += .milliseconds(299) }
+        let last = try await show(session, "mais ![](a.png)").images[0]
+        try await until { await gate.deadlines.count == 2 }
+        #expect(await gate.deadlines == [start + .milliseconds(300), start + .milliseconds(599)])
+        now.withLock { $0 += .milliseconds(1) }
+        await gate.release()
+        await first?.value
+        #expect(await session.state.image(last) == .unavailable(.missing))
+        #expect(await source.stats == 1)
+
+        let second = await session.delay
+        if reopen {
+            await session.leave()
+            let fresh = try await show(session).images[0]
+            #expect(await session.state.image(fresh) == .idle)
+            await session.request(fresh)
+            try await until { await session.state.image(fresh) == .ready(copy) }
+        }
+        now.withLock { $0 += .milliseconds(299) }
+        await gate.release()
+        await second?.value
+        try await until { await session.state.image(last) == .ready(copy) }
+        #expect(await source.stats == 2)
+    }
+}
+
+@Test func retryWhilePreparing() async throws {
+    let now = Mutex(ContinuousClock.now)
+    var clock = RetryClock()
+    clock.now = { now.withLock { $0 } }
+    clock.sleep = { _ in Issue.record("Analysis already consumed the delay") }
+    let source = Source(cause: .missing)
+    let gate = ParseGate()
+    let session = MarkdownPreview(at: markdown, downloads: source, clock: clock, analyze: gate.analyze)
+    let image = try await show(session).images[0]
+    await session.request(image)
+    try await until { await session.state.image(image) == .unavailable(.missing) }
+    await session.edit("hold ![](a.png)")
+    try await until { await gate.waiting }
+    await session.request(image)
+    #expect(await session.state.image(image) == .unavailable(.missing))
+    now.withLock { $0 += .milliseconds(300) }
+    await gate.release()
+    await session.settled()
+    try #require(await session.state.image(image) != .idle)
+    try await until { await session.state.image(image) == .ready(copy) }
 }

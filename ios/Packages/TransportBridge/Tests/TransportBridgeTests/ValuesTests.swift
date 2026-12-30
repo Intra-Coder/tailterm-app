@@ -76,4 +76,20 @@ struct ValuesTests {
         }
         #expect(alone)
     }
+
+    /// Access looks for the end of the connection from its own tasks until it accepts the key.
+    @Test func aProbeNeedsAThreadOfItsOwnOnlyAfterTheYes() async {
+        let rule = ProbeRule()
+        #expect(rule.allowed)
+        #expect(await MainActor.run { rule.allowed })
+        rule.answer(false)
+        #expect(rule.allowed)
+        rule.answer(true)
+        #expect(!rule.allowed)
+        #expect(await MainActor.run { !rule.allowed })
+        let alone = await withCheckedContinuation { continuation in
+            DispatchQueue(label: "test").async { continuation.resume(returning: rule.allowed) }
+        }
+        #expect(alone)
+    }
 }

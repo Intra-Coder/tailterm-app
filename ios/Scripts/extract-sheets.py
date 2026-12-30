@@ -50,12 +50,22 @@ LISTSTATE.update(f"{family}-{theme}-state-{state}.png"
 BY_CLASS["ListStateUITests"] = LISTSTATE
 
 BY_CLASS["ManualNoticeUITests"] = {
-    f"{family}-notice-{name}.png" for family in ("iPhone", "iPad") for name in ("registry", "names", "unavailable")
-}
+    f"{family}-notice-{name}.png" for family in ("iPhone", "iPad")
+    for name in ("registry", "names", "replace", "conflict", "unavailable")
+} | {"iPhone-notice-conflict-large.png"}
 
 BY_CLASS["PreferenceFailureUITests"] = {
-    f"{family}-preference-{name}.png" for family in ("iPhone", "iPad") for name in ("rejected", "conflict", "current")
+    f"{family}-preference-{name}.png" for family in ("iPhone", "iPad") for name in
+        ("rejected", "conflict", "current", "digits", "digits-saved", "large-digits", "large-digits-saved", "removed", "removed-later")
+
 }
+
+PROTECTION = {
+    f"{family}-protection-{name}.png" for family in ("iPhone", "iPad")
+    for name in ("damage", "question", "after", "storage", "registry-dark", "registry-landscape", "large", "large-question", "large-question-end")
+}
+PROTECTION.update(["iPad-protection-narrow.png", "reset.mp4"])
+BY_CLASS["ProtectionUITests"] = PROTECTION
 
 CONNECTION = set()
 CONNECTION.update(f"{family}-connection-{name}.png" for family in ("iPhone", "iPad")
@@ -66,20 +76,40 @@ CONNECTION.update(["iPad-connection-narrow-identity.png", "iPad-connection-narro
 CONNECTION.update(f"{family}-gallery-large-{name}.png" for family in ("iPhone", "iPad") for name in ("policy", "elsewhere"))
 CONNECTION.update(f"{family}-gallery-{theme}-{name}.png" for family in ("iPhone", "iPad") for theme in ("light", "dark")
                 for name in ("vpn", "unreachable", "outside", "login", "policy", "user", "declined", "unanswered", "denied",
-                         "expired", "approval-dropped", "dropped", "removed", "replaced", "closed", "connecting", "question", "mismatch-login", "mismatch-open",
-                         "elsewhere", "page-failed", "unreadable", "unverified", "unsaved", "changed", "early-drop"))
+                         "expired", "approval-dropped", "question-dropped", "seed-question-dropped", "dropped", "removed", "replaced", "closed", "connecting", "question", "mismatch-login", "mismatch-open",
+                         "elsewhere", "page-failed", "unreadable", "unverified", "unsaved", "changed", "early-drop",
+                         "removal-changed", "removal-failed", "removal-unfinished", "removal-unconfirmed", "removal-stopped",
+                         "removal-notices", "removal-changed-texts", "removal-changed-part", "removal-unidentified", "removal-identified"))
 CONNECTION.update(['iPhone-connect.mp4', 'iPad-connect.mp4'])
 BY_CLASS["ConnectionUITests"] = CONNECTION
+
+HOMONYM = {"list", "search", "options", "large-list", "large-options", "narrow-list", "narrow-options", "identity",
+           "large-identity", "unavailable", "large-unavailable", "add-one", "add-two", "large-add-one", "large-add-two",
+           "add-address", "large-add-address"}
+BY_CLASS["HomonymUITests"] = {f"{family}-homonym-{name}.png" for family in ("iPhone", "iPad") for name in HOMONYM}
+
+REMOVAL = {"unmark-stays", "options", "question", "question-landscape", "typed", "appeared", "seed", "large-question",
+           "unidentified", "typed-row-left", "typed-row-left-again", "large-question-end", "taken-removed", "taken-unmarked"}
+BY_CLASS["RemovalUITests"] = {f"{family}-removal-{name}.png" for family in ("iPhone", "iPad") for name in REMOVAL} | {"unmark.mp4", "remove.mp4"}
 
 BY_CLASS["WorkspaceWindowUITests"] = {
     "iPad-connection-windows-waiting.png", "iPad-connection-windows-shown.png",
     "iPad-connection-windows-passed.png", "windows.mp4",
+    "iPad-connection-windows-before-removal.png", "iPad-connection-windows-after-removal.png", "taken.mp4",
 }
 
 EXPECTED = set().union(*BY_CLASS.values())
 
 
-def extract(lines):
+def media_for(family, classes):
+    from ui_selection import RECORDINGS
+    gallery = {item for item in CONNECTION if "-gallery-" in item}
+    media = dict(BY_CLASS, ConnectionGalleryTests=gallery, ConnectionUITests=CONNECTION - gallery)
+    single = {clip + ".mp4" for clip in RECORDINGS[family]}
+    return {item for name in classes for item in media[name] if item.startswith(family + "-") or item in single}
+
+
+def extract(lines, partial=False):
     sheets = {}
     expected = EXPECTED
     name = None
@@ -89,7 +119,13 @@ def extract(lines):
         if selected:
             if name is not None or sheets or expected is not EXPECTED:
                 raise ValueError("Unexpected selection")
-            expected = set().union(*(BY_CLASS[c] for c in classes.split(",")))
+            if ":" in classes:
+                expected = set()
+                for batch in classes.split(";"):
+                    family, names = batch.split(":")
+                    expected.update(media_for(family, names.split(",")))
+            else:
+                expected = set().union(*(BY_CLASS[c] for c in classes.split(",")))
             continue
         _, marker, record = line.rstrip().partition("TAILTERM-MEDIA ")
         if not marker:
@@ -127,15 +163,19 @@ def extract(lines):
         else:
             raise ValueError("Unexpected sheet record")
     missing = expected - sheets.keys()
-    if missing:
+    if missing and partial:
+        print(f"Missing sheets: {sorted(missing)}", file=sys.stderr)
+    elif missing:
         raise ValueError(f"Missing sheets: {sorted(missing)}")
     return sheets
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
-        sys.exit("Usage: gh run view --job ID --log | ios/Scripts/extract-sheets.py NEW_DIRECTORY")
-    images = extract(sys.stdin)
+    # "partial" is for the log of a run that failed.
+    partial = sys.argv[2:] == ["partial"]
+    if len(sys.argv) != 2 and not partial:
+        sys.exit("Usage: gh run view --job ID --log | ios/Scripts/extract-sheets.py NEW_DIRECTORY [partial]")
+    images = extract(sys.stdin, partial)
     output = Path(sys.argv[1])
     output.mkdir(parents=True, exist_ok=False)
     for filename, image in sorted(images.items()):

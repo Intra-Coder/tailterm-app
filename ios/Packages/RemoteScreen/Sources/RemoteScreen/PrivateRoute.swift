@@ -1,7 +1,11 @@
 @_spi(RFB) import PrivateRoute
 
 /// A single visit with one event consumer. The engine never owns its caller.
-public actor RemoteScreen {
+public actor RemoteScreen: CustomStringConvertible, CustomDebugStringConvertible, CustomReflectable {
+    public nonisolated var description: String { "<redacted>" }
+    public nonisolated var debugDescription: String { description }
+    public nonisolated var customMirror: Mirror { Mirror(self, children: [:]) }
+
     private let engine: ScreenEngine
     // Keep event admission and the visit on one serial executor.
     public nonisolated var unownedExecutor: UnownedSerialExecutor { engine.unownedExecutor }
@@ -46,6 +50,10 @@ public actor RemoteScreen {
     public func send(_ input: RemoteInput) async { await engine.send(input) }
     public func admit(_ batch: [RemoteInput], waitForSpace: Bool = true) async -> Bool {
         await engine.admit(batch, waitForSpace: waitForSpace)
+    }
+    @_spi(Control)
+    public func admit(_ batch: [RemoteInput], tracking progress: InputProgress) async -> Bool {
+        await engine.admit(batch, progress: progress)
     }
     public func background() async { await engine.background() }
     public func close() async { await engine.close() }

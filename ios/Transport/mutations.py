@@ -19,11 +19,37 @@ import tempfile
 SFTP = "build/sftp/conn.go"
 SSH = "build/crypto/ssh/channel.go"
 MUX = "build/crypto/ssh/mux.go"
+# The two ways for the server of the tests to send on a closed channel. Reopening it answers the
+# other close again, if that one arrives meanwhile.
+BESIDE = """	inside := reflect.ValueOf(ch).Elem()
+	return sendMessage(inside.FieldByName("mux").UnsafePointer(), struct {
+		Channel uint32 `sshtype:"98"`
+		Request string
+		Reply   bool
+		Payload []byte `ssh:"rest"`
+	}{uint32(inside.FieldByName("remoteId").Uint()), name, false, payload})"""
+REOPENED = """	time.Sleep(50 * time.Millisecond) // for the close from the other side
+	inside := reflect.ValueOf(ch).Elem()
+	mu := (*sync.Mutex)(inside.FieldByName("writeMu").Addr().UnsafePointer())
+	closed := (*bool)(inside.FieldByName("sentClose").Addr().UnsafePointer())
+	set := func(value bool) { mu.Lock(); *closed = value; mu.Unlock() }
+	set(false)
+	defer set(true) // a second close would end the connection
+	_, err := ch.SendRequest(name, false, payload)
+	return err"""
 # files, test, [text, replacement]..., symptom
 cases = [
     # Trust belongs to the caller. Only none.
     ("connection.go", "TestHostKeyDecision/refused", "case trusted := <-q.answer:", "case <-q.answer:\n\t\ttrusted := true", "want hostKeyRefused"),
     ("connection.go", "TestHostKeyDecision/unanswered", "c.finish(CodeHostKeyUnanswered)", "return true", "want hostKeyUnanswered"),
+    ("connection.go", "TestDropDuringQuestion/closed", "c.finish(CodeDropped)\n\tcase trusted", "<-c.done\n\tcase trusted", "stuck: Next"),
+    ("connection.go", "TestDropDuringQuestion/silent", "c.socket.probe(true,", "c.socket.probe(false,", "stuck: TCP probes"),
+    ("connection.go", "TestDropDuringQuestion/silent", "c.socket.probe(false,", "c.socket.probe(true,", "stuck: TCP probes"),
+    ("connection.go", "TestSilentLogin/question", "c.socket.probe(true,", "c.socket.probe(false,", "stuck: Next"),
+    ("connection.go", "TestSilentLogin/approval", "\t\ts.SetReadDeadline(time.Time{})\n", "\t\ts.SetReadDeadline(time.Time{})\n\t\ts.probe(false, time.Second, time.Second)\n", "stuck: Next"),
+    ("connection.go", "TestSilentLogin/answer", "option, int(limit)", "option, 0*int(limit)", "stuck: Next"),
+    ("connection.go", "TestSilentLogin/never", "c.limit(c.limits.login, CodeLoginTimeout)", "c.limit(c.limits.keepalive+c.limits.reply, CodeDropped)", "got ended, want loggedIn"),
+    ("connection.go", "TestDropDuringQuestion/bytes", "if len(s.ahead) > 0 {", "if false {", "stuck: Next"),
     ("connection.go", "TestTailscaleFake/rekey-also-trusted", "if c.ask(blob, true) {\n\t\t\tc.finish(CodeHostKeyChanged)", "if c.ask(blob, true) {\n\t\t\treturn nil", "stuck: Next"),
     ("connection.go", "TestTailscaleFake/rekey-unanswered", "limit = c.limits.reanswer", "limit = time.Hour", "stuck: Next"),
     ("connection.go", "TestTailscaleFake/no-fallback", "User:              user,", 'User: user, Auth: []ssh.AuthMethod{ssh.Password("")},', "refused/password"),
@@ -53,6 +79,12 @@ cases = [
     ("channel.go", "TestCommandOutcome/no-status", "end: EndEOF}", "end: EndExited}", "got exited, want eof"),
     ("channel.go", "TestRun", "full := ", "full := false && ", "unread bytes"),
     ("channel.go", "TestRun", "close(ch.closed)", "", "want closed"),
+    ("channel.go", "TestCloseEmptiesQueue/command", "case <-ch.closed: // under the lock, so Close empties what came before it\n\t\treturn", "case <-ch.closed:", "queued after Close"),
+    ("channel.go", "TestCloseEmptiesQueue/terminal", "case <-ch.closed: // under the lock, so Close empties what came before it\n\t\treturn", "case <-ch.closed:", "queued after Close"),
+    ("channel.go", "TestCloseEmptiesQueue/command", "ch.queue, ch.unread = nil, 0", "ch.queue = nil", "queued after Close: 0 outputs"),
+    ("channel.go", "TestTerminalOutcome/exec-unanswered", "if err != nil && request.name == start {", "if false {", "got error channelRefused, want eof"),
+    ("channel.go", "TestTerminalOutcome/exec-refused", "if err != nil && request.name == start {", "if request.name == start {", "got error eof, want channelRefused"),
+    ("channel.go", "TestTerminalOutcome/pty-unanswered", "if err != nil && request.name == start {", "if err != nil {", "got error eof, want channelRefused"),
     ("channel.go", "TestContradictoryEnds/signal-zero", 'case o.end == EndSignal:', "case false:", "want signal 0"),
     ("channel.go", "TestContradictoryEnds/zero-signal", "o.end, o.status = EndSignal, 0", "", "got exited 0, want signal 0"),
     ("channel.go", "TestContradictoryEnds/five-zero", "case reported || request", "case false && reported || request", "got exited 0, want eof 0"),
@@ -66,6 +98,15 @@ cases = [
     (SSH, "TestEndOutOfPlace/exec/at-once", "After:     ch.accepted,", "", "got eof 0, want exited 0"),
     (SSH, "TestEndOutOfPlace/closed/after-nothing", "ch.mux.chanList.remove(ch.localId)\n\t\tch.close()\n\t\treturn nil", "return nil", "stuck: Read"),
     (MUX, "TestEndOutOfPlace/closed/after-nothing", "\t\treturn nil\n\tdefault:\n\t\treturn fmt.Errorf(\"ssh: invalid", "\t\treturn fmt.Errorf(\"late\")\n\tdefault:\n\t\treturn fmt.Errorf(\"ssh: invalid", "dropped"),
+    ("harness_test.go", "TestSendClosedOnce", BESIDE, REOPENED, "the closed channel was open during a write"),
+    ("connection.go", "TestDropDuringQuestion/too-much", "if err != nil || len(s.ahead) == maxAhead {", "if err != nil {", "stuck: Next"),
+    ("connection.go", "TestDropDuringQuestion/too-much", "b[:min(len(b), maxAhead-len(s.ahead))]", "b", "stuck: Next"),
+    ("connection.go", "TestDropDuringQuestion/too-much", "maxAhead = 64 << 10", "maxAhead = 128 << 10", "stuck: Next"),
+    ("connection.go", "TestDropDuringQuestion/full-at-the-yes", "case <-lost:\n\t\t\tc.finish", "case <-(chan struct{})(nil):\n\t\t\tc.finish", "got true, want false"),
+    ("connection.go", "TestDropDuringQuestion/closed-at-the-yes", "\t\tstop() // the last", "\t\t// the last", "got true, want false"),
+    ("connection.go", "TestDropDuringQuestion/closed", "\tif !c.ready() {\n\t\treturn c.stateError()\n\t}\n\treturn c.probe()", "\tif !c.ready() {\n\t\treturn failure(CodeWrongState)\n\t}\n\treturn c.probe()", "want dropped"),
+    ("connection.go", "TestCreateStagingTooLate/closed", "\t\t\t\tvalue.Close()\n", "\t\t\t\t_ = value\n", "got 1, want 0"),
+    ("connection.go", "TestCreateStagingTooLate/dropped", "\t\t\t\tvalue.Close()\n", "\t\t\t\t_ = value\n", "got 1, want 0"),
     ("channel.go", "TestManyRequests/run-exec-refused-false", "if !c.spawn(work) {", "if false && !c.spawn(work) {", "stuck: run"),
     ("channel.go", "TestEndBeforeFollowing/many-requests", "work() // the socket", "// the socket", "stuck: Connection.Close"),
     # Files.
@@ -85,6 +126,7 @@ cases = [
     ("files.go", "TestEndBeforeData/middle", "next.err = d.complete()", "next.err = nil", "want fileFailed"),
     ("files.go", "TestEndBeforeData/newest", "\t\tlast = ended.Load()\n\t\tresult", "\t\tfor len(d.blocks) == cap(d.blocks) && !ended.Load() {\n\t\t\ttime.Sleep(time.Millisecond)\n\t\t}\n\t\tif ended.Load() {\n\t\t\treturn\n\t\t}\n\t\tresult", "want fileFailed"),
     ("files.go", "TestEndBeforeData/then-failure", "case next.err != nil && next.err != io.EOF:", "case false:", "want permission"),
+    ("files.go", "TestEndBeforeData/then-bytes-and-failure", "case len(next.data) > 0:", "case len(next.data) > 0 && (next.err == nil || next.err == io.EOF):", "got error permission, want fileFailed"),
     ("files.go", "TestEndAfterGrowth/last-block", "at the latest\n\t\t}", "at the latest\n\t\t\tlast = ended.Load()\n\t\t}", "got error <nil>, want fileFailed"),
     ("files.go", "TestEndAfterGrowth/no-size", "at the latest\n\t\t}", "at the latest\n\t\t\tlast = ended.Load()\n\t\t}", "want fileFailed"),
     ("files.go", "TestEndAfterGrowth/inside-block", "next.err = d.complete()", "next.err = nil", "got 100, want 0"),
@@ -96,6 +138,7 @@ cases = [
     ("files.go", "TestCloseFreesBlocks/dropped-before", "\td.free()\n}", "\td.f.c.spawn(func() {\n\t\tfor range d.blocks {\n\t\t}\n\t})\n}", "held 15 blocks with 491520 bytes"),
     ("files.go", "TestCloseFreesBlocks/at-once", "\td.free()\n}", "\td.f.c.spawn(func() {\n\t\tfor range d.blocks {\n\t\t}\n\t})\n}", "blocks with"),
     ("files.go", "TestCloseFreesBlocks/error", "\t\td.Close()\n\t\treturn nil, err", "\t\treturn nil, err", "blocks with"),
+    ("files.go", "TestCloseFreesBlocks/error", "\t\td.Close()\n\t\treturn nil, err", "\t\td.free()\n\t\treturn nil, err", "got error dropped, want closed"),
     ("files.go", "TestCloseFreesBlocks/alive", "if d.open.Err() != nil {", "if false {", "blocks with"),
     (SFTP, "TestCancelRepeatedly/late", "case <-ctx.Done():\n", "case <-ctx.Done():\n\t\tc.getRequest(p.id())\n", "filesUnavailable"),
     ("files.go", "TestReplies/realpath/handle", "var none T\n\t\t\treturn none, f.classify(err)", "return value, f.classify(err)", "got false, want true"),
@@ -111,6 +154,8 @@ cases = [
     ("files.go", "TestStagingFaults/omit-group", "!found.HasOwner || ", "", "want permission"),
     ("files.go", "TestStagingFaults/stale", "if changed.Group != group {", "if false && changed.Group != group {", "want permission"),
     ("files.go", "TestStagingFaults/close", "err = closing", "_ = closing", "want fileFailed"),
+    ("files.go", "TestOpenDownloadAtTheEnd", "\t\t\tfile.Close() // the connection", "\t\t\t// the connection", "got 1, want 0"),
+    ("files.go", "TestStagingCloseAfterEnd/dropped", "\t\t\ts.file.Close() // the socket", "\t\t\t// the socket", "got 1, want 0"),
     ("files.go", "TestResolve", "if !folder {", "if false && !folder {", "want missing"),
     ("files.go", "TestResolve", "links > maxLinks", "links > maxLinks+1", "want tooManyLinks"),
     # The save of ADR 0002 over the primitives.

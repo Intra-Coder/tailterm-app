@@ -61,8 +61,8 @@ private struct SlowCache: MachineCacheStorage {
         #expect(await disk.holds {
             let trust = TrustStore(testing: TrustMemory(), registrations: MachineRegistrations(store: Memory<Data>()),
                                    manual: disk)
-            let stores = MachineStores(trust: trust, recent: Memory<[String]>(),
-                                       options: Memory<[String: MachineOptions]>(), seeds: Memory<[String]>())
+            let stores = MachineStores(trust: trust, recent: Memory<[MachineID]>(),
+                                       options: Memory<[MachineID: MachineOptions]>(), seeds: Memory<[String]>())
             let list = MachineList(stores: stores, clock: Date.init, query: { _ in nil })
             _ = await list.state
         })
@@ -73,9 +73,32 @@ private struct SlowCache: MachineCacheStorage {
         #expect(await disk.holds {
             let trust = TrustStore(testing: TrustMemory(), registrations: MachineRegistrations(store: Memory<Data>()),
                                    manual: Memory<[String]>(), cache: SlowCache(disk: disk))
-            let stores = MachineStores(trust: trust, recent: Memory<[String]>(),
-                                       options: Memory<[String: MachineOptions]>(), seeds: Memory<[String]>())
+            let stores = MachineStores(trust: trust, recent: Memory<[MachineID]>(),
+                                       options: Memory<[MachineID: MachineOptions]>(), seeds: Memory<[String]>())
             _ = await MachineList(stores: stores, clock: Date.init, query: { _ in nil }).state
         })
+    }
+
+    @Test func aSlowProtectedFolderLeavesTheRestOfTheAppRunning() async {
+        let disk = SlowDisk()
+        #expect(await disk.holds {
+            _ = try? await ProtectedFolder(prepare: { disk.hold() }).prepare(unlocked: true)
+        })
+    }
+
+    @Test func theProtectedFolderIsTriedUntilItIsReadyAndNeverWhileLocked() async throws {
+        let tries = Atomic(0)
+        let folder = ProtectedFolder {
+            if tries.add(1, ordering: .relaxed).newValue == 1 { throw CocoaError(.fileWriteOutOfSpace) }
+        }
+        #expect(try await !folder.prepare(unlocked: false))
+        #expect(tries.load(ordering: .relaxed) == 0)
+        // The reason arrives as it is: the screen tells the lack of space from the rest.
+        await #expect { try await folder.prepare(unlocked: true) } throws: { ($0 as? CocoaError)?.code == .fileWriteOutOfSpace }
+        #expect(try await folder.prepare(unlocked: true))
+        #expect(try await folder.prepare(unlocked: true))
+        // Locking later does not undo it.
+        #expect(try await folder.prepare(unlocked: false))
+        #expect(tries.load(ordering: .relaxed) == 2)
     }
 }

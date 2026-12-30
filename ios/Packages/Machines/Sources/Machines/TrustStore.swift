@@ -4,7 +4,7 @@ import Synchronization
 /// One writer per process. No suspension between rereading the installation,
 /// checking a binding and replacing the complete record.
 public actor TrustStore {
-    private let queue = DiskQueue("tailterm.trust")
+    nonisolated let queue = DiskQueue("tailterm.trust")
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     private static let process = Mutex<TrustStore?>(nil)
@@ -22,7 +22,8 @@ public actor TrustStore {
     }
 
     let cache: DiscoveryCache
-    let manual: any MachineStore<[String]>
+    let typed: TypedNames
+    var manual: any MachineStore<[String]> { typed.store }
     let checkpoint: @Sendable (ResetCheckpoint) throws -> Void
     var registrationRevision = UUID()
     var lastStatus: RecoveryStatus?
@@ -31,7 +32,12 @@ public actor TrustStore {
 
     let storage: any TrustStorage
     let registrations: MachineRegistrations
+    nonisolated let settlement: Settlement
     var generation = UUID()
+    /// Changes with whatever ends a search in progress: a link of a Seed or a removal.
+    var searches = UUID()
+    /// Changes with what the answers say about a Machine, so that coming and going is not the same.
+    var sightings: [MachineID: UUID] = [:]
     var versions: [MachineID: UUID] = [:]
     var closed: Set<UUID> = []
     struct PendingWrite {
@@ -65,7 +71,7 @@ public actor TrustStore {
 
     enum Action {
         case seed(Binding), identity(Binding), query(Binding, UInt64)
-        case replace(TrustAttempt, UUID, UUID?)
+        case replace(TrustAttempt, UUID, UUID?, ReplacementPrompt)
         case reset(UUID, Inspection)
     }
 
@@ -83,18 +89,20 @@ public actor TrustStore {
         checkpoint: @escaping @Sendable (ResetCheckpoint) throws -> Void = { _ in }
     ) {
         self.storage = adapter
-        self.manual = manual
+        typed = TypedNames(manual)
         self.cache = DiscoveryCache(cache)
         self.checkpoint = checkpoint
         registrations = MachineRegistrations(directory: directory, storage: adapter, manual: manual, unlocked: unlocked, hasDrafts: hasDrafts)
+        settlement = Settlement(storage: adapter, registrations: registrations)
     }
 
     package init(testing adapter: any TrustStorage, registrations: MachineRegistrations,
                  manual: any MachineStore<[String]>, cache: (any MachineCacheStorage)? = nil) {
         storage = adapter
-        self.manual = manual
+        typed = TypedNames(manual)
         self.cache = DiscoveryCache(cache)
         self.registrations = registrations
+        settlement = Settlement(storage: adapter, registrations: registrations)
         checkpoint = { _ in }
     }
 
@@ -108,7 +116,10 @@ public actor TrustStore {
     }
 
     private func reconcile(_ write: PendingWrite, with actual: TrustContainer?) {
-        guard actual?.record == .verified(write.expected) else {
+        // An unavailable reread is inconclusive. The pending barrier already
+        // blocks use, so wait for the next successful read before reconciling.
+        guard let actual else { return }
+        guard actual.record == .verified(write.expected) else {
             // Do not infer publication from an error code alone.
             needsRefresh.formUnion(write.changed.union(write.release))
             return
@@ -124,6 +135,9 @@ public actor TrustStore {
               clearAutomatic: Set<MachineID> = []) throws(TrustError) {
         var record = value
         record.needsRefresh = []
+        // The reset already holds the registrations here, and `Settlement` asks for them after its own
+        // lock. Its empty record never gets to ask.
+        if !record.successions.isEmpty, !settlement.isOpen { record.successions = [:] }
         guard let bytes = try? record.encoded() else { throw .writeFailed }
         do { try storage.replace(bytes) }
         catch DurableFile.Failure.published {
@@ -134,8 +148,17 @@ public actor TrustStore {
             reconcile(pending, with: try? storage.read())
             _ = announce(.synchronizationPending)
             throw .published
-        } catch { throw .writeFailed }
+        } catch TrustError.stale { throw .stale }
+        catch { throw .writeFailed }
         for id in changed { versions[id] = UUID() }
+    }
+
+    /// A finished replacement leaves the record before new Options are chosen, or a later reset
+    /// could not tell them from the old ones. The next write would do the same.
+    func forgetSuccessions() {
+        guard (try? settlement.finish()) != nil, !settlement.isOpen,
+              let record = try? read(), !record.successions.isEmpty else { return }
+        try? save(record, changed: [])
     }
 
     func readAfterBarrier() throws -> TrustContainer {
@@ -147,13 +170,40 @@ public actor TrustStore {
         return current
     }
 
+    /// For the row that the person touched: its login user was chosen for the machine that had the
+    /// name then. A row without a mark cannot tell which one that was.
+    public func begin(for machine: MachineID, scene: UUID, as mark: IdentityMark?) throws(TrustError) -> TrustAttempt {
+        try active(scene)
+        _ = try read()
+        guard let mark else { throw .stale }
+        // Before the name is registered: a late row leaves nothing behind.
+        try settlement.finish()
+        guard let now = try? registrations.mark(of: machine) else { throw .unavailableNow }
+        guard mark.holds(now: now) else { throw .stale }
+        return try begin(for: machine, scene: scene)
+    }
+
+    /// For a name that no row showed, such as the one of a Seed.
     public func begin(for machine: MachineID, scene: UUID) throws(TrustError) -> TrustAttempt {
         try active(scene)
         _ = try read()
         do { try registrations.register([machine]) }
         catch .published { invalidateOpenings(); throw .published }
-        guard let epoch = try registrations.lookup(machine) else { throw .unavailableNow }
-        return TrustAttempt(machine: machine, epoch: epoch, scene: scene, generation: generation)
+        guard let epoch = try epoch(of: machine) else { throw .unavailableNow }
+        return TrustAttempt(machine: machine, epoch: epoch, scene: scene, generation: generation, search: searches)
+    }
+
+    /// For who erases or writes outside this actor and cannot wait for it in between. nil without a
+    /// registration.
+    public nonisolated func currentEpoch(of machine: MachineID) throws(TrustError) -> MachineEpoch? {
+        try settlement.finish()
+        return try registrations.lookup(machine)
+    }
+
+    /// Never the epoch of an identity that was already replaced in the trust record.
+    func epoch(of machine: MachineID) throws(TrustError) -> MachineEpoch? {
+        try settlement.finish()
+        return try registrations.lookup(machine)
     }
 
     func active(_ scene: UUID) throws(TrustError) {
@@ -167,7 +217,7 @@ public actor TrustStore {
     }
 
     func validateRegistration(_ attempt: TrustAttempt) throws(TrustError) {
-        guard attempt.generation == generation, try registrations.lookup(attempt.machine) == attempt.epoch else {
+        guard attempt.generation == generation, try epoch(of: attempt.machine) == attempt.epoch else {
             throw .stale
         }
     }
@@ -233,11 +283,22 @@ public actor TrustStore {
         catch .published { invalidateOpenings(); throw .published }
         // Removing the epoch does not erase the old pins. Keep a failed
         // rotation blocked until a valid publication or atomic pin cleanup.
-        versions[attempt.machine] = UUID()
-        grants = grants.filter { if case .query = $0.value.action { false } else { true } }
+        dropOpenings(of: attempt.machine)
+    }
+
+    func dropOpenings(of machine: MachineID) {
+        versions[machine] = UUID()
+        supersedeQueries()
         publication = nil
-        if firstQuestion?.machine == attempt.machine { firstQuestion = nil }
-        cancelQuestions(machine: attempt.machine)
-        emit(.removed(attempt.machine))
+        if firstQuestion?.machine == machine { firstQuestion = nil }
+        cancelQuestions(machine: machine)
+        emit(.removed(machine))
+    }
+
+    /// An answer asked for before this moment no longer has anywhere to go, nor does a search that
+    /// has yet to show the key of its Seed.
+    func supersedeQueries() {
+        searches = UUID()
+        grants = grants.filter { if case .query = $0.value.action { false } else { true } }
     }
 }

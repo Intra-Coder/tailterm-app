@@ -22,6 +22,13 @@ The caller writes the string from `beginSave()` and reports one outcome through
 `finishSave(_:)`. Only success changes `saved`. Each Session owns its own `StickyModifiers`.
 The caller gates paste on a connected Session with no pending confirmation.
 
+`KeyPreferences` keeps the chosen row in the store that the app gives it. It runs on a serial queue of its own
+(`DiskQueue`, from Machines), outside the main thread and the threads that Swift tasks share, so a slow disk
+holds only the keys. Requests run in the order they arrive. `save` compares the stored bytes with the ones the
+choice started from, and refuses when they differ. So nothing is written over keys that were not read yet, or
+that another window saved since. Evidence: `aSlowDiskLeavesTheRestOfTheAppRunning`,
+`theLastChoiceStaysWhenTheDiskIsSlow` and `keysThatWereNotReadAreNeverReplaced`.
+
 Run [layout and editing tests][tests] and [modifier tests][modifiers] from the repository root.
 
 ```sh

@@ -1,4 +1,5 @@
-// Run with the Mac's Swift interpreter after both simulator suites pass.
+// Run with the Mac's Swift interpreter after both simulator suites pass. After a failure, check.sh
+// adds "partial": what is missing is skipped and named, and the rest is printed.
 // Only named attachments from the synthetic Debug screens are eligible.
 // On Linux it only names what it would print: test_sheets.py compares that with extract-sheets.py.
 #if canImport(AppKit)
@@ -21,6 +22,7 @@ func fail(_ reason: String) -> Never {
     exit(1)
 }
 
+var printedMedia: [String] = []
 #if canImport(AppKit)
 func emit(_ data: Data, as filename: String) {
     let digest = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
@@ -33,6 +35,7 @@ func emit(_ data: Data, as filename: String) {
     }
     print("TAILTERM-MEDIA END")
     print("::endgroup::")
+    printedMedia.append(filename)
 }
 
 func printScreen(_ image: NSImage, as filename: String) {
@@ -109,13 +112,27 @@ func draw(_ names: [String], in folder: URL, attachments: [Export.Attachment], f
     fail("\(filename) exceeded 180 KiB")
 }
 #else
-func emit(_ data: Data, as filename: String) { print("TAILTERM-MEDIA BEGIN \(filename)") }
+func emit(_ data: Data, as filename: String) {
+    print("TAILTERM-MEDIA BEGIN \(filename)")
+    printedMedia.append(filename)
+}
 func printScreen(_ image: String, as filename: String) { emit(Data(), as: filename) }
 func capture(_ name: String, in folder: URL, attachments: [Export.Attachment]) -> String { name }
 func draw(_ names: [String], in folder: URL, attachments: [Export.Attachment], filename: String) { emit(Data(), as: filename) }
 #endif
 
+let partial = CommandLine.arguments.dropFirst(2).first == "partial"
+/// Whether to go on with this name. Without "partial", what is missing fails further on.
+func present(_ name: String, _ found: Bool) -> Bool {
+    if partial && !found { print("Missing: \(name)") }
+    return !partial || found
+}
+func has(_ name: String, in attachments: [Export.Attachment]) -> Bool {
+    attachments.filter { $0.suggestedHumanReadableName?.hasPrefix("TTExample-" + name + "_") == true }.count == 1
+}
+
 func sheet(_ names: [String], in folder: URL, attachments: [Export.Attachment], filename: String) {
+    guard present(filename, names.allSatisfy { has($0, in: attachments) }) else { return }
     for name in names where names.count == 3 || name.hasSuffix("-500pt") || name.hasSuffix("-834pt") {
         printScreen(capture(name, in: folder, attachments: attachments), as: folder.lastPathComponent + "-" + name + ".png")
     }
@@ -124,18 +141,31 @@ func sheet(_ names: [String], in folder: URL, attachments: [Export.Attachment], 
 
 let results = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 let selection = try String(contentsOf: results.appendingPathComponent("ui-classes"), encoding: .utf8)
-let classes = Set(selection.split(separator: ",").map(String.init))
-func includes(_ name: String) -> Bool { selection == "all" || classes.contains(name) }
-if selection != "all" { print("TAILTERM-UI " + selection) }
+let single = CommandLine.arguments.count == 5
+if !single && selection != "all" { print("TAILTERM-UI " + selection) }
 
-var clips: [String: [String]] = [:]
+let batched = selection.contains(":")
+for batch in batched ? ["first", "rest"] : [""] {
+if single && batch != CommandLine.arguments[3] { continue }
+let directory = batch.isEmpty ? results : results.appendingPathComponent(batch)
+var recordings: [String] = []
 for family in ["iPhone", "iPad"] {
-    if let selected = ProcessInfo.processInfo.environment["FAMILY"], selected != family { continue }
-    let folder = results.appendingPathComponent(family, isDirectory: true)
-    let data = try Data(contentsOf: folder.appendingPathComponent("manifest.json"))
+    if single && family != CommandLine.arguments[4] { continue }
+    let list = directory.appendingPathComponent("ui-classes-" + family)
+    if batched && !FileManager.default.fileExists(atPath: list.path) { continue }
+    let chosen = batched ? try String(contentsOf: list, encoding: .utf8) : selection
+    if chosen.isEmpty || (family == "iPhone" && chosen == "WorkspaceWindowUITests") { continue }
+    let classes = Set(chosen.split(separator: ",").map(String.init))
+    func includes(_ name: String) -> Bool { chosen == "all" || classes.contains(name) }
+    let recorded = try String(contentsOf: directory.appendingPathComponent("ui-clips-" + family), encoding: .utf8)
+    for clip in recorded.split(separator: ",") {
+        recordings.append((clip == "connect" ? family + "-" : "") + clip)
+    }
+    let folder = directory.appendingPathComponent(family, isDirectory: true)
+    let manifest = folder.appendingPathComponent("manifest.json")
+    guard present(family, FileManager.default.fileExists(atPath: manifest.path)) else { continue }
+    let data = try Data(contentsOf: manifest)
     let attachments = try JSONDecoder().decode([Export].self, from: data).flatMap(\.attachments)
-    let recorded = try String(contentsOf: results.appendingPathComponent("ui-clips-" + family), encoding: .utf8)
-    for clip in recorded.split(separator: ",") { clips[String(clip), default: []].append(family) }
     var screens: [String] = []
     if includes("MachineUITests") {
         screens += ["list", "search", "no-match", "invalid", "add", "options", "discard", "seed-error", "seeds", "keys"]
@@ -151,26 +181,51 @@ for family in ["iPhone", "iPad"] {
             }
         }
     }
-    if includes("ManualNoticeUITests") { screens += ["notice-registry", "notice-names", "notice-unavailable"] }
-    if includes("PreferenceFailureUITests") { screens += ["preference-rejected", "preference-conflict", "preference-current"] }
+    if includes("ManualNoticeUITests") {
+        screens += ["registry", "names", "replace", "conflict", "unavailable"].map { "notice-" + $0 }
+        if family == "iPhone" { screens.append("notice-conflict-large") }
+    }
+    if includes("PreferenceFailureUITests") {
+        screens += ["rejected", "conflict", "current", "digits", "digits-saved", "large-digits", "large-digits-saved", "removed", "removed-later"].map { "preference-" + $0 }
+    }
+    if includes("ProtectionUITests") {
+        screens += ["damage", "question", "after", "storage", "registry-dark", "registry-landscape", "large", "large-question", "large-question-end"].map { "protection-" + $0 }
+        if family == "iPad" { screens.append("protection-narrow") }
+    }
     if includes("ConnectionUITests") {
         screens += ["identity", "open", "disconnected", "open-landscape", "identity-dark", "refused", "mismatch",
                     "cedro", "duna", "fiorde", "approval-page", "approval", "approval-denied", "large-identity",
                     "large-fingerprint", "large-fingerprint-end", "large-failure", "release"].map { "connection-" + $0 }
         if family == "iPad" { screens += ["connection-narrow-identity", "connection-narrow-open"] }
+    }
+    if includes(batched ? "ConnectionGalleryTests" : "ConnectionUITests") {
         screens += ["gallery-large-policy", "gallery-large-elsewhere"]
         for theme in ["light", "dark"] {
             for name in ["vpn", "unreachable", "outside", "login", "policy", "user", "declined", "unanswered", "denied",
-                             "expired", "approval-dropped", "dropped", "removed", "replaced", "closed", "connecting", "question", "mismatch-login", "mismatch-open",
-                         "elsewhere", "page-failed", "unreadable", "unverified", "unsaved", "changed", "early-drop"] {
+                             "expired", "approval-dropped", "question-dropped", "seed-question-dropped", "dropped", "removed", "replaced", "closed", "connecting", "question", "mismatch-login", "mismatch-open",
+                         "elsewhere", "page-failed", "unreadable", "unverified", "unsaved", "changed", "early-drop",
+                         "removal-changed", "removal-failed", "removal-unfinished", "removal-unconfirmed", "removal-stopped",
+                         "removal-notices", "removal-changed-texts", "removal-changed-part", "removal-unidentified", "removal-identified"] {
                 screens.append("gallery-" + theme + "-" + name)
             }
         }
     }
+    if includes("HomonymUITests") {
+        screens += ["list", "search", "options", "large-list", "large-options", "narrow-list", "narrow-options", "identity",
+                    "large-identity", "unavailable", "large-unavailable", "add-one", "add-two",
+                    "large-add-one", "large-add-two", "add-address", "large-add-address"].map { "homonym-" + $0 }
+    }
+    if includes("RemovalUITests") {
+        screens += ["unmark-stays", "options", "question", "question-landscape", "typed", "appeared", "seed",
+                    "large-question", "large-question-end", "unidentified", "typed-row-left", "typed-row-left-again",
+                    "taken-removed", "taken-unmarked"].map { "removal-" + $0 }
+    }
     if includes("WorkspaceWindowUITests") && family == "iPad" {
-        screens += ["connection-windows-waiting", "connection-windows-shown", "connection-windows-passed"]
+        screens += ["connection-windows-waiting", "connection-windows-shown", "connection-windows-passed",
+                    "connection-windows-before-removal", "connection-windows-after-removal"]
     }
     for name in screens {
+        guard present(family + "-" + name, has(name, in: attachments)) else { continue }
         let image = capture(name, in: folder, attachments: attachments)
         printScreen(image, as: family + "-" + name + ".png")
     }
@@ -190,10 +245,16 @@ for family in ["iPhone", "iPad"] {
         }
     }
 }
-// A clip recorded by both families is saved with the family, such as iPhone-connect.mp4.
-let recordings = clips.flatMap { clip, families in families.count == 1 && !["connect", "files", "files-retry", "session"].contains(clip) ? [clip] : families.map { $0 + "-" + clip } }
 for name in recordings.sorted() {
-    let movie = try Data(contentsOf: results.appendingPathComponent(name + ".mp4"))
+    let file = directory.appendingPathComponent(name + ".mp4")
+    guard present(name + ".mp4", FileManager.default.fileExists(atPath: file.path)) else { continue }
+    let movie = try Data(contentsOf: file)
     guard movie.count <= 3_900_000 else { fail("Recording exceeded 3.9 MB") }
     emit(movie, as: name + ".mp4")
+}
+}
+if single && partial {
+    let path = results.appendingPathComponent(CommandLine.arguments[3])
+        .appendingPathComponent("printed-" + CommandLine.arguments[4])
+    try printedMedia.joined(separator: "\n").write(to: path, atomically: true, encoding: .utf8)
 }

@@ -9,8 +9,10 @@ final class RegistrationFolder: MachineStore {
     let protection: (any RegistrationProtection)?
     struct KeyUnavailable: Error {}
     private let pending = Mutex(false)
+    private let beforeSync: @Sendable () throws -> Void
 
-    init(directory: URL?, protection: (any RegistrationProtection)?) {
+    init(directory: URL?, protection: (any RegistrationProtection)?, beforeSync: @escaping @Sendable () throws -> Void) {
+        self.beforeSync = beforeSync
         self.directory = directory
         self.protection = protection
     }
@@ -19,6 +21,7 @@ final class RegistrationFolder: MachineStore {
         try pending.withLock { required in
             guard required else { return }
             do {
+                try beforeSync()
                 try DurableFile.synchronize(root.appendingPathComponent("registrations"), directory: true)
                 try DurableFile.synchronize(root, directory: true)
                 try DurableFile.finishRegistrationMove(in: root)
@@ -83,9 +86,22 @@ final class RegistrationFolder: MachineStore {
         let manager = FileManager.default
         if try initialized(root) {
             try DurableFile.protect(folder, directory: true)
-            try DurableFile.replace(value, at: folder.appendingPathComponent("epochs"))
+            try DurableFile.replace(value, at: folder.appendingPathComponent("epochs")) { step, execute in
+                if step == .syncDirectory { try beforeSync() }
+                try execute()
+            }
         } else {
-            let stage = root.appendingPathComponent(UUID().uuidString)
+            // The registration lock excludes another first publication.
+            // Never infer ownership from a bare UUID in a shared directory.
+            let suffix = ".registration-staging"
+            for name in try manager.contentsOfDirectory(atPath: root.path)
+            where name.hasSuffix(suffix) && UUID(uuidString: String(name.dropLast(suffix.count))) != nil {
+                let item = root.appendingPathComponent(name)
+                guard try manager.attributesOfItem(atPath: item.path)[.type] as? FileAttributeType == .typeDirectory
+                else { continue }
+                try manager.removeItem(at: item)
+            }
+            let stage = root.appendingPathComponent(UUID().uuidString + suffix)
             try manager.createDirectory(at: stage, withIntermediateDirectories: false,
                                         attributes: [.posixPermissions: 0o700])
             defer { try? manager.removeItem(at: stage) }

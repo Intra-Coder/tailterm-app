@@ -15,7 +15,15 @@ final class ConnectionWindowTests: XCTestCase {
     private struct TimedOut: Error {}
 
     private var access: (any Access)!
-    private let aurora = Machine(manual: "aurora")
+    private var registrations: MachineRegistrations!
+    private var aurora: Machine { row("aurora") }
+
+    /// As the list shows it now: a row without its mark opens nothing.
+    private func row(_ name: String) -> Machine {
+        var row = Machine(manual: name)
+        row.mark = try? registrations.mark(of: row.id!)
+        return row
+    }
 
     override func setUp() async throws {
         continueAfterFailure = false
@@ -24,6 +32,7 @@ final class ConnectionWindowTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         // Every test starts with no known identity.
         let trust = TrustStore(adapter: TestTrustStorage(), directory: folder, manual: NoManual(), hasDrafts: { false })
+        registrations = await trust.registrations
         access = try XCTUnwrap(TestComposition.access(trust: trust), "Run ios/Scripts/check.sh")
     }
 
@@ -125,7 +134,7 @@ final class ConnectionWindowTests: XCTestCase {
     /// The news that a page closed may come when the next one is already open.
     func testLateNewsOfAPageDoesNotCloseTheNext() async throws {
         let window = ConnectionWindow()
-        window.connect(Machine(manual: "eco"), user: "demo", access: access)
+        window.connect(row("eco"), user: "demo", access: access)
         try await until("the question") { window.question != nil }
         window.trust(try XCTUnwrap(window.question))
         try await until("the page") { window.page != nil }
@@ -148,7 +157,7 @@ final class ConnectionWindowTests: XCTestCase {
         try await until("the question") { window.question != nil }
         window.refuse(try XCTUnwrap(window.question))
         try await until("the end") { window.isOver }
-        window.retry(in: [Machine(manual: "brisa")], user: { _ in "demo" }, access: access)
+        window.retry(in: [row("brisa")], user: { _ in "demo" }, access: access)
         let removed = ConnectionEnding.failed(.machineRemoved, machine: "aurora")
         XCTAssertNil(removed.retry)
         XCTAssertEqual(window.phase, .ended(removed))

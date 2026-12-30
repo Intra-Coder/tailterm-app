@@ -34,7 +34,8 @@ reject_client '_ = DraftGeneration(scope: scope, path: path)' 'inaccessible'
 reject_client '_ = DiscardConsent(id: UUID())' 'inaccessible'
 reject_client 'try await store.finishSave(pending.id)' 'inaccessible'
 reject_client '_ = SaveEvidence(attempt: pending, result: .rejected)' "cannot find 'SaveEvidence'"
-reject_client 'try await store.removeAll(scope)' 'inaccessible'
+reject_client 'try await store.removeAll(scope) { _ in nil }' 'cannot convert'
+reject_client '_ = DraftInventory(machine: scope.machine, scope: scope, records: [], texts: 0, uncertain: [], unreadable: 0, unattributed: 0)' 'inaccessible'
 reject_client 'var ref = pending; ref.original = path' 'inaccessible'
 reject_client '_ = RecordedChoice(verification: pending)' "cannot find 'RecordedChoice'"
 reject_client '_ = DraftCopyRef(record: UUID(), fingerprint: Data())' 'inaccessible'

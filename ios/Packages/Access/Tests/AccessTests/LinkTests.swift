@@ -5,7 +5,7 @@ import Testing
 
 // What Shell and FileBrowser may rely on, through the public interface and the test Access only.
 
-let desk = Target(machine: MachineID("desk")!, loginUser: "alex")
+let desk = Target(machine: MachineID("desk")!, loginUser: "demo", mark: nil)
 
 @Test func terminalOrderGridInputAndEnd() async throws {
     var script = FakeTransport.Script()
@@ -24,7 +24,7 @@ let desk = Target(machine: MachineID("desk")!, loginUser: "alex")
     #expect(await pty.read() == .stderr([2]))
     #expect(await pty.read() == .ended(.exited(3)))
     #expect(await pty.read() == .ended(.exited(3)))
-    #expect(connection.loginUsers == ["alex"])
+    #expect(connection.loginUsers == ["demo"])
     #expect(connection.channels[0].sizes == [[80, 24], [100, 40]])
     #expect(connection.channels[0].kind == .terminal(command: Array("tmux".utf8)))
     await link.close()

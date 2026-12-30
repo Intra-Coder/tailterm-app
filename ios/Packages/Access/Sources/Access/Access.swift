@@ -83,8 +83,10 @@ public enum LinkEnd: Sendable, Equatable { case closed, failed(AccessError) }
 
 /// What the login asks while it is under way. One instance per attempt.
 public protocol LoginChecks: Sendable {
-    /// Returns if the key is trusted. Nothing is sent to authenticate before that.
-    func verify(_ presented: HostKeyBlob) async throws(AccessError)
+    /// Returns if the key is trusted. Nothing is sent to authenticate before that. `over` says what
+    /// ended the login, if anything did, also when only the transport knows. It never waits: ask it
+    /// right before each effect, with no suspension between the two.
+    func verify(_ presented: HostKeyBlob, over: @escaping @Sendable () -> AccessError?) async throws(AccessError)
     /// Text from the Machine, in order. Returns at once.
     func banner(_ raw: [UInt8])
 }

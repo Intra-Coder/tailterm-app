@@ -9,7 +9,7 @@ import Transfers
     let disk = try Disk()
     let mib = Data(repeating: 3, count: 1024 * 1024)
     let blocks = Array(repeating: mib, count: 64)
-    let visit = Transfers(cache: disk.cache(), source: { target in
+    let visit = Transfers(cache: await disk.cache(), source: { target in
         Source(target == path("/exact.png") ? blocks : blocks + [Data([1])])
     })
     let exact = try await visit.preview(path("/exact.png"))
@@ -30,7 +30,7 @@ import Transfers
     let disk = try Disk()
     let gate = Gate()
     let calls = Mutex<[RemotePath]>([])
-    let visit = Transfers(cache: disk.cache(), source: { target in
+    let visit = Transfers(cache: await disk.cache(), source: { target in
         calls.withLock { $0.append(target) }
         return Source(last: target == path("/foto.png") ? nil : gate)
     })
@@ -63,7 +63,7 @@ import Transfers
     try await vpnAndFileErrors()
     let disk = try Disk()
     let gate = Gate()
-    let visit = Transfers(cache: disk.cache(), source: { _ in Source(last: gate) })
+    let visit = Transfers(cache: await disk.cache(), source: { _ in Source(last: gate) })
     let requests = (0..<4).map { n in Task { try await visit.preview(path("/\(n).png")) } }
     try await eventually { await gate.count == 4 }
     await visit.cancelPreviews()

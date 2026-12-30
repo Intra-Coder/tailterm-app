@@ -46,6 +46,8 @@ func provenKey(probe: () throws -> Void, query: () throws -> Data?) throws -> Da
 /// reservation number. Losing one key preserves the other for old records.
 struct DraftLedger: Codable, Equatable {
     let installation: UUID
+    /// Each number is a lost key. More than this is a damaged file, and reading it would take seconds.
+    static let limit: UInt64 = 256
     private(set) var last: UInt64
     private var lost: Set<String>
 
@@ -61,7 +63,7 @@ struct DraftLedger: Codable, Equatable {
         save: (Self) throws -> Void, read: (String) throws -> Data?, create: (String) throws -> Data
     ) throws -> [Pair] {
         let prefix = installation.uuidString
-        guard last < UInt64.max else { throw StorageFailure.load }
+        guard last < Self.limit else { throw StorageFailure.load }
         var result: [Pair] = []
         var missing = lost
         func existing(_ name: String) throws -> Data? {
@@ -76,7 +78,9 @@ struct DraftLedger: Codable, Equatable {
             let label = "\(prefix).\(n + 1)"
             result.append(try (existing(label + ".index"), existing(label + ".content")))
         }
-        let rotate = result.last?.index == nil || result.last?.content == nil
+        // The last number that can be read again is not spent. Without a new key nothing is written,
+        // and the copies of the other keys still open.
+        let rotate = (result.last?.index == nil || result.last?.content == nil) && last + 1 < Self.limit
         if rotate || missing != lost {
             lost = missing
             if rotate { last += 1 }
@@ -97,5 +101,17 @@ struct Installation: Codable {
     init(phase: InstallationPhase) {
         id = UUID()
         self.phase = phase
+    }
+}
+
+extension Installation {
+    func write(to url: URL, check: (DurableFile.Step) throws -> Void = { _ in }) throws {
+        // This rename publishes only the marker. Trust has a separate commit point.
+        do {
+            try DurableFile.replace(JSONEncoder().encode(self), at: url) { step, execute in
+                try check(step)
+                try execute()
+            }
+        } catch { throw DurableFile.Failure.unchanged }
     }
 }

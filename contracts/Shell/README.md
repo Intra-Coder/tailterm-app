@@ -175,7 +175,7 @@ path, `Terminal` without a view and its delegate.
 ## Legacy text on Android
 
 Android shows the same text and also loses none of it, but not with the same characters. `Osc52Filter` passes plain
-text unchanged, and the libvterm of termlib 0.4.0 runs in UTF-8 mode, where C1 controls exist
+text unchanged, and the libvterm of termlib 0.5.2 runs in UTF-8 mode, where C1 controls exist
 only as ESC and a letter (`parser.c`, `c1_allowed`). It shows each byte that is not UTF-8 as `�`: `�52 mm`, `�quipe`.
 SwiftTerm keeps the byte as the character U+009D or U+0090. Neither shows Ø or É. Inside a title or
 another command the two differ more: libvterm keeps a raw 9D as content, and

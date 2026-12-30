@@ -29,19 +29,27 @@ private func waitForEvent(_ screen: isolated RemoteScreen) -> Task<ScreenEvent?,
 }
 
 @available(macOS 26, iOS 26, *)
-@Test(.timeLimit(.minutes(1))) func cancelledWaitLeavesPasswordForReplacement() async {
+@Test(.timeLimit(.minutes(1))) func cancelledWaitLeavesPasswordForReplacement() async throws {
     let peer = Peer()
     let screen = RemoteScreen(link: peer)
     let run = Task { await screen.start() }
     await peer.waitForRead()
     let abandoned = await waitForEvent(screen)
     let rescue = Task {
-        try await Task.sleep(for: .seconds(3))
-        await screen.background()
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !Task.isCancelled {
+            if ContinuousClock.now >= deadline {
+                await screen.background()
+                return true
+            }
+            await Task.yield()
+        }
+        return false
     }
     abandoned.cancel()
     #expect(await abandoned.value == nil)
     rescue.cancel()
+    try #require(await !rescue.value)
     #expect(await peer.closes == 0)
     let old = await waitForEvent(screen)
     old.cancel()
@@ -117,5 +125,25 @@ private func availableEvent(_ screen: isolated RemoteScreen) async -> ScreenEven
         await run.value
         #expect(await peer.closes == 1)
         #expect(await screen.next() == nil)
+    }
+}
+
+@Test func retryPolicyForEveryEnd() {
+    for end in [ScreenEnd.closedByOwner, .authenticationFailed, .background, .routeLost,
+                .timeout, .unreachable, .dropped, .inputOverflow] {
+        #expect(end.canRetry)
+    }
+    for end in [ScreenEnd.hostKeyMismatch, .identityReplaced, .machineRemoved, .cancelled,
+                .unsupportedVersion, .unauthenticatedRefused, .unsupportedAuthentication,
+                .protocolError, .unsupportedEncoding(42)] {
+        #expect(!end.canRetry)
+    }
+}
+
+@Test func revokedResponseRefusesBorrow() {
+    let response = AuthenticationResponse(Array(repeating: 0, count: 16))
+    response.wipe()
+    #expect(throws: ScreenEnd.dropped) {
+        try response.withBytes { _ in Issue.record("Borrow after revocation") }
     }
 }

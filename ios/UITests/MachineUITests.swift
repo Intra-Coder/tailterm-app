@@ -79,7 +79,8 @@ final class MachineUITests: XCTestCase {
         tap("save")
         tap("settings")
         tap("edit-seeds")
-        enter("seed-name", "farol.")
+        // Only the end is wrong, so that taking it out is enough.
+        enter("seed-name", "farol_")
         tap("save")
         app.checkValidationAboveKeyboard("seed-error")
         shot("seed-error")

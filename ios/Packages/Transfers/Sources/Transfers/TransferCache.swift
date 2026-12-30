@@ -1,4 +1,5 @@
 import Foundation
+import Machines
 import Synchronization
 #if canImport(Darwin)
 import Darwin
@@ -21,14 +22,22 @@ private func systemError() -> POSIXError {
 extension TransferFailure {
     init(local error: any Error) {
         let code = (error as? POSIXError)?.code
-        self = code == .ENOSPC || code == .EDQUOT ? .noSpace : .download
+        let full = (error as? CocoaError)?.code == .fileWriteOutOfSpace
+        self = full || code == .ENOSPC || code == .EDQUOT ? .noSpace : .download
+    }
+}
+
+// As in Access, give each independent blocking call its own queue.
+private func blocking<Value: Sendable>(_ work: @escaping @Sendable () -> Value) async -> Value {
+    await withCheckedContinuation { continuation in
+        DispatchQueue(label: "tailterm.transfers").async { continuation.resume(returning: work()) }
     }
 }
 
 /// Construct once off the UI thread, before distributing the cache to any visits.
 /// The trusted app cache directory must exist. Own only its fixed child.
 public final class TransferCache: Sendable {
-    enum Stage: String { case created, written, synced, renamed }
+    enum Stage: String { case created, written, synced, renamed, removing, readingPDF, closedPDF }
     let directory: URL
     private struct Cleanup {
         var pending: Set<[CChar]> = []
@@ -40,32 +49,54 @@ public final class TransferCache: Sendable {
     private let cleanup = Mutex(Cleanup())
     private let notices: AsyncStream<Bool>.Continuation
     public let cleanupChanges: AsyncStream<Bool>
-    public var cleanupWarning: Bool { cleanup.withLock { $0.warning } }
-    private let parent: URL
-    fileprivate let privacy: any FilePrivacy
-    fileprivate let checkpoint: @Sendable (Stage) -> Void
+    private let warning = Atomic(false)
+    public var cleanupWarning: Bool { warning.load(ordering: .relaxed) }
 
-    public convenience init(in parent: URL, privacy: any FilePrivacy) {
-        self.init(in: parent, privacy: privacy, checkpoint: { _ in })
+    // Serialize publishers with cleanup, leaving readers independent of disk I/O.
+    private func notify(_ value: Bool) {
+        warning.store(value, ordering: .relaxed)
+        notices.yield(value)
     }
 
-    init(in parent: URL, privacy: any FilePrivacy, checkpoint: @escaping @Sendable (Stage) -> Void) {
+    private let parent: URL
+    fileprivate let privacy: any FilePrivacy
+    let checkpoint: @Sendable (Stage) -> Void
+
+    @available(*, noasync)
+    public convenience init(in parent: URL, privacy: any FilePrivacy) {
+        self.init(parent: parent, privacy: privacy, checkpoint: { _ in })
+        start()
+    }
+
+    public convenience init(in parent: URL, privacy: any FilePrivacy) async {
+        await self.init(in: parent, privacy: privacy, checkpoint: { _ in })
+    }
+
+    convenience init(in parent: URL, privacy: any FilePrivacy,
+                     checkpoint: @escaping @Sendable (Stage) -> Void) async {
+        self.init(parent: parent, privacy: privacy, checkpoint: checkpoint)
+        await blocking { self.start() }
+    }
+
+    private init(parent: URL, privacy: any FilePrivacy, checkpoint: @escaping @Sendable (Stage) -> Void) {
         self.privacy = privacy
         self.checkpoint = checkpoint
         self.parent = parent
         directory = parent.appendingPathComponent("remote-files", isDirectory: true)
         (cleanupChanges, notices) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(1))
+    }
+
+    private func start() {
         cleanup.withLock { state in
             try? prepare(&state)
-            notices.yield(state.warning)
+            notify(state.warning)
         }
     }
 
     deinit {
         notices.finish()
-        cleanup.withLock { state in
-            if state.fd >= 0 { close(state.fd) }
-        }
+        let fd = cleanup.withLock { $0.fd }
+        if fd >= 0 { DispatchQueue(label: "tailterm.transfers").async { close(fd) } }
     }
 
     // Only the first successful setup can scan without excluding live files.
@@ -101,48 +132,82 @@ public final class TransferCache: Sendable {
         state.incomplete = !scanned
     }
 
-    public func retryCleanup() {
+    public func retryCleanup() async {
+        await blocking { self.retryCleanup() }
+    }
+
+    @available(*, noasync)
+    public func retryCleanup() { retryCleanup(rescan: false) }
+
+    @available(*, noasync)
+    func retryCleanup(rescan: Bool) {
         cleanup.withLock { state in
             let previous = state.warning
-            defer { if previous != state.warning { notices.yield(state.warning) } }
+            defer { if previous != state.warning { notify(state.warning) } }
             do { try prepare(&state) } catch { return }
             let handle = state.fd
             state.pending = state.pending.filter { !Self.erase(handle, $0, depth: 0) }
-            if state.incomplete { Self.cleanOld(handle, &state) }
+            if rescan || state.incomplete { Self.cleanOld(handle, &state) }
         }
     }
 
     fileprivate func create(_ name: String) throws -> Int32 {
-        try cleanup.withLock { state in
+        // Reserve each name before touching disk so a concurrent sweep skips it.
+        // Once prepared, the directory descriptor lives as long as the cache.
+        let directory = try cleanup.withLock { state in
             let previous = state.warning
-            defer { if previous != state.warning { notices.yield(state.warning) } }
+            defer { if previous != state.warning { notify(state.warning) } }
             try prepare(&state)
-            let file = openat(state.fd, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
-            guard file >= 0 else { throw systemError() }
             state.live.insert(Array(name.utf8CString))
-            return file
+            return state.fd
+        }
+        let file = openat(directory, name, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0o600)
+        guard file >= 0 else {
+            let error = systemError()
+            forget(name)
+            throw error
+        }
+        checkpoint(.created)
+        return file
+    }
+
+    private func forget(_ name: String) {
+        cleanup.withLock { state in
+            _ = state.live.remove(Array(name.utf8CString))
         }
     }
 
     fileprivate func publish(_ partial: String, as final: String) throws {
-        try cleanup.withLock { state in
-            guard renameat(state.fd, partial, state.fd, final) == 0 else { throw systemError() }
-            state.live.remove(Array(partial.utf8CString))
+        let directory = cleanup.withLock { state in
             state.live.insert(Array(final.utf8CString))
+            return state.fd
         }
+        guard renameat(directory, partial, directory, final) == 0 else {
+            let error = systemError()
+            forget(final)
+            throw error
+        }
+        forget(partial)
     }
 
-    fileprivate func removeName(_ name: String) {
+    fileprivate func removeName(_ name: String) -> Bool {
+        let directory = cleanup.withLock { $0.fd }
+        checkpoint(.removing)
+        let removed = unlinkat(directory, name, 0) == 0 || errno == ENOENT
         cleanup.withLock { state in
             state.live.remove(Array(name.utf8CString))
-            if unlinkat(state.fd, name, 0) == 0 || errno == ENOENT { return }
+            guard !removed else { return }
             let previous = state.warning
             state.pending.insert(Array(name.utf8CString))
-            if !previous { notices.yield(true) }
+            if !previous { notify(true) }
         }
+        return !removed
     }
 
-    func remove(_ file: URL) { removeName(file.lastPathComponent) }
+    @discardableResult
+    func remove(_ file: URL) async -> Bool {
+        await blocking { self.removeName(file.lastPathComponent) }
+    }
 
     // Keep directory entries as bytes, including names that cannot be
     // represented in UTF-8. Never follow a symlink, even on a retry.
@@ -177,7 +242,10 @@ public final class TransferCache: Sendable {
 }
 
 /// Confined to a single producer. No external name is ever passed to openat.
-final class Partial {
+actor Partial {
+    private let queue = DiskQueue("tailterm.transfers.partial")
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
     private let cache: TransferCache
     private let id = UUID().uuidString
     private var file: Int32 = -1
@@ -187,7 +255,6 @@ final class Partial {
 
     func create() throws {
         file = try cache.create(partial)
-        cache.checkpoint(.created)
         let url = cache.directory.appendingPathComponent(partial)
         try cache.privacy.protect(url)
         try cache.privacy.excludeFromBackup(url)
@@ -218,17 +285,18 @@ final class Partial {
         return cache.directory.appendingPathComponent(final)
     }
 
-    func discard() {
-        guard file >= 0 else { return }
+    func discard() -> Bool {
+        guard file >= 0 else { return false }
         close(file)
         file = -1
-        cache.removeName(partial)
+        return cache.removeName(partial)
     }
 }
 
 extension TransferCache {
     func openPDF(_ url: URL) throws -> FileHandle {
-        let handle = cleanup.withLock { openat($0.fd, url.lastPathComponent, O_RDONLY | O_NOFOLLOW | O_CLOEXEC) }
+        let directory = cleanup.withLock { $0.fd }
+        let handle = openat(directory, url.lastPathComponent, O_RDONLY | O_NOFOLLOW | O_CLOEXEC)
         guard handle >= 0 else { throw systemError() }
         return FileHandle(fileDescriptor: handle, closeOnDealloc: true)
     }

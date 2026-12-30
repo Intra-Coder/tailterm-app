@@ -21,8 +21,8 @@ final class LoginAttempt: LoginChecks {
         var key: HostKeyBlob?
         var core: LinkCore?
         var over = false
-        /// The first Seed's question was dismissed before a tap.
-        var seedUnanswered = false
+        /// The first Seed's question was shown, and no answer to it counted yet.
+        var seedOpen = false
         var deadline: Task<Void, Never>?
         var left: Duration = .zero
         var since: Duration?
@@ -39,7 +39,7 @@ final class LoginAttempt: LoginChecks {
     private let state = Mutex(State())
     /// A window that takes its time, or never returns, holds only its own news. So they run on a
     /// thread of their own: a phone gives the tasks of the whole app about one thread per core.
-    private let notes = DispatchQueue(label: "tailterm.window")
+    let notes = DispatchQueue(label: "tailterm.window")
     private let desk = Promise<ApprovalDesk>()
 
     init(_ opening: TrustAttempt, rule: Trust, ui: any AccessUI, trust: TrustStore,
@@ -69,7 +69,7 @@ final class LoginAttempt: LoginChecks {
     private func tell(_ news: @escaping @Sendable (any AccessUI, AttemptID) -> Void) {
         notes.async { [weak self, ui, id] in
             // Nothing about a login that is already over.
-            if let self, self.record.cause == nil, !self.state.withLock({ $0.over }) { news(ui, id) }
+            if let self, self.record.check() == nil, !self.state.withLock({ $0.over }) { news(ui, id) }
         }
     }
 
@@ -126,7 +126,7 @@ final class LoginAttempt: LoginChecks {
         settle()
         let (cause, watching) = state.withLock { state -> (AccessError?, TrustObservation?) in
             // A Seed's link is closed by now, with its answer.
-            if let cause = record.cause, cause != .closed { return (cause.accessError, state.watching) }
+            if let cause = record.check(), cause != .closed { return (cause.accessError, state.watching) }
             state.core = link.core
             return (nil, state.watching)
         }
@@ -148,7 +148,7 @@ final class LoginAttempt: LoginChecks {
         let cause = record.record(.access(error)).accessError
         settle()
         state.withLock { $0.watching }?.cancel()
-        if cause == .dropped, state.withLock({ $0.seedUnanswered }) { questions.seeds.dropped(id) }
+        if cause == .dropped, state.withLock({ $0.seedOpen }) { questions.seeds.dropped(id) }
         switch cause {
         case .loginRefused where approvals.asked: return .approvalDenied
         case .approvalExpired where !approvals.asked: return .unreachable
@@ -169,7 +169,7 @@ final class LoginAttempt: LoginChecks {
 
     // MARK: Time on the network
 
-    /// A limit that does not run while a person decides about a key.
+    /// A limit that stops only while a person is asked about a key.
     func limit(_ duration: Duration) {
         pause()
         state.withLock { $0.left = duration }
@@ -177,16 +177,19 @@ final class LoginAttempt: LoginChecks {
     }
 
     private func pause() {
-        state.withLock { state in
+        let lapsed = state.withLock { state -> (@Sendable () -> Void)? in
             state.deadline?.cancel()
             state.deadline = nil
-            if let since = state.since {
-                state.left -= clock.now() - since
-                // Only its own. The limit of a route stands until the route is done with it.
-                record.clearLimit()
-            }
+            guard let since = state.since else { return nil }
             state.since = nil
+            state.left -= clock.now() - since
+            // A limit that ran out counts, even if its alarm is late: that alarm is gone now.
+            let cause = record.check()
+            // Only its own. The limit of a route stands until the route is done with it.
+            record.clearLimit()
+            return cause == nil ? nil : state.cancel
         }
+        lapsed?()
     }
 
     private func resume() {
@@ -212,15 +215,34 @@ final class LoginAttempt: LoginChecks {
 
     // MARK: LoginChecks
 
-    func banner(_ raw: [UInt8]) { approvals.banner(raw) }
+    func banner(_ raw: [UInt8]) {
+        guard record.check() == nil else { return }
+        approvals.banner(raw)
+    }
 
-    func verify(_ presented: HostKeyBlob) async throws(AccessError) {
+    func verify(_ presented: HostKeyBlob, over: @escaping @Sendable () -> AccessError?) async throws(AccessError) {
         pause()
         state.withLock { $0.key = presented }
+        // The limit up to the first key has done its work. The one of a query covers the check too.
+        if case .seed = rule { resume() }
+        do throws(AccessError) {
+            if let cause = over() { throw cause }
+            try await decide(about: presented, over)
+        } catch {
+            if case .hostKeyMismatch = error { throw error }
+            // Another key than the saved one still outranks what ended the login meanwhile.
+            guard let cause = over() else { throw error }
+            _ = try await origin(of: presented)
+            throw cause
+        }
+        progress(.loggingIn)
+    }
+
+    private func decide(about presented: HostKeyBlob, _ over: @escaping @Sendable () -> AccessError?) async throws(AccessError) {
         progress(.checkingIdentity)
         switch rule {
         case .ask:
-            if try await origin(of: presented) == nil { try await ask(about: presented) }
+            if try await origin(of: presented) == nil { try await ask(about: presented, over) }
         case .confirmedOnly:
             let origin = try await origin(of: presented)
             guard origin?.allowsRemoteScreen == true else {
@@ -229,35 +251,56 @@ final class LoginAttempt: LoginChecks {
         case .seed(let retry):
             let retry = retry || questions.seeds.lastWasDropped
             let ticket = try await trusted { [trust, opening, ui, id, questions] () async throws(TrustError) in
-                try await trust.verifySeed(opening, key: presented, retry: retry) { prompt in
+                try await trust.verifySeed(opening, key: presented, retry: retry, unless: { over() != nil }) { prompt in
+                    self.pause()
                     questions.seeds.asking(id)
-                    let answer = await abandonable { await ui.confirmSeed(prompt, attempt: id) }
-                    if answer == nil { self.state.withLock { $0.seedUnanswered = true } }
-                    return answer ?? false
+                    self.state.withLock { $0.seedOpen = true }
+                    // Settled once: true as the window is asked, false when this gives up on it first.
+                    let shown = Promise<Bool>()
+                    let answer = await abandonable { () -> Bool in
+                        // Machines let go of its turn, so the login may have ended since it looked.
+                        guard over() == nil, shown.resolve(true) else { return false }
+                        return await ui.confirmSeed(prompt, attempt: id)
+                    } ?? false
+                    self.resume()
+                    // Nobody saw it and nobody will, so the next query asks at once.
+                    if shown.resolve(false) {
+                        questions.seeds.dropped(id)
+                        return false
+                    }
+                    // Only a refusal given in time is one.
+                    if !answer, over() == nil { self.state.withLock { $0.seedOpen = false } }
+                    return answer
                 }
             }
-            state.withLock { $0.ticket = ticket }
-            resume()
+            state.withLock { state in
+                state.seedOpen = false
+                state.ticket = ticket
+            }
         }
-        progress(.loggingIn)
     }
 
-    private func ask(about key: HostKeyBlob) async throws(AccessError) {
+    private func ask(about key: HostKeyBlob, _ over: @escaping @Sendable () -> AccessError?) async throws(AccessError) {
         let question = Questions.ID(machine: opening.machine, epoch: opening.epoch, key: key)
         // Its place in the attempt's own news is after `checkingIdentity`.
-        let answer = await questions.ask(question, ui: ui, attempt: id) { [weak self] scene in
+        let answer = await questions.ask(question, ui: ui, attempt: id, over: { over() != nil }) { [weak self] scene in
             self?.progress(.decidingElsewhere(scene: scene))
         }
         guard let answer else { throw .cancelled }
         guard answer else { throw .declined }
         // Machines compares again and saves. The first key accepted for a Machine wins.
         try await trusted { [trust, opening] () async throws(TrustError) in
-            try await trust.acceptIfUnpinned(key, for: opening) { _ in true }
+            try await trust.accept(key, for: opening, unless: { over() != nil })
         }
     }
 
+    /// Finishes even in a cancelled login: a busy Machines must not hide another key.
     private func origin(of key: HostKeyBlob) async throws(AccessError) -> TrustOrigin? {
-        try await trusted { [trust, opening] () async throws(TrustError) in try await trust.origin(of: key, for: opening) }
+        try await Task { [trust, opening] in
+            do throws(TrustError) { return Result<_, AccessError>.success(try await trust.origin(of: key, for: opening)) } catch {
+                return .failure(AccessError(error))
+            }
+        }.value.get()
     }
 
     /// The login may have waited for an Approval while the trust changed. Machines has the last
@@ -276,31 +319,40 @@ final class LoginAttempt: LoginChecks {
         }
     }
 
-    var cause: AccessError? { record.cause?.accessError }
+    /// Whether an answer may still be published. Then the limit has done its work: what was
+    /// published in time does not turn into a late failure.
+    func publishes() -> Bool {
+        guard record.check() == nil else { return false }
+        record.clearLimit()
+        return true
+    }
 }
 
-/// The news of the trust from before the attempt began, so that none falls between the two.
+/// The news of the trust from before the attempt began, so that none falls between the two. An early
+/// one that ends the login is its cause at once, not when the attempt begins.
 final class TrustNews: Sendable {
-    private struct State {
-        var early: [TrustEvent] = []
-        var heed: (@Sendable (TrustEvent) -> Void)?
+    private let machine: MachineID
+    private let record: EndRecord
+    private let heed = Mutex<(@Sendable (TrustEvent) -> Void)?>(nil)
+
+    init(about machine: MachineID, _ record: EndRecord) {
+        self.machine = machine
+        self.record = record
     }
-    private let state = Mutex(State())
 
     func receive(_ event: TrustEvent) {
-        state.withLock { state in
-            if let heed = state.heed { heed(event) } else { state.early.append(event) }
+        heed.withLock { heed in
+            if let heed { return heed(event) }
+            switch event {
+            case .reset, .removed(machine): record.record(.access(.trustWithdrawn))
+            // No key was presented yet, so none was replaced.
+            case .removed, .replaced: return
+            }
         }
     }
 
-    /// The early ones first. `heed` only records, so it can run under the lock that keeps the order.
-    func deliver(to heed: @escaping @Sendable (TrustEvent) -> Void) {
-        state.withLock { state in
-            state.early.forEach(heed)
-            state.early = []
-            state.heed = heed
-        }
-    }
+    /// `heed` only records, so it can run under the lock that keeps the order.
+    func deliver(to heed: @escaping @Sendable (TrustEvent) -> Void) { self.heed.withLock { $0 = heed } }
 }
 
 extension AccessError {

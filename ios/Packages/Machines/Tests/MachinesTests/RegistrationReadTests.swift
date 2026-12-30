@@ -106,7 +106,7 @@ extension RegistrationReadTests {
         try Data(id.utf8).write(to: root.appendingPathComponent("registration-move"))
         let owner = TrustStore(adapter: memory, directory: root, manual: Memory<[String]>(),
                                unlocked: { true }, hasDrafts: { false })
-        try await owner.reset(owner.requestReset(scene: UUID()) { $0 == .trustAndRegistrations })
+        try await owner.reset(owner.requestReset(scene: UUID()) { $0.scope == .trustAndRegistrations })
         #expect(await owner.currentEpochs() == [:])
         #expect(try Data(contentsOf: saved) == Data([17]))
     }

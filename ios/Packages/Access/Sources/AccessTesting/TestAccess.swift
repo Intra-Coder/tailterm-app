@@ -42,7 +42,7 @@ public final class TestAccess: Access {
 private struct OpenChecks: LoginChecks {
     let ui: any AccessUI
     let attempt = AttemptID()
-    func verify(_ presented: HostKeyBlob) {}
+    func verify(_ presented: HostKeyBlob, over: @escaping @Sendable () -> AccessError?) {}
     func banner(_ raw: [UInt8]) {
         if let url = ApprovalURL(banner: raw) { ui.approval(url, attempt: attempt) }
     }

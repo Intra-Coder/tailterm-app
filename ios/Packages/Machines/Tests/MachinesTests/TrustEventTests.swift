@@ -12,8 +12,8 @@ private final class Heard: Sendable {
             case .reset: events.withLock { $0.append("reset") }
             case .removed(let id):
                 if id == mac { return events.withLock { $0 } }
-                events.withLock { $0.append("removed \(id.name)") }
-            case .replaced(let id, let keys): events.withLock { $0.append("replaced \(id.name) \(keys == [c])") }
+                events.withLock { $0.append("removed \(id.label)") }
+            case .replaced(let id, let keys): events.withLock { $0.append("replaced \(id.label) \(keys == [c])") }
             }
         }
         return []
@@ -88,6 +88,21 @@ private final class Heard: Sendable {
         #expect(heard.withLock { $0 } == [desk, other])
         // The stream delivers what it always did.
         #expect(await Heard().listen(stream) == ["removed desk", "removed other"])
+    }
+
+    @Test func whoLeavesDuringANoticeIsNotCalled() async throws {
+        let store = TrustStore(storage: TrustMemory()), heard = Mutex<[String]>([])
+        let second = Mutex<TrustObservation?>(nil)
+        let first = store.observe { _ in
+            heard.withLock { $0.append("first") }
+            second.withLock { $0 }?.cancel()
+        }
+        second.withLock { $0 = store.observe { _ in heard.withLock { $0.append("second") } } }
+        let third = store.observe { _ in heard.withLock { $0.append("third") } }
+        try await store.invalidateForRemoval(store.open(desk))
+        #expect(heard.withLock { $0 } == ["first", "third"])
+        first.cancel()
+        third.cancel()
     }
 
     /// Joining and leaving from other threads while the store speaks.

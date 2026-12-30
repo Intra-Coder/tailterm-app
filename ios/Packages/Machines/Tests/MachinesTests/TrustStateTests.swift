@@ -168,9 +168,8 @@ extension TrustStateTests {
         try await store.commit(answer, ticket: ticket)
         #expect(try await store.snapshot().pins[desk] == nil)
         let duplicate = #"{"Self":{},"Peer":{"1":\#(row),"2":\#(row)}}"#
-        await #expect(throws: TrustError.invalidAnswer) {
-            try await DiscoveryCandidate(duplicate, from: first, ticket: store.ticket())
-        }
+        try await store.commit(duplicate)
+        #expect(try await store.snapshot().pins[desk] == nil)
     }
 
     @Test func automaticConflictOnOnlySeedHasIndependentRecovery() async throws {

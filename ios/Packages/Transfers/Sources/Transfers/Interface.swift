@@ -9,7 +9,8 @@ public enum TransferBlock: Sendable {
 }
 
 /// Create a fresh, lazy handle for each attempt. close must interrupt a
-/// concurrent read (including the first open) and return after teardown.
+/// concurrent read and return after teardown. An SFTP open in progress
+/// cannot be interrupted. The source waits for it and closes the late handle.
 public protocol TransferSource: Sendable {
     func read() async throws(FileError) -> TransferBlock
     func close() async
@@ -66,7 +67,7 @@ public struct PDFDelivery: Equatable, Sendable {
 
 public struct TransferState: Sendable, Equatable {
     public enum Phase: Sendable, Equatable {
-        case idle, downloading, reconnecting, waiting(VisitWait), cancelling
+        case idle, waitingForPrevious, downloading, reconnecting, waiting(VisitWait), cancelling
         case ready, viewing(Viewer), failed(TransferFailure), identityMismatch, closed
     }
 
@@ -121,3 +122,19 @@ extension RemotePath {
         }
     }
 }
+
+protocol PrivateTransfer: CustomReflectable, CustomStringConvertible, CustomDebugStringConvertible {}
+
+extension PrivateTransfer {
+    public var customMirror: Mirror { Mirror(self, children: [:]) }
+    public var description: String { "<private>" }
+    public var debugDescription: String { description }
+}
+
+extension TransferBlock: PrivateTransfer {}
+extension TransferEvent: PrivateTransfer {}
+extension TransferState: PrivateTransfer {}
+extension Opening: PrivateTransfer {}
+extension PDFDelivery: PrivateTransfer {}
+extension Transfers: PrivateTransfer {}
+extension TransferCache: PrivateTransfer {}

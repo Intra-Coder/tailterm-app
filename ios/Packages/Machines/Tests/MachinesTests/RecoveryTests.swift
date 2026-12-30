@@ -29,7 +29,7 @@ struct RecoveryTests {
             }
         } else {
             await #expect(throws: TrustError.corrupt) { try await store.open(mac) }
-            let consent = try await store.requestReset(scene: UUID()) { $0 == scope }
+            let consent = try await store.requestReset(scene: UUID()) { $0.scope == scope }
             try await store.reset(consent)
             let current = await store.recoveryStatus()
             #expect(current.problem == nil)
@@ -78,7 +78,7 @@ struct RecoveryTests {
         await #expect(throws: cause == "locked" ? TrustError.unavailableNow : .stale) {
             let consent = try await store.requestReset(scene: UUID()) { scope in
                 if duringQuestion { change() }
-                return scope == .trustAndRegistrations
+                return scope.scope == .trustAndRegistrations
             }
             if duringQuestion { Issue.record("consent issued after evidence changed") }
             else { change() }
@@ -121,7 +121,7 @@ struct RecoveryTests {
         await #expect(throws: temporary ? TrustError.unavailableNow : .corrupt) { try await store.open(mac) }
         #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("epochs").path))
         if !temporary {
-            try await store.reset(store.requestReset(scene: UUID()) { $0 == .trustAndRegistrations })
+            try await store.reset(store.requestReset(scene: UUID()) { $0.scope == .trustAndRegistrations })
             #expect(await store.currentEpochs() == [:])
             _ = try await store.open(mac)
         }
@@ -178,7 +178,7 @@ extension RecoveryTests {
         }
         let status = try #require(await firstWithinDeadline(stream))
         #expect(status.problem == .damaged(.trustAndRegistrations))
-        try await store.reset(store.requestReset(scene: UUID()) { $0 == .trustAndRegistrations })
+        try await store.reset(store.requestReset(scene: UUID()) { $0.scope == .trustAndRegistrations })
         let success = try #require(await firstWithinDeadline(stream))
         #expect(success.problem == nil)
         #expect(success.revision != status.revision)

@@ -12,7 +12,7 @@ private actor Remote: PreviewDownloads {
     var reads = 0
     var hold = false
 
-    func stat(_ path: RemotePath) async throws(FileError) -> Entry {
+    func stat(_ path: RemotePath) async throws(FileError) -> Entry? {
         stats += 1
         let name = Array(path.bytes.split(separator: 47).last ?? [])
         return Entry(name: name, kind: .file, size: size, modifiedAt: modified)
@@ -21,8 +21,8 @@ private actor Remote: PreviewDownloads {
     func preview(_ path: RemotePath, limit: UInt64,
                  accept: @escaping @Sendable (UInt64) async -> Bool) async throws(ImageFailure) -> URL {
         reads += 1
-        let copy = URL(fileURLWithPath: "/private/copy-\(reads).png")
-        while hold && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(2)) }
+        let copy = URL(string: "file:///copy-\(reads).png")!
+        while hold && !Task.isCancelled { await Task.yield() }
         guard await accept(1) else { throw .dropped }
         return copy
     }
@@ -74,13 +74,14 @@ private func ready(_ session: MarkdownPreview, _ image: PreviewImage) async thro
 
 @Test func undecodableSameFile() async throws {
     let source = Remote()
-    let session = MarkdownPreview(at: markdown, downloads: source)
+    let session = MarkdownPreview(at: markdown, downloads: source, clock: .immediate)
     var image = try await show(session, "![](a.png)").images[0]
     await session.request(image)
     await session.undecodable(image, file: try await ready(session, image))
     for edit in 1...20 {
         image = try await show(session, "\(edit) ![](a.png)").images[0]
         await session.request(image)
+        try await until { await source.stats == edit + 1 }
         try await until { await session.state.image(image) == .unavailable(.undecodable) }
     }
     #expect(await source.stats == 21)
@@ -98,6 +99,7 @@ private func ready(_ session: MarkdownPreview, _ image: PreviewImage) async thro
     }
     image = try await show(session, "sem dados ![](a.png)").images[0]
     await session.request(image)
+    try await until { await source.stats == 25 }
     try await until { await session.state.image(image) == .unavailable(.undecodable) }
     #expect(await source.reads == 4)
 
@@ -108,21 +110,72 @@ private func ready(_ session: MarkdownPreview, _ image: PreviewImage) async thro
     #expect(await source.reads == 5)
 }
 
+@Test func readyIsNotCheckedAgain() async throws {
+    let source = Remote()
+    let session = MarkdownPreview(at: markdown, downloads: source, clock: .immediate)
+    var image = try await show(session, "![](a.png)").images[0]
+    await session.request(image)
+    let first = try await ready(session, image)
+    await source.set(size: 11, modified: Date(timeIntervalSince1970: 200))
+    for event in ["edit", "reconnect", "reopen", "reinsert"] {
+        switch event {
+        case "reconnect": await session.reconnect()
+        case "reopen": await session.leave()
+        case "reinsert": _ = try await show(session, "sem imagem")
+        default: break
+        }
+        image = try await show(session, "\(event) ![](a.png)").images[0]
+        await session.request(image)
+        #expect(await session.state.image(image) == .ready(first), "\(event)")
+    }
+    #expect(await source.stats == 1)
+
+    // The adapter erased the copy, so the screen fails to read it and reports that.
+    await session.undecodable(image, file: first)
+    #expect(await session.state.image(image) == .unavailable(.undecodable))
+    await session.close()
+
+    let reopened = MarkdownPreview(at: markdown, downloads: source, clock: .immediate)
+    image = try await show(reopened, "![](a.png)").images[0]
+    await reopened.request(image)
+    #expect(try await ready(reopened, image) != first)
+    #expect(await source.reads == 2)
+}
+
+@Test func undecodableAfterRemoval() async throws {
+    let source = Remote()
+    let session = MarkdownPreview(at: markdown, downloads: source, clock: .immediate)
+    let old = try await show(session, "![](a.png)").images[0]
+    await session.request(old)
+    let first = try await ready(session, old)
+    _ = try await show(session, "sem imagem")
+    await session.undecodable(old, file: first)
+    let again = try await show(session, "![](a.png)").images[0]
+    #expect(await session.state.image(again) == .idle)
+    #expect(await !session.state.recheckedByEdit(again))
+    await session.request(again)
+    try await until { await source.stats == 2 }
+    #expect(try await ready(session, again) != first)
+}
+
 @Test func undecodableReports() async throws {
     let source = Remote()
-    let session = MarkdownPreview(at: markdown, downloads: source)
+    let gate = ParseGate()
+    let session = MarkdownPreview(at: markdown, downloads: source, analyze: gate.analyze)
     let old = try await show(session, "![](a.png) ![](b.png)").images
     for image in old { await session.request(image) }
     let first = try await ready(session, old[0]), second = try await ready(session, old[1])
 
     // The occurrence comes from a discarded version and the analysis is pending.
     _ = try await show(session, "novo ![](a.png) ![](b.png)")
-    await session.edit(String(repeating: "[a](s:x) ", count: 20_000) + "![](a.png) ![](b.png)")
+    await session.edit("hold ![](a.png) ![](b.png)")
+    try await until { await gate.waiting }
     #expect(await session.state.phase == .preparing)
     await session.undecodable(old[0], file: second)
     #expect(await session.state.image(old[0]) == .ready(first))
     await session.undecodable(old[0], file: first)
     #expect(await session.state.image(old[0]) == .unavailable(.undecodable))
+    await gate.release()
     await session.settled()
 
     // A report that arrives after leaving still lets the reopening try again.

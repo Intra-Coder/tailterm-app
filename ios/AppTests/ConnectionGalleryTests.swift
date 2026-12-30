@@ -22,6 +22,8 @@ final class ConnectionGalleryTests: XCTestCase {
         ("denied", .failed(.approvalDenied, machine: "aurora")),
         ("expired", .failed(.approvalExpired, machine: "aurora")),
         ("approval-dropped", .failed(.dropped, machine: "aurora", approving: true)),
+        ("question-dropped", .failed(.dropped, machine: "aurora", asking: .session)),
+        ("seed-question-dropped", .failed(.dropped, machine: "aurora", asking: .firstSeed)),
         ("dropped", .failed(.dropped, machine: "aurora", wasOpen: true)),
         ("removed", .failed(.machineRemoved, machine: "aurora", wasOpen: true)),
         ("replaced", .failed(.identityReplaced, machine: "aurora", wasOpen: true)),
@@ -51,11 +53,46 @@ final class ConnectionGalleryTests: XCTestCase {
                     mismatch: .init(machine: machine, key: open ? nil : key, wasOpen: open), close: {}))
             }
         }
+        for (theme, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
+            let questions: [(String, MachineRemoval.Step, MachineRemoval.Change?)] =
+                [("changed", .question, .deciding), ("changed-texts", .question, .afterTexts), ("changed-part", .question, .afterPart)]
+            let ends: [(String, MachineRemoval.Step, MachineRemoval.Change?)] =
+                [("failed", .failed, nil), ("unfinished", .unfinished, nil)]
+            let doubts: [(String, MachineRemoval.Step, MachineRemoval.Change?)] =
+                [("unconfirmed", .unconfirmed, nil), ("stopped", .appeared(erased: true, informed: true), nil)]
+            for (name, step, changed) in questions + ends + doubts {
+                try await draw("\(theme)-removal-\(name)", style, removal(step, changed: changed))
+            }
+            try await draw("\(theme)-removal-unidentified", style, removal(.question, .withoutIdentity))
+            try await draw("\(theme)-removal-identified", style, removal(.appeared(erased: false, informed: true), .withoutIdentity))
+            try await draw("\(theme)-removal-notices", style, Notices())
+        }
         // The longest text at the largest size, with the title and the end of the page.
         try await draw("large-policy", .light, page(machine, .ended(.failed(.policyDenied, machine: "aurora")))
             .environment(\.dynamicTypeSize, .accessibility5))
         try await draw("large-elsewhere", .light, page(ConnectionWindow(example: machine, phase: .connecting, elsewhere: true))
             .environment(\.dynamicTypeSize, .accessibility5))
+    }
+
+    /// What only a failing disk or a search in the middle shows.
+    private func removal(_ step: MachineRemoval.Step, changed: MachineRemoval.Change? = nil, _ presence: Removal.Presence = .omitted) -> some View {
+        let answer = MachineSource(seed: "atlas", answeredAt: Date(timeIntervalSinceNow: -200))
+        let facts = RemovalFacts(
+            removal: Removal(machine: MachineID("nas.tail1234.ts.net")!, presence: presence, answer: answer, seed: nil, isManual: true, addition: 1,
+                             mark: IdentityMark(epoch: nil, all: 0, own: 0), options: MachineOptions(), keys: [:], sighting: nil, isInformed: false),
+            drafts: RemovalDrafts(texts: 2, unattributed: 1), sessions: 2)
+        return RemovalSheet(sheet: RemovalText.sheet(step, facts, changed: changed, repeated: true, now: Date()), revision: 0, working: false) { _, _ in }
+    }
+
+    private struct Notices: View {
+        @AccessibilityFocusState private var focus: Bool
+        var body: some View {
+            Form {
+                UnmarkSection(state: .failed, row: .stays, name: "nas.tail1234.ts.net") {}
+                UnmarkSection(state: .unconfirmed, row: .leaves, name: "nas.tail1234.ts.net") {}
+                RemoveSection(offer: .blocked, name: "nas.tail1234.ts.net", focus: $focus) {}
+            }
+        }
     }
 
     private func page(_ machine: Machine, _ phase: ConnectionWindow.Phase) -> some View {

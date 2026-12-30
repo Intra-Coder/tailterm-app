@@ -90,7 +90,7 @@ final class Disk {
     var files: [String] { (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? [] }
     init() throws { try FileManager.default.createDirectory(at: base, withIntermediateDirectories: false) }
     deinit { try? FileManager.default.removeItem(at: base) }
-    func cache() -> TransferCache { TransferCache(in: base, privacy: Privacy()) }
+    func cache() async -> TransferCache { await TransferCache(in: base, privacy: Privacy()) }
 }
 
 final class Privacy: FilePrivacy {
@@ -106,6 +106,7 @@ final class Privacy: FilePrivacy {
         if url.pathExtension == "part" {
             if fail == "exclude" { throw POSIXError(.EACCES) }
             if fail == "space" { throw POSIXError(.ENOSPC) }
+            if fail == "volume" { throw CocoaError(.fileWriteOutOfSpace) }
         }
     }
 }

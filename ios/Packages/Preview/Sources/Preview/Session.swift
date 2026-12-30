@@ -8,8 +8,9 @@ import Foundation
 /// Return only at confirmed EOF. Clear joins all cleanup and reports any failure.
 public protocol PreviewDownloads: Sendable {
     /// Follow symlinks on the same Machine, returning the resolved file metadata.
+    /// nil means a special file outside Entry.Kind. A missing path throws .missing.
     /// Distinguish missing, permission, ended visits and transient I/O failure.
-    func stat(_ path: RemotePath) async throws(FileError) -> Entry
+    func stat(_ path: RemotePath) async throws(FileError) -> Entry?
     func preview(_ path: RemotePath, limit: UInt64,
                  accept: @escaping @Sendable (UInt64) async -> Bool) async throws(ImageFailure) -> URL
     /// Wait for removal of all copies. Return true if any cleanup failed.
@@ -30,7 +31,7 @@ public enum ImageFailure: Error, Sendable, Equatable {
 }
 
 public enum ImageState: Sendable, Equatable {
-    case idle, queued, loading(received: UInt64, total: UInt64?), ready(URL), unavailable(ImageFailure)
+    case idle, queued, starting, loading(received: UInt64, total: UInt64?), ready(URL), unavailable(ImageFailure)
 }
 
 public struct PreviewState: Sendable {
@@ -42,11 +43,41 @@ public struct PreviewState: Sendable {
     public internal(set) var review: LinkReview?
     public internal(set) var cleanupWarning = false
     var images: [RemotePath: ImageState] = [:]
+    /// The failure an edit released for another check. It shows until bytes or a result arrive.
+    var rechecks: [RemotePath: ImageFailure] = [:]
 
     public func image(_ occurrence: PreviewImage) -> ImageState {
         guard let path = occurrence.path else { return .unavailable(.refused) }
+        if let failure = rechecks[path] {
+            switch images[path] {
+            case nil, .queued, .loading(received: 0, _): return .unavailable(failure)
+            default: break
+            }
+        }
+        if images[path] == .loading(received: 0, total: nil) { return .starting }
         return images[path] ?? .idle
     }
+
+    /// An edit, not the person, last moved this image between unavailable and loading.
+    /// VoiceOver must not announce that change.
+    public func recheckedByEdit(_ occurrence: PreviewImage) -> Bool {
+        occurrence.path.map { rechecks[$0] != nil } ?? false
+    }
+
+    /// Release a failure so that the next request checks it again, still showing it.
+    mutating func recheck(_ path: RemotePath) {
+        guard case .unavailable(let failure) = images[path] else { return }
+        images[path] = nil
+        rechecks[path] = failure
+    }
+}
+
+package struct RetryClock: Sendable {
+    package var now: @Sendable () -> ContinuousClock.Instant = { .now }
+    package var sleep: @Sendable (ContinuousClock.Instant) async -> Void = {
+        try? await Task.sleep(until: $0, clock: .continuous)
+    }
+    package init() {}
 }
 
 /// One editor, one session. The screen requests only nearby images.
@@ -55,6 +86,11 @@ public actor MarkdownPreview {
     let path: RemotePath
     let downloads: any PreviewDownloads
     let changed: @Sendable (PreviewState) -> Void
+    private let clock: RetryClock
+    private var deadline: ContinuousClock.Instant?
+    private(set) var delay: Task<Void, Never>?
+    var delayed = Set<RemotePath>()
+    var demanded = Set<RemotePath>()
     private var parsing: Task<Void, Never>?
     private var pending: String?
     private var generation = 0
@@ -70,12 +106,14 @@ public actor MarkdownPreview {
 
     public init(at path: RemotePath, downloads: any PreviewDownloads,
                 changed: @escaping @Sendable (PreviewState) -> Void = { _ in }) {
-        self.init(at: path, downloads: downloads, analyze: { PreviewDocument.parse($0, at: $1) }, changed: changed)
+        self.init(at: path, downloads: downloads, clock: RetryClock(), changed: changed)
     }
 
     package init(at path: RemotePath, downloads: any PreviewDownloads,
-                 analyze: @escaping @Sendable (String, RemotePath) async -> PreviewDocument.Result,
+                 clock: RetryClock = RetryClock(),
+                 analyze: @escaping @Sendable (String, RemotePath) async -> PreviewDocument.Result = { PreviewDocument.parse($0, at: $1) },
                  changed: @escaping @Sendable (PreviewState) -> Void = { _ in }) {
+        self.clock = clock
         self.analyze = analyze
         self.path = path
         self.downloads = downloads
@@ -84,12 +122,19 @@ public actor MarkdownPreview {
 
     public func edit(_ text: String) {
         guard state.phase != .closed else { return }
+        delay?.cancel()
+        delay = nil
+        deadline = clock.now() + .milliseconds(300)
         let previous = parsing
         previous?.cancel()
         generation += 1
         let current = generation
         pending = text
         state.phase = .preparing
+        // A failure nobody asked for again waits for the new deadline like the others.
+        for (path, failure) in state.rechecks where state.images[path] == nil {
+            state.images[path] = .unavailable(failure)
+        }
         state.review = nil
         changed(state)
         parsing = Task.detached(priority: .userInitiated) { [path, analyze, weak self] in
@@ -118,15 +163,56 @@ public actor MarkdownPreview {
         }
         let visible = Set(state.document?.images.compactMap(\.path) ?? [])
         cancel(except: visible)
+        delayed.removeAll()
+        let wait = deadline.map { $0 > clock.now() } ?? false
         state.images = state.images.filter { path, image in
             if case .ready = image { return true }
-            if case .unavailable(let failure) = image, failure.retryOnEdit { return false }
             return visible.contains(path)
         }
+        state.rechecks = state.rechecks.filter { visible.contains($0.key) }
+        for (path, image) in state.images {
+            guard case .unavailable(let failure) = image, failure.retryOnEdit else { continue }
+            if wait { delayed.insert(path) } else { state.recheck(path) }
+        }
         forgetSources(except: visible)
+        if !delayed.isEmpty, let deadline {
+            delay = Task { [clock, weak self] in
+                await clock.sleep(deadline)
+                await self?.releaseDelayed()
+            }
+        }
+        demanded.formIntersection(visible)
+        resumeDemand()
         parsing = nil
         changed(state)
         pump()
+    }
+
+    func cancelDelay() {
+        delay?.cancel()
+        delay = nil
+        delayed.removeAll()
+        demanded.removeAll()
+    }
+
+    private func releaseDelayed() {
+        guard !Task.isCancelled else { return }
+        delay = nil
+        for path in delayed { state.recheck(path) }
+        delayed.removeAll()
+        resumeDemand()
+        changed(state)
+        pump()
+    }
+
+    private func resumeDemand() {
+        for path in demanded.subtracting(delayed) {
+            if state.images[path] == nil {
+                state.images[path] = .queued
+                queue.append(path)
+            }
+            demanded.remove(path)
+        }
     }
 
     public func tap(_ link: PreviewLink) {
@@ -159,6 +245,7 @@ public actor MarkdownPreview {
     public func close() async {
         if let closing { _ = await closing.value; return }
         leave()
+        sources.removeAll()
         state = PreviewState()
         state.phase = .closed
         let work = Array(running.values)

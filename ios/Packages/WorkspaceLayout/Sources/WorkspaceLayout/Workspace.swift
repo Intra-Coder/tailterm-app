@@ -63,7 +63,9 @@ public struct Workspace: Sendable {
         overlayChoice = false
     }
 
+    /// The Remote screen has no sidebar, so there an opening is ignored instead of kept for later.
     public mutating func openSidebar() {
+        if case .remoteScreen = route { return }
         overlayChoice = true
     }
 
@@ -71,24 +73,68 @@ public struct Workspace: Sendable {
         self.route = route
     }
 
-    /// Notify every window when the tab is removed, never merely when a Session ends.
-    /// The registry supplies the last remaining Session globally and on the same Machine.
+    /// The route behind the Remote screen, or the route itself.
+    private var center: Route {
+        if case .remoteScreen = route { remoteOrigin } else { route }
+    }
+
+    /// The Session this window shows, or goes back to from Files or the Remote screen.
+    var session: UInt64? {
+        switch center {
+        case .session(let id), .files(_, .session(let id)): id
+        default: nil
+        }
+    }
+
+    /// Call once when a tab goes away, never merely when its Session ends.
+    /// `tabs` is the order on screen with the removed tab still in it, `windows` every open window.
+    /// No window receives a Session that another one holds.
+    public static func tabRemoved(_ id: UInt64, _ removal: TabRemoval, tabs: [OpenTab],
+                                  windows: inout [Workspace]) {
+        let machine = tabs.first { $0.session == id }?.machine
+        let sameMachine = tabs.filter { $0.machine == machine }
+        for index in windows.indices where windows[index].session != id {
+            windows[index].sessionClosed(id, next: nil, nextOnSameMachine: nil)
+        }
+        let holders = windows.indices.filter { windows[$0].session == id }
+        // The window whose center was the tab chooses before Files opened from it.
+        let centers = holders.filter { windows[$0].center == .session(id) }
+        for index in centers + holders.filter({ !centers.contains($0) }) {
+            // Read again each time: the previous window may have just taken a Session.
+            let elsewhere = Set(windows.indices.filter { $0 != index }.compactMap { windows[$0].session })
+            windows[index].sessionClosed(
+                id, next: tabs.replacement(for: id, after: removal, shownElsewhere: elsewhere),
+                nextOnSameMachine: sameMachine.replacement(for: id, after: removal, shownElsewhere: elsewhere)
+            )
+        }
+    }
+
+    /// Applies to one window replacements already chosen for it. They differ between windows,
+    /// so `tabRemoved` is the way to choose them. A window that does not hold this Session
+    /// only forgets a selection of it.
     public mutating func sessionClosed(_ id: UInt64, next: UInt64?, nextOnSameMachine: UInt64?) {
-        func replacing(_ center: Route) -> Route {
-            switch center {
-            case .session(id):
-                next.map(Route.session) ?? .machines
-            case .files(let visit, .session(id)):
-                .files(visit: visit, origin: nextOnSameMachine.map(Route.Origin.session) ?? .machines)
-            default:
-                center
-            }
+        guard session == id else {
+            if selection == id { selection = nil }
+            return
+        }
+        let replacement: UInt64?
+        let changed: Route
+        if case .files(let visit, _) = center {
+            replacement = nextOnSameMachine
+            changed = .files(visit: visit, origin: replacement.map(Route.Origin.session) ?? .machines)
+        } else {
+            replacement = next
+            changed = replacement.map(Route.session) ?? .machines
         }
 
-        if case .remoteScreen = route {
-            remoteOrigin = replacing(remoteOrigin)
-        } else {
-            route = replacing(route)
+        if case .remoteScreen = route { remoteOrigin = changed } else { route = changed }
+        if selection == id { selection = replacement }
+        if changed == .machines {
+            selection = nil
+            focus = nil
+        } else if replacement == nil, focus == .terminal {
+            // Files keeps the center and its own focus. Only the terminal is gone.
+            focus = nil
         }
     }
 

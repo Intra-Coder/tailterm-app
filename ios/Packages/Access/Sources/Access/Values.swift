@@ -6,17 +6,21 @@ public struct Target: Sendable, Equatable, Redacted {
     public let loginUser: String
     /// What the list reported. Evidence about the VPN route only, never dialled.
     let reported: [IPAddress]
+    /// The machine that the login user was chosen for. Another one may have the name by now. nil for a
+    /// Seed, and never accepted for a row.
+    let mark: IdentityMark?
 
-    public init(machine: MachineID, loginUser: String, reportedAddresses: [String] = []) {
+    public init(machine: MachineID, loginUser: String, reportedAddresses: [String] = [], mark: IdentityMark?) {
         self.machine = machine
+        self.mark = mark
         self.loginUser = loginUser
         reported = reportedAddresses.compactMap(IPAddress.init(literal:))
     }
 
-    /// nil when the list shows a name that cannot be trusted by name.
+    /// The full name whenever the list has one. nil for a row that cannot connect.
     public init?(_ machine: Machine) {
-        guard let id = MachineID(machine.name), id.name == machine.name else { return nil }
-        self.init(machine: id, loginUser: machine.loginUser, reportedAddresses: machine.tailnetAddresses)
+        guard let id = machine.id else { return nil }
+        self.init(machine: id, loginUser: machine.loginUser, reportedAddresses: machine.tailnetAddresses, mark: machine.mark)
     }
 }
 

@@ -3,8 +3,8 @@ import Machines
 import Testing
 
 struct DiscoveryRecoveryTests {
-    private let affected = MachineID(defaultSeeds[0])!
-    private let healthy = MachineID(defaultSeeds[1])!
+    private let affected = MachineID(fullSeeds[0])!
+    private let healthy = MachineID(fullSeeds[1])!
 
     @Test(arguments: ["confirmation", "automatic", "publication"])
     func currentWriteFailureStopsDiscovery(_ step: String) async throws {
@@ -13,7 +13,7 @@ struct DiscoveryRecoveryTests {
         if step == "automatic" { _ = try await store.ticket(healthy) }
         if step == "publication" { _ = try await store.ticket(affected) }
         let calls = Memory<[String]>()
-        let list = Stores().list { seed in
+        let list = Stores.full().list { seed in
             try calls.save((calls.load() ?? []) + [seed.name])
             let id = MachineID(seed.name)!
             let ticket = try await store.verifySeed(store.open(id), key: a, retry: !memory.failWrites) { _ in true }
@@ -38,7 +38,7 @@ struct DiscoveryRecoveryTests {
 
     @Test(arguments: [true, false])
     func previousFailureSurvivesUnavailableAlternatives(cached: Bool) async throws {
-        let stores = Stores()
+        let stores = Stores.full()
         if cached { await stores.list { _ in macAnswer }.refresh() }
         let memory = TrustMemory()
         let store = TrustStore(storage: memory)
@@ -82,12 +82,12 @@ struct DiscoveryRecoveryTests {
         let memory = TrustMemory()
         let store = TrustStore(storage: memory)
         _ = try await store.ticket(other)
-        let ids = defaultSeeds.map { MachineID($0)! }
+        let ids = fullSeeds.map { MachineID($0)! }
         let rows = Dictionary(uniqueKeysWithValues: ids.map { ($0, [a]) })
         memory.failWrites = true
         await #expect(throws: TrustError.writeFailed) { try await store.publish(rows, from: other) }
         memory.failWrites = false
-        let list = Stores().list { seed in
+        let list = Stores.full().list { seed in
             _ = try await store.ticket(MachineID(seed.name)!)
             Issue.record("blocked Seed issued a ticket")
             return macAnswer
@@ -95,7 +95,7 @@ struct DiscoveryRecoveryTests {
         await list.refresh()
         let failed = await list.state
         #expect(failed.phase == .failed(.trust(.refreshRequired), hasCache: false))
-        #expect(failed.seedIssues.map(\.name) == defaultSeeds)
+        #expect(failed.seedIssues.map(\.name) == fullSeeds)
         #expect(failed.seedIssues.allSatisfy { $0.cause == .refreshRequired })
         #expect(failed.changedSeeds.isEmpty)
         #expect(try await store.snapshot().needsRefresh == Set(ids))
@@ -115,7 +115,7 @@ extension DiscoveryRecoveryTests {
             try await store.publish([affected: [b, c]], from: other)
         }
         memory.failWrites = false
-        let list = Stores().list { seed in
+        let list = Stores.full().list { seed in
             let id = MachineID(seed.name)!
             let ticket = try await store.ticket(id)
             let json = status(automatic ? [affected: [a, b]] : [desk: [c]])
@@ -141,7 +141,7 @@ extension DiscoveryRecoveryTests {
     @Test(arguments: ["vpn", "declined", "corrupt"])
     func previousFailureDoesNotMaskOtherCauses(_ cause: String) async throws {
         let calls = Memory<[String]>()
-        let list = Stores().list { seed in
+        let list = Stores.full().list { seed in
             try calls.save((calls.load() ?? []) + [seed.name])
             if seed.name == affected.name { throw TrustError.refreshRequired }
             if cause == "declined" { throw TrustError.declined }
@@ -152,10 +152,10 @@ extension DiscoveryRecoveryTests {
         await list.refresh()
         let result = await list.state
         if cause == "vpn" {
-            #expect(result.phase == .failed(.vpnOff(defaultSeeds), hasCache: false))
+            #expect(result.phase == .failed(.vpnOff(fullSeeds), hasCache: false))
             #expect(result.changedSeeds == [healthy.name])
             #expect(result.seedIssues.map(\.cause) == [.refreshRequired, .mismatch(a.display)])
-            #expect(try calls.load() == defaultSeeds)
+            #expect(try calls.load() == fullSeeds)
         } else {
             let error: TrustError = cause == "declined" ? .declined : .corrupt
             #expect(result.phase == .failed(.trust(error), hasCache: false))
@@ -169,7 +169,7 @@ extension DiscoveryRecoveryTests {
     @Test(.timeLimit(.minutes(1)))
     func supersededRefreshCannotEraseNewMismatch() async {
         let gate = Gate()
-        let list = Stores().list { seed in
+        let list = Stores.full().list { seed in
             if await gate.requests == 0 { return await gate.query(seed) }
             if seed.name == affected.name { throw TrustError.mismatch(b.display) }
             return macAnswer
@@ -193,7 +193,7 @@ extension DiscoveryRecoveryTests {
         let firstAttempt = Memory<Bool>()
         try firstAttempt.save(true)
         let gate = Gate()
-        let list = Stores().list { seed in
+        let list = Stores.full().list { seed in
             if try firstAttempt.load() == true {
                 if seed.name == affected.name { throw TrustError.refreshRequired }
                 return macAnswer

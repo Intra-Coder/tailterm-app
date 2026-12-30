@@ -16,11 +16,14 @@ public struct ScreenLab: Sendable {
     public init(_ identity: Identity = .touched, name: String = "desk", clock: AccessClock = .system,
                 networks: [ObservedNetwork]? = nil, resolving: @escaping @Sendable () async -> Void = {}) {
         resolver = ScreenResolver(resolving: resolving)
-        var machine = Machine(manual: name)
+        let id = MachineID(name)!
+        var machine = Machine(manual: id)
         machine.options = MachineOptions(loginUser: "visitor")
+        let registrations = MachineRegistrations(store: Memory<Data>())
+        // The row of the list, as the person touches it now.
+        machine.mark = try! registrations.mark(of: id)
         self.machine = machine
         var record = TrustSnapshot()
-        let id = MachineID(name)!
         let seed = MachineID("seed")!
         var origin = TrustOrigin()
         switch identity {
@@ -32,7 +35,7 @@ public struct ScreenLab: Sendable {
         if identity != .missing {
             record.pins[id] = [identity == .changed ? FakeKey.b : FakeKey.a: origin]
         }
-        let trust = TrustStore(testing: Record(try! JSONEncoder().encode(TrustWire(record))), registrations: MachineRegistrations(store: Memory<Data>()),
+        let trust = TrustStore(testing: Record(try! JSONEncoder().encode(TrustWire(record))), registrations: registrations,
                                manual: Memory<[String]>())
         self.trust = trust
         access = SSHAccess(trust: trust, resolver: resolver, dialer: transport, networks: { networks }, clock: clock)

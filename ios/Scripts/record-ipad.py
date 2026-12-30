@@ -9,6 +9,10 @@ import time
 from ui_selection import RECORDINGS
 
 
+# Only a test that got stuck takes this long. The longest one is meant for less than 60 seconds.
+LIMIT = 90
+
+
 def runner_tmp(device):
     # This is the disposable UITests runner's sandbox, never the owner's app.
     result = subprocess.run(
@@ -37,7 +41,7 @@ def record(device, destination, clips, command):
                     raw = Path.cwd() / (clip + ".mp4")
                     raw.unlink(missing_ok=True)  # from the other family
                     recorder = subprocess.Popen(["xcrun", "simctl", "io", device, "recordVideo", "--codec=h264", str(raw)])
-                    deadline = time.monotonic() + 25
+                    deadline = time.monotonic() + LIMIT
                     break
             if recorder:
                 if stop.is_file():
@@ -47,11 +51,12 @@ def record(device, destination, clips, command):
                     pending.remove(clip)
                     recorder = None
                 elif time.monotonic() > deadline:
-                    raise RuntimeError("Recording window exceeded 25 seconds")
+                    raise RuntimeError(f"Recording window exceeded {LIMIT} seconds")
             time.sleep(0.2 if markers else 1)
-        if build.wait():
-            sys.exit(build.returncode)
-        if pending:
+        status = build.wait()
+        if status and not (status == 65 and os.getenv("MAC_RESULTS")):
+            sys.exit(status)
+        if pending and not status:
             raise RuntimeError(f"Missing recordings: {sorted(pending)}")
     finally:
         for process in [recorder, build]:
@@ -63,13 +68,17 @@ def record(device, destination, clips, command):
                     process.kill()
                     process.wait()
 
+    # Completed clips can still prove other classes in a failed invocation.
     for clip in clips:
-        name = clip + ".mp4"
-        compress(Path.cwd() / name, Path(destination) / name)
+        if clip not in pending:
+            name = clip + ".mp4"
+            compress(Path.cwd() / name, Path(destination) / name)
+    if status:
+        sys.exit(status)
 
 
 def compress(raw, destination):
-    for preset in ["Preset1280x720", "Preset960x540", "Preset640x480"]:
+    for preset in ["Preset1280x720", "Preset960x540", "Preset640x480", "PresetMediumQuality", "PresetLowQuality"]:
         subprocess.run(["avconvert", "--source", str(raw), "--preset", preset,
                         "--output", destination, "--replace"], check=True, timeout=90)
         if 0 < Path(destination).stat().st_size <= 3_900_000:

@@ -78,7 +78,7 @@ final class Lab: Sendable {
     // Child tests reopen a registration created by their parent process.
     static func scope(_ name: String, epoch: UUID) -> DraftScope {
         let registration = MachineEpoch(persistentID: epoch)
-        let attempt = TrustAttempt(machine: MachineID(name)!, epoch: registration, scene: UUID(), generation: UUID())
+        let attempt = TrustAttempt(machine: MachineID(name)!, epoch: registration, scene: UUID(), generation: UUID(), search: UUID())
         return DraftScope(attempt)
     }
     func restart(_ disk: (any DraftDisk)? = nil, installation: UUID? = nil) -> DraftStore {
@@ -101,6 +101,58 @@ extension DraftStore {
     }
     func reserve(_ generation: DraftGeneration, destination: Data = target) throws -> PendingRef {
         try beginSave(edit(), destination: destination, host: host, sentHash: sent.sha256, generation: generation)
+    }
+}
+
+extension MachineStanding {
+    /// The registered Machine as a visit finds it. Each name is another node, with the same key.
+    init(_ scope: DraftScope, node: String? = "", keys: Set<HostKeyBlob> = [host]) {
+        self.init(machine: scope.machine, epoch: scope.epoch,
+                  node: node.flatMap { NodeWitness($0.isEmpty ? scope.machine.name : $0) }, keys: keys)
+    }
+}
+
+extension MachineRoster {
+    /// Everything registered is listed.
+    init(_ epochs: [MachineID: MachineEpoch]) {
+        self.init(standings: Dictionary(uniqueKeysWithValues: epochs.map { ($0, MachineStanding(DraftScope(machine: $0, epoch: $1))) }),
+                  listed: Set(epochs.keys))
+    }
+}
+
+// The usual visit, when what recognizes the Machine is not the subject.
+extension DraftStore {
+    func beginSave(_ edit: Edit, destination: Data, host key: HostKeyBlob, sentHash: Data,
+                   generation: DraftGeneration) throws(DraftError) -> PendingRef {
+        try beginSave(edit, destination: destination, host: key, sentHash: sentHash,
+                      to: MachineStanding(generation.scope, keys: [key]), generation: generation)
+    }
+    func markPublishing(_ ref: PendingRef, generation: DraftGeneration) throws(DraftError) {
+        try markPublishing(ref, to: MachineStanding(generation.scope, keys: [ref.host]), generation: generation)
+    }
+    func savedDrafts(current: [MachineID: MachineEpoch]?) throws(DraftError) -> [SavedDraft] {
+        try savedDrafts(current.map(MachineRoster.init))
+    }
+    func discardSaved(_ shown: SavedDraft, current: @Sendable () -> [MachineID: MachineEpoch]?,
+                      confirm: @Sendable (SavedDraft) async -> Bool) async throws(DraftError) {
+        try await discardSaved(shown, roster: { current().map(MachineRoster.init) }, confirm: confirm)
+    }
+    @discardableResult
+    func removeAll(_ scope: DraftScope) throws(DraftError) -> RemovalRemainder {
+        try removeAll(inventory(Removal(testing: scope), roster: MachineRoster([scope.machine: scope.epoch]))) { _ in scope.epoch }
+    }
+    func isBlocked(_ scope: DraftScope, path: Data, destination: Data) throws(DraftError) -> Bool {
+        try !blocking(MachineStanding(scope), path: path, destination: destination).isEmpty
+    }
+}
+
+extension Removal {
+    init(testing scope: DraftScope) { self.init(testing: scope.machine, scope.epoch) }
+
+    /// Without an epoch, as when an interrupted removal is finished.
+    init(testing machine: MachineID, _ epoch: MachineEpoch?) {
+        self.init(machine: machine, presence: .omitted, answer: nil, seed: nil, isManual: true,
+                  addition: 0, mark: IdentityMark(epoch: epoch, all: 0, own: 0), options: nil, keys: [:], sighting: nil, isInformed: false)
     }
 }
 

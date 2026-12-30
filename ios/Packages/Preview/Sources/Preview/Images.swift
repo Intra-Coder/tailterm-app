@@ -7,7 +7,13 @@ extension MarkdownPreview {
 
     public func request(_ image: PreviewImage) {
         guard state.phase == .ready || state.phase == .preparing, state.document?.revision === image.revision,
-              let path = image.path, state.images[path] == nil else { return }
+              let path = image.path else { return }
+        if case .unavailable(let failure) = state.images[path], failure.retryOnEdit,
+           state.phase == .preparing || delayed.contains(path) {
+            demanded.insert(path)
+            return
+        }
+        guard state.images[path] == nil else { return }
         state.images[path] = .queued
         queue.append(path)
         changed(state)
@@ -19,17 +25,25 @@ extension MarkdownPreview {
         guard let path = image.path, state.images[path] == .ready(file) else { return }
         state.images[path] = .unavailable(.undecodable)
         // Reported after leaving, it must not outlast the reopening.
-        if state.phase == .hidden { reconnect() } else { changed(state) }
+        if state.phase == .hidden { reconnect(); return }
+        if state.document?.images.contains(where: { $0.path == path }) != true {
+            // It already left the document. Putting it back must read it again.
+            state.images[path] = nil
+            sources[path] = nil
+        }
+        changed(state)
     }
 
     /// A new connection releases every failed path for the next viewport request.
     public func reconnect() {
         guard state.phase != .closed else { return }
+        cancelDelay()
         connection += 1
         state.images = state.images.filter { _, image in
             if case .unavailable = image { return false }
             return true
         }
+        state.rechecks.removeAll()
         forgetSources()
         changed(state)
     }
@@ -75,6 +89,7 @@ extension MarkdownPreview {
                         queue.append(path)
                     } else {
                         state.images[path] = result
+                        if case .ready = result { state.rechecks[path] = nil }
                     }
                     changed(state)
                 }
@@ -85,7 +100,7 @@ extension MarkdownPreview {
 
     private func download(_ path: RemotePath, id: UUID) async -> ImageState {
         guard !Task.isCancelled else { return .unavailable(.dropped) }
-        let entry: Entry
+        let entry: Entry?
         do {
             entry = try await downloads.stat(path)
         } catch {
@@ -97,7 +112,7 @@ extension MarkdownPreview {
             }
         }
         guard !Task.isCancelled, attempts[path] == id else { return .unavailable(.dropped) }
-        guard entry.kind == .file, FileRow.action(for: String(decoding: entry.name, as: UTF8.self)) == .viewImage
+        guard let entry, entry.kind == .file, FileRow.action(for: String(decoding: entry.name, as: UTF8.self)) == .viewImage
         else { return .unavailable(.refused) }
         guard (entry.size ?? 0) <= Self.limit else { return .unavailable(.tooLarge) }
         // A copy leaves .ready only when it does not decode. The same file would fail again.

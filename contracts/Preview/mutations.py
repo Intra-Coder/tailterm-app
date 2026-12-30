@@ -89,6 +89,30 @@ changes = [
     ("codeLinePositions", "Document", 'self.lines = lines.isEmpty ? [""] : lines',
      r"self.lines = text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline)"),
     ("exactCode", "Document", 'lines.isEmpty ? [""] : lines', "lines.filter { !$0.isEmpty }"),
+    ("cancelledCopyReturns", "Images", "if attempts[path] == id { sources[path] = entry }", "sources[path] = entry"),
+    ("nulPositions", "md4c", "str++;\n        size--;", "off++;"),
+    ("initialProgress", "Session", "if images[path] == .loading(received: 0, total: nil) { return .starting }", ""),
+    ("retryAfterEdit", "Session", ".milliseconds(300)", ".milliseconds(301)"),
+    ("retryAfterEdit", "Session", "guard !Task.isCancelled else { return }", ""),
+    ("retryAfterEdit", "Images", "demanded.insert(path)", ""),
+    ("closeForgetsSources", "Session", "sources.removeAll()", ""),
+    ("retryWhilePreparing", "Images", "state.phase == .preparing || delayed.contains(path)", "delayed.contains(path)"),
+    # Round five, from the regression review.
+    ("reconnectCancelsRetry", "Images", "cancelDelay()", ""),
+    ("removedPathIsNotRetried", "Session", "demanded.formIntersection(visible)", ""),
+    ("removedPathIsNotRetried", "Session", "visible.contains(path)", "true"),
+    ("recheckKeepsFailure", "Session", "rechecks[path] = failure", ""),
+    ("recheckAfterSlowAnalysis", "Session", "rechecks[path] = failure", ""),
+    ("editDelaysUnrequestedRetry", "Session", "state.images[path] = .unavailable(failure)", ""),
+    ("recheckedByEdit", "Session", "rechecks[$0] != nil", "false"),
+    ("recheckedByEdit", "Session", "visible.contains($0.key)", "true"),
+    ("recheckedByEdit", "Images", "state.rechecks.removeAll()", ""),
+    ("reconnectShowsRunningRecheck", "Images", "state.rechecks.removeAll()", ""),
+    ("nulInLanguage", "Markdown", 'nul: "�"', r'nul: "\0"'),
+    ("undecodableAfterRemoval", "Images", "state.document?.images.contains(where: { $0.path == path }) != true", "false"),
+    ("undecodableAfterRemoval", "Images", "sources[path] = nil", ""),
+    ("editDelaysUnrequestedRetry", "Images", "if case .ready = result { state.rechecks[path] = nil }", ""),
+    ("readyIsNotCheckedAgain", "Session", "if case .ready = image { return true }", ""),
 ]
 
 def run(binary, test=None, index=None):
@@ -116,6 +140,10 @@ def instrument(directory):
         key = f'fault == "{index}"'
         if file == "md4c":
             expr = f'if (!getenv("PREVIEW_FAULT") || strcmp(getenv("PREVIEW_FAULT"), "{index}")) {old}'
+            if bad:
+                expr = expr.removesuffix(old) + f"{{ {old} }} else {{ {bad} }}"
+        elif old.startswith("if attempts["):
+            expr = f"if {key} {{ {bad} }} else {{ {old} }}"
         elif old == "queue.firstIndex(where:":
             expr = f"({key} ? queue.prefix(1) : queue).firstIndex(where:"
         elif not bad:
@@ -133,7 +161,7 @@ def instrument(directory):
         elif " = " in old:
             lhs, rhs = old.split(" = ")
             expr = f"{lhs} = {key} ? {bad.split(' = ')[1]} : {rhs}"
-        elif ": " in old and old.split(": ")[0] in ("alt", "link", "omittingEmptySubsequences"):
+        elif ": " in old and old.split(": ")[0] in ("alt", "link", "nul", "omittingEmptySubsequences"):
             label, value = old.split(": ", 1)
             expr = f"{label}: {key} ? {bad.split(': ', 1)[1]} : ({value})"
         else:

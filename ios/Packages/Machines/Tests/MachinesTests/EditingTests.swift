@@ -11,15 +11,16 @@ struct EditingTests {
         #expect(try stores.manual.load() == ["desk", "desk.lab.ts.net", "100.64.0.7"])
         await list.refresh()
         let rows = await list.state.machines
-        #expect(rows.map(\.name) == ["desk"])
-        #expect(rows.first?.loginUser == "macuser")
-        #expect(rows.first?.status == .online)
+        #expect(rows.map(\.id) == [id("100.64.0.7"), id("desk"), id("desk.lab.ts.net")])
+        #expect(rows.last?.loginUser == rows.last?.defaultLoginUser)
+        #expect(rows.last?.status == .online)
         let restarted = stores.list { _ in emptyAnswer }
         await restarted.refresh()
         let manual = await restarted.state.machines
-        #expect(manual.map(\.name) == ["100.64.0.7", "desk", "desk.lab.ts.net"])
-        #expect(manual.allSatisfy { $0.status == .unknown && $0.os == nil && $0.rowAddress == nil })
-        #expect(manual.allSatisfy { $0.loginUser == "alex" && $0.shownAddress == $0.name })
+        #expect(manual.map(\.id) == [id("100.64.0.7"), id("desk"), id("desk.lab.ts.net")])
+        #expect(manual.allSatisfy { $0.status == .unknown && $0.os == nil })
+        #expect(manual.map(\.rowAddress) == [nil, nil, "desk.lab.ts.net"])
+        #expect(manual.allSatisfy { $0.loginUser == defaultUser && $0.shownAddress == $0.id?.name })
     }
 
     @Test func manualFailureDoesNotPublishOrOverwrite() async throws {
@@ -42,9 +43,8 @@ struct EditingTests {
     @Test func optionsFollowNameAndRetainFailedDraft() async throws {
         let stores = Stores()
         let list = stores.list { _ in macAnswer }
-        try await list.addManual("desk")
-        try await list.addManual("100.64.0.7")
-        var draft = try await list.editOptions(for: "desk")
+        try await list.addManual("Desk.lab.ts.net")
+        var draft = try await list.editOptions(for: desk)
         draft.loginUser = "   "
         #expect(!draft.isDirty)
         draft.autoTmux = true
@@ -57,14 +57,14 @@ struct EditingTests {
         #expect(await list.state.machines.last?.loginUser == "alex")
         stores.options.failWrites.withLock { $0 = false }
         try await list.save(draft)
-        #expect(await list.state.machines.first?.loginUser == "alex")
+        #expect(await list.state.machines.first?.loginUser == "O.Reilly Test")
         await list.refresh()
         let current = try #require(await list.state.machines.first)
         #expect(current.loginUser == "O.Reilly Test")
         #expect(current.autoTmux)
         #expect(current.shownAddress == "100.64.0.7")
         let restarted = stores.list()
-        var edit = try await restarted.editOptions(for: "desk")
+        var edit = try await restarted.editOptions(for: desk)
         edit.loginUser += " "
         #expect(!edit.isDirty)
         edit.loginUser = ""
@@ -83,17 +83,17 @@ struct EditingTests {
         let list = stores.list()
         try await list.addManual("desk")
         try await list.addManual("lab")
-        let existing = ["lab": MachineOptions(loginUser: "other", autoTmux: true)]
+        let existing: [MachineID: MachineOptions] = [id("lab"): MachineOptions(loginUser: "other", autoTmux: true)]
         try stores.options.save(existing)
-        var draft = try await list.editOptions(for: "desk")
+        var draft = try await list.editOptions(for: id("desk"))
         draft.loginUser = "owner"
         stores.options.failReads.withLock { $0 = true }
         await #expect(throws: StorageFailure.load) { try await list.save(draft) }
         stores.options.failReads.withLock { $0 = false }
         #expect(try stores.options.load() == existing)
         try await list.save(draft)
-        #expect(try stores.options.load()?["lab"] == existing["lab"])
-        #expect(try stores.options.load()?["desk"]?.loginUserOverride == "owner")
+        #expect(try stores.options.load()?[id("lab")] == existing[id("lab")])
+        #expect(try stores.options.load()?[id("desk")]?.loginUserOverride == "owner")
     }
 
     @Test func readFailuresDegradeOnlyTheirOwnListData() async throws {
@@ -106,7 +106,7 @@ struct EditingTests {
         #expect(await list.state.machines.first?.loginUser == "macuser")
         #expect(await list.state.recent.isEmpty)
         #expect(await list.state.manualReadFailed)
-        await #expect(throws: StorageFailure.load) { try await list.editOptions(for: "desk") }
+        await #expect(throws: StorageFailure.load) { try await list.editOptions(for: id("desk")) }
         stores.seeds.failReads.withLock { $0 = true }
         await #expect(throws: StorageFailure.load) { try await list.editSeeds() }
         await list.refresh()
@@ -124,14 +124,20 @@ struct EditingTests {
         #expect(draft.validation == .duplicate)
         #expect(draft.isDirty)
         draft.add()
-        for bad in ["desk.ts.net", "a.", "-b", "foo-", "foo bar", "á", String(repeating: "a", count: 64)] {
+        for bad in ["desk.example.com", "-b", "foo-", "foo bar", "á", String(repeating: "a", count: 64)] {
             draft.input = bad
             #expect(draft.validation == .invalid)
             draft.add()
         }
+        for digits in [" 1 ", "2024."] {
+            draft.input = digits
+            #expect(draft.validation == .numeric)
+            draft.add()
+        }
+        #expect(!SeedDraft.canAsk("2024") && SeedDraft.canAsk("2024.lab.ts.net") && SeedDraft.canAsk("box"))
         #expect(draft.names == defaultSeeds)
         let longest = String(repeating: "x", count: 63)
-        for name in [" 1 ", longest, " Box-1 "] {
+        for name in [" n1 ", longest, " Box-1 "] {
             draft.input = name
             #expect(draft.validation == .valid)
             draft.add()
@@ -140,7 +146,9 @@ struct EditingTests {
         draft.move(from: 5, to: 0)
         draft.move(from: 0, to: 6)
         draft.remove(at: 1)
-        #expect(draft.names == ["box-1", "pine", "elm", "1", longest])
+        #expect(draft.names == ["box-1"] + defaultSeeds.dropFirst() + ["n1", longest])
+        // One saved by an earlier version still opens, to be taken out.
+        #expect(try MachineArchive.seeds(["2024", "box"]).names == ["2024", "box"])
         draft.input = "pending"
         draft.discard()
         #expect(draft.names == defaultSeeds)

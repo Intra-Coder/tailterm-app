@@ -10,6 +10,12 @@ public struct Machine: Sendable, Equatable {
         case files(Machine), newSession(Machine), remoteScreen(Machine), options(Machine)
     }
 
+    public typealias Problem = Directory.Machine.Problem
+
+    /// nil when the row can neither connect nor be tied to anything saved: see `problem`.
+    public let id: MachineID?
+    public let problem: Problem?
+    /// What a person reads first. Other rows may have the same one.
     public let name: String
     public let os: Directory.Machine.OS?
     public let magicDNSName: String?
@@ -17,14 +23,25 @@ public struct Machine: Sendable, Equatable {
     public let status: Status
     public let defaultLoginUser: String
     var options = MachineOptions()
+    /// False when the saved ones cannot be read: `loginUser` is then only the default one.
+    public internal(set) var knowsOptions = true
+    /// The machine that those options were chosen for. nil in a row that never went through the
+    /// list, or when it cannot be told now. Such a row opens nothing.
+    public internal(set) var mark: IdentityMark?
 
     public var loginUser: String { options.loginUserOverride ?? defaultLoginUser }
     public var autoTmux: Bool { options.autoTmux }
-    public var shownAddress: String { tailnetAddresses.first ?? name }
+    public var shownAddress: String { tailnetAddresses.first ?? magicDNSName ?? name }
     public var rowAddress: String? { shownAddress == name ? nil : shownAddress }
-    public var destinations: [Destination] { [.files(self), .newSession(self), .remoteScreen(self), .options(self)] }
+    public var destinations: [Destination] {
+        id == nil ? [] : [.files(self), .newSession(self), .remoteScreen(self), .options(self)]
+    }
+    /// Stable between searches, and never the key of anything saved.
+    public var rowID: String { id?.name ?? "?" + (magicDNSName ?? name) }
 
     init(_ reported: Directory.Machine) {
+        id = reported.problem == nil ? MachineID(reported.magicDNSName) : nil
+        problem = reported.problem
         name = reported.name
         os = reported.os
         magicDNSName = reported.magicDNSName
@@ -33,17 +50,24 @@ public struct Machine: Sendable, Equatable {
         defaultLoginUser = reported.loginUser
     }
 
-    init(manual name: String) {
-        self.name = name
+    init(manual id: MachineID) {
+        self.id = id
+        problem = nil
+        name = id.label
         os = nil
-        magicDNSName = nil
+        magicDNSName = id.isFullName ? id.name : nil
         tailnetAddresses = []
         status = .unknown
         defaultLoginUser = "alex"
     }
 
-    func isKnown(as entry: String) -> Bool {
-        name == entry || magicDNSName == entry || tailnetAddresses.contains(entry)
+    /// Offline last, and after it what cannot connect. Then by name and, between equal names, by the
+    /// full one, so that two searches never swap them.
+    static func precedes(_ lhs: Machine, _ rhs: Machine) -> Bool {
+        func key(_ row: Machine) -> (Int, String, String) {
+            (row.problem != nil ? 2 : row.status == .offline ? 1 : 0, row.name, row.magicDNSName ?? "")
+        }
+        return key(lhs) < key(rhs)
     }
 }
 
@@ -53,7 +77,7 @@ public struct MachineSource: Sendable, Equatable {
     public let seed: String
     public let answeredAt: Date
 
-    func age(at now: Date) -> Age {
+    public func age(at now: Date) -> Age {
         let minutes = Int(max(0, now.timeIntervalSince(answeredAt)) / 60)
         switch minutes {
         case 0: return .now
@@ -68,13 +92,16 @@ public struct MachineSource: Sendable, Equatable {
     }
 }
 
-/// One atomic cache entry, independent of manual Machines, recents and per-name options.
+/// One atomic cache entry, independent of manual Machines, recents and options.
 public struct MachineCache: Sendable {
     public let machines: [Machine]
     public let source: MachineSource?
+    /// Machines of that answer whose name has nothing to show.
+    public let nameless: Int
 
-    public init(machines: [Machine], source: MachineSource?) {
+    public init(machines: [Machine], source: MachineSource?, nameless: Int = 0) {
         self.machines = machines
         self.source = source
+        self.nameless = nameless
     }
 }

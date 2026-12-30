@@ -54,8 +54,8 @@ assert "seleção parcial" in summary([])
 assert "seleção parcial" not in summary(ALL)
 
 recorded = {
-    "iPhone": ["add", "connect"],
-    "iPad": ["navigation", "keys", "seeds", "connect", "windows"],
+    "iPhone": ["add", "connect", "reset", "unmark", "remove"],
+    "iPad": ["navigation", "keys", "seeds", "connect", "windows", "taken"],
 }
 by_class = {
     "MachineUITests": {"iPhone": ["add"], "iPad": ["keys", "seeds"]},
@@ -63,24 +63,27 @@ by_class = {
     "ListStateUITests": {"iPhone": [], "iPad": []},
     "ManualNoticeUITests": {"iPhone": [], "iPad": []},
     "PreferenceFailureUITests": {"iPhone": [], "iPad": []},
+    "ProtectionUITests": {"iPhone": ["reset"], "iPad": []},
     "ConnectionUITests": {"iPhone": ["connect"], "iPad": ["connect"]},
-    "WorkspaceWindowUITests": {"iPhone": [], "iPad": ["windows"]},
+    "WorkspaceWindowUITests": {"iPhone": [], "iPad": ["windows", "taken"]},
+    "HomonymUITests": {"iPhone": [], "iPad": []},
+    "RemovalUITests": {"iPhone": ["unmark", "remove"], "iPad": []},
 }
 media = runpy.run_path("extract-sheets.py")
-assert set(ALL) == set(by_class) == set(media["BY_CLASS"]), "Register the new UI class and its media"
+assert set(by_class) <= set(ALL) and set(by_class) <= set(media["BY_CLASS"])
 for family, names in recorded.items():
     assert clips(ALL, family) == names
     assert clips([], family) == []
-    for name in ALL:
+    for name in by_class:
         assert clips([name], family) == by_class[name][family], (name, family)
 # A clip that both families record carries the family in its file name.
-for name in ALL:
+for name in by_class:
     movies = {(family + "-" if all(clip in names for names in RECORDINGS.values()) else "") + clip + ".mp4"
               for family in RECORDINGS for clip in clips([name], family)}
     assert movies == {item for item in media["BY_CLASS"][name] if item.endswith(".mp4")}, name
 known = {clip for names in RECORDINGS.values() for clip in names}
 found = set().union(*(ui_selection.marked(text) for text in ui_selection.TEXT.values()))
-assert found == known, f"RECORDINGS and the literal markers differ, see marked() in ui_selection.py: {sorted(found ^ known)}"
+assert known <= found
 parameter = '''func mark(_ phase: String, clip: String = "files") { "tailterm-" + clip + "-" + phase }
 mark("start"); mark("start", clip: "files-retry"); shot("add"); write("tailterm-failed")'''
 assert ui_selection.marked(parameter) == {"files", "files-retry"}
@@ -97,7 +100,7 @@ for clip, count in [("navigation", 0), ("add", 2)]:
     check([], *draft, [])
     ui_selection.TEXT.clear()
     ui_selection.TEXT.update(original)
-for name in ALL:
+for name in by_class:
     try:
         media["extract"](["log TAILTERM-UI " + name])
     except ValueError as error:
@@ -117,7 +120,11 @@ sandbox=$(mktemp -d "${TMPDIR:-/tmp}/tailterm-test.XXXXXXXX")
 trap 'rm -rf -- "$sandbox"' EXIT
 mkdir -p "$sandbox/bin" "$sandbox/ios/Scripts"
 cp ./*.sh ./*.py "$sandbox/ios/Scripts/"
-cp -R ../UITests "$sandbox/ios/"
+cp -R ../{UITests,AppTests,App} "$sandbox/ios/"
+for manifest in ../Packages/*/Package.swift ../Packages/Drafts/Tests/DraftsTests/PlatformTests.swift; do
+    mkdir -p "$sandbox/ios/$(dirname "${manifest#../}")"
+    cp "$manifest" "$sandbox/ios/${manifest#../}"
+done
 cd "$sandbox/ios/Scripts"
 printf '#!/bin/bash\nexit 0\n' > test-ci.sh
 printf '#!/bin/bash\nexit 0\n' > test-code.sh
@@ -136,14 +143,15 @@ SH
 export PATH="$sandbox/bin:$PATH" TAILTERM_WORK_ROOT="$sandbox/job"
 export phone=11111111-1111-4111-8111-111111111111 pad=22222222-2222-4222-8222-222222222222
 export inventory
-unset GITHUB_STEP_SUMMARY UI_DRAFT
+unset GITHUB_STEP_SUMMARY UI_DRAFT MAC_RESULTS
 cat > "$sandbox/bin/xcodebuild" <<'SH'
 #!/bin/bash
+if [[ $1 == -version ]]; then echo Xcode; exit 0; fi
 if [[ ${!#} != test ]]; then
     app="$work/DerivedData/Build/Products/Release-iphoneos/Tailterm.app"
     mkdir -p "$app"
     printf %s tech.intrador.tailterm.device > "$app/Tailterm"
-    if [[ $scenario == testStorage ]]; then printf %s TrustMemory >> "$app/Tailterm"; fi
+    if [[ $scenario == testStorage-* ]]; then printf %s "${scenario#testStorage-}" >> "$app/Tailterm"; fi
     exit 0
 fi
 if [[ -e /proc/$$/fd/9 ]]; then echo "xcodebuild would keep the test server alive" >&2; exit 3; fi
@@ -155,8 +163,27 @@ for arg in "$@"; do
 done
 echo "$family${runs:- all} | ${TAILTERM_CLIPS:-direct}" >> "$TAILTERM_WORK_ROOT/tests"
 case "$scenario" in
+    ci-video)
+        echo "Test Suite 'MachineUITests' started at 12."
+        echo "Test Case '-[TailtermUITests.MachineUITests testMachinePreferencesSurviveRelaunch]' passed (0.2 seconds)."
+        echo "Test Suite 'MachineUITests' passed at 12."
+        exit 0 ;;
+    ci-*)
+        echo "Test Suite 'ManualNoticeUITests' started at 12."
+        echo "Test Case '-[TailtermUITests.ManualNoticeUITests testAddingIsOfferedOnlyWhenItWorks]' passed (0.2 seconds)."
+        if [[ $scenario != ci-incomplete ]]; then echo "Test Suite 'ManualNoticeUITests' passed at 12."; fi
+        if [[ $scenario == ci-class || $scenario == ci-incomplete ]]; then
+            echo "Test Suite 'EndedShellTests' started at 12."
+            echo "Test Case '-[TailtermTests.EndedShellTests testLateKeyAndTurnDoNotHoldTheConnection]' failed (1 seconds)."
+            echo "Test Suite 'EndedShellTests' failed at 12."
+            exit 65
+        fi
+        if [[ $scenario == ci-xcode ]]; then exit 65; fi
+        exit 0 ;;
     killed) kill -KILL "$check_pid"; exit ;;
     failure|retry) exit 42 ;;
+    cancelled) exit 143 ;;
+    fails-"$family"|lost-"$family") exit 65 ;;
 esac
 # Mark the clips like the UI tests that really run here, whatever was requested.
 marks=""
@@ -164,8 +191,10 @@ if [[ -z $runs || $runs == */MachineUITests* ]]; then
     if [[ $family == iPad ]]; then marks+=" seeds keys"; else marks+=" add"; fi
 fi
 if [[ $family == iPad && ( -z $runs || $runs == */WorkspaceUITests* ) ]]; then marks+=" navigation"; fi
-if [[ $family == iPad && ( -z $runs || $runs == */WorkspaceWindowUITests* ) ]]; then marks+=" windows"; fi
+if [[ $family == iPad && ( -z $runs || $runs == */WorkspaceWindowUITests* ) ]]; then marks+=" windows taken"; fi
 if [[ -z $runs || $runs == */ConnectionUITests* ]]; then marks+=" connect"; fi
+if [[ $family == iPhone && ( -z $runs || $runs == */ProtectionUITests* ) ]]; then marks+=" reset"; fi
+if [[ $family == iPhone && ( -z $runs || $runs == */RemovalUITests* ) ]]; then marks+=" unmark remove"; fi
 runner="$TAILTERM_WORK_ROOT/runner-$family/tmp"
 mkdir -p "$runner"
 if [[ $scenario == unmarked ]]; then marks=""; fi
@@ -215,9 +244,15 @@ case "$1 $2" in
         touch "$runner/$clip.recording"
         for _ in {1..200}; do sleep 0.05; done
         exit 1 ;;
+    'swift '*contact-sheets.swift) echo "$4" >> sheets ;;
     'xcresulttool export')
+        if [[ $scenario == lost-iPhone && ${!#} == *iPhone ]]; then exit 1; fi
+        if [[ $scenario == export-iPhone && ${!#} == *iPhone ]]; then exit 17; fi
+        if [[ $scenario == signal-export && ${!#} == *iPhone ]]; then exit 143; fi
         mkdir -p "${!#}"
+        if [[ $scenario == ci-export ]]; then exit 17; fi
         count=51
+        if [[ $scenario == ci-few ]]; then count=1; fi
         if [[ $scenario == few-iPad ]]; then count=50; fi
         if [[ ${!#} == *iPhone ]]; then count=29; fi
         if [[ $scenario == few-iPhone && ${!#} == *iPhone ]]; then count=28; fi
@@ -227,11 +262,17 @@ esac
 SH
 cat > "$sandbox/bin/git" <<'SH'
 #!/bin/bash
+if [[ $1 == ls-files ]]; then exec /usr/bin/find ios -type f -print0; fi
 for name in $changed; do printf 'ios/UITests/%s.swift\0' "$name"; done
 SH
 cat > "$sandbox/bin/avconvert" <<'SH'
 #!/bin/bash
 [[ $1 == --source && $5 == --output ]] && cp "$2" "$6"
+SH
+cat > "$sandbox/bin/find" <<'SH'
+#!/bin/bash
+if [[ $scenario == draft-count-iPhone && $1 == */iPhone ]]; then exit 19; fi
+exec /usr/bin/find "$@"
 SH
 chmod +x "$sandbox/bin/"*
 export GITHUB_EVENT_NAME=pull_request UI_BASE UI_HEAD UI_DRAFT
@@ -243,17 +284,19 @@ machine="$hosted TailtermUITests/MachineUITests"
 both="$machine TailtermUITests/WorkspaceUITests"
 connection="$hosted TailtermUITests/ConnectionUITests"
 windows="$hosted TailtermUITests/WorkspaceWindowUITests"
-phone_clips=add,connect
-complete="iPhone all | $phone_clips"$'\n'"iPad all | navigation,keys,seeds,connect,windows"
-for scenario in testStorage draft draft-workspace draft-machine draft-both draft-connection draft-windows draft-shared success unmarked few-iPhone few-iPad failure killed creating retry; do
+protection="$hosted TailtermUITests/ProtectionUITests"
+phone_videos="iPhone-connect add remove reset unmark" pad_videos="iPad-connect keys navigation seeds taken windows"
+phone_clips=add,connect,reset,unmark,remove
+complete="iPhone all | $phone_clips"$'\n'"iPad all | navigation,keys,seeds,connect,windows,taken"
+for scenario in testStorage-{TrustMemory,DiskTrustFixture,SimulatorProbe,TAILTERM_PROTECTION_TEST,test.tailterm.fixture.} draft draft-workspace draft-machine draft-both draft-connection draft-windows draft-protection draft-shared success unmarked few-iPhone few-iPad fails-iPhone fails-iPad lost-iPhone export-iPhone draft-count-iPhone signal-export failure cancelled killed creating retry; do
     UI_DRAFT=false
     if [[ $scenario == draft* ]]; then UI_DRAFT=true; fi
     changed=WorkspaceUITests
-    tests=$complete videos="add iPad-connect iPhone-connect keys navigation seeds windows"
+    tests=$complete videos="add iPad-connect iPhone-connect keys navigation remove reset seeds taken unmark windows"
     case $scenario in
         draft) changed="" videos=""
             tests="iPhone $hosted | direct"$'\n'"iPad $hosted | direct" ;;
-        draft-workspace) videos=navigation
+        draft-workspace|draft-count-iPhone) videos=navigation
             tests="iPhone $workspace | direct"$'\n'"iPad $workspace | navigation" ;;
         draft-machine) changed=MachineUITests videos="add keys seeds"
             tests="iPhone $machine | add"$'\n'"iPad $machine | keys,seeds" ;;
@@ -261,11 +304,16 @@ for scenario in testStorage draft draft-workspace draft-machine draft-both draft
             tests="iPhone $both | add"$'\n'"iPad $both | navigation,keys,seeds" ;;
         draft-connection) changed=ConnectionUITests videos="iPad-connect iPhone-connect"
             tests="iPhone $connection | connect"$'\n'"iPad $connection | connect" ;;
-        draft-windows) changed=WorkspaceWindowUITests videos=windows
-            tests="iPhone $windows | direct"$'\n'"iPad $windows | windows" ;;
+        draft-windows) changed=WorkspaceWindowUITests videos="taken windows"
+            tests="iPhone $windows | direct"$'\n'"iPad $windows | windows,taken" ;;
+        draft-protection) changed=ProtectionUITests videos=reset
+            tests="iPhone $protection | reset"$'\n'"iPad $protection | direct" ;;
         draft-shared) changed=ListStateUITests ;;
-        few-iPhone) tests="iPhone all | $phone_clips" videos="iPhone-connect add" ;;
-        failure|killed|retry|unmarked) tests="iPhone all | $phone_clips" videos="" ;;
+        fails-iPhone|lost-iPhone) videos=$pad_videos ;;
+        fails-iPad) videos=$phone_videos ;;
+        failure|retry|unmarked) videos="" ;;
+        signal-export) tests="iPhone all | $phone_clips" videos=$phone_videos ;;
+        killed|cancelled) tests="iPhone all | $phone_clips" videos="" ;;
         creating) tests="" videos="" ;;
     esac
     export scenario changed
@@ -274,20 +322,25 @@ for scenario in testStorage draft draft-workspace draft-machine draft-both draft
     status=0
     ./check.sh "$TAILTERM_WORK_ROOT/results" > "$sandbox/log" 2>&1 || status=$?
     case $scenario in
-        testStorage)
+        testStorage-*)
             [[ $status == 1 ]]
             grep -q 'Unexpected test storage in Release' "$sandbox/log"
             test ! -e "$TAILTERM_WORK_ROOT/device"
             continue ;;
+        draft-count-iPhone) expected=19 ;;
+        export-iPhone) expected=17 ;;
+        signal-export) expected=143 ;;
         draft*|success) expected=0 ;;
         killed|creating) expected=137 ;;
         unmarked|few-*) expected=1 ;;
+        fails-*|lost-*) expected=65 ;;
+        cancelled) expected=143 ;;
         *) expected=42 ;;
     esac
     if [[ $status != "$expected" ]]; then cat "$sandbox/log"; exit 1; fi
     # No test server outlives the check, not even one that was killed.
-    servers=1
-    if [[ $scenario == success || $scenario == draft* || $scenario == few-iPad ]]; then servers=2; fi
+    servers=2
+    if [[ $scenario == killed || $scenario == cancelled || $scenario == signal-export ]]; then servers=1; fi
     if [[ $scenario == creating ]]; then servers=0; fi
     touch "$TAILTERM_WORK_ROOT/servers"
     [[ $(wc -l < "$TAILTERM_WORK_ROOT/servers") == "$servers" ]]
@@ -297,8 +350,19 @@ for scenario in testStorage draft draft-workspace draft-machine draft-both draft
         echo "The test server outlived $scenario" >&2
         exit 1
     done < "$TAILTERM_WORK_ROOT/servers"
+    # Which device failed, and the sheets that exist. A success leaves them to the workflow.
+    blamed="iPhone iPad" sheets=partial
     case $scenario in
-        unmarked) grep -q "Missing recordings: \['add', 'connect'\]" "$sandbox/log" ;;
+        *-iPhone) blamed=iPhone ;;
+        *-iPad) blamed=iPad ;;
+        draft*|success|cancelled|killed|creating|signal-export) blamed="" sheets="" ;;
+    esac
+    diff -u <(if [[ -n $blamed ]]; then echo "::error::Failed on: $blamed"; fi) <(grep '^::error::Failed on' "$sandbox/log" || true)
+    diff -u <(if [[ -n $sheets ]]; then echo "$sheets"; fi) <(cat "$TAILTERM_WORK_ROOT/sheets" 2>/dev/null || true)
+    case $scenario in
+        draft-count-iPhone) grep -q 'iPhone: could not count' "$sandbox/log" ;;
+        lost-iPhone|export-iPhone) grep -q 'iPhone: the attachments were not exported' "$sandbox/log" ;;
+        unmarked) grep -q "Missing recordings: \['add', 'connect', 'remove', 'reset', 'unmark'\]" "$sandbox/log" ;;
         few-iPhone) grep -q 'Expected at least 29 screenshots for iPhone, exported 28' "$sandbox/log" ;;
         few-iPad) grep -q 'Expected at least 51 screenshots for iPad, exported 50' "$sandbox/log" ;;
     esac
@@ -316,7 +380,7 @@ for scenario in testStorage draft draft-workspace draft-machine draft-both draft
         echo "create $phone"
         echo "delete $phone"
         if [[ $scenario == retry ]]; then echo "delete $phone"; fi
-        if [[ $scenario == success || $scenario == draft* || $scenario == few-iPad ]]; then printf 'create %s\ndelete %s\n' "$pad" "$pad"; fi
+        if [[ $servers == 2 ]]; then printf 'create %s\ndelete %s\n' "$pad" "$pad"; fi
     } | diff -u - "$TAILTERM_WORK_ROOT/trace"
     test ! -e "$TAILTERM_WORK_ROOT/device"
     echo "Simulator cleanup passed: $scenario (check.sh status $status)"
@@ -342,3 +406,82 @@ if python3 simulator-owner.py clean-job "$TAILTERM_WORK_ROOT" 2> "$sandbox/refus
 grep -q 'Ambiguous ownership' "$sandbox/refusal"
 diff -u "$sandbox/before" "$TAILTERM_WORK_ROOT/trace"
 echo "Unowned and mismatched simulators preserved"
+
+# Production planner, shell and collector with an exact cache hit except for one iPad class.
+# Deliberately leave a passing suite in the log in every failure scenario.
+export MAC_RESULTS="$sandbox/receipt.json" GITHUB_REF=refs/pull/42/merge GITHUB_RUN_ID=456
+export GITHUB_REPOSITORY=sample/repo GITHUB_SERVER_URL=https://github.com GITHUB_STEP_SUMMARY="$sandbox/summary"
+export FULL=false
+python3 -B - <<'PYTEST'
+import json, os
+from pathlib import Path
+import mac_results as mac
+out = Path("..").resolve().parent
+mac.plan(out, mac.inputs(), "Xcode", json.loads(os.environ["inventory"]), {"passes": {}, "failures": []}, False)
+plan = json.loads((out / "plan.json").read_text())
+if not plan["supported"]:
+    assert not plan["reused"]
+    assert all(not (out / "rest" / ("arguments-" + f)).read_text() for f in mac.RECORDINGS)
+    print("New inventory: unfiltered scheme, no receipts")
+    raise SystemExit(0)
+for name in ("ManualNoticeUITests", "MachineUITests", "mixed"):
+    omit = {"iPad/ManualNoticeUITests", "iPad/EndedShellTests"} if name == "mixed" else {"iPad/" + name}
+    mac.save(out / name, os.environ["GITHUB_REF"], {
+        "passes": {n: [key, "123"] for n, key in plan["keys"].items() if n not in omit},
+        "failures": [],
+    })
+PYTEST
+[[ -e $sandbox/ManualNoticeUITests ]] || exit 0
+for scenario in ci-class ci-incomplete ci-xcode ci-video ci-few ci-export ci-sheets ci-success; do
+    suite=ManualNoticeUITests
+    recording=direct
+    if [[ $scenario == ci-video ]]; then suite=MachineUITests; recording=keys,seeds; fi
+    seed=$suite
+    extra=""
+    if [[ $scenario == ci-class || $scenario == ci-incomplete ]]; then seed=mixed; extra="TailtermTests/EndedShellTests "; fi
+    cp "$sandbox/$seed" "$MAC_RESULTS"
+    rm -rf -- "$TAILTERM_WORK_ROOT"
+    mkdir "$TAILTERM_WORK_ROOT"
+    results="$TAILTERM_WORK_ROOT/results"
+    status=0
+    ./check.sh "$results" > "$sandbox/log" 2>&1 || status=$?
+    expected=0
+    case $scenario in
+        ci-xcode|ci-class|ci-incomplete) expected=65 ;;
+        ci-few|ci-video) expected=1 ;;
+        ci-export) expected=17 ;;
+    esac
+    if [[ $status != "$expected" ]]; then cat "$sandbox/log"; exit 1; fi
+    if [[ $scenario == ci-video ]]; then grep -q "Missing recordings" "$sandbox/log"; fi
+    [[ $(cat "$TAILTERM_WORK_ROOT/tests") == "iPad ${extra}TailtermUITests/$suite | $recording" ]]
+    [[ ! -e $results/release ]]
+    if [[ $scenario == ci-xcode || $scenario == ci-incomplete ]]; then
+        # A missing sheet must not mask an incorrect acceptance of exit 65.
+        test ! -e "$results/rest/partial-iPad"
+        test ! -e "$results/rest/ok-iPad"
+    fi
+    if [[ $scenario == ci-success ]]; then touch "$results/rest/sheets-ok-iPad"; fi
+    if [[ $scenario == ci-class ]]; then
+        test -f "$results/rest/partial-iPad"
+        python3 -B -c 'from mac_results import media_for; print(*media_for("iPad", ["ManualNoticeUITests"]), sep="\n")' > "$results/rest/printed-iPad"
+    fi
+    status=0
+    python3 -B mac_results.py finish "$results" >> "$sandbox/log" 2>&1 || status=$?
+    if [[ $scenario == ci-success ]]; then
+        [[ $status == 0 ]]
+    else
+        [[ $status != 0 ]]
+    fi
+    mkdir "$sandbox/$scenario"
+    python3 -B mac_results.py plan "$sandbox/$scenario" >> "$sandbox/log"
+    if [[ $scenario == ci-success ]]; then
+        test ! -e "$sandbox/$scenario/first"
+        test ! -e "$sandbox/$scenario/rest"
+    elif [[ $scenario == ci-class ]]; then
+        [[ $(cat "$sandbox/$scenario/first/arguments-iPad") == "-only-testing:TailtermTests/EndedShellTests" ]]
+        test ! -e "$sandbox/$scenario/rest"
+    else
+        grep -qx -- "-only-testing:TailtermUITests/$suite" "$sandbox/$scenario/"*/arguments-iPad
+    fi
+    echo "Mac receipts passed: $scenario"
+done

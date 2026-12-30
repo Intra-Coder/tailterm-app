@@ -1,4 +1,5 @@
 import Foundation
+import Machines
 
 struct Inventory: PrivateValue {
     let codec: Records
@@ -69,18 +70,10 @@ struct Inventory: PrivateValue {
         return result
     }
 
-    func previousPublication(_ identity: Identity, destination: Data) -> Bool {
-        entries.contains { entry in
-            guard let source = entry.identity, source.machine == identity.machine,
-                  source.epoch != identity.epoch, let attempt = entry.payload?.pending,
-                  attempt.publishing else { return false }
-            return source.path == identity.path || source.path == destination
-                || attempt.destination == identity.path || attempt.destination == destination
-        }
-    }
-
-    func allow(_ identity: Identity, destination: Data, excluding id: UUID? = nil) throws(DraftError) {
-        if previousPublication(identity, destination: destination) { throw .pending }
+    func allow(_ identity: Identity, destination: Data, by visitor: MachineStanding,
+               excluding id: UUID? = nil) throws(DraftError) {
+        let others = blocking(visitor, path: identity.path, destination: destination)
+        if others.contains(where: { !$0.source.belongs(to: visitor) }) { throw .pending }
         let resolved = identity.at(destination)
         for entry in entries where entry.id != id {
             guard let header = entry.header else { continue }
@@ -123,6 +116,7 @@ extension Inventory {
             catch { throw .storage }
         }
         renewed.shadows = shadows
+        renewed.choices = choices(for: renewed.id).sorted { $0.machine < $1.machine }
         renewed.choice = renewed.binding + 1
         return renewed
     }

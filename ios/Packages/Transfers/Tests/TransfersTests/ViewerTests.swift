@@ -6,7 +6,7 @@ import Transfers
 
 @Test func viewers() async throws {
     let disk = try Disk()
-    let visit = Transfers(cache: disk.cache(), source: { _ in Source() })
+    let visit = Transfers(cache: await disk.cache(), source: { _ in Source() })
     for suffix in ["PNG", "jpeg", "JPG", "gif", "webp"] {
         await visit.send(.open(try await intent("a." + suffix)))
         #expect(await visit.takeOpening()?.viewer == .image)
@@ -24,7 +24,7 @@ import Transfers
 
 @Test func selectiveDelivery() async throws {
     let disk = try Disk()
-    let visit = Transfers(cache: disk.cache(), source: { _ in Source() })
+    let visit = Transfers(cache: await disk.cache(), source: { _ in Source() })
     let original = "Orçamento 2.pdf"
     await visit.send(.open(try await intent(original)))
     let opening = try #require(await visit.takeOpening())
@@ -62,7 +62,7 @@ import Transfers
         for cancel in [true, false] {
             let gate = Gate()
             let attempts = Mutex<[FileIntent]>([])
-            let visit = Transfers(cache: disk.cache(), reconnect: { notify in
+            let visit = Transfers(cache: await disk.cache(), reconnect: { notify in
                 await notify(wait)
                 await gate.wait()
                 await notify(nil)
@@ -92,7 +92,7 @@ import Transfers
 
 @Test func unavailableAndStaleViewer() async throws {
     let disk = try Disk()
-    let visit = Transfers(cache: disk.cache(), source: { _ in Source() })
+    let visit = Transfers(cache: await disk.cache(), source: { _ in Source() })
     let first = try await intent("um.pdf")
     let next = try await intent("dois.pdf")
     await visit.send(.open(first))
@@ -118,7 +118,7 @@ import Transfers
 @Test func cannotShareWhileLeaving() async throws {
     let disk = try Disk()
     let last = Gate(), closing = Gate()
-    let visit = Transfers(cache: disk.cache(), source: { target in
+    let visit = Transfers(cache: await disk.cache(), source: { target in
         target == path("/um.pdf") ? Source() : Source(last: last, closing: closing)
     })
     await visit.send(.open(try await intent("um.pdf")))

@@ -1,7 +1,7 @@
 package tech.intrador.tailterm.session
 
 /*
- * Termlib 0.4.0 does not deliver keyboard output on the caller's thread: key events, IME text
+ * Termlib 0.5.2 does not deliver keyboard output on the caller's thread: key events, IME text
  * and pasteText all run on its command queue and post their bytes to a Handler. Any state set
  * when a key is typed and read when its bytes arrive can be raced by other queued input, so the
  * encoding below depends only on the bytes, and Paste cannot produce the bytes it rewrites.

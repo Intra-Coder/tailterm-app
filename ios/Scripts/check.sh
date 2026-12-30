@@ -7,29 +7,54 @@ mkdir -p "$output"
 output=$(cd "$output" && pwd)
 exec > >(tee "$output/build.log") 2>&1
 echo "Results: $output"
-python3 -B "$ios/Scripts/ui_selection.py" "$output/ui-classes"
+if [[ -n ${MAC_RESULTS:-} ]]; then
+    MAC_FAMILY="${2:-}" python3 -B "$ios/Scripts/mac_results.py" plan "$output"
+else
+    python3 -B "$ios/Scripts/ui_selection.py" "$output/ui-classes"
+    touch "$output/release"
+fi
 selection=$(cat "$output/ui-classes")
-"$ios/Scripts/test-ci.sh"
+env -u FAMILY -u MAC_SCOPE "$ios/Scripts/test-ci.sh"
 python3 "$ios/Scripts/simulator-owner.py" list
+if [[ ! -e $output/release && ! -e $output/debug && ! -d $output/first && ! -d $output/rest ]]; then exit 0; fi
 generate
-"$ios/Scripts/transport.sh" "$work" product
-"${build[@]}" -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
-"$ios/Scripts/test-code.sh" "$work/DerivedData/Build/Products/Release-iphoneos/Tailterm.app" absent
-"$ios/Scripts/transport.sh" "$work" test
+if [[ -e $output/release ]]; then
+    "$ios/Scripts/transport.sh" "$work" product
+    "${build[@]}" -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
+    "$ios/Scripts/test-code.sh" "$work/DerivedData/Build/Products/Release-iphoneos/Tailterm.app" absent
 
-# Verify the built Release binary, including accidental test-source membership.
-release="$work/DerivedData/Build/Products/Release-iphoneos/Tailterm.app/Tailterm"
-python3 - "$release" <<'PYTHON'
+    # Verify the built Release binary, including accidental test-source membership.
+    release="$work/DerivedData/Build/Products/Release-iphoneos/Tailterm.app/Tailterm"
+    python3 - "$release" <<'PYTHON'
 from pathlib import Path
 import sys
 binary = Path(sys.argv[1]).read_bytes()
 if b"tech.intrador.tailterm.device" not in binary:
     sys.exit("Device Keychain service missing in Release")
-for marker in [b"TrustMemory", b"InMemoryTrustStorage", b"DiskTrustFixture", b"TAILTERM_PROTECTION_TEST", b"test.tailterm."]:
+for marker in [b"TrustMemory", b"InMemoryTrustStorage", b"SimulatorProbe", b"DiskTrustFixture", b"TAILTERM_PROTECTION_TEST", b"test.tailterm."]:
     if marker in binary:
         sys.exit("Unexpected test storage in Release")
 print("Release contains the device Keychain service and no test storage")
 PYTHON
+    touch "$output/release-ok"
+fi
+if [[ -n ${MAC_RESULTS:-} && ! -d $output/first && ! -d $output/rest ]]; then
+    [[ -e $output/debug ]] || exit 0
+    "$ios/Scripts/transport.sh" "$work" test
+    "${build[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' build
+else
+    "$ios/Scripts/transport.sh" "$work" test
+fi
+
+# A failure on one device does not hide the other one. It is kept here, and the last line of this script tells it.
+failed="" code=0
+broke() {
+    batch_failed=true
+    echo "::error::$family: $1"
+    [[ " $failed " == *" $family "* ]] || failed="${failed:+$failed }$family"
+    (( code )) || code=$2
+}
+clean() { python3 "$ios/Scripts/simulator-owner.py" clean "$work"; }
 
 families=(iPhone iPad)
 case ${2:-} in
@@ -38,7 +63,12 @@ case ${2:-} in
     *) exit 2 ;;
 esac
 for family in "${families[@]}"; do
-    choice=$(xcrun simctl list -j | python3 "$ios/Scripts/simulator.py" "$family")
+    if [[ -n ${MAC_RESULTS:-} ]]; then
+        [[ -e $output/first/arguments-$family || -e $output/rest/arguments-$family ]] || continue
+        choice=$(cat "$output/device-$family")
+    else
+        choice=$(xcrun simctl list -j | python3 "$ios/Scripts/simulator.py" "$family")
+    fi
     read -r kind runtime <<< "$choice"
     echo "Testing $kind on $runtime"
     name="Tailterm-${work##*.}-$family"
@@ -47,7 +77,6 @@ for family in "${families[@]}"; do
     simulator=$(cat "$work/simulator.udid")
     xcrun simctl bootstatus "$simulator" -b
     xcrun simctl status_bar "$simulator" override --time 09:41 --batteryState charged --batteryLevel 100
-    bundle="$work/$family.xcresult"
     # The server ends when this script does, however that happens: only descriptor 9 keeps its input open.
     exec 9>&-
     rm -f "$work/ports"
@@ -57,28 +86,79 @@ for family in "${families[@]}"; do
     TEST_RUNNER_TAILTERM_TEST_PORTS=$(cat "$work/ports")
     [[ -n $TEST_RUNNER_TAILTERM_TEST_PORTS ]] || { echo "The test server did not start" >&2; exit 1; }
     export TEST_RUNNER_TAILTERM_TEST_PORTS
-    test_command=("${build[@]}")
-    clips=$(cat "$output/ui-clips-$family")
-    if [[ -n $clips ]]; then
-        test_command=(env "TAILTERM_CLIPS=$clips" python3 -B "$ios/Scripts/record-ipad.py" "$simulator" "$output" "${build[@]}")
+    for folder in "$output/first" "$output/rest" "$output"; do
+        if [[ $folder == "$output" ]]; then
+            [[ -z ${MAC_RESULTS:-} ]] || continue
+            args=$output/ui-arguments
+            selected=$selection
+        else
+            args=$folder/arguments-$family
+            [[ -e $args ]] || continue
+            selected=$(cat "$folder/ui-classes-$family")
+        fi
+        batch_failed=false
+        adjusted_minimum=""
+        bundle="$work/$family-${folder##*/}.xcresult"
+        test_command=("${build[@]}")
+        clips=$(cat "$folder/ui-clips-$family")
+        if [[ -n $clips ]]; then
+            test_command=(env "TAILTERM_CLIPS=$clips" python3 -B "$ios/Scripts/record-ipad.py" "$simulator" "$folder" "${build[@]}")
+        fi
+        while IFS= read -r arg; do test_command+=("$arg"); done < "$args"
+        "${test_command[@]}" -configuration Debug -destination "platform=iOS Simulator,id=$simulator" \
+            -parallel-testing-enabled NO -resultBundlePath "$bundle" test 9>&- 2>&1 | tee "$folder/$family.log" 9>&- || {
+            status=$?
+            # Killed by a signal: someone is cancelling the run.
+            if (( status > 128 )); then exit "$status"; fi
+            broke "the tests ended with status $status" "$status"
+            if [[ -n ${MAC_RESULTS:-} && $status == 65 ]] &&
+                adjusted_minimum=$(python3 -B "$ios/Scripts/mac_results.py" failed-batch "$folder" "$family"); then
+                batch_failed=false
+                touch "$folder/partial-$family"
+            fi
+        }
+        if [[ -n $selected ]]; then
+            # Both families record this one.
+            if [[ -f "$folder/connect.mp4" ]]; then mv "$folder/connect.mp4" "$folder/$family-connect.mp4"; fi
+            xcrun xcresulttool export attachments --path "$bundle" --output-path "$folder/$family" || {
+                status=$?
+                if (( status > 128 )); then exit "$status"; fi
+                broke "the attachments were not exported" "$status"
+            }
+            minimum=1
+            if [[ -n $adjusted_minimum ]]; then
+                minimum=$adjusted_minimum
+            elif [[ $selected == all ]]; then
+                minimum=29
+                if [[ $family == iPad ]]; then minimum=51; fi
+            elif [[ -f $folder/minimum-$family ]]; then
+                minimum=$(cat "$folder/minimum-$family")
+            fi
+            images=$(find "$folder/$family" -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.heic' \) | wc -l) || {
+                status=$?
+                if (( status > 128 )); then exit "$status"; fi
+                broke "could not count the screenshots" "$status"
+                images=0
+            }
+            if (( images < minimum )); then
+                broke "Expected at least $minimum screenshots for $family, exported $images" 1
+            fi
+        fi
+        if [[ $batch_failed == false ]]; then touch "$folder/ok-$family"; fi
+    done
+    if ! clean; then
+        echo "::warning::Simulator cleanup failed, trying again"
+        clean
     fi
-    while IFS= read -r arg; do test_command+=("$arg"); done < "$output/ui-arguments"
-    "${test_command[@]}" -configuration Debug -destination "platform=iOS Simulator,id=$simulator" \
-        -parallel-testing-enabled NO -resultBundlePath "$bundle" test 9>&-
-    if [[ -z $selection ]]; then
-        python3 "$ios/Scripts/simulator-owner.py" clean "$work"
-        continue
-    fi
-    # Both families record this one.
-    if [[ -f "$output/connect.mp4" ]]; then mv "$output/connect.mp4" "$output/$family-connect.mp4"; fi
-    xcrun xcresulttool export attachments --path "$bundle" --output-path "$output/$family"
-    minimum=29
-    if [[ $family == iPad ]]; then minimum=51; fi
-    images=$(find "$output/$family" -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.heic' \) | wc -l)
-    if [[ $selection == all ]] && (( images < minimum )); then
-        echo "Expected at least $minimum screenshots for $family, exported $images" >&2
-        exit 1
-    fi
-    python3 "$ios/Scripts/simulator-owner.py" clean "$work"
 done
+if [[ -n $failed ]]; then
+    # CI prints every batch independently in the always() step.
+    if [[ -z ${MAC_RESULTS:-} && -n $selection ]]; then
+        xcrun swift "$ios/Scripts/contact-sheets.swift" "$output" partial || echo "::warning::The contact sheets are incomplete"
+    fi
+    echo "::error::Failed on: $failed"
+    exit "$code"
+fi
+touch "$output/debug-started"
 "$ios/Scripts/test-code.sh" "$work/DerivedData/Build/Products/Debug-iphonesimulator/Tailterm.app" present
+touch "$output/debug-ok"

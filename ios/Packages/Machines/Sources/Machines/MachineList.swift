@@ -11,7 +11,7 @@ public actor MachineList {
     public typealias Query = @Sendable (Seed) async throws -> String?
     private typealias Observer = AsyncStream<MachineListState>.Continuation
 
-    private let stores: MachineStores
+    let stores: MachineStores
     private let clock: @Sendable () -> Date
     private let query: Query
     /// Read from the disk in the first turn of the actor. Whoever creates the list does not wait for it.
@@ -27,6 +27,7 @@ public actor MachineList {
     private var request: Task<Void, Never>?
     private var observers: [UUID: Observer] = [:]
     private var timer: Task<Void, Never>?
+    private var replacements: Task<Void, Never>?
 
     private static let process = ProcessOwner()
 
@@ -49,48 +50,91 @@ public actor MachineList {
     deinit {
         request?.cancel()
         timer?.cancel()
+        replacements?.cancel()
         for observer in observers.values { observer.finish() }
     }
 
+    /// The trust forgets the list from its own actor. Rows read across that moment are not told.
     public var state: MachineListState {
+        while true {
+            let revision = stores.cache.revision
+            let answer = snapshot
+            if stores.cache.revision == revision { return answer }
+        }
+    }
+
+    private var snapshot: MachineListState {
         let reported = cache?.machines ?? []
-        let manual = try? (stores.manual.load() ?? [])
-        let options = (try? stores.options.load()) ?? [:]
+        let unfinished = stores.typed.unfinished
+        let manual: [MachineID]?
+        let condition: RecordCondition
+        do { manual = try (stores.manual.load() ?? []).compactMap(MachineID.init); condition = .intact }
+        catch is ManualDamage { manual = nil; condition = .damaged }
+        catch { manual = nil; condition = .unavailableNow }
+        // One turn: the options of a row and the machine that they were chosen for. Each may be
+        // unreadable alone, and the other still counts.
+        let known = Array(Set(reported.compactMap(\.id) + (manual ?? [])))
+        let (options, marks) = (try? stores.preferences { [registrations = stores.registrations] stores throws(StorageFailure) in
+            (Result { try stores.options.read() ?? [:] }, (try? registrations.marks(known)) ?? [:])
+        }) ?? (.failure(StorageFailure.load), [:])
+        func complete(_ row: inout Machine) {
+            guard let id = row.id else { return }
+            row.mark = marks[id]
+            guard let choices = try? options.get() else { return row.knowsOptions = false }
+            row.options = choices[id] ?? MachineOptions()
+        }
         let recent = (try? stores.recent.load()) ?? []
         var rows = reported
-        for name in manual ?? [] where !reported.contains(where: { $0.isKnown(as: name) }) {
-            rows.append(Machine(manual: name))
+        // The same full name is one row, even when the answer repeated it and it cannot connect.
+        // A short name or an address stays apart: nothing proves that it is the same Machine.
+        let named = Set(reported.filter { $0.problem != .invalidName }.compactMap(\.magicDNSName))
+        for id in manual ?? [] where !named.contains(id.name) { rows.append(Machine(manual: id)) }
+        rows.sort(by: Machine.precedes)
+        for index in rows.indices { complete(&rows[index]) }
+        let added = (manual ?? []).sorted { $0.name < $1.name }.map { id in
+            var machine = Machine(manual: id)
+            complete(&machine)
+            return machine
         }
-        rows.sort { lhs, rhs in
-            let leftOffline = lhs.status == .offline
-            let rightOffline = rhs.status == .offline
-            return leftOffline == rightOffline ? lhs.name < rhs.name : !leftOffline
-        }
-        for index in rows.indices {
-            rows[index].options = options[rows[index].name] ?? MachineOptions()
-        }
-        let visible = recent.compactMap { name in rows.first { $0.name == name } }.prefix(3)
-        let empty = phase == .ready && rows.isEmpty && manual != nil
+        let visible = recent.compactMap { id in rows.first { $0.id == id } }.prefix(3)
+        let empty = phase == .ready && cache?.source != nil && rows.isEmpty && manual != nil && cache?.nameless == 0
         return MachineListState(
             phase: empty ? .empty : phase, seedIssues: seedIssues,
             source: cache?.source, age: cache?.source?.age(at: clock()),
-            machines: rows, recent: Array(visible), manualReadFailed: manual == nil
+            machines: rows, added: added, recent: Array(visible), nameless: cache?.nameless ?? 0, manualCondition: condition,
+            unfinished: condition == .unavailableNow ? unfinished : unfinished.intersection((manual ?? []).map(\.name))
         )
     }
 
     /// The first subscriber starts discovery. Slow observers keep the newest complete snapshot.
     public func states() -> AsyncStream<MachineListState> {
-        if request == nil && phase == .loading { _ = beginRefresh() }
+        if request == nil && (phase == .loading || (phase == .ready && cache == nil)) { _ = beginRefresh() }
         let id = UUID()
         let (stream, observer) = AsyncStream<MachineListState>.makeStream(bufferingPolicy: .bufferingNewest(1))
         observer.onTermination = { [weak self] _ in
             Task { await self?.unsubscribe(id) }
         }
         observers[id] = observer
-        observer.yield(state)
+        let shown = state
+        observer.yield(shown)
         scheduleAgeUpdate()
+        if replacements == nil { follow(since: shown) }
         return stream
     }
+
+    /// A confirmed identity makes the rows on the screen stale, whichever window confirmed it.
+    private func follow(since shown: MachineListState) {
+        replacements = Task { [weak self, trust = stores.trust] in
+            let events = await trust.events()
+            // One may have come before the first event could.
+            await self?.publish(unless: shown)
+            for await event in events {
+                if case .replaced = event { await self?.publish() }
+            }
+        }
+    }
+
+    private func publish(unless shown: MachineListState) { if state != shown { publish() } }
 
     private func unsubscribe(_ id: UUID) {
         observers[id] = nil
@@ -113,6 +157,13 @@ public actor MachineList {
             guard !Task.isCancelled else { return }
             await self?.publish()
         }
+    }
+
+    /// The storage may have changed. Tell the windows what it says now, and ask
+    /// again when a reset took away the list they had.
+    public func reread() {
+        if request == nil && stores.cache.revision != cacheRevision { _ = beginRefresh() }
+        else { publish() }
     }
 
     /// Pull-to-refresh and retry share a running discovery.
@@ -152,10 +203,12 @@ public actor MachineList {
             if result?.refreshed == true { await beforeCache() }
             // No suspension between checking ownership and publishing rows with their source.
             guard !Task.isCancelled else { return }
-            defer { request = nil }
+            defer {
+                request = nil
+                if stores.cache.revision != revision && !observers.isEmpty { _ = beginRefresh() }
+            }
             guard stores.cache.revision == revision else {
-                phase = .ready
-                publish()
+                if observers.isEmpty { phase = .ready }
                 return
             }
             seedIssues = issues
@@ -165,11 +218,11 @@ public actor MachineList {
             } else if let result, result.refreshed, let source = result.source {
                 let answer = MachineCache(
                     machines: result.machines.map(Machine.init),
-                    source: MachineSource(seed: source.seed, answeredAt: source.answeredAt)
+                    source: MachineSource(seed: source.seed, answeredAt: source.answeredAt),
+                    nameless: result.nameless
                 )
                 guard stores.cache.save(answer, revision: revision) else {
-                    phase = .ready
-                    publish()
+                    if observers.isEmpty { phase = .ready }
                     return
                 }
                 cache = answer
@@ -192,37 +245,101 @@ public actor MachineList {
         return task
     }
 
+    /// The window refuses these names. One whose write did not finish may be repeated, by any window.
+    public func isListed(_ name: String) -> Bool {
+        !stores.typed.unfinished.contains(name) && state.isListed(name)
+    }
+
     public func addManual(_ entry: String) throws {
         let name = try ManualAddress(entry).name
-        var names = try stores.manual.read() ?? []
-        guard !names.contains(name) else { return }
-        guard let id = MachineID(name) else { throw ManualAddress.Failure.invalidLabel }
-        try stores.registrations.register([id])
-        names.append(name)
-        try stores.manual.write(names)
+        do { try stores.typed.change { try add(name, &$0) } }
+        catch DurableFile.Failure.published {
+            publish()
+            throw DurableFile.Failure.published
+        }
         publish()
     }
 
-    public func opened(_ name: String) {
-        guard state.machines.contains(where: { $0.name == name }) else { return }
+    private func add(_ name: String, _ turn: inout TypedNames.Turn) throws {
+        var names = try stores.manual.read() ?? []
+        if names.contains(name) {
+            do { try (stores.manual as? any RecoverableNames)?.synchronizeManual() }
+            catch { turn.unfinished.insert(name); throw DurableFile.Failure.published }
+            turn.unfinished = []
+            return
+        }
+        guard let id = MachineID(name) else { throw ManualAddress.Failure.invalidLabel }
+        do { try stores.registrations.register([id]) }
+        catch {
+            if error == .published { throw StorageFailure.save }
+            throw error
+        }
+        names.append(name)
+        turn.additions[name, default: 0] += 1
+        do { try stores.manual.save(names) }
+        catch DurableFile.Failure.published {
+            // It is in the list, and the sheet still has to say that the write did not finish.
+            turn.unfinished.insert(name)
+            throw DurableFile.Failure.published
+        }
+        catch { throw StorageFailure.save }
+        turn.unfinished = []
+    }
+
+    /// The confirmation belongs to this one normalized name and this original.
+    public func addManual(_ entry: String, confirm: @Sendable (String) async -> Bool) async throws {
+        let name = try ManualAddress(entry).name
+        guard let id = MachineID(name) else { throw ManualAddress.Failure.invalidLabel }
+        do { _ = try stores.manual.load() }
+        catch let evidence as ManualDamage {
+            try await stores.trust.checkManualReplacement()
+            guard await confirm(name) else { throw TrustError.declined }
+            defer { publish() }
+            try await stores.trust.replaceManual(evidence, name: name, id: id)
+            return
+        }
+        try addManual(name)
+    }
+
+    /// `row` is the one that the person touched: the login takes a while, and another machine may have
+    /// taken the name since.
+    public func opened(_ row: Machine) {
+        guard let id = row.id, let mark = row.mark, state.machines.contains(where: { $0.id == id }) else { return }
         do {
-            let recent = try stores.recent.read() ?? []
-            try stores.recent.write([name] + recent.filter { $0 != name }.prefix(3))
+            try stores.preferences { [registrations = stores.registrations] stores throws(StorageFailure) in
+                // Removed or replaced since that touch.
+                guard try mark.holds(now: registrations.mark(of: id)) else { return }
+                let recent = try stores.recent.read() ?? []
+                try stores.recent.write([id] + recent.filter { $0 != id }.prefix(3))
+            }
             publish()
         } catch {
             // The Session opens even if the recent list cannot be updated.
         }
     }
 
-    public func editOptions(for name: String) throws(StorageFailure) -> OptionsDraft {
-        let options = try stores.options.read()?[name] ?? MachineOptions()
-        return OptionsDraft(name: name, original: options)
+    /// `removed`: nothing is chosen for a Machine that left. Taking just the manual entry out is not leaving.
+    public func editOptions(for id: MachineID) throws(StorageFailure) -> OptionsDraft {
+        try stores.preferences { [registrations = stores.registrations] stores throws(StorageFailure) in
+            guard !registrations.hasRemoved(id) else { throw .removed }
+            return try OptionsDraft(machine: id, mark: registrations.mark(of: id),
+                             original: stores.options.read()?[id] ?? MachineOptions())
+        }
     }
 
-    public func save(_ draft: OptionsDraft) throws(StorageFailure) {
-        var options = try stores.options.read() ?? [:]
-        options[draft.name] = draft.choice == MachineOptions() ? nil : draft.choice
-        try stores.options.write(options)
+    public func save(_ draft: OptionsDraft) async throws(StorageFailure) {
+        await stores.trust.forgetSuccessions()
+        try stores.preferences { [registrations = stores.registrations] stores throws(StorageFailure) in
+            guard !registrations.hasRemoved(draft.machine) else { throw .removed }
+            // These choices were made for the machine that had this name when the sheet opened.
+            guard try draft.mark.holds(now: registrations.mark(of: draft.machine)) else { throw .stale }
+            var options = try stores.options.read() ?? [:]
+            // Another window saved others. The same ones are this very save, repeated.
+            let saved = options[draft.machine] ?? MachineOptions()
+            guard saved == draft.original || saved == draft.choice else { throw .stale }
+            options[draft.machine] = draft.choice == MachineOptions() ? nil : draft.choice
+            try stores.options.write(options)
+        }
         publish()
     }
 
@@ -231,7 +348,13 @@ public actor MachineList {
     }
 
     public func save(_ draft: SeedDraft) async throws(StorageFailure) {
-        try stores.seeds.write(draft.names)
+        try stores.trust.settlement.alone { [seeds = stores.seeds] () throws(StorageFailure) in
+            // What cannot be read may be what another window saved. A list whose replacement was
+            // confirmed reads as empty.
+            let saved = try seeds.read() ?? SeedDraft.defaults
+            guard saved == draft.original || saved == draft.names else { throw .stale }
+            try seeds.write(draft.names)
+        }
         // The sheet can close immediately. The list owns the replacement request.
         _ = beginRefresh(savedSeeds: draft.names)
     }

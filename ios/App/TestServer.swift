@@ -61,15 +61,33 @@ enum TestComposition {
 }
 
 /// XCTest can neither open nor close a window of the app. With `-sample-windows`, a second one opens
-/// when the first asks about an identity, and the one that Mostrar brought forward then closes.
+/// when the first asks about an identity, and the one that Mostrar brought forward then closes. With
+/// `-sample-windows-removal`, it opens when the first asks about Remover, and closes after it removed.
 @MainActor
 enum TestWindows {
     private static let isOn = ProcessInfo.processInfo.arguments.contains("-sample-windows")
+    private static let removes = ProcessInfo.processInfo.arguments.contains("-sample-windows-removal")
     private static var opened = false
+    private static var first: Set<String> = []
 
-    static func asked() {
-        guard isOn, !opened else { return }
+    static func asked() { if isOn { open() } }
+    static func removing() { if removes { open() } }
+
+    static func removed() {
+        guard removes else { return }
+        Task {
+            // Long enough to see what the first window says, and to answer it when both are in sight.
+            try? await Task.sleep(for: .seconds(10))
+            for session in UIApplication.shared.openSessions where !first.contains(session.persistentIdentifier) {
+                UIApplication.shared.requestSceneSessionDestruction(session, options: nil, errorHandler: nil)
+            }
+        }
+    }
+
+    private static func open() {
+        guard !opened else { return }
         opened = true
+        first = Set(UIApplication.shared.openSessions.map(\.persistentIdentifier))
         Task {
             try? await Task.sleep(for: .seconds(1))
             UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(role: .windowApplication, userActivity: nil, options: nil), errorHandler: nil)
@@ -107,6 +125,7 @@ final class TestTrustStorage: TrustStorage, RegistrationProtection {
     }
 
     func discardOrphan() {}
+    func synchronize() {}
 
     func replace(_ value: Data) {
         saved.withLock { $0 = (value, $0.revision &+ 1) }

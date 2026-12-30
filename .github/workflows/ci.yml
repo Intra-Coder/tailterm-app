@@ -79,11 +79,16 @@ jobs:
       - name: Install build tools the runner image lacks
         shell: bash
         run: |
-          # The termlib patch task needs `patch`; install it if missing.
-          if ! command -v patch >/dev/null 2>&1; then
+          packages=()
+          command -v patch >/dev/null || packages+=(patch)
+          command -v cc >/dev/null || packages+=(gcc libc6-dev)
+          if (( ${#packages[@]} )); then
             sudo apt-get update -qq
-            sudo apt-get install -y -qq patch
+            sudo apt-get install -y -qq "${packages[@]}"
           fi
+
+      - name: Check Android terminal reconnect and history policy
+        run: termlib/check-session.sh
 
       - name: Install Android SDK packages
         shell: bash

@@ -8,7 +8,7 @@ Use the next published release containing the fixes for GHSA-582f-rcwc-x4mp
 verbatim tabs (2671f25921) and quadratic autolink tails (f9e5eb232b).
 Only LICENSE.md and src/{md4c,entity}.{c,h}. No HTML renderer.
 preview.patch adds block offsets, original code line endings and cancellation
-during line analysis. Verify upstream after reversing the patch and verify
+during line analysis. It also consumes each NUL once in verbatim blocks. Verify upstream after reversing the patch and verify
 the compiled copy independently. See contracts/Preview for the procedure.
 
 Original file SHA-256

@@ -1,11 +1,14 @@
 import Foundation
-import Machines
+@testable import Machines
 import Testing
+
+/// Of a Machine that says nothing about its system.
+let defaultUser = Machine(manual: desk).loginUser
 
 struct PresentationTests {
     private let answer = """
-        {"Self":{"DNSName":"Pátio-Mac.lab.ts.net.","OS":"macOS"},
-         "Peer":{"a":{"DNSName":"joão-mac.lab.ts.net.","OS":"linux","sshHostKeys":["a"],
+        {"Self":{"DNSName":"Casa-Mac.lab.ts.net.","OS":"macOS"},
+         "Peer":{"a":{"DNSName":"joao-mac.lab.ts.net.","OS":"linux","sshHostKeys":["a"],
                        "Online":true,"Expired":true}}}
         """
 
@@ -27,8 +30,8 @@ struct PresentationTests {
         first.openSearch(in: nine)
         #expect(first.query == "  MÁc ")
         #expect(first.content(for: nine) == .matches("MÁc", [nine.machines[0], nine.machines[8]]))
-        first.search("joao")
-        #expect(first.content(for: nine) == .matches("joao", [nine.machines[8]]))
+        first.search("joão")
+        #expect(first.content(for: nine) == .matches("joão", [nine.machines[8]]))
         first.search(" nowhere ")
         #expect(first.content(for: nine) == .matches("nowhere", []))
         #expect(second.query == nil)
@@ -42,7 +45,7 @@ struct PresentationTests {
         #expect(groups.offline.isEmpty)
         second.offlineExpanded = true
         guard case let .groups(expanded) = second.content(for: nine) else { return }
-        #expect(expanded.offline.map(\.name) == ["joão-mac"])
+        #expect(expanded.offline.map(\.name) == ["joao-mac"])
         first.search("")
         #expect(first.query == "")
         #expect(first.content(for: nine) == .groups(groups))
@@ -74,20 +77,20 @@ struct PresentationTests {
     @Test func recentNamesAreBoundedVisibleAndCurrent() async throws {
         let stores = Stores()
         let list = stores.list()
-        for name in ["a", "b", "c", "d", "e"] {
-            try await list.addManual(name)
+        for name in ["a", "b", "c", "d", "e"].map(id) {
+            try await list.addManual(name.name)
             await list.opened(name)
         }
-        await list.opened("c")
-        await list.opened("gone")
-        #expect(try stores.recent.load() == ["c", "e", "d", "b"])
-        var options = try await list.editOptions(for: "c")
+        await list.opened(id("c"))
+        await list.opened(Machine(manual: id("gone")))
+        #expect(try stores.recent.load() == [id("c"), id("e"), id("d"), id("b")])
+        var options = try await list.editOptions(for: id("c"))
         options.loginUser = "root"
         try await list.save(options)
         let state = await stores.list().state
         #expect(state.recent.map(\.name) == ["c", "e", "d"])
         #expect(state.recent.first?.loginUser == "root")
-        try stores.recent.save(["gone", "e", "c", "b"])
+        try stores.recent.save([id("gone"), id("e"), id("c"), id("b")])
         #expect(await stores.list().state.recent.map(\.name) == ["e", "c", "b"])
     }
 }

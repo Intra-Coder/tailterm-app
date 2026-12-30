@@ -25,7 +25,7 @@ private const val PAYLOAD_LIMIT = 100_000
  * Removes OSC 52 from one ordered output stream and reports each valid clipboard write. Since it
  * already reads the stream as libvterm does, it also tells [modes] the CSI sequences that pass.
  *
- * It runs the tokenizer of termlib 0.4.0's libvterm (`parser.c`, UTF-8 mode, so C1 controls
+ * It runs the tokenizer of termlib 0.5.2's libvterm (`parser.c`, UTF-8 mode, so C1 controls
  * arrive only as ESC Fe) over its input, and writes output that drives the emulator's copy of
  * that parser through the same transitions and callbacks, minus those of OSC 52:
  * - Bytes outside OSC 52 pass through unchanged and in order. Only an escape that may still
@@ -399,8 +399,8 @@ internal class Osc52Filter(
     }
 
     /**
-     * Ends one emulator write. termlib 0.4.0's libvterm computes a string fragment one byte
-     * shorter than empty, and reads far past the buffer, when a write leaves it in a string with
+     * Ends one emulator write. Before 0.5.0, libvterm computed a string fragment one byte
+     * shorter than empty, and read past the buffer when a write left it in a string with
      * ESC pending and a control, NUL or DEL as the last byte. One more ESC is a no-op for libvterm
      * there (ESC is already pending) and keeps the fragment inside the write.
      */

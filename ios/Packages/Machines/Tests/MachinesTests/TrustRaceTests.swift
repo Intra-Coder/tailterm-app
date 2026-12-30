@@ -1,5 +1,6 @@
 import Foundation
 import Machines
+import Synchronization
 import Testing
 
 private actor Touch {
@@ -45,6 +46,31 @@ struct TrustRaceTests {
         await #expect(throws: TrustError.mismatch(a.display)) { try await again.ticket(other, a) }
         _ = try await again.ticket(first)
         #expect(try await again.snapshot().pins[first]?[a]?.established == false)
+    }
+
+    /// The login ends during the last look at the record, right before the question.
+    @Test func anEndDuringTheLastReadAsksNobody() async throws {
+        let reads = Mutex(0), last = Mutex(0), ended = Mutex(false), asked = Mutex(0)
+        for counting in [true, false] {
+            let memory = TrustMemory(), store = TrustStore(storage: memory)
+            let attempt = try await store.open(first)
+            reads.withLock { $0 = 0 }
+            memory.reading.withLock { $0 = {
+                let count = reads.withLock { $0 += 1; return $0 }
+                if !counting, count == last.withLock({ $0 }) { ended.withLock { $0 = true } }
+            } }
+            let refused = await #expect(throws: TrustError.self) {
+                try await store.verifySeed(attempt, key: a, unless: { ended.withLock { $0 } }) { _ in
+                    if counting { last.withLock { $0 = reads.withLock { $0 } } } else { asked.withLock { $0 += 1 } }
+                    return false
+                }
+            }
+            #expect(refused == (counting ? .declined : .cancelled))
+            guard !counting else { continue }
+            #expect(ended.withLock { $0 } && asked.withLock { $0 } == 0)
+            // Nobody refused, so the next one asks without a new request.
+            _ = try await store.verifySeed(attempt, key: a) { _ in true }
+        }
     }
 
     @Test func automaticSeedsCannotPromoteEachOtherOrThemselves() async throws {

@@ -5,7 +5,7 @@ import FileBrowser
 import FileListing
 import Synchronization
 
-private let local = URL(fileURLWithPath: "/private/preview.png")
+private let local = URL(string: "file:///preview.png")!
 
 private actor Downloads: PreviewDownloads {
     var started: [RemotePath] = []
@@ -26,7 +26,7 @@ private actor Downloads: PreviewDownloads {
         self.url = url
     }
 
-    func stat(_ path: RemotePath) async throws(FileError) -> Entry {
+    func stat(_ path: RemotePath) async throws(FileError) -> Entry? {
         checked.append(path)
         let name = Array(path.bytes.split(separator: 47).last ?? [])
         switch String(decoding: name, as: UTF8.self) {
@@ -52,7 +52,7 @@ private actor Downloads: PreviewDownloads {
             guard await accept(size) else { throw .tooLarge }
             accepted += 1
         }
-        while wait && !Task.isCancelled { try? await Task.sleep(for: .milliseconds(2)) }
+        while wait && !Task.isCancelled { await Task.yield() }
         if Task.isCancelled { cancelled += 1 }
         return url // Even a late completion must not recreate a cancelled image.
     }
@@ -63,7 +63,7 @@ private actor Downloads: PreviewDownloads {
 
 private func eventually(_ condition: () async -> Bool) async throws {
     let end = ContinuousClock.now + .seconds(4)
-    while !(await condition()) && ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(2)) }
+    while !(await condition()) && ContinuousClock.now < end { await Task.yield() }
     try #require(await condition())
 }
 
@@ -288,4 +288,14 @@ private func open(_ text: String, _ downloads: Downloads = Downloads()) async th
     let (other, values) = try await open("![](x.png)", remote)
     await other.request(values.images[0])
     try await eventually { await other.state.image(values.images[0]) == .unavailable(.refused) }
+}
+
+@Test func initialProgress() async throws {
+    let source = Downloads([], wait: true)
+    let (session, doc) = try await open("![](zero.png)", source)
+    let image = doc.images[0]
+    await session.request(image)
+    try await eventually { await source.started.count == 1 }
+    #expect(await session.state.image(image) == .starting)
+    await source.release()
 }

@@ -50,13 +50,15 @@ struct WorkspaceView: View {
         .background {
             // Above both arrangements, so that turning the device keeps the sheet and the connection.
             Color.clear.modifier(ConnectionSheets(window: connection, compact: compact, typeSize: typeSize,
+                                                  names: machinesWindow.names(open: connection.machine?.rowID),
+                                                  list: machinesWindow.state, removable: { await machinesWindow.services?.canRemove($0) ?? false },
                                                   backToList: { select(.machines) }))
         }
         .background { SceneReader { ConnectionScenes.shared.keep($0, for: connection) } }
         .task { await machinesWindow.observe() }
-        .sheet(item: $machinesWindow.sheet) { destination in
+        .sheet(item: $machinesWindow.sheet, onDismiss: machinesWindow.land) { destination in
             if let services = machinesWindow.services {
-                PreferenceSheet(destination: destination, services: services)
+                PreferenceSheet(destination: destination, services: services, window: machinesWindow)
                     .environment(\.dynamicTypeSize, typeSize)
             }
         }
@@ -64,7 +66,8 @@ struct WorkspaceView: View {
 
     private func retry() {
         guard let services = machinesWindow.services else { return }
-        connection.retry(in: machinesWindow.state?.machines ?? [], user: services.user, access: services.access)
+        connection.retry(in: machinesWindow.state?.machines ?? [], user: services.user, access: services.access,
+                         trust: services.trust)
     }
 
     private func panels(_ page: Page, layout: Placement) -> some View {
@@ -129,12 +132,12 @@ struct WorkspaceView: View {
 
     private var machines: some View {
         MachinesView(window: machinesWindow, selected: workspace.selection,
-                     connected: connection.machine?.name, open: select, connect: connect)
+                     connected: connection.machine?.rowID, open: select, connect: connect)
     }
 
     private func connect(_ machine: Machine) {
         guard let services = machinesWindow.services else { return }
-        connection.connect(machine, user: services.user(machine), access: services.access)
+        connection.connect(machine, user: services.user(machine), access: services.access, trust: services.trust)
         select(.connection)
     }
 
@@ -190,6 +193,9 @@ private struct ConnectionSheets: ViewModifier {
     let window: ConnectionWindow
     let compact: Bool
     let typeSize: DynamicTypeSize
+    let names: MachineNames?
+    let list: MachineListState?
+    let removable: (Machine) async -> Bool
     let backToList: () -> Void
 
     private func sheet(fullScreen: Bool) -> Binding<ConnectionWindow.Sheet?> {
@@ -213,9 +219,10 @@ private struct ConnectionSheets: ViewModifier {
     @ViewBuilder private func page(_ sheet: ConnectionWindow.Sheet) -> some View {
         switch sheet {
         case .question(let question):
-            IdentityQuestionSheet(question: question, trust: { window.trust(question) }, refuse: { window.refuse(question) })
+            IdentityQuestionSheet(question: question, names: names, trust: { window.trust(question) }, refuse: { window.refuse(question) })
         case .mismatch(let mismatch):
-            IdentityMismatchSheet(mismatch: mismatch, close: backToList)
+            IdentityMismatchSheet(mismatch: mismatch, names: names, list: list,
+                                  removable: { await removable(mismatch.machine) }, close: backToList)
         case .approval(let page):
             ApprovalPage(url: page.url) { window.close(page, failed: $0) }
         }

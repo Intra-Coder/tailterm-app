@@ -1,5 +1,7 @@
-import RemoteControl
-@testable import RemoteScreen
+import Observation
+import Synchronization
+@testable import RemoteControl
+@_spi(Control) @testable import RemoteScreen
 import Testing
 
 // Only the fake link and the construction of the attempt need test access.
@@ -267,6 +269,7 @@ private func textPackets(_ text: String) -> [[UInt8]] {
 private func releaseOnFailure(_ screen: RemoteScreen) -> Task<Void, Error> {
     Task {
         try await Task.sleep(for: .seconds(5))
+        Issue.record("Visit did not make progress")
         await screen.close()
     }
 }
@@ -279,15 +282,21 @@ private func releaseOnFailure(_ screen: RemoteScreen) -> Task<Void, Error> {
     defer { fallback.cancel() }
     let visit = ControlAttempt(screen: screen, viewport: fitted(4, 3, 400, 300))
     let text = String(repeating: "abcde", count: 100)
+    let scene = Task { await screen.next() }
+    let callbacks = AsyncStream<Void>.makeStream()
     let view = Task {
         visit.handle(.edit(.commit(text)))
-        try await Task.sleep(for: .seconds(60))
+        for await _ in callbacks.stream {}
     }
     await server.waitForBlockedWriter()
     view.cancel()
-    _ = await view.result
-    visit.handle(.edit(.action, at: 10))
-    visit.handle(.resize(width: 300, height: 400))
+    await view.value
+    let replacement = Task {
+        #expect(visit.hasPendingInput)
+        visit.handle(.edit(.action, at: 10))
+        visit.handle(.resize(width: 300, height: 400))
+    }
+    await replacement.value
     visit.handle(.zoom(by: 2))
     visit.handle(.resize(width: 300, height: 150))
     #expect(visit.viewport.height == 150 && visit.viewport.scale == 100)
@@ -297,9 +306,11 @@ private func releaseOnFailure(_ screen: RemoteScreen) -> Task<Void, Error> {
     let enter: [[UInt8]] = [[4, 1, 0, 0, 0, 0, 255, 13], [4, 0, 0, 0, 0, 0, 255, 13]]
     let expected = textPackets(text) + enter + textPackets("z")
     await server.waitForPackets(expected.count)
+    try await waitForAdmission(visit)
+    #expect(!visit.lastInputMayNotHaveReachedMachine)
     visit.handle(.leave)
     await run.value
-    #expect(await screen.next() == .closed(.closedByOwner))
+    #expect(await scene.value == .closed(.closedByOwner))
     #expect(await server.packets == expected)
 }
 
@@ -320,6 +331,8 @@ private func releaseOnFailure(_ screen: RemoteScreen) -> Task<Void, Error> {
         visit.handle(.edit(.keyDown(.left)))
         visit.handle(.edit(.compose("q")))
         visit.handle(stop)
+        #expect(visit.hasPendingInput && !visit.lastInputMayNotHaveReachedMachine)
+        #expect(await server.closed == 0)
         if case .inactive = stop { visit.handle(.edit(.commit("ignored"))) }
         visit.handle(.active)
         visit.handle(.edit(.finish))
@@ -353,4 +366,241 @@ private func releaseOnFailure(_ screen: RemoteScreen) -> Task<Void, Error> {
     await run.value
     #expect(await server.closed == 1)
     #expect(await server.packets.isEmpty)
+}
+
+@MainActor
+private func waitForAdmission(_ visit: ControlAttempt) async throws {
+    let deadline = ContinuousClock.now + .seconds(5)
+    while visit.hasPendingInput {
+        try #require(ContinuousClock.now < deadline)
+        await Task.yield()
+    }
+}
+
+@MainActor
+@Test func prematureInputCannotDisableExit() async throws {
+    for cancel in [true, false] {
+        let server = Server()
+        let screen = RemoteScreen(link: server)
+        let run = Task { await screen.start() }
+        try #require(await screen.next() == .passwordRequired)
+        let fallback = releaseOnFailure(screen)
+        defer { fallback.cancel() }
+        let visit = ControlAttempt(screen: screen, viewport: fitted())
+        expectRedaction(screen)
+        let changed = Signal()
+        withObservationTracking {
+            _ = visit.lastInputMayNotHaveReachedMachine
+        } onChange: { changed.fire() }
+        visit.handle(.edit(.commit("x")))
+        try await waitForAdmission(visit)
+        #expect(changed.fired)
+        #expect(visit.lastInputMayNotHaveReachedMachine)
+        if cancel { visit.cancelSending() } else { visit.handle(.leave) }
+        #expect(await screen.next() == .closed(cancel ? .cancelled : .closedByOwner))
+        await run.value
+    }
+}
+
+@MainActor
+@Test func exitWithBlockedDictation() async throws {
+    for reason in [ScreenEnd.background, .closedByOwner, .routeLost, .cancelled] {
+        for blocked in [false, true] {
+            let server = Server()
+            let (screen, run) = try await attempt(server)
+            let fallback = releaseOnFailure(screen)
+            defer { fallback.cancel() }
+            let visit = ControlAttempt(screen: screen, viewport: fitted())
+            #expect(!visit.hasPendingInput && !visit.lastInputMayNotHaveReachedMachine)
+            visit.handle(.edit(.commit(String(repeating: "private", count: 100))))
+            if blocked { await server.waitForBlockedWriter() }
+            #expect(visit.hasPendingInput && !visit.lastInputMayNotHaveReachedMachine)
+            #expect(String(describing: visit) == "<redacted>")
+            #expect(String(reflecting: visit) == "<redacted>")
+            #expect(Mirror(reflecting: visit).children.isEmpty)
+            switch reason {
+            case .closedByOwner: visit.handle(.leave)
+            case .background: visit.handle(.background)
+            case .routeLost: await screen.linkLost(.routeLost)
+            default: visit.cancelSending()
+            }
+            #expect(await screen.next() == .closed(reason))
+            visit.handle(.closed)
+            await run.value
+            #expect(!visit.hasPendingInput && visit.lastInputMayNotHaveReachedMachine)
+            #expect(await server.closed == 1)
+            #expect(await server.packets.isEmpty)
+        }
+    }
+}
+
+private func expectRedaction(_ screen: RemoteScreen) {
+    var output = ""
+    dump(screen, to: &output)
+    let safe = output == "- <redacted> #0\n"
+    #expect(safe)
+    #expect(Mirror(reflecting: screen).children.isEmpty)
+    #expect(String(describing: screen) == "<redacted>")
+    #expect(String(reflecting: screen) == "<redacted>")
+}
+
+@MainActor
+@Test func admittedTextStillAtRisk() async throws {
+    let server = Server()
+    let (screen, run) = try await attempt(server)
+    let fallback = releaseOnFailure(screen)
+    defer { fallback.cancel() }
+    let visit = ControlAttempt(screen: screen, viewport: fitted())
+    visit.handle(.edit(.commit(String(repeating: "q", count: 100))))
+    await server.waitForBlockedWriter()
+    try await waitForAdmission(visit)
+    expectRedaction(screen)
+    visit.handle(.leave)
+    await run.value
+    #expect(visit.lastInputMayNotHaveReachedMachine)
+    #expect(await server.packets.isEmpty)
+}
+
+private final class Signal: Sendable {
+    private let value = Atomic<Bool>(false)
+    func fire() { value.store(true, ordering: .relaxed) }
+    var fired: Bool { value.load(ordering: .relaxed) }
+}
+
+@MainActor
+@Test func viewportNotifiesOnZoom() {
+    let visit = ControlAttempt(screen: RemoteScreen(link: Server()), viewport: fitted())
+    let scale = visit.viewport.scale
+    let change = Signal()
+    withObservationTracking {
+        _ = visit.viewport
+    } onChange: { change.fire() }
+    visit.handle(.zoom(by: 2))
+    #expect(visit.viewport.scale == scale * 2)
+    #expect(change.fired)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1))) func blockedKeyReleaseStillAtRisk() async throws {
+    let server = Server(blockAfter: 1)
+    let (screen, run) = try await attempt(server)
+    let visit = ControlAttempt(screen: screen, viewport: fitted())
+    visit.handle(.edit(.commit("a")))
+    await server.waitForBlockedWriter()
+    try await waitForAdmission(visit)
+    visit.handle(.leave)
+    await run.value
+    #expect(visit.lastInputMayNotHaveReachedMachine)
+    #expect(await server.packets == Array(textPackets("a").prefix(1)))
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1))) func writtenDragLeavesNoPendingTransition() async throws {
+    let server = Server()
+    let (screen, run) = try await attempt(server)
+    let visit = ControlAttempt(screen: screen, viewport: fitted(4, 3, 400, 300))
+    visit.handle(.down(1, start))
+    visit.handle(.move(1, finish))
+    await server.unblock()
+    await server.waitForPackets(2)
+    try await waitForAdmission(visit)
+    #expect(await server.packets == [[5, 1, 0, 0, 0, 1], [5, 1, 0, 3, 0, 1]])
+    visit.handle(.leave)
+    await run.value
+    #expect(!visit.lastInputMayNotHaveReachedMachine)
+}
+
+@MainActor
+@Test func pendingNotifiesBothEdges() async throws {
+    let server = Server()
+    let (screen, run) = try await attempt(server)
+    let fallback = releaseOnFailure(screen)
+    defer { fallback.cancel() }
+    let visit = ControlAttempt(screen: screen, viewport: fitted())
+    let rise = Signal(), fall = Signal()
+    withObservationTracking {
+        _ = visit.hasPendingInput
+    } onChange: { rise.fire() }
+    visit.handle(.edit(.commit(String(repeating: "a", count: 150))))
+    await server.waitForBlockedWriter()
+    #expect(rise.fired && visit.hasPendingInput)
+    withObservationTracking {
+        _ = visit.hasPendingInput
+    } onChange: { fall.fire() }
+    await server.unblock()
+    try await waitForAdmission(visit)
+    #expect(fall.fired && !visit.hasPendingInput)
+    visit.handle(.leave)
+    await run.value
+}
+
+// Hold the admission reply while the engine and the view keep making progress.
+@MainActor
+private final class HeldReply {
+    private let gate = AsyncStream<Void>.makeStream()
+    private(set) var result: Bool?
+
+    func control(_ screen: RemoteScreen) -> ControlAttempt {
+        ControlAttempt(screen: screen, viewport: fitted()) { batch, progress in
+            let accepted = await screen.admit(batch, tracking: progress)
+            self.result = accepted
+            for await _ in self.gate.stream {}
+            return accepted
+        }
+    }
+
+    func release() { gate.continuation.finish() }
+}
+
+@MainActor
+@Test func writtenBeforeAdmissionReply() async throws {
+    let server = Server(blockAfter: 2)
+    let (screen, run) = try await attempt(server)
+    let fallback = releaseOnFailure(screen)
+    defer { fallback.cancel() }
+    let reply = HeldReply()
+    defer { reply.release() }
+    let visit = reply.control(screen)
+    visit.handle(.edit(.commit("a")))
+    await server.waitForPackets(2)
+    // The writer cannot start another packet until both key writes have returned.
+    await screen.send(.pointer(x: 0, y: 0, buttons: 0))
+    await server.waitForBlockedWriter()
+    #expect(visit.hasPendingInput)
+    visit.handle(.leave)
+    await run.value
+    #expect(!visit.lastInputMayNotHaveReachedMachine)
+    #expect(await server.packets == textPackets("a"))
+}
+
+@MainActor
+@Test func rejectedTailNeverReachesMachine() async throws {
+    let server = Server()
+    let screen = RemoteScreen(link: server)
+    let run = Task { await screen.start() }
+    let fallback = releaseOnFailure(screen)
+    defer { fallback.cancel() }
+    try #require(await screen.next() == .passwordRequired)
+    let reply = HeldReply()
+    defer { reply.release() }
+    let visit = reply.control(screen)
+    visit.handle(.edit(.commit("x")))
+    while reply.result == nil {
+        try #require(await server.closed == 0)
+        await Task.yield()
+    }
+    try #require(reply.result == false)
+    visit.handle(.edit(.commit("y")))
+    reply.release()
+    try await waitForAdmission(visit)
+    var units: [UInt16] = [65]
+    await screen.submit(SecretBuffer(&units))
+    try #require(await screen.next() == .connected(width: 4, height: 3))
+    await server.unblock()
+    visit.handle(.edit(.commit("z")))
+    await server.waitForPackets(2)
+    visit.handle(.leave)
+    await run.value
+    #expect(await server.packets == textPackets("z"))
+    #expect(visit.lastInputMayNotHaveReachedMachine)
 }

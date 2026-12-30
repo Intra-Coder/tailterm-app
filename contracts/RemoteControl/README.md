@@ -25,14 +25,36 @@ consomem memória adicional proporcional à entrada pendente. Medir sob carga.
 Não misturar `ControlResult.send()` manual com esse emissor. A admissão não
 confirma que a Máquina recebeu o lote.
 
-Girar substitui só a vista. A cena mantém a tarefa de
-[`next()`](../RemoteScreen/README.md). Reusar o mesmo objeto e chamar `resize`, sem
+A cena observa `ControlAttempt` no ator principal com Observation.
+`hasPendingInput` cobre a fila local e o lote até a confirmação da admissão.
+Mostrar “Enviando…” só depois de 0,5 s de espera contínua. Cancelar o aviso
+e seu temporizador assim que a espera acabar, inclusive ao sair.
+
+`lastInputMayNotHaveReachedMachine` responde se parte da última entrada
+pode não ter chegado à Máquina. Uma recusa já o ativa, inclusive antes de
+conectar. Ao encerrar, inclui o restante local, lotes em admissão, transições
+na fila RFB e escritas ainda sem sucesso no enlace. Cada tecla (pressão e
+soltura), botão e passo da roda conta até a escrita concluir, mesmo que o
+emissor ainda não tenha retomado no ator principal. O contador não contém
+texto. A ausência dos avisos nunca significa “tudo enviado”.
+A escrita concluída não prova recepção ou execução pela Máquina.
+
+Ficam fora a senha, a composição local, controles sem tecla, movimentos que
+a fila pode combinar e posições inválidas depois da classificação pelo motor,
+pedidos de quadro e a soltura de limpeza gerada pela própria saída. Uma
+recusa não se apaga com outro lote. Ler o indicador ao tratar `closed` e
+antes de liberar a tentativa. Uma nova tentativa começa com ambos falsos.
+Seguir as [ações de fim](../RemoteScreen/README.md#ações-depois-de-closed).
+
+Rotação e janela dividida substituem só a vista. A cena mantém uma única tarefa
+de [`next()`](../RemoteScreen/README.md) até `closed`, inclusive com senha pendente,
+e é dona de `ControlAttempt` desde o primeiro quadro. Reusar o objeto e chamar `resize`, sem
 cancelar a tarefa nem repetir texto. Zoom, teclado, composição, perda de foco
 e cobertura da cena continuam locais enquanto a escrita aguarda. A soltura
 remota de uma interrupção segue em ordem assim que houver espaço.
 `leave` e `background` descartam o restante local, oferecem a última soltura
-sem esperar e mandam fechar. Não chamar também `cancelSending()`. Este é o
-cancelamento explícito da tentativa, inclusive durante a espera por vaga,
+sem esperar e mandam fechar. Não chamar também `cancelSending()`. Esse método
+cancela o emissor e a tentativa durante a espera por vaga,
 com fim `cancelled` sem Reconectar. Depois de `closed` descartar a tentativa.
 Não reproduzir nenhuma entrada na próxima.
 

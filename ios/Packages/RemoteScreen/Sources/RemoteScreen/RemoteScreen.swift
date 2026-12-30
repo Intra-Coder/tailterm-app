@@ -24,6 +24,7 @@ actor ScreenEngine {
 
     private struct Admission {
         var remaining: ArraySlice<RemoteInput>
+        let progress: InputProgress?
         let result: CheckedContinuation<Bool, Never>
     }
 
@@ -160,7 +161,7 @@ actor ScreenEngine {
 
     /// Admit one event's batch in arrival order. Success is not a write receipt.
     /// Cancelling a suspended producer ends the attempt rather than leaving half a gesture.
-    public func admit(_ batch: [RemoteInput], waitForSpace: Bool = true) async -> Bool {
+    public func admit(_ batch: [RemoteInput], waitForSpace: Bool = true, progress: InputProgress? = nil) async -> Bool {
         guard !ended, let dimensions else { return false }
         if !waitForSpace {
             // A final release may not wait behind a stalled writer or overtake another batch.
@@ -179,7 +180,7 @@ actor ScreenEngine {
         }
         return await withTaskCancellationHandler {
             await withCheckedContinuation { result in
-                admissions.append(Admission(remaining: batch[...], result: result))
+                admissions.append(Admission(remaining: batch[...], progress: progress, result: result))
                 if admissions.count == 1 {
                     resumeAdmissions()
                     wakeWriter()
@@ -199,7 +200,7 @@ actor ScreenEngine {
         }
         while !admissions.isEmpty {
             while let next = admissions[0].remaining.first {
-                guard inputs.offer(next, within: dimensions) else { return }
+                guard inputs.offer(next, within: dimensions, progress: admissions[0].progress) else { return }
                 admissions[0].remaining.removeFirst()
             }
             admissions.removeFirst().result.resume(returning: true)
@@ -214,10 +215,11 @@ actor ScreenEngine {
         defer { writer = nil }
         do {
             while !ended {
-                guard let bytes = request ?? inputs.pop() else { return }
+                guard let packet = request.map({ (bytes: $0, progress: nil as InputProgress?) }) ?? inputs.pop() else { return }
                 request = nil
                 resumeAdmissions()
-                try await wire.link.write(bytes)
+                try await wire.link.write(packet.bytes)
+                packet.progress?.settled()
             }
         } catch {
             await finish(.dropped)

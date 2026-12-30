@@ -61,9 +61,11 @@ for manifest in "${manifests[@]}"; do
     fi
     # The public interface of PrivateRoute, checked against the modules just built.
     if [[ $name == RemoteScreen ]]; then
-      modules=$(swift build "${args[@]}" --show-bin-path)/Modules
-      timeout --kill-after=10 "$build_limit" bash contracts/PrivateRoute/check-client.sh "$modules" ||
+      if ! modules=$(timeout --kill-after=10 "$build_limit" swift build "${args[@]}" --show-bin-path); then
+        report "No folder of modules for the client check of PrivateRoute, or no answer in $build_limit"
+      elif ! timeout --kill-after=10 "$build_limit" bash contracts/PrivateRoute/check-client.sh "$modules/Modules"; then
         report "The client check of PrivateRoute failed"
+      fi
     fi
   fi
   echo "::endgroup::"

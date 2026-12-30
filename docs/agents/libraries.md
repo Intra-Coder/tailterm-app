@@ -129,7 +129,9 @@ that section against the new source.
   selection open, so call `clearSelection()` (`TerminalWithExtraKeys.kt`). Source:
   [SelectionManager.kt](https://github.com/connectbot/termlib/blob/0.5.2/lib/src/main/java/org/connectbot/terminal/SelectionManager.kt).
 - **Reconnect into the same emulator** must reset modes a dropped program left
-  on, without RIS (RIS drops scrollback): `CSI ?1047l`, `CSI !p`, `CSI ?1000l`
+  on. It first sends CAN to discard any pending control string without
+  processing its contents, then sends `CSI ?1047l`, `CSI !p` and `CSI ?1000l`
+  without clearing scrollback
   (`SessionViewModel.kt`). It also resets the cursor colour with OSC 112 and
   closes any open OSC 8 hyperlink span so new output does not inherit it.
   The alternate screen has no scrollback; primary
@@ -518,7 +520,7 @@ that section against the new source.
   `java.net`, `java.io`, `javax.crypto` and kotlinx-coroutines. No GPL/MPL/LGPL library (Vernacular,
   TigerVNC, sshlib-rfb, LibVNCServer, noVNC) is bundled or linked; the repository declares no
   license, so third-party copyleft code is not incorporated. Source decision and comparison:
-  spec  investigation report (section 6), RFC 6143 and Android `Cipher`.
+  RFC 6143 and Android `Cipher`.
 - **Pending device verification.** Tests here run against loopback fixtures with fixed DES
   vectors and synthetic RFB scripts; no real Machine, phone or Mac was contacted. Android's
   `DES/ECB/NoPadding` provider, Tailscale's VPN route/local-address check and macOS Screen Sharing

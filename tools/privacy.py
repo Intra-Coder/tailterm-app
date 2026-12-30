@@ -59,6 +59,16 @@ def exempt(kind,x,path,digest):
     if kind=='host':return x in {'sshcode.internal','android.internal','tailterm.local'}
     if kind=='dns':
         local={
+            'ios/UITests/HomonymUITests.swift':{'farol.tail1234','nas.tail1234','nas.tail5678'},
+            'ios/UITests/PreferenceFailureUITests.swift':{'123.exemplo','nas.tail1234','row-nas.tail1234'},
+            'ios/UITests/WorkspaceWindowUITests.swift':{'nas.tail1234','row-nas.tail1234'},
+            'ios/UITests/RemovalUITests.swift':{'mar.tail1234','nas.tail1234'},
+            'ios/AppTests/ConnectionGalleryTests.swift':{'nas.tail1234'},
+            'ios/AppTests/RecoveryScreenTests.swift':{'farol.tail1234','mar.tail1234','nas.tail1234','nas.tail5678'},
+            'ios/App/MachineServices.swift':set('casa_nova.tail1234 farol.tail1234 mar.tail1234 nas.tail1234 porto.tail1234'.split()),
+            'ios/Packages/Machines/Tests/MachinesTests/HomonymQuestionTests.swift':set('nas.tail1234 nas.tail5678 porto.tail1234 solo.tail1234 tail1234'.split()),
+            'ios/Packages/Machines/Tests/MachinesTests/MachineRemovalTests.swift':{'a.t','b.t','c.t'},
+            'ios/Packages/Machines/Tests/MachinesTests/MachineTextTests.swift':set('123.exemplo casa_nova.tail1234 cofre.tail1234 nas.tail1234 nas.tail5678 nas.tail_9 porto.tail1234 solo.tail1234 tail1234'.split()),
             'ios/AppTests/ListGalleryTests.swift':{'gaivota.exemplo'},
             'ios/Packages/Machines/Tests/MachinesTests/NamesTests.swift':{'nas.b.a','nas.b.d','nas.manual'},
             'ios/Packages/TailtermKit/Tests/DirectoryTests/IdentityTests.swift':set('bare.lab blank.lab key.lab noos.lab null.lab number.lab space.lab strange.lab twice.lab u200bdesk.lab'.split()),
@@ -73,13 +83,22 @@ def exempt(kind,x,path,digest):
         if x=='1.8.'+'4.7' and digest in {'5590990c82e097397517f275f430af4546e1c45cff408bde4255dad142479dcb','a0bf60ef0f83c5ed4d7a75d45838548b1f6873372dfac88f71804491898d138f'}:return True
         if a.version==6 and a.packed[11:13]==b'\xff\xfe':return False
         if a.version==6 and a in tail6:return int(a) in samples6
-        if a.version==4 and a in network:return x in examples
+        if a.version==4 and a in network:
+            suffix={
+                'ios/UITests/HomonymUITests.swift':4,
+                'ios/Packages/Machines/Tests/MachinesTests/HomonymQuestionTests.swift':6,
+                'ios/Packages/Access/Tests/AccessTests/LifetimeTests.swift':97,
+            }.get(path)
+            return x in examples or (suffix is not None and x=='100.64.0.'+str(suffix))
         if x in ('100.63.255.255','100.128.0.0','100.128.0.1') and path.endswith(('AddressTests.swift','ManualTests.swift','tools/privacy.py')):return True
         return not a.is_global or a.is_multicast or (a.version==6 and a not in ipaddress.ip_network((1<<125,3)))
     if kind=='conversation':return bool(re.fullmatch(r'([1-4])\1{7}-\1{4}-4\1{3}-8\1{3}-\1{12}|00000000-0000-0000-0000-000000000001',x))
     if kind=='key' and digest=='2075449d3489f40c97bfe6098a8783d93d8b2aa81761b2b96c13056774297793':return True
     if kind=='key':return x in {'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f'.lower(),'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIReinstalledKeyReinstalledKeyReinstalledKe'.lower()}
     if kind=='phone':
+        # The terminal parser test deliberately rejects this zero-padded number.
+        if (path=='ios/Packages/Shell/Tests/ShellTests/ReplyTests.swift' and x=='0'*12+'25'
+                and digest=='484f68c30d00d42c7d54c0316f86bd4c49e72419154a46d5b86c56304b3ff706'):return True
         if digest in licenses:return True
         if path.endswith('/sftp.go') and x=='176'+'0'*7:return True
         if digest in {'5590990c82e097397517f275f430af4546e1c45cff408bde4255dad142479dcb','a0bf60ef0f83c5ed4d7a75d45838548b1f6873372dfac88f71804491898d138f'}:return True

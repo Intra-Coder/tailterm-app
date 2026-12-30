@@ -22,6 +22,7 @@ extension TrustStore {
     struct Inspection: Equatable {
         let trust: TrustContainer
         let damage: MachineRegistrations.Damage?
+        let question: ResetQuestion?
 
         var scope: ResetScope? {
             if damage != nil { return .trustAndRegistrations }
@@ -36,7 +37,12 @@ extension TrustStore {
                 do { try storage.discardOrphan() }
                 catch { orphanFailure = true; throw TrustError.unavailableNow }
             }
-            return Inspection(trust: trust, damage: ledger.damage)
+            let scope: ResetScope? = ledger.damage != nil ? .trustAndRegistrations : (trust.state == .corrupt ? .trust : nil)
+            let question = scope.map {
+                ResetQuestion(scope: $0, manual: manual.condition,
+                              drafts: (storage as? any DraftStatusProviding)?.draftStatus ?? .intact)
+            }
+            return Inspection(trust: trust, damage: ledger.damage, question: question)
         } catch TrustError.orphanKey { orphanFailure = true; throw .unavailableNow }
         catch { throw .unavailableNow }
     }
@@ -70,9 +76,10 @@ extension TrustStore {
     }
 
     /// The composition forwards protected-data and storage change events.
-    public func protectedDataDidChange(retry: Bool = false) {
-        do { _ = announce(try inspect(retry: retry).scope.map(RecoveryProblem.damaged)) }
-        catch { _ = announce(readProblem) }
+    @discardableResult
+    public func protectedDataDidChange(retry: Bool = false) -> RecoveryStatus {
+        do { return announce(try inspect(retry: retry).scope.map(RecoveryProblem.damaged)) }
+        catch { return announce(readProblem) }
     }
 
     public func recoveryStates() -> AsyncStream<RecoveryStatus> {
@@ -88,7 +95,8 @@ extension TrustStore {
 
     /// nil means unknown. Only a successfully read ledger may report no registrations.
     public func currentEpochs() -> [MachineID: MachineEpoch]? {
-        try? registrations.epochs()
+        guard (try? settlement.finish()) != nil else { return nil }
+        return try? registrations.read().epochs
     }
 
     public func isCurrent(_ epoch: MachineEpoch, for machine: MachineID) -> Bool? {
@@ -116,14 +124,14 @@ extension TrustStore {
     }
 
     public func requestReset(
-        scene: UUID, ask: @Sendable (ResetScope) async -> Bool
+        scene: UUID, ask: @Sendable (ResetQuestion) async -> Bool
     ) async throws(TrustError) -> ResetConsent {
         try active(scene)
         defer { _ = recoveryStatus() }
         let before = try inspect()
-        guard let scope = before.scope else { throw .stale }
+        guard let question = before.question else { throw .stale }
         let revision = generation
-        guard await ask(scope) else { throw .declined }
+        guard await ask(question) else { throw .declined }
         try active(scene)
         guard generation == revision, try inspect() == before else { throw .stale }
         return ResetConsent(id: issue(.reset(revision, before), scene: scene))
@@ -135,6 +143,8 @@ extension TrustStore {
     public func reset(_ consent: ResetConsent) throws(TrustError) -> ResetScope {
         guard case .reset(let revision, let approved) = try consume(consent.id), revision == generation,
               let scope = approved.scope else { throw .stale }
+        // The new epochs would hide a replacement whose Options still have to start over.
+        if scope == .trustAndRegistrations { try settlement.finishOptions() }
         defer { if pendingWrite == nil && !registrationBarrier { _ = recoveryStatus() } }
         try registrations.locked { (ledger, file) throws(TrustError) in
             guard try inspect(ledger) == approved else { throw .stale }
@@ -152,6 +162,10 @@ extension TrustStore {
                     try checkpoint(.afterCopy)
                 }
                 try cache.clear()
+                if scope == .trust, case .valid(var kept) = ledger, kept.machines.values.contains(where: { $0.node != nil }) {
+                    kept.forgetNodes(Array(kept.machines.keys))
+                    try file.save(JSONEncoder().encode(kept))
+                }
                 try checkpoint(.beforeTrust)
                 try save(TrustSnapshot(), changed: [], release: needsRefresh, clearAutomatic: Set(failedAutomatic.keys))
                 needsRefresh.removeAll()
@@ -159,6 +173,7 @@ extension TrustStore {
                 try checkpoint(.afterTrust)
                 if scope == .trustAndRegistrations {
                     try checkpoint(.beforeSwap)
+                    registrations.turn(nil)
                     do {
                         if case .unreadable = approved.damage, let folder = file as? RegistrationFolder {
                             try folder.recoverUnreadable()
@@ -174,6 +189,7 @@ extension TrustStore {
                     try? checkpoint(.afterSwap)
                 }
             } catch TrustError.published { throw .published }
+            catch TrustError.stale { throw .stale }
             catch { throw .writeFailed }
         }
         return scope

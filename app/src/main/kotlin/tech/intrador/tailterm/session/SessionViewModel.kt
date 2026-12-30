@@ -244,6 +244,7 @@ class SessionViewModel @JvmOverloads constructor(
  * Session writes to the same emulator. Not a full reset (RIS), which would erase the primary
  * screen and its scrollback. The cursor stays where it is.
  *
+ * - `CAN` cancels any incomplete control string without delivering its payload.
  * - `CSI ? 1047 l` leaves the alternate screen for the primary one, which keeps scrollback.
  * - `CSI ! p` (DECSTR, soft reset) clears cursor-key and keypad application modes, bracketed
  *   paste, focus reporting, origin and insert modes, the scroll region and margins, and character
@@ -252,4 +253,4 @@ class SessionViewModel @JvmOverloads constructor(
  * - `OSC 112 BEL` restores the default cursor colour.
  * - `OSC 8 ; ; BEL` ends any hyperlink span the earlier Session left active.
  */
-private val RESET_MODES_FOR_NEW_SESSION = "\u001b[?1047l\u001b[!p\u001b[?1000l\u001b]112\u0007\u001b]8;;\u0007".toByteArray()
+private val RESET_MODES_FOR_NEW_SESSION = "\u0018\u001b[?1047l\u001b[!p\u001b[?1000l\u001b]112\u0007\u001b]8;;\u0007".toByteArray()

@@ -14,9 +14,12 @@ actor Questions {
     struct Waiter {
         let ui: any AccessUI
         let attempt: AttemptID
+        /// Whether something already ended this attempt. Never waits.
+        let over: @Sendable () -> Bool
         /// Told which window asks. Returns at once, whatever its own window does.
         let elsewhere: @Sendable (UUID) -> Void
-        let answer = Promise<Bool>()
+        /// nil when the attempt was over before its answer.
+        let answer = Promise<Bool?>()
     }
 
     private struct Question {
@@ -27,16 +30,17 @@ actor Questions {
     private var questions: [ID: Question] = [:]
     nonisolated let seeds = SeedQuestions()
 
-    /// nil if this caller was cancelled.
-    func ask(_ id: ID, ui: any AccessUI, attempt: AttemptID, elsewhere: @escaping @Sendable (UUID) -> Void) async -> Bool? {
-        let waiter = Waiter(ui: ui, attempt: attempt, elsewhere: elsewhere)
+    /// nil if this caller was cancelled or is over.
+    func ask(_ id: ID, ui: any AccessUI, attempt: AttemptID, over: @escaping @Sendable () -> Bool,
+             elsewhere: @escaping @Sendable (UUID) -> Void) async -> Bool? {
+        let waiter = Waiter(ui: ui, attempt: attempt, over: over, elsewhere: elsewhere)
         questions[id, default: Question(waiters: [])].waiters.append(waiter)
         if let asked = questions[id]?.waiters.first, asked.attempt != attempt {
             elsewhere(asked.ui.scene)
         } else {
             present(id)
         }
-        let answer = await waiter.answer.value()
+        let answer = await waiter.answer.value() ?? nil
         if answer == nil { leave(id, attempt) }
         return answer
     }
@@ -45,14 +49,18 @@ actor Questions {
         guard let waiters = questions[id]?.waiters, let first = waiters.first else { return }
         for waiter in waiters.dropFirst() { waiter.elsewhere(first.ui.scene) }
         questions[id]?.asking = Task {
+            // Nobody is asked for an attempt that is over: it leaves, and the next window is asked.
+            guard !first.over() else { return _ = first.answer.resolve(nil) }
             let trusted = await first.ui.confirm(id.key.display, for: id.machine, attempt: first.attempt)
             self.decide(id, trusted, by: first.attempt)
         }
     }
 
-    private func decide(_ id: ID, _ trusted: Bool, by attempt: AttemptID) {
+    func decide(_ id: ID, _ trusted: Bool, by attempt: AttemptID) {
         // The answer of a window that already left belongs to nobody.
-        guard questions[id]?.waiters.first?.attempt == attempt else { return }
+        guard let first = questions[id]?.waiters.first, first.attempt == attempt else { return }
+        // Nor does the one of an attempt that ended meanwhile.
+        if first.over() { return _ = first.answer.resolve(nil) }
         for waiter in questions.removeValue(forKey: id)?.waiters ?? [] { waiter.answer.resolve(trusted) }
     }
 
@@ -67,7 +75,8 @@ actor Questions {
 }
 
 /// The first Seed's question lives in Machines, which takes every end without a tap for a refusal.
-/// A drop is not one: this remembers it, so that the next question needs no new request.
+/// A drop is not one, nor is any end before the window was asked: this remembers it, so that the next
+/// question needs no new request.
 final class SeedQuestions: Sendable {
     private let last = Mutex<(attempt: AttemptID?, dropped: Bool)>((nil, false))
 

@@ -91,6 +91,24 @@ final class BridgeTests: XCTestCase {
         }
     }
 
+    /// Access looks for the end of the connection from a task while the question is open.
+    func testATaskMayProbeUntilTheKeyIsAccepted() async throws {
+        let (connection, question) = try await alone {
+            let connection = try Self.open("aurora")
+            try connection.connect()
+            try connection.login(user: "demo")
+            guard case .hostKey(_, let question, _) = connection.next() else { throw Unexpected.event }
+            return (connection, question)
+        }
+        Self.assertThrows(.wrongState) { try connection.probe() }
+        try await alone {
+            try connection.answer(question, trusted: true)
+            XCTAssertEqual(connection.next(), .loggedIn)
+            try connection.probe()
+            connection.close()
+        }
+    }
+
     func testRefusedIdentityEndsBeforeLogin() async throws {
         try await alone {
             Self.assertEnds(try Self.start("aurora", trusted: false), .hostKeyRefused)

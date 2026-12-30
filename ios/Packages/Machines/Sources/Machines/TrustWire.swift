@@ -5,9 +5,8 @@ import Directory
 /// No trust-bearing type gains Decodable or an externally usable initializer.
 struct TrustWire: Codable {
     struct Row: Codable {
-        let name: String
+        let dns: String
         let os: String?
-        let dns: String?
         let addresses: [String]
         let online: Bool
         let user: String
@@ -20,6 +19,12 @@ struct TrustWire: Codable {
         let automatic: String?
     }
     enum Alert: Codable { case conflict(String), replacement(String), corrected(String), unreadable(String) }
+    struct Answer: Codable {
+        let seed: String
+        let date: Date
+        let reported: [String]
+        let informed: [String]
+    }
     let version: Int
     let rows: [Row]
     let seed: String?
@@ -27,11 +32,15 @@ struct TrustWire: Codable {
     let pins: [String: [Pin]]
     let alerts: [String: Alert]
     let malformed: [String]
+    let links: [String: String]
+    let successions: [String: Succession]
+    let cited: [String]
+    let confirmed: Answer?
 
     init(_ snapshot: TrustSnapshot) {
         version = 1
         rows = snapshot.machines.map {
-            Row(name: $0.name, os: $0.os?.rawValue, dns: $0.magicDNSName, addresses: $0.tailnetAddresses,
+            Row(dns: $0.id?.name ?? "", os: $0.os?.rawValue, addresses: $0.tailnetAddresses,
                 online: $0.status == .online, user: $0.defaultLoginUser)
         }
         seed = snapshot.source?.seed
@@ -52,6 +61,13 @@ struct TrustWire: Codable {
             return (machine.name, wire)
         })
         malformed = snapshot.malformed.map(\.name).sorted()
+        links = Dictionary(uniqueKeysWithValues: snapshot.links.map { ($0.name, $1.name) })
+        successions = Dictionary(uniqueKeysWithValues: snapshot.successions.map { ($0.name, $1) })
+        cited = snapshot.cited.map(\.name).sorted()
+        confirmed = snapshot.confirmed.map {
+            Answer(seed: $0.source.seed, date: $0.source.answeredAt, reported: $0.reported.map(\.name).sorted(),
+                   informed: $0.informed.map(\.name).sorted())
+        }
     }
 
     private func id(_ value: String) throws -> MachineID {
@@ -62,10 +78,7 @@ struct TrustWire: Codable {
     func restore() throws -> TrustSnapshot {
         guard version == 1, (seed == nil) == (date == nil) else { throw TrustError.corrupt }
         var result = TrustSnapshot()
-        result.machines = try rows.map { row in
-            _ = try id(row.name)
-            return try Machine(restoring: row)
-        }
+        result.machines = try rows.map { try Machine(restoring: $0, id: id($0.dns)) }
         if let seed, let date {
             result.source = MachineSource(seed: try id(seed).name, answeredAt: date)
         }
@@ -88,6 +101,17 @@ struct TrustWire: Codable {
             }
         }
         result.malformed = try Set(malformed.map(id))
+        for (short, full) in links {
+            let (short, full) = try (id(short), id(full))
+            guard short.isShortName, full.isFullName else { throw TrustError.corrupt }
+            result.links[short] = full
+        }
+        for (name, change) in successions { result.successions[try id(name)] = change }
+        result.cited = try Set(cited.map(id))
+        result.confirmed = try confirmed.map {
+            ConfirmedAnswer(source: MachineSource(seed: try id($0.seed).name, answeredAt: $0.date),
+                            reported: try Set($0.reported.map(id)), informed: try Set($0.informed.map(id)))
+        }
         return result
     }
 }
@@ -101,34 +125,15 @@ extension TrustSnapshot {
 }
 
 extension Machine {
-    init(restoring row: TrustWire.Row) throws {
-        guard let raw = row.os, let platform = Directory.Machine.OS(rawValue: raw) else { throw TrustError.corrupt }
-        name = row.name
+    init(restoring row: TrustWire.Row, id: MachineID) throws {
+        guard id.isFullName, let raw = row.os, let platform = Directory.Machine.OS(rawValue: raw) else { throw TrustError.corrupt }
+        self.id = id
+        problem = nil
+        name = id.label
         os = platform
-        magicDNSName = row.dns
+        magicDNSName = id.name
         tailnetAddresses = row.addresses
         status = row.online ? .online : .offline
         defaultLoginUser = row.user
-    }
-}
-
-// Cache entries carry no authority. The trust codec remains internal.
-extension MachineCache: Codable {
-    private struct Entry: Codable {
-        let rows: [TrustWire.Row]
-        let seed: String?
-        let date: Date?
-    }
-    public init(from decoder: any Decoder) throws {
-        let entry = try Entry(from: decoder)
-        guard (entry.seed == nil) == (entry.date == nil) else { throw StorageFailure.load }
-        var source: MachineSource?
-        if let seed = entry.seed, let date = entry.date { source = MachineSource(seed: seed, answeredAt: date) }
-        self.init(machines: try entry.rows.map(Machine.init(restoring:)), source: source)
-    }
-    public func encode(to encoder: any Encoder) throws {
-        var snapshot = TrustSnapshot()
-        snapshot.machines = machines
-        try Entry(rows: TrustWire(snapshot).rows, seed: source?.seed, date: source?.answeredAt).encode(to: encoder)
     }
 }

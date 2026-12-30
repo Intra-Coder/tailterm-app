@@ -1,6 +1,8 @@
 @testable import Access
 import AccessTesting
-import Machines
+@testable import Directory
+import Foundation
+@testable import Machines
 import Testing
 
 @Suite(.timeLimit(.minutes(1))) struct AddressTests {
@@ -11,7 +13,7 @@ import Testing
         world.resolver["desk"] = ["192.0.2.8", "100.128.0.1", "100.63.255.255", "fd7a:115c:a1e1::1", "10.0.0.1"] + two
         world.transport.script.dial = { _ in .fails }
         #expect(await world.cause() == .unreachable)
-        #expect(world.resolver.calls == ["desk"])
+        #expect(world.resolver.calls == [World.desk.name])
         #expect(world.transport.connections.map(\.address) == two)
         #expect(world.transport.connections.allSatisfy { $0.loginUsers.isEmpty })
     }
@@ -106,5 +108,38 @@ import Testing
         world.clock.advance(.seconds(60))
         tap.answer.resolve(true)
         #expect(await asked.value == nil)
+    }
+
+    /// Two Machines named nas, each in its tailnet. The device completes the short name as the wrong one.
+    @Test func theFullNameIsDialledOnceItIsKnown() async throws {
+        let one = "100.64.0.21", two = "100.64.0.22"
+        func world() -> World {
+            let world = World()
+            world.resolver["nas.one.ts.net"] = [one]
+            world.resolver["nas.two.ts.net"] = [two]
+            world.keys.withLock { $0[one] = FakeKey.a; $0[two] = FakeKey.c }
+            return world
+        }
+        let world = world()
+        for (row, address) in [("nas.one.ts.net", one), ("nas.two.ts.net", two)] {
+            var typed = Machine(manual: MachineID(row)!)
+            typed.mark = world.row(MachineID(row)!).mark
+            let target = try #require(Target(typed))
+            await (try world.access.connect(target, purpose: .session, ui: TestUI())).close()
+            #expect(world.resolver.calls.last == row && world.last.address == address)
+        }
+        // A Seed typed by its short name, before and after another one ties it to its full name.
+        world.resolver.short("nas", [one])
+        world.answers([:], from: "nas.one.ts.net")
+        _ = try await world.access.status(Seed(name: "nas"), retry: true, ui: TestUI())
+        #expect(world.resolver.calls.last == "nas")
+        try await world.ask("other")
+        let open = try await world.trust.begin(for: World.other, scene: UUID())
+        try await world.trust.confirmSeed(world.trust.requestSeedConfirmation(open, key: FakeKey.c) { _ in true })
+        world.answers(["nas.one.ts.net": [FakeKey.a], "nas.two.ts.net": [FakeKey.c]], from: "other")
+        try await world.ask("other")
+        world.resolver.short("nas", [two])
+        _ = try await world.access.status(Seed(name: "nas"), retry: false, ui: TestUI())
+        #expect(world.resolver.calls.last == "nas.one.ts.net" && world.last.address == one)
     }
 }

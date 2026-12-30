@@ -110,7 +110,7 @@ struct ResetPersistenceTests {
             #expect(try Data(contentsOf: root.appendingPathComponent("registrations/epochs")) == Data([13]))
             #expect(await store.recoveryStatus().problem == .damaged(.trustAndRegistrations))
             await #expect(throws: TrustError.corrupt) { try await store.open(desk) }
-            try await store.reset(store.requestReset(scene: UUID()) { $0 == .trustAndRegistrations })
+            try await store.reset(store.requestReset(scene: UUID()) { $0.scope == .trustAndRegistrations })
         }
         #expect(await store.recoveryStatus().problem == nil)
         #expect(await store.currentEpochs() == [:])
@@ -123,7 +123,7 @@ struct ResetPersistenceTests {
         defer { try? FileManager.default.removeItem(at: root) }
         try damage(root)
         let store = fixture(root, stop: step)
-        let consent = try await store.requestReset(scene: UUID()) { $0 == .trustAndRegistrations }
+        let consent = try await store.requestReset(scene: UUID()) { $0.scope == .trustAndRegistrations }
         if step == .afterSwap {
             try await store.reset(consent)
         } else {

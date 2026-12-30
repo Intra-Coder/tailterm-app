@@ -1,5 +1,6 @@
 import Access
 import Foundation
+import KeySettings
 import Machines
 import TransportBridge
 
@@ -58,6 +59,11 @@ struct MachineServices: Sendable {
         let (sample, query, access) = reach(composition, trust: trust)
         let files = composition.files
         let list = await MachineList.shared(stores: files.machines(trust: trust), query: query)
+        #if DEBUG
+        if sample && composition.arguments.contains("-sample-removal") {
+            await RemovalSample.prepare(composition.arguments, files: files, trust: trust, list: list)
+        }
+        #endif
         return MachineServices(list: list, files: files, trust: trust, keys: KeyPreferences(files: files), sample: sample,
                                fictional: composition.example != nil,
                                workspaceExample: composition.arguments.contains("-sample-workspace"),
@@ -67,17 +73,32 @@ struct MachineServices: Sendable {
     #if DEBUG
     // Act as a second window between opening the editor and committing the draft.
     func simulateConcurrentSave(_ file: PreferenceFiles.File) async throws {
-        guard sample, ProcessInfo.processInfo.arguments.contains("-sample-repair-race") else { return }
+        let arguments = ProcessInfo.processInfo.arguments
+        if sample, arguments.contains("-sample-rejected-save") { throw StorageFailure.save }
+        if sample, file == .options { try await RemovalSample.race(arguments, files: files, list: list) }
+        guard sample, arguments.contains("-sample-repair-race") else { return }
         switch file {
         case .seeds:
             try files.write(Data(#"["brisa"]"#.utf8), to: .seeds)
         case .options:
-            try files.write(Data(#"{"barco":{"user":"marujo","tmux":false}}"#.utf8), to: .options)
+            try files.write(Data(#"{"barco.exemplo.ts.net":{"user":"marujo","tmux":false}}"#.utf8), to: .options)
         case .keys:
             let current = try await keys.load()
             try await keys.save(current.editor.saved.encoded, physical: true, replacing: current)
         default: break
         }
+    }
+
+    /// Another window takes the Machine out while the sheet of Remover is open here.
+    func simulateMachineTakenOut() async {
+        guard sample else { return }
+        await RemovalSample.takeOut(ProcessInfo.processInfo.arguments, list: list)
+    }
+
+    /// The same for the added Machines, after the owner agreed to replace the list.
+    func simulateConcurrentAdd() async {
+        guard sample, ProcessInfo.processInfo.arguments.contains("-sample-repair-race") else { return }
+        try? await list.addManual("brisa") { _ in true }
     }
     #endif
 
@@ -94,6 +115,76 @@ struct MachineServices: Sendable {
 }
 
 #if DEBUG
+/// Machines typed by hand in each situation that Remover tells apart: one that the last search left
+/// out, one that it names, one that it names without an identity, a short name and the only Seed.
+enum RemovalSample {
+    private static let gone = "nas.tail1234.ts.net", kept = "farol.tail1234.ts.net", closed = "mar.tail1234.ts.net"
+    private static let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f"
+    private static let hasReturned = LockedFlag(false)
+
+    static var answer: String { answer(with: hasReturned.value) }
+
+    private static func answer(with returned: Bool) -> String {
+        let peers = ((returned ? [gone] : []) + [kept, closed]).enumerated().map { index, name in
+            #""\#(index)":{"DNSName":"\#(name).","OS":"linux","Online":true,"TailscaleIPs":["100.64.0.\#(index + 41)"],"sshHostKeys":[\#(name == closed ? "" : "\"\(key)\"")]}"#
+        }
+        return #"{"Self":{},"Peer":{\#(peers.joined(separator: ","))}}"#
+    }
+
+    static func prepare(_ args: Set<String>, files: PreferenceFiles, trust: TrustStore, list: MachineList) async {
+        let long = "longa." + [63, 63, 63, 48].map { String(repeating: "abcdefghi", count: 8).prefix($0) }.joined(separator: ".") + ".ts.net"
+        for name in [gone, kept, closed, "nas", "atlas"] + (args.contains("-sample-removal-long") ? [long] : []) {
+            try? await list.addManual(name)
+        }
+        // Options for the long name too: the sheet then has something to lose, and lists it.
+        let edited = [gone] + (args.contains("-sample-removal-long") ? [long] : [])
+        let saved = edited.map { #""\#($0)":{"user":"marujo","tmux":false}"# }.joined(separator: ",")
+        try? files.write(Data("{\(saved)}".utf8), to: .options)
+        await publish(answer(with: true), trust)
+        await publish(answer(with: false), trust)
+        guard args.contains("-sample-removal-returns") else { return }
+        Task {
+            // Long enough for the test to open the question.
+            try? await Task.sleep(for: .seconds(30))
+            hasReturned.value = true
+            await publish(answer, trust)
+            await list.refresh()
+        }
+    }
+
+    /// Another window removes the Machine while its Options are open here: before the save, or only
+    /// after the first alert, which other Options caused.
+    static func race(_ args: [String], files: PreferenceFiles, list: MachineList) async throws {
+        guard let id = MachineID(gone) else { return }
+        if args.contains("-sample-removed-race") { return try await list.remove(list.removal(of: id)) { _, _ in } }
+        guard args.contains("-sample-removed-later") else { return }
+        try files.write(Data(#"{"\#(gone)":{"user":"outra","tmux":false}}"#.utf8), to: .options)
+        Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            try? await list.remove(list.removal(of: id)) { _, _ in }
+        }
+    }
+
+    /// `-sample-taken-removed` really removes it. `-sample-taken-unmarked` only takes the manual entry.
+    static func takeOut(_ args: [String], list: MachineList) async {
+        let removes = args.contains("-sample-taken-removed")
+        guard removes || args.contains("-sample-taken-unmarked"), let id = MachineID(gone) else { return }
+        // Long enough for the test to see the question, also on a slow Mac.
+        try? await Task.sleep(for: .seconds(6))
+        guard let shown = try? await list.removal(of: id) else { return }
+        if removes { try? await list.remove(shown) { _, _ in } } else { try? await list.removeManualMark(shown) }
+    }
+
+    /// What a confirmed Seed would have answered.
+    private static func publish(_ json: String, _ trust: TrustStore) async {
+        guard let seed = MachineID("atlas"), let key = HostKeyBlob(openSSH: key),
+              let attempt = try? await trust.begin(for: seed, scene: UUID()),
+              let ticket = try? await trust.verifySeed(attempt, key: key, ask: { _ in true }),
+              let candidate = try? await DiscoveryCandidate(json, from: seed, ticket: ticket) else { return }
+        try? await trust.commit(candidate, ticket: ticket)
+    }
+}
+
 private enum SampleMachines {
     static func query(_ args: Set<String>) -> MachineList.Query {
         { _ in
@@ -101,9 +192,9 @@ private enum SampleMachines {
             if args.contains("-sample-failure") { return nil }
             if args.contains("-sample-loading") { try await Task.sleep(for: .seconds(60)) }
             if args.contains("-sample-empty") { return #"{"Self":{}}"# }
-            if args.contains("-sample-rejected-key") {
-                return #"{"Self":{"OS":"linux","DNSName":"bad_name.exemplo.ts.net."}}"#
-            }
+            if args.contains("-sample-removal") { return RemovalSample.answer }
+            if args.contains("-sample-homonyms") { return homonyms }
+            if args.contains("-sample-invalid") { return invalid(nameless: args.contains("-sample-nameless") ? 2 : 1) }
             let names = ["oficina", "estudio", "barco", "casa", "foco", "lago", "luz", "norte", "sol", "azul"]
             var peers = [String: [String: Any]]()
             for (index, name) in names.enumerated() {
@@ -117,6 +208,27 @@ private enum SampleMachines {
             let data = try JSONSerialization.data(withJSONObject: ["Self": [:], "Peer": peers])
             return String(decoding: data, as: UTF8.self)
         }
+    }
+
+    /// One Machine that works, one with an invalid name, one reported twice and some without a name.
+    private static func invalid(nameless: Int) -> String {
+        let names = ["farol.tail1234.ts.net", "casa_nova.tail1234.ts.net", "porto.tail1234.ts.net", "porto.tail1234.ts.net"]
+            + Array(repeating: "", count: nameless)
+        let peers = names.enumerated().map { index, name in
+            #""\#(index)":{"DNSName":"\#(name)","OS":"linux","Online":\#(index != 2),"sshHostKeys":["example"]}"#
+        }
+        return #"{"Self":{},"Peer":{\#(peers.joined(separator: ","))}}"#
+    }
+
+    /// Three Machines with one short name. The last has 253 letters, the most that DNS allows.
+    private static var homonyms: String {
+        let long = [63, 63, 63, 50].map { String(repeating: "abcdefghi", count: 8).prefix($0) }.joined(separator: ".")
+        let names = ["nas.tail1234", "nas.tail5678", "nas." + long, "farol.tail1234", "mar.tail1234", "sol.tail1234",
+                     "lua.tail1234", "rio.tail1234", "vento.tail1234"]
+        let peers = names.enumerated().map { index, name in
+            #""\#(index)":{"DNSName":"\#(name).ts.net.","OS":"linux","Online":\#(index != 1),"TailscaleIPs":["100.64.0.\#(index + 1)"],"sshHostKeys":["example"]}"#
+        }
+        return #"{"Self":{},"Peer":{\#(peers.joined(separator: ","))}}"#
     }
 }
 #endif

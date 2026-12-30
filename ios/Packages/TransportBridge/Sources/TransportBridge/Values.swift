@@ -1,5 +1,6 @@
 import Access
 import Foundation
+import Synchronization
 
 // The generated classes carry text and flags. These functions give them their Swift form and
 // reject what the contract does not have. They touch no generated class, so Linux tests them.
@@ -53,4 +54,19 @@ enum Blocking {
     static func check(_ call: StaticString = #function) {
         assert(allowed, "\(call) blocks its thread")
     }
+}
+
+/// A probe uses the network only after the login, which cannot end before the yes to the key. Until
+/// that yes it tells the state of the connection and returns at once, so any thread may call it.
+final class ProbeRule: Sendable {
+    private let accepted = Atomic(false)
+
+    /// Before the answer leaves.
+    func answer(_ trusted: Bool) {
+        if trusted { accepted.store(true, ordering: .sequentiallyConsistent) }
+    }
+
+    var allowed: Bool { !accepted.load(ordering: .sequentiallyConsistent) || Blocking.allowed }
+
+    func check() { assert(allowed, "probe() blocks its thread after the login") }
 }

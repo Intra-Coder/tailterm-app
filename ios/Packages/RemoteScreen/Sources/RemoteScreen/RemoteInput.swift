@@ -1,3 +1,5 @@
+import Synchronization
+
 public enum RemoteInput: Sendable, Equatable {
     case pointer(x: Int, y: Int, buttons: UInt8)
     case key(keysym: UInt32, pressed: Bool)
@@ -14,22 +16,41 @@ public enum RemoteInput: Sendable, Equatable {
     }
 }
 
+/// One counter per control attempt. Motion can be coalesced, transitions cannot.
+@_spi(Control)
+public final class InputProgress: Sendable {
+    private let outstanding = Atomic<Int>(0)
+    public init() {}
+
+    public func expectInputs(_ count: Int) {
+        outstanding.wrappingAdd(count, ordering: .relaxed)
+    }
+
+    func settled() {
+        outstanding.wrappingSubtract(1, ordering: .relaxed)
+    }
+
+    public var hasUnwrittenTransitions: Bool { outstanding.load(ordering: .relaxed) != 0 }
+}
+
 struct InputQueue {
     private struct Entry {
         let input: RemoteInput
         let motion: Bool
+        let progress: InputProgress?
     }
 
     private var entries: [Entry] = []
     private var mask: UInt8 = 0
 
-    mutating func enqueue(_ input: RemoteInput, within size: Dimensions) throws {
+    mutating func enqueue(_ input: RemoteInput, within size: Dimensions, progress: InputProgress? = nil) throws {
         if case let .pointer(x, y, buttons) = input {
-            guard size.contains(x: x, y: y) else { return }
+            guard size.contains(x: x, y: y) else { progress?.settled(); return }
             if mask == buttons {
+                progress?.settled()
                 // A transition is never a motion, even if the next mask matches.
                 if entries.last?.motion == true { entries.removeLast() }
-                if entries.count < 256 { entries.append(Entry(input: input, motion: true)) }
+                if entries.count < 256 { entries.append(Entry(input: input, motion: true, progress: nil)) }
                 return
             }
             mask = buttons
@@ -38,15 +59,15 @@ struct InputQueue {
             guard let index = entries.firstIndex(where: { $0.motion }) else { throw ScreenEnd.inputOverflow }
             entries.remove(at: index)
         }
-        entries.append(Entry(input: input, motion: false))
+        entries.append(Entry(input: input, motion: false, progress: progress))
     }
 
     /// A failed admission must leave a pointer transition retryable. enqueue
     /// updates the mask before checking whether a transition fits.
-    mutating func offer(_ input: RemoteInput, within size: Dimensions) -> Bool {
+    mutating func offer(_ input: RemoteInput, within size: Dimensions, progress: InputProgress? = nil) -> Bool {
         let previous = mask
         do {
-            try enqueue(input, within: size)
+            try enqueue(input, within: size, progress: progress)
             return true
         } catch {
             mask = previous
@@ -54,7 +75,9 @@ struct InputQueue {
         }
     }
 
-    mutating func pop() -> [UInt8]? {
-        entries.isEmpty ? nil : entries.removeFirst().input.bytes
+    mutating func pop() -> (bytes: [UInt8], progress: InputProgress?)? {
+        guard !entries.isEmpty else { return nil }
+        let entry = entries.removeFirst()
+        return (entry.input.bytes, entry.progress)
     }
 }

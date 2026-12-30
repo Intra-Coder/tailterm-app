@@ -16,7 +16,7 @@ struct EpochTests {
         var stores = Stores().storage
         stores.registrations = registrations
         let list = MachineList(stores: stores, clock: Date.init) { _ in nil }
-        try await list.addManual(" DESK. ")
+        try await list.addManual(" DESK.lab.TS.net. ")
         let trust = TrustStore(storage: TrustMemory(), registrations: registrations)
         try await trust.publish([mac: [a]])
         let disk = MachineRegistrations(directory: root)

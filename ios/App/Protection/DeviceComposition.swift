@@ -46,6 +46,13 @@ struct DeviceComposition: Sendable {
     /// The one trust of the process. Nothing is read or written until it is used.
     func trust() -> TrustStore { files.device.owner(storage: storage) }
 
+    func prepare() throws {
+        #if DEBUG
+        if arguments.contains("-sample-no-space") { throw CocoaError(.fileWriteOutOfSpace) }
+        #endif
+        try files.device.prepare()
+    }
+
     #if DEBUG
     private static func example(_ root: URL, name: String, _ args: Set<String>) -> PreferenceFiles {
         if args.contains("-reset-sample") { try? FileManager.default.removeItem(at: root) }
@@ -56,21 +63,36 @@ struct DeviceComposition: Sendable {
         if (try? files.read(.seeds)) == nil {
             try? files.write(Data(#"["atlas"]"#.utf8), to: .seeds)
         }
+        // Digits alone were accepted by an earlier version.
+        if args.contains("-sample-digits") { try? files.write(Data(#"["atlas","2024"]"#.utf8), to: .seeds) }
         let broken = args.contains("-sample-broken")
         if broken { try? files.write(Data([0]), to: .seeds) }
-        if broken || args.contains("-sample-broken-names") {
-            // The added Machines are damaged. Only the second flag leaves their registrations readable.
+        let names = args.contains("-sample-broken-names")
+        let trust = args.contains("-sample-broken-trust")
+        let registry = args.contains("-sample-broken-registry")
+        if broken || names || trust || registry {
             try? device.prepare()
             _ = try? device.read()
+            // Two Machines stay listed whatever happens to the identities.
+            try? DeviceStorage.Names(storage: device).save(["alfa", "brisa"])
             let folder = device.url("registrations")
             try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-            if let ledger = broken ? Data([0]) : try? device.sealRegistrations(Data("{}".utf8)) {
+            if let ledger = registry ? Data([0]) : try? device.sealRegistrations(Data("{}".utf8)) {
                 try? DurableFile.replace(ledger, at: folder.appendingPathComponent("epochs"))
             }
-            try? Data([0]).write(to: device.url("manual"))
+            if trust {
+                try? device.replace(Data([0]))
+                try? Data([0]).write(to: device.url("trust"))
+            }
+            if names { try? Data([0]).write(to: device.url("manual")) }
+            if broken {
+                // Not damage: the added Machines are there and cannot be read.
+                try? FileManager.default.removeItem(at: device.url("manual"))
+                try? FileManager.default.createDirectory(at: device.url("manual"), withIntermediateDirectories: true)
+            }
         }
         if args.contains("-sample-recent") {
-            try? files.write(Data(#"["barco","casa"]"#.utf8), to: .recent)
+            try? files.write(Data(#"["barco.exemplo.ts.net","casa.exemplo.ts.net"]"#.utf8), to: .recent)
         }
         return files
     }

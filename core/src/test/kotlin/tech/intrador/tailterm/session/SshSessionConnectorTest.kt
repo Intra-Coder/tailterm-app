@@ -516,9 +516,9 @@ class SshSessionConnectorTest {
         val (session, events) = connected()
         val shell = server.awaitShell()
         try {
-            // termlib 0.4.0's libvterm underflows the string length when a write ends in a string
+            // Before termlib 0.5.0, libvterm underflowed the string length when a write ends in a string
             // with ESC pending and a control, NUL or DEL as its last byte. A trailing ESC, which
-            // libvterm ignores there, keeps each such write inside the buffer.
+            // libvterm ignores there, preserves the write-boundary safeguard.
             shell.send("\u001b]0;title\u001b\r")
             assertEquals("\u001b]0;title\u001b\r\u001b", events.next<SessionEvent.Output>().bytes.decodeToString())
             shell.send("\\after")

@@ -9,6 +9,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/binary"
+	"errors"
 	"io"
 	"net"
 	"net/netip"
@@ -17,8 +18,10 @@ import (
 	"reflect"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
+	"unsafe"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -161,6 +164,73 @@ type peer struct {
 	// answer on it. True means that it already answered.
 	early func(name string, ch ssh.Channel, r *ssh.Request) bool
 	tap   *tap
+	// wrap stands between the server and one connection.
+	wrap func(net.Conn) net.Conn
+}
+
+// held keeps what arrives at the server until pass closes.
+type held struct {
+	net.Conn
+	pass chan struct{}
+	on   atomic.Bool
+}
+
+func (h *held) Read(b []byte) (int, error) {
+	n, err := h.Conn.Read(b)
+	if h.on.Load() {
+		<-h.pass
+	}
+	return n, err
+}
+
+// watched checks every write of the server while on.
+type watched struct {
+	held
+	written func()
+}
+
+func (w *watched) Write(b []byte) (int, error) {
+	if w.on.Load() {
+		w.written()
+	}
+	return w.held.Write(b)
+}
+
+// brink stays silent until its reader is told to stop. What it has then arrives in
+// that same instant: bytes without end, or the end of the connection.
+type brink struct {
+	net.Conn
+	ends bool
+}
+
+func (b *brink) Read(p []byte) (int, error) {
+	for {
+		_, err := b.Conn.Read(p)
+		switch {
+		case !errors.Is(err, os.ErrDeadlineExceeded):
+			if err != nil {
+				return 0, err
+			}
+		case b.ends:
+			return 0, io.EOF
+		default:
+			return len(p), nil
+		}
+	}
+}
+
+// late sends only the version, the offer and the key until pass closes.
+type late struct {
+	net.Conn
+	pass   chan struct{}
+	writes atomic.Int32
+}
+
+func (l *late) Write(b []byte) (int, error) {
+	if l.writes.Add(1) > 3 {
+		<-l.pass
+	}
+	return l.Conn.Write(b)
 }
 
 func start(t testing.TB, p *peer) *peer {
@@ -192,6 +262,9 @@ func start(t testing.TB, p *peer) *peer {
 			mu.Lock()
 			conns = append(conns, conn)
 			mu.Unlock()
+			if p.wrap != nil {
+				conn = p.wrap(conn)
+			}
 			work.Go(func() { defer conn.Close(); p.serve(conn) })
 		}
 	})
@@ -317,18 +390,20 @@ func (p *peer) session(conn net.Conn, ch ssh.Channel, requests <-chan *ssh.Reque
 }
 
 // sendClosed sends a request on a channel after its close, which the SSH library
-// never does.
+// never does. It goes around the channel instead of reopening it: a close from the
+// other side would then be answered with a second one, which ends the connection.
 func sendClosed(ch ssh.Channel, name string, payload []byte) error {
-	time.Sleep(50 * time.Millisecond) // for the close from the other side
 	inside := reflect.ValueOf(ch).Elem()
-	mu := (*sync.Mutex)(inside.FieldByName("writeMu").Addr().UnsafePointer())
-	closed := (*bool)(inside.FieldByName("sentClose").Addr().UnsafePointer())
-	set := func(value bool) { mu.Lock(); *closed = value; mu.Unlock() }
-	set(false)
-	defer set(true) // a second close would end the connection
-	_, err := ch.SendRequest(name, false, payload)
-	return err
+	return sendMessage(inside.FieldByName("mux").UnsafePointer(), struct {
+		Channel uint32 `sshtype:"98"`
+		Request string
+		Reply   bool
+		Payload []byte `ssh:"rest"`
+	}{uint32(inside.FieldByName("remoteId").Uint()), name, false, payload})
 }
+
+//go:linkname sendMessage golang.org/x/crypto/ssh.(*mux).sendMessage
+func sendMessage(mux unsafe.Pointer, message any) error
 
 func ed25519Key(t testing.TB) ssh.Signer {
 	t.Helper()

@@ -1,4 +1,5 @@
 import Foundation
+@testable import Machines
 import Testing
 @testable import Drafts
 
@@ -17,7 +18,7 @@ private func publish(_ lab: Lab, _ scope: DraftScope, file: Data = path) async t
     #expect(try await store.load(current, path: path).draft == nil)
     #expect(try await store.pending(current).pending.isEmpty)
     for (file, destination) in [(path, other), (target, other), (alias, target), (alias, path)] {
-        #expect(try await store.hasPreviousPublication(current, path: file, destination: destination))
+        #expect(try await store.isBlocked(current, path: file, destination: destination))
         let g = try await store.load(current, path: file).generation
         let before = try lab.disk.snapshot()
         await #expect(throws: DraftError.pending) { try await store.reserve(g, destination: destination) }
@@ -90,26 +91,26 @@ private func publish(_ lab: Lab, _ scope: DraftScope, file: Data = path) async t
         }
         let g = try await fresh.put(current, alias)
         await #expect(throws: DraftError.pending) { try await fresh.reserve(g) }
-        let proof = PreviousVerification(copy: kept.reference, current: current, attempt: sentRef.id,
-                                         outcome: erase ? .verified : .abandonedAfterFailedCheck)
-        let wrong = PreviousVerification(copy: kept.reference, current: current, attempt: UUID(), outcome: .verified)
+        let visitor = MachineStanding(current)
+        let proof = PreviousVerification(copy: kept.reference, visitor: visitor, path: alias, destination: target,
+                                         attempt: sentRef.id, outcome: erase ? .verified : .abandonedAfterFailedCheck)
+        let wrong = PreviousVerification(copy: kept.reference, visitor: visitor, path: alias, destination: target,
+                                         attempt: UUID(), outcome: .verified)
         let choice = RecordedChoice(verification: proof)
         let before = try lab.disk.snapshot()
         await #expect(throws: DraftError.stale) { try await fresh.finishPrevious(wrong, choice: choice) }
         await #expect(throws: DraftError.stale) { try await fresh.finishPrevious(wrong, choice: RecordedChoice(verification: wrong)) }
         #expect(try lab.disk.snapshot() == before)
-        lab.disk.refuseDelete.withLock { $0 = true }
         lab.disk.refuseWrite.withLock { $0 = true }
         await #expect(throws: DraftError.storage) { try await fresh.finishPrevious(proof, choice: choice) }
-        #expect(try await lab.restart().hasPreviousPublication(current, path: alias, destination: target))
-        lab.disk.refuseDelete.withLock { $0 = false }
+        #expect(try await lab.restart().isBlocked(current, path: alias, destination: target))
         lab.disk.refuseWrite.withLock { $0 = false }
         try await fresh.finishPrevious(proof, choice: choice)
         await #expect(throws: DraftError.stale) { try await fresh.finishPrevious(proof, choice: choice) }
+        // Nobody knows whether it was saved, so it is still here and still says so.
         let left = try await lab.restart().savedDrafts(current: known)
-        #expect(left.map(\.text) == (erase ? [] : [text]))
-        #expect(left.allSatisfy { $0.phase == .local })
-        #expect(try await !fresh.hasPreviousPublication(current, path: path, destination: target))
+        #expect(left.map(\.text) == [erase ? nil : text])
+        #expect(left.allSatisfy { $0.phase == .uncertain && $0.temporary == sentRef.temporary })
         _ = try await fresh.reserve(g)
     }
 }

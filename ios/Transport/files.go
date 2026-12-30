@@ -467,7 +467,12 @@ func (s *Staging) write(content []byte) error {
 
 // Close abandons a file that was not finished. The file remains.
 func (s *Staging) Close() {
-	s.once.Do(func() { s.f.c.spawn(func() { s.file.Close() }) })
+	defer s.f.c.guard(new(error))
+	s.once.Do(func() {
+		if !s.f.c.spawn(func() { s.file.Close() }) {
+			s.file.Close() // the socket is closed, so this is short and only forgets the handle
+		}
+	})
 }
 
 // Piece is up to 32 KiB of a download. The last one has Ended and may have Data.
@@ -511,7 +516,10 @@ func (f *Files) OpenDownload(name []byte) (*Download, error) {
 		}
 		d := &Download{Attributes: attributes(info), f: f, file: file, blocks: make(chan chan block, window-1)}
 		d.open, d.stop = context.WithCancel(context.Background())
-		f.c.spawn(d.read)
+		if !f.c.spawn(d.read) {
+			file.Close() // the connection just ended, so this is short and only forgets the handle
+			return nil, f.c.stateError()
+		}
 		return d, nil
 	})
 }
@@ -519,7 +527,8 @@ func (f *Files) OpenDownload(name []byte) (*Download, error) {
 // read asks for blocks ahead of the reader. Past the reported size it asks for
 // one at a time, so a small file costs few useless requests. Wherever the end
 // comes, it asks for at least one block after it, which must be empty: see complete.
-// After Close nothing here waits for the Machine.
+// After Close nothing here waits for the Machine, except a request still being
+// written and those that wait for their turn to write: each keeps its block.
 func (d *Download) read() {
 	var reads sync.WaitGroup
 	defer func() {
@@ -608,10 +617,10 @@ func (d *Download) complete() error {
 		switch {
 		case err != nil || !more:
 			return err
+		case len(next.data) > 0: // whatever stopped this block
+			return failure(CodeFileFailed)
 		case next.err != nil && next.err != io.EOF:
 			return next.err
-		case len(next.data) > 0:
-			return failure(CodeFileFailed)
 		}
 	}
 }

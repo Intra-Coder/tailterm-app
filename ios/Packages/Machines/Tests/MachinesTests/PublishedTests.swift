@@ -36,7 +36,7 @@ struct PublishedTests {
         memory.failWrites = false
         await #expect(throws: TrustError.refreshRequired) { try await store.ticket() }
         memory.fault = .authentication
-        let consent = try await store.requestReset(scene: UUID()) { $0 == .trust }
+        let consent = try await store.requestReset(scene: UUID()) { $0.scope == .trust }
         memory.failAfterPublish = afterRename
         if afterRename {
             await #expect(throws: TrustError.published) { try await store.reset(consent) }

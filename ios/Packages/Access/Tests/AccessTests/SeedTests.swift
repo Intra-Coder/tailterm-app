@@ -112,11 +112,19 @@ import Testing
     @Test func aQueryHasThirtySecondsWithoutTheOwnersTime() async {
         let world = World(), tap = Tap(), ui = tap.ui
         world.transport.script.command = { _, _ in }
-        let query = Task { try await world.ask("seed", retry: false, ui) }
+        let over = Shared(false)
+        let query = Task {
+            defer { over.withLock { $0 = true } }
+            return try await world.ask("seed", retry: false, ui)
+        }
         await until { !ui.asked.isEmpty }
         world.clock.advance(.seconds(300))
         tap.answer.resolve(true)
-        await until { world.last.channels.count == 1 && world.clock.waits == [.seconds(30)] }
+        await until { over.withLock { $0 } || (world.last.channels.count == 1 && world.clock.waits == [.seconds(30)]) }
+        guard !over.withLock({ $0 }) else {
+            Issue.record("The owner's time counted")
+            return
+        }
         world.clock.advance(.seconds(30))
         await #expect(throws: AccessError.dropped) { try await query.value }
         #expect(world.last.released)
@@ -156,7 +164,7 @@ import Testing
     private func list(_ world: World, _ seeds: [String], _ ui: TestUI = TestUI()) -> MachineList {
         let stores = MachineStores(trust: world.trust, recent: Memory(), options: Memory(), seeds: {
             let store = Memory<[String]>()
-            store.save(seeds)
+            store.save(seeds.map(full))
             return store
         }())
         return MachineList(stores: stores, clock: { Date(timeIntervalSince1970: 0) },
@@ -172,8 +180,8 @@ import Testing
         let list = list(world, ["seed", "other"])
         await list.refresh()
         let state = await list.state
-        #expect(state.phase == .ready && state.source?.seed == "other")
-        #expect(state.seedIssues == [.init(name: "seed", cause: .mismatch(FakeKey.a.display))])
+        #expect(state.phase == .ready && state.source?.seed == World.other.name)
+        #expect(state.seedIssues == [.init(name: World.seed.name, cause: .mismatch(FakeKey.a.display))])
         #expect(await world.pins(World.seed)?.keys.map { $0 } == [FakeKey.b])
         // The second Seed's answer was saved, as an automatic identity.
         #expect(await world.pins()?[FakeKey.a]?.allowsRemoteScreen == false)
@@ -185,7 +193,7 @@ import Testing
         world.transport.script.dial = { $0 == World.seedAddress ? .fails : .connects }
         let found = list(world, ["seed", "other"])
         await found.refresh()
-        #expect(await found.state.source?.seed == "other")
+        #expect(await found.state.source?.seed == World.other.name)
 
         let refused = World(), ui = TestUI { false }
         let stopped = list(refused, ["seed", "other"], ui)
@@ -209,7 +217,7 @@ import Testing
             let list = list(world, ["seed", "other"], ui)
             await list.refresh()
             let state = await list.state
-            #expect(state.phase == .ready && state.source?.seed == "other")
+            #expect(state.phase == .ready && state.source?.seed == World.other.name)
             #expect(state.seedIssues == [])
             #expect(ui.asked == [FakeKey.b.display, FakeKey.c.display])
             #expect(await world.pins(World.seed) == nil)
@@ -230,6 +238,6 @@ import Testing
         world.transport.script.dial = { _ in .fails }
         let list = list(world, ["seed"])
         await list.refresh()
-        #expect(await list.state.phase == .failed(.vpnOff(["seed"]), hasCache: false))
+        #expect(await list.state.phase == .failed(.vpnOff([World.seed.name]), hasCache: false))
     }
 }

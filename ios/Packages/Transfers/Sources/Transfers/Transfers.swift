@@ -82,7 +82,7 @@ public actor Transfers {
             guard file.viewer != nil else { return }
             if current?.destination == file.destination {
                 switch state.phase {
-                case .downloading, .waiting, .reconnecting: return
+                case .waitingForPrevious, .downloading, .waiting, .reconnecting: return
                 default: break
                 }
             }
@@ -128,7 +128,7 @@ public actor Transfers {
         if let next {
             current = next
             attempt += 1
-            state = TransferState(phase: retryConnection ? .reconnecting : .downloading,
+            state = TransferState(phase: initialPhase(reconnect: retryConnection),
                                   viewer: next.viewer, name: next.originalName,
                                   total: next.size.flatMap { $0 > 0 ? $0 : nil }, attempt: attempt)
         }
@@ -151,7 +151,7 @@ public actor Transfers {
         let job = Task {
             await previous?.value
             if let copy { await discardCopy(copy) }
-            if let retiring { cache.remove(retiring.url) }
+            if let retiring { await cache.remove(retiring.url) }
             await cleanup?.value
             guard id == generation, state.phase != .identityMismatch else { return }
             if let next {
@@ -175,12 +175,18 @@ public actor Transfers {
         if generation == id { operation = nil }
     }
 
+    private func initialPhase(reconnect: Bool) -> TransferState.Phase {
+        if closing?.pending == true { return .waitingForPrevious }
+        return reconnect ? .reconnecting : .downloading
+    }
+
     private func start(_ file: FileIntent, reconnectFirst: Bool, id: Int) async {
-        publish(reconnectFirst ? .reconnecting : .downloading)
+        if closing?.pending == true { publish(.waitingForPrevious) }
         await closing?.waitUnlessCancelled()
         guard id == generation else { return }
         if Task.isCancelled { reset(); return }
         closing = nil
+        publish(reconnectFirst ? .reconnecting : .downloading)
         if reconnectFirst {
             reconnecting = true
             let result = await reconnect { [weak self] wait in await self?.waiting(wait, id: id) }
@@ -211,13 +217,17 @@ public actor Transfers {
             return
         }
         guard id == generation, !Task.isCancelled else {
-            if case .success(let url) = download.result { cache.remove(url) }
+            if case .success(let url) = download.result { await cache.remove(url) }
             if id == generation { reset() }
             return
         }
         switch download.result {
         case .success(let url):
-            guard let viewer = file.viewer else { cache.remove(url); reset(); return }
+            guard let viewer = file.viewer else {
+                await cache.remove(url)
+                if id == generation { reset() }
+                return
+            }
             viewing = Opening(viewer: viewer, url: url)
             if state.total != nil { state.total = state.received == 0 ? nil : state.received }
             publish(.ready)

@@ -1,10 +1,28 @@
+import Directory
 import Foundation
 
+/// The one key of a Machine: its trust, epoch, options, recents, cache and drafts. A full DNS name
+/// is the same key whether it came from a status, a manual entry or a Seed. A short name and an
+/// address, which only a person types, never equal it.
 public struct MachineID: Sendable, Hashable {
-    public let name: String
+    private let canonical: CanonicalName
+
+    /// What to resolve and connect to.
+    public var name: String { canonical.text }
+    /// Only to show: other Machines may have the same one.
+    public var label: String { canonical.label }
+    public var isFullName: Bool { canonical.kind == .full }
+    public var isShortName: Bool { canonical.kind == .short }
+
     public init?(_ name: String) {
-        guard let address = try? ManualAddress(name) else { return nil }
-        self.name = address.name
+        guard let canonical = try? CanonicalName(name) else { return nil }
+        self.init(canonical)
+    }
+
+    init?(_ canonical: CanonicalName) {
+        // Digits alone, without the rest of the name, are read as an address by the system.
+        guard canonical.kind != .short || !canonical.text.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+        self.canonical = canonical
     }
 }
 
@@ -23,6 +41,7 @@ public struct TrustAttempt: Sendable, Hashable {
     public let epoch: MachineEpoch
     public let scene: UUID
     let generation: UUID
+    let search: UUID
     let id = UUID()
 }
 
@@ -55,6 +74,12 @@ public struct TrustSnapshot: Sendable, Equatable {
     public internal(set) var pins: [MachineID: [HostKeyBlob: TrustOrigin]] = [:]
     public internal(set) var alerts: [MachineID: TrustAlert] = [:]
     public internal(set) var needsRefresh: Set<MachineID> = []
+    /// A Seed typed by its short name and the full name it proved to be, with the same key.
+    public internal(set) var links: [MachineID: MachineID] = [:]
+    var successions: [MachineID: Succession] = [:]
+    /// Every name in some answer, with a key or not, by whoever gave it.
+    var cited: Set<MachineID> = []
+    var confirmed: ConfirmedAnswer?
     // An empty dictionary in pins is a pinned name with no decodable keys.
     public internal(set) var malformed: Set<MachineID> = []
 
@@ -71,18 +96,33 @@ public struct TrustSnapshot: Sendable, Equatable {
     }
 }
 
+/// The last whole answer of a Seed that the person confirmed. Only this shows that a Machine was
+/// left out, or named without a key: a failed or partial search says nothing.
+struct ConfirmedAnswer: Sendable, Equatable {
+    let source: MachineSource
+    let reported: Set<MachineID>
+    /// The ones that came with a key, here or in any answer since, whoever gave it.
+    var informed: Set<MachineID>
+}
+
 public struct SeedPrompt: Sendable {
     public let machine: MachineID
     public let key: HostKey
     public let scene: UUID
 }
 
-public struct ReplacementPrompt: Sendable {
+/// Everything the question states. What changes before the answer is written cancels it.
+public struct ReplacementPrompt: Sendable, Equatable {
     public let machine: MachineID
     public let seed: MachineID
     public let scene: UUID
     public let saved: Set<HostKey>
     public let proposed: Set<HostKey>
+    /// The tailnet reports the same node, so this is a new key of the same Machine. Otherwise it is
+    /// another one: its drafts go to the saved ones and its Options start over.
+    public let keepsEpoch: Bool
+    public let hasOptions: Bool
+    public let hasDrafts: Bool
 }
 
 // Only the issuing actor holds the binding and the right to spend each ID.

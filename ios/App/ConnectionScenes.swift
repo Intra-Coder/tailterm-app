@@ -1,3 +1,4 @@
+import Machines
 import SwiftUI
 import UIKit
 
@@ -23,6 +24,11 @@ final class ConnectionScenes {
     func keep(_ scene: UIWindowScene, for connection: ConnectionWindow) {
         entries = entries.filter { $0.value.connection != nil }
         entries[connection.scene] = Entry(scene: scene, connection: connection)
+    }
+
+    /// Open on this Machine now, in every window. Removing the Machine ends them.
+    func sessions(on machine: MachineID) -> Int {
+        entries.values.count { $0.connection?.machine?.id == machine && $0.connection?.phase == .open }
     }
 
     /// The window was closed. SwiftUI may keep its state for longer than the question may wait.

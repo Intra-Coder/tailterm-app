@@ -8,6 +8,13 @@ swift test --package-path ios/Packages/WorkspaceLayout -j 2 \
   -Xswiftc -strict-concurrency=complete -Xswiftc -warnings-as-errors
 ```
 
+Com esse build verde, [mutations.py](mutations.py) põe um defeito por vez e
+exige que o teste indicado falhe. O argumento é a pasta de build:
+
+```sh
+python3 -B contracts/WorkspaceLayout/mutations.py ios/Packages/WorkspaceLayout/.build
+```
+
 ## Como integrar (§13 do design)
 
 ### Janela e lateral
@@ -32,6 +39,12 @@ swift test --package-path ios/Packages/WorkspaceLayout -j 2 \
   Voltar a Máquinas reabre a lateral. O botão para reabrir deve permanecer
   acessível. `closeSidebar()` não oculta a lateral fixa. A possibilidade
   de o sistema ocultá-la continua pendente na integração.
+- A Tela remota não tem lateral, e a tela esconde o botão que a abre.
+  `openSidebar()` durante ela é ignorado: nada
+  muda na hora nem ao voltar. Uma abertura explícita anterior continua valendo
+  na volta, se a janela não mudou de tamanho nem a tela chamou `closeSidebar()`.
+- A mudança de tamanho conta também em janela compacta e sob a Tela remota.
+  Estreitar até a compacta e voltar à largura inicial não reabre a lateral.
 - Com Arquivos aberto a partir da Sessão, ceder primeiro o espaço da lateral.
   Só manter as três áreas com 80 colunas inteiras. Com menos de 60 mesmo sem
   a lateral, Arquivos substitui o terminal. Partindo de Máquinas, não há
@@ -61,13 +74,44 @@ do tema claro. No tema escuro os ícones são sempre claros.
   nem saída, mesmo com tratamento local. O botão usa `back(.button)`.
   Iniciar a janela diretamente em Tela remota dá Máquinas como origem.
 - O registro do app mantém a aba de uma Sessão encerrada disponível para
-  Reconectar. Só quando retirar a aba, avisa **cada** janela com
-  `sessionClosed(_:next:nextOnSameMachine:)`. Fornece a última aba restante
-  e a última da mesma Máquina da aba removida, ou `nil` para cada ausência.
-  A primeira substitui a Sessão no centro, a segunda substitui a origem de
-  Arquivos. Sem substituta, o centro ou a origem passa a Máquinas. Arquivos
-  mantém a visita. Isso também vale sob Tela remota. A cena e os respectivos
-  módulos conservam pasta, rolagem, texto e recursos vivos.
+  Reconectar. Só quando a aba é retirada, chama **uma vez**
+  `Workspace.tabRemoved(_:_:tabs:windows:)` com as abas na ordem da tela,
+  ainda com a retirada, e o `Workspace` de **todas** as janelas abertas. Depois
+  devolve a cada cena o `Workspace` dela. O motivo decide quem ocupa o lugar:
+
+  | Motivo | Quando usar | Quem aparece |
+  |---|---|---|
+  | `.closed` | O dono fechou a aba. | A vizinha: a seguinte ou, na falta dela, a anterior. |
+  | `.approvalCancelled` | O dono cancelou a Aprovação da primeira conexão da aba. | Máquinas, nunca outra Sessão. |
+  | `.vanished` | A aba sumiu por qualquer outro caminho. | A última restante. |
+
+- Cancelar a Aprovação de uma reconexão não retira a aba: não chamar
+  `tabRemoved`. A aba e a saída que já estava na tela continuam, com
+  Reconectar, como no Android.
+- No centro serve qualquer aba. Como origem de Arquivos, só outra da mesma
+  Máquina, pela mesma regra. Sem substituta, o centro ou a origem passa a
+  Máquinas, e Arquivos mantém a visita. Isso também vale sob Tela remota.
+  A cena e os respectivos módulos conservam pasta, rolagem, texto e recursos
+  vivos.
+- Uma Sessão pertence à janela que a mostra, que a tem como origem de Arquivos
+  ou que volta a ela ao sair da Tela remota. A escolha pula as Sessões das
+  outras janelas. Se todas as restantes estiverem em outras janelas, não há
+  substituta. Quando duas janelas perdem a mesma aba, escolhe primeiro a que
+  a tinha no centro. Janela já fechada não entra em `windows`: a Sessão dela
+  continua viva e fica livre.
+- `replacement(for:after:shownElsewhere:)` é essa escolha, sem janela.
+  `sessionClosed(_:next:nextOnSameMachine:)` só aplica a uma janela uma escolha
+  já feita. Não usar a mesma escolha para várias janelas.
+- Com substituta, `selection` passa a ela se apontava para a Sessão fechada, e
+  `focus` fica. Quando a Sessão do centro fecha sem substituta, `selection` e
+  `focus` ficam `nil`. Com Arquivos aberto, sai só o que era da Sessão:
+  a `selection` que apontava para ela e o foco no terminal. O foco em
+  Arquivos ou na lista fica. Janela que não tinha a Sessão só perde a
+  `selection` que apontava para ela.
+- Depois de fechar a aba, a tela dá destino ao foco vazio. De volta a Máquinas,
+  vai à linha da Máquina da aba fechada, sem abrir o teclado. Se o terminal
+  fechou com Arquivos aberto, vai a Arquivos: à linha selecionada ou, sem
+  seleção, ao título da pasta.
 - Manter um `TerminalResize` por Sessão com a grade vigente. Fornecer a grade
   medida a cada mudança e `settled: true` no fim. Só o retorno diferente de
   `nil` pede envio à Máquina. O integrador detecta o fim do gesto, mede linhas
@@ -79,11 +123,12 @@ do tema claro. No tema escuro os ícones são sempre claros.
 |---|---|---|---|
 | P-003 · `Theme.kt`, `UiPalette.kt`, `UiPaletteTest.kt`, `MainActivity.kt` | §5, §7, §13, F5 | `androidPaletteValues` verifica 35 cores por tema e `iconsFollowTheSystemBarSurface` confere os ícones por rota, lateral e imagem. `paletteContrast` mede os 172 pares Android nas duas paletas, ≥4,5 para texto e ≥3 para ícones e contornos de controles. | Mac para conferir tema do sistema, barras, fontes, espaçamento e renderização. A paleta própria do terminal cabe a Shell. |
 | P-006 · `MainActivity.kt` | §1.1–1.2, §13, A4 | `backRestoresOrigin`, `filesFromMachinesHaveNoTerminal` e `settingsSheetsLeaveTheCenterIntact` cobrem as origens e as folhas. `remoteScreenRestoresTheWholeRouteOnlyByButton` confere a saída explícita. | Mac para integrar folhas, histórico e confirmação de descarte. Aparelho para conferir continuidade da Sessão e foco real. |
-| P-006 · fechamento da aba | §13, A4 | `closedSessionIsReplacedOnlyWhenItsTabGoesAway`, `noRemainingTabForTheOrigin` e `filesLoseOnlyTheirTerminalWhenTheLastMatchingTabCloses` verificam substituição no centro, em Arquivos e sob Tela remota. | Integrar o registro de Sessões e verificar Reconectar, fechamento e notificação de todas as janelas. |
+| P-006 · fechamento da aba | §13, A4 | `closedSessionIsReplacedOnlyWhenItsTabGoesAway`, `noRemainingTabForTheOrigin` e `filesLoseOnlyTheirTerminalWhenTheLastMatchingTabCloses` verificam substituição no centro, em Arquivos e sob Tela remota. `closedTabGivesWayToItsNeighbor`, `lastTabIsOnlyForOneThatVanished`, `filesTakeTheNeighborOfTheSameMachine` e `cancelledApprovalReturnsToMachines` conferem a escolha por motivo. `closingWithoutReplacementForgetsSelectionAndFocus`, `windowElsewhereForgetsOnlyTheClosedSelection`, `replacementMovesTheSelectionAndKeepsTheFocus`, `replacementLeavesAnotherSelectionAlone` e `filesKeepTheirFocusWhenTheTerminalGoesAway` conferem as lembranças. | Integrar o registro de Sessões e verificar Reconectar, fechamento e cancelamento da Aprovação. |
+| Várias janelas | §2.4 | `windowsNeverMeetInOneSession` e `windowsThatLoseTheSameTabPartWays` conferem que duas janelas não chegam à mesma Sessão, inclusive por Arquivos e sob Tela remota. | Integrar o registro de janelas. Conferir a marca "em outra janela", trazer a janela à frente e mover a aba. |
 | P-007 · `ScreenTransitions.kt` | §4.1, §4.3, §7, A4 | `backRechecksAtRelease` e `remoteScreenRestoresTheWholeRouteOnlyByButton` cobrem cancelamento, troca de tela ou visita, prioridade da tela na soltura e borda bloqueada em Tela remota. | Mac para transição e movimento reduzido. Aparelho para gesto de borda, prévia, cancelamento e toque durante a transição. |
 | Adaptação de janela do iOS | §2.1–2.2, A2, A3, A6 | `wholeColumnsDecidePlacement`, `designWidths`, `measuredPanelWidthsAndNavigation`, `compactWinsEvenWhenBothPanesFit` e `invalidMeasurements` cobrem 59/60, 79/80, as cinco janelas e a pilha. | Mac para medir JetBrains Mono 12, divisórias e margens reais, conferir 320/375/500 pt sem cortes e capturar as três áreas. |
 | Estado da janela do iOS | §2.2–2.3, A4, A7 | `explicitSidebarLastsUntilWindowResize` e `roundTripPreservesNavigation` conferem a abertura, a rota, a seleção, o foco e os IDs. | Mac para conferir botões e abas sob os controles da janela. Aparelho para girar, arrastar e preservar pasta, rolagem, texto não salvo e foco. |
-| Lateral sobreposta | §13, A4, A7 | `dismissAndReopenOverlay`, `deliberateOpeningSurvivesNavigationAndFocusChanges`, `machinesRemembersDismissalUntilRouteOrSizeChanges` e `invalidSampleCannotChangeOverlayChoice` verificam abrir, fechar, reabrir e ignorar amostras inválidas. | Conferir acionamentos reais, Esc, busca, menu, Offline, teclado, foco e VoiceOver na tela integrada. |
+| Lateral sobreposta | §13, A4, A7 | `dismissAndReopenOverlay`, `deliberateOpeningSurvivesNavigationAndFocusChanges`, `machinesRemembersDismissalUntilRouteOrSizeChanges` e `invalidSampleCannotChangeOverlayChoice` verificam abrir, fechar, reabrir e ignorar amostras inválidas. `remoteScreenIgnoresTheSidebarOpening`, `remoteScreenKeepsAnEarlierOpening`, `compactResizeEndsAnExplicitOpening` e `resizeUnderTheRemoteScreenEndsAnExplicitOpening` cobrem a Tela remota e a janela compacta. | Conferir acionamentos reais, Esc, busca, menu, Offline, teclado, foco e VoiceOver na tela integrada. |
 | Grade da Sessão | §2.3, A5 | `oneFinalGridPerResize` ignora amostras intermediárias, repetições e dimensões inválidas. Também detecta mudança só de linhas. | Mac para integrar o fim do arrasto. Aparelho e Máquina de teste para contar os envios ao terminal real. |
 
 ### Exemplos de §2.1

@@ -1,4 +1,6 @@
+import Drafts
 import Foundation
+import Synchronization
 @testable import Machines
 import Testing
 @testable import Tailterm
@@ -72,13 +74,10 @@ struct DeviceCompositionTests {
             #expect(await second.trust.recoveryStatus().problem == .unavailableNow)
             guard case .unavailableNow = await second.trust.state() else { Issue.record("Locked is not damage"); return }
         }
-        #expect(await second.list.state.manualReadFailed)
-        #expect(throws: (any Error).self) { try second.composition.files.damaged(.manual) }
-        await #expect(throws: (any Error).self) { try await second.list.addManual("sol") }
-
-        // It may also lock between reading the file and its key.
-        let bytes = try Data(contentsOf: second.device.url("manual"))
-        #expect(throws: (any Error).self) { try second.device.openNames(bytes) }
+        #expect(await second.list.state.manualCondition == .unavailableNow)
+        await #expect(throws: (any Error).self) {
+            try await second.list.addManual("sol") { _ in Issue.record("Asked to replace an intact list"); return true }
+        }
 
         second.composition.availability.value = true
         await second.trust.protectedDataDidChange()
@@ -112,8 +111,7 @@ struct DeviceCompositionTests {
             files[file] = Data(text.utf8)
         }
         let first = try open()
-        #expect(await first.list.state.manualReadFailed)
-        #expect(throws: (any Error).self) { try first.composition.files.damaged(.manual) }
+        #expect(await first.list.state.manualCondition == .unavailableNow)
         await #expect(throws: (any Error).self) { try await first.list.addManual("sol") }
         #expect(await first.trust.recoveryStatus().problem == .unavailableNow)
         // The second failure comes from a new opening, as for any other storage that cannot be read.
@@ -134,55 +132,254 @@ struct DeviceCompositionTests {
         for (file, bytes) in files { #expect(try Data(contentsOf: file) == bytes) }
     }
 
-    /// The notice offers to add the Machines again only when that works.
-    @Test func onlyAReadableRegistryOffersToReplaceTheList() async throws {
+    /// A development build ran after this one. What it saved is not hidden by what was here before.
+    @Test func filesOfALaterDevelopmentBuildAreNoticedToo() async throws {
+        defer { clean() }
+        try await open().list.addManual("sol")
+        for text in [#"["lua"]"#, #"["lua","mar"]"#] {
+            let file = try save(text, "Preferences/manual")
+            let app = try open()
+            #expect(await app.list.state.manualCondition == .unavailableNow)
+            guard case .damaged = await app.trust.recoveryStatus().problem else {
+                Issue.record("The other list was hidden")
+                return
+            }
+            await #expect(throws: (any Error).self) { try await app.list.addManual("rio") { _ in true } }
+            try await app.trust.reset(app.trust.requestReset(scene: UUID()) { $0.manual == .unavailableNow })
+            for app in [app, try open()] {
+                #expect(await app.trust.recoveryStatus().problem == nil)
+                #expect(await app.list.state.machines.map(\.name) == ["sol"])
+            }
+            #expect(try Data(contentsOf: file) == Data(text.utf8))
+        }
+    }
+
+    /// Agreeing over one file says nothing about another that came while the question waited.
+    @Test func aLaterFileNeedsItsOwnAnswer() async throws {
+        defer { clean() }
+        try await open().list.addManual("sol")
+        _ = try save(#"["lua"]"#, "Preferences/manual")
+        let app = try open()
+        #expect(await app.trust.recoveryStatus().problem != nil)
+        await #expect(throws: TrustError.stale) {
+            try await app.trust.requestReset(scene: UUID()) { _ in
+                do { _ = try save(#"["lua","mar"]"#, "Preferences/manual") } catch { Issue.record("Not written") }
+                return true
+            }
+        }
+        let consent = try await app.trust.requestReset(scene: UUID()) { _ in true }
+        _ = try save(#"["lua","mar","rio"]"#, "Preferences/manual")
+        await #expect(throws: TrustError.stale) { try await app.trust.reset(consent) }
+        #expect(await app.trust.recoveryStatus().problem != nil)
+        try await app.trust.reset(app.trust.requestReset(scene: UUID()) { _ in true })
+        #expect(await app.trust.recoveryStatus().problem == nil)
+    }
+
+    /// The answer is about exactly those files, and not about others in the same place.
+    /// A development build can write the same size, put the date back or change only what is inside the folder.
+    @Test(arguments: ["Preferences/manual", "registrations/epochs"])
+    func rewritingAnOldFileNeedsItsOwnAnswer(_ path: String) async throws {
+        defer { clean() }
+        try await open().list.addManual("sol")
+        let file = try save(#"["lua"]"#, path)
+        let date = try #require(FileManager.default.attributesOfItem(atPath: file.path)[.modificationDate] as? Date)
+        let app = try open()
+        @Sendable func rewrite(_ text: String) throws {
+            // The disk counts the time in steps.
+            Thread.sleep(forTimeInterval: 0.02)
+            try Data(text.utf8).write(to: file)
+            try FileManager.default.setAttributes([.modificationDate: date], ofItemAtPath: file.path)
+        }
+        #expect(await app.trust.recoveryStatus().problem != nil)
+        await #expect(throws: TrustError.stale) {
+            try await app.trust.requestReset(scene: UUID()) { _ in
+                do { try rewrite(#"["mar"]"#) } catch { Issue.record("Not written") }
+                return true
+            }
+        }
+        let consent = try await app.trust.requestReset(scene: UUID()) { _ in true }
+        try rewrite(#"["rio"]"#)
+        await #expect(throws: TrustError.stale) { try await app.trust.reset(consent) }
+        try await app.trust.reset(app.trust.requestReset(scene: UUID()) { _ in true })
+        #expect(await app.trust.recoveryStatus().problem == nil)
+        try rewrite(#"["vau"]"#)
+        guard case .damaged = await app.trust.recoveryStatus().problem else { Issue.record("Not noticed"); return }
+        #expect(try Data(contentsOf: file).count == 7)
+    }
+
+    /// The last comparison was made, and only then the file changes.
+    @Test func aFileThatComesDuringTheResetNeedsItsOwnAnswer() async throws {
+        defer { clean() }
+        try await open().list.addManual("sol")
+        let file = try save("[1]", "Preferences/manual")
+        let app = try open()
+        let late = LockedFlag(true)
+        let trust = TrustStore(adapter: app.device, directory: app.device.root,
+                               manual: DeviceStorage.Names(storage: app.device), unlocked: app.device.unlocked,
+                               hasDrafts: app.device.hasDrafts) { step in
+            if step == .beforeTrust, late.value { try Data("[1, 2, 3]".utf8).write(to: file) }
+        }
+        #expect(await trust.recoveryStatus().problem != nil)
+        let before = try? Data(contentsOf: app.device.url("trust"))
+        await #expect(throws: TrustError.stale) {
+            try await trust.reset(trust.requestReset(scene: UUID()) { _ in true })
+        }
+        #expect((try? Data(contentsOf: app.device.url("trust"))) == before)
+        guard case .damaged = await trust.recoveryStatus().problem else { Issue.record("Hidden without an answer"); return }
+        late.value = false
+        try await trust.reset(trust.requestReset(scene: UUID()) { _ in true })
+        #expect(await trust.recoveryStatus().problem == nil)
+        #expect(try Data(contentsOf: file) == Data("[1, 2, 3]".utf8))
+    }
+
+    /// Even in the last moment before the new trust takes the place of the old one.
+    @Test func aFileThatComesDuringTheWriteNeedsItsOwnAnswer() async throws {
+        defer { clean() }
+        try await open().list.addManual("sol")
+        let file = try save("[1]", "Preferences/manual")
+        let late = LockedFlag(true)
+        let device = DeviceStorage(root: support.appendingPathComponent("protected"), service: service,
+                                   unlocked: { true }, previous: [file], operation: { step in
+            if step == .rename, late.value { try Data("[1, 2, 3]".utf8).write(to: file) }
+        })
+        try device.prepare()
+        let trust = TrustStore(adapter: device, directory: device.root, manual: DeviceStorage.Names(storage: device),
+                               unlocked: device.unlocked, hasDrafts: device.hasDrafts)
+        _ = await trust.recoveryStatus()
+        let before = try? Data(contentsOf: device.url("trust"))
+        await #expect(throws: TrustError.stale) {
+            try await trust.reset(trust.requestReset(scene: UUID()) { _ in true })
+        }
+        #expect((try? Data(contentsOf: device.url("trust"))) == before)
+        #expect(!FileManager.default.fileExists(atPath: device.url("previous").path))
+        guard case .damaged = await trust.recoveryStatus().problem else { Issue.record("Hidden without an answer"); return }
+        late.value = false
+        try await trust.reset(trust.requestReset(scene: UUID()) { _ in true })
+        #expect(await trust.recoveryStatus().problem == nil)
+        #expect(try DeviceStorage.Names(storage: device).load() == ["sol"])
+    }
+
+    /// Looking at the drafts costs the same whatever the ledger says, while there is no text. An absurd one is damage.
+    @Test func anAnomalousLedgerDoesNotHoldTheStorage() async throws {
+        defer { clean() }
+        let looks = Mutex(0)
+        let device = DeviceStorage(root: support.appendingPathComponent("protected"), service: service,
+                                   unlocked: { looks.withLock { $0 += 1 }; return true })
+        try device.prepare()
+        _ = try device.read()
+        // The folder comes with the first use.
+        #expect(try await device.drafts().unreadableCopies().isEmpty)
+        func cost(_ last: UInt64) throws -> (RecordCondition, Int) {
+            let text = #"{"installation":"\#(UUID().uuidString)","last":\#(last),"lost":[]}"#
+            try Data(text.utf8).write(to: device.url("draft-ledger"))
+            looks.withLock { $0 = 0 }
+            let status = device.draftStatus
+            return (status, looks.withLock { $0 })
+        }
+        let small = try cost(1), large = try cost(DraftLedger.limit - 1)
+        #expect(small.0 == .intact && large.0 == .intact && small.1 == large.1)
+        // With something in the folder, it is worth reading. It still has an end.
+        try Data([1]).write(to: device.url("drafts").appendingPathComponent(UUID().uuidString + ".draft"))
+        #expect(try cost(1).0 == .unavailableNow)
+        let absurd = try cost(10_000)
+        #expect(absurd.0 == .damaged && absurd.1 <= small.1)
+        #expect(throws: (any Error).self) { try device.drafts() }
+        var ledger = try JSONDecoder().decode(DraftLedger.self, from: Data(contentsOf: device.url("draft-ledger")))
+        #expect(throws: StorageFailure.load) {
+            try ledger.resolve(save: { _ in }, read: { _ in Issue.record("Read a key"); return nil }, create: { _ in Data() })
+        }
+    }
+
+    /// The last key of the last generation is gone. The texts of the other keys still open, now and after a restart.
+    @Test func theLastGenerationKeepsTheGoodTexts() async throws {
         defer { clean() }
         let app = try open()
         try await app.list.addManual("lua")
-        let files = app.composition.files
-        #expect(await !files.canReplaceManual(trust: app.trust))
-        try Data([0]).write(to: app.device.url("manual"))
-        #expect(await files.canReplaceManual(trust: app.trust))
+        let scope = DraftScope(try await app.trust.begin(for: #require(MachineID("lua")), scene: UUID()))
+        let path = Data("/a".utf8)
+        func text(_ revision: UInt64) -> Edit {
+            Edit(text: "kept", crlf: false, finalNewline: false,
+                 base: Version(size: 0, seconds: nil, sha256: Data(repeating: 0, count: 32)), revision: revision)
+        }
+        let edit = text(1)
+        let drafts = try app.device.drafts()
+        try await drafts.store(edit, generation: drafts.load(scope, path: path).generation)
+        let url = app.device.url("draft-ledger"), last = DraftLedger.limit - 1
+        let first = try JSONDecoder().decode(DraftLedger.self, from: Data(contentsOf: url))
+        #expect(first.last == 1)
+        let ledger = #"{"installation":"\#(first.installation.uuidString)","last":\#(last),"lost":[]}"#
+        try Data(ledger.utf8).write(to: url)
+        // Every use reads the ledger again, as a restart does.
+        for _ in 0..<2 { #expect(try await drafts.load(scope, path: path).draft?.edit == edit) }
+        #expect(app.device.draftStatus == .intact)
+        // Nothing is written without a key, and the saved text stays.
+        let visit = try await drafts.load(scope, path: path)
+        await #expect(throws: DraftError.self) { try await drafts.store(text(2), generation: visit.generation) }
+        #expect(try await drafts.load(scope, path: path).draft?.edit == edit)
+        #expect(try JSONDecoder().decode(DraftLedger.self, from: Data(contentsOf: url)).last == last)
+    }
 
+    /// Adding again replaces a damaged list, only once confirmed and only when the rest can be read.
+    @Test func onlyAReadableRegistryLetsTheListBeReplaced() async throws {
+        defer { clean() }
+        let app = try open()
+        try await app.list.addManual("lua")
         let epochs = try Data(contentsOf: app.device.url("registrations/epochs"))
         try Data([0]).write(to: app.device.url("registrations/epochs"))
+        try Data([0]).write(to: app.device.url("manual"))
         #expect(await app.trust.recoveryStatus().problem == .damaged(.trustAndRegistrations))
-        #expect(await app.list.state.manualReadFailed)
-        #expect(await !files.canReplaceManual(trust: app.trust))
-        let refused = try #require(try files.damaged(.manual))
-        await #expect(throws: (any Error).self) { try await refused.add("sol", in: app.list) }
+        #expect(await app.list.state.manualCondition == .damaged)
+        await #expect(throws: (any Error).self) {
+            try await app.list.addManual("sol") { _ in Issue.record("Asked before the registrations work"); return true }
+        }
         #expect(try Data(contentsOf: app.device.url("manual")) == Data([0]))
 
         try epochs.write(to: app.device.url("registrations/epochs"))
-        #expect(await files.canReplaceManual(trust: app.trust))
-        app.composition.availability.value = false
-        #expect(await !files.canReplaceManual(trust: app.trust))
-        app.composition.availability.value = true
-        try await #require(try files.damaged(.manual)).add("sol", in: app.list)
-        let state = await app.list.state
-        #expect(!state.manualReadFailed && state.machines.map(\.name) == ["sol"])
+        await #expect(throws: TrustError.declined) { try await app.list.addManual("sol") { _ in false } }
+        #expect(try Data(contentsOf: app.device.url("manual")) == Data([0]))
+        try await app.list.addManual("sol") { $0 == "sol" }
+        #expect(await app.list.state.machines.map(\.name) == ["sol"])
+        // The original is still somewhere, and an intact list never asks.
+        let kept = try FileManager.default.contentsOfDirectory(at: app.device.url("manual-recovery"),
+                                                               includingPropertiesForKeys: nil)
+        #expect(try kept.map { try Data(contentsOf: $0) } == [Data([0])])
+        try await app.list.addManual("lua") { _ in Issue.record("Asked to replace an intact list"); return true }
+        #expect(try open().device.manualNames.load() == ["sol", "lua"])
     }
 
     #if DEBUG
-    /// The example of the interface test really has only the list damaged.
-    /// One at a time: both use the Keychain service of the example, and a clean opening empties it.
-    @Test(.serialized, arguments: [("-sample-broken", false), ("-sample-broken-names", true)])
-    func examplesOfTheNotice(_ flag: String, _ offers: Bool) async throws {
+    /// The examples of the interface tests show what they say.
+    /// One at a time: all use the Keychain service of the example, and a clean opening empties it.
+    @Test(.serialized, arguments: ["-sample-broken", "-sample-broken-names", "-sample-broken-trust", "-sample-broken-registry"])
+    func examplesOfTheNotices(_ flag: String) async throws {
         let example = DeviceComposition(arguments: ["-sample-machines", flag], support: support)
         let device = example.files.device
         defer { try? device.vault.remove(); clean() }
         let trust = TrustStore(adapter: device, directory: device.root, manual: DeviceStorage.Names(storage: device),
                                unlocked: device.unlocked, hasDrafts: device.hasDrafts)
-        #expect(throws: (any Error).self) { try DeviceStorage.Names(storage: device).load() }
-        #expect(await example.files.canReplaceManual(trust: trust) == offers)
-        // The interface test adds this one, and it is there.
         let list = MachineList(stores: example.files.machines(trust: trust), clock: Date.init, query: { _ in nil })
-        let damage = try #require(try example.files.damaged(.manual))
-        if offers {
-            try await damage.add("alfa", in: list)
+        let condition: RecordCondition = switch flag {
+        case "-sample-broken": .unavailableNow
+        case "-sample-broken-names": .damaged
+        default: .intact
+        }
+        let problem: RecoveryProblem? = switch flag {
+        case "-sample-broken-trust": .damaged(.trust)
+        case "-sample-broken-registry": .damaged(.trustAndRegistrations)
+        default: nil
+        }
+        #expect(await list.state.manualCondition == condition)
+        #expect(await trust.recoveryStatus().problem == problem)
+        if condition == .damaged {
+            // The interface test adds this one, and it is there.
+            try await list.addManual("alfa") { _ in true }
             #expect(await list.state.machines.map(\.name) == ["alfa"])
-        } else {
-            await #expect(throws: (any Error).self) { try await damage.add("alfa", in: list) }
+        }
+        if problem != nil {
+            #expect(await list.state.machines.map(\.name) == ["alfa", "brisa"])
+            try await trust.reset(trust.requestReset(scene: UUID()) { _ in true })
+            #expect(await trust.recoveryStatus().problem == nil)
+            #expect(await list.state.machines.map(\.name) == ["alfa", "brisa"])
         }
     }
     #endif

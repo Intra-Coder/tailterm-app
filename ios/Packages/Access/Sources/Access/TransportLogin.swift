@@ -8,8 +8,9 @@ struct TransportLogin: SSHAdapter {
 
     func login(_ peer: TailnetPeer, user: String, purpose: LoginPurpose, algorithms: HostAlgorithms,
                checks: any LoginChecks) async throws(AccessError) -> AuthenticatedLink {
-        let connection = try await reach(peer, purpose: purpose, algorithms: algorithms)
-        let core = LinkCore(connection, purpose: purpose, record: purpose.ending ?? EndRecord())
+        let record = purpose.ending ?? EndRecord()
+        let connection = try await reach(peer, purpose: purpose, algorithms: algorithms, record: record)
+        let core = LinkCore(connection, purpose: purpose, record: record)
         try await core.start(user: user, checks: checks)
         guard let key = core.key else { throw .dropped }
         return AuthenticatedLink(core, machine: peer.machine, epoch: peer.epoch, key: key)
@@ -17,7 +18,7 @@ struct TransportLogin: SSHAdapter {
 
     private enum Step { case connected(Int), failed(Int), expired(Int), due(after: Int), cancelled }
 
-    private func reach(_ peer: TailnetPeer, purpose: LoginPurpose, algorithms: HostAlgorithms)
+    private func reach(_ peer: TailnetPeer, purpose: LoginPurpose, algorithms: HostAlgorithms, record: EndRecord)
         async throws(AccessError) -> any SSHConnection {
         let (steps, step) = AsyncStream<Step>.makeStream()
         var started: [(connection: any SSHConnection, timer: Task<Void, Never>)] = []
@@ -27,7 +28,12 @@ struct TransportLogin: SSHAdapter {
         var limits: [Task<Void, Never>] = []
         var winner: Int?
 
+        /// The last address failed. Whatever happens while the dials close comes after that.
+        func lost() { if winner == nil, pending.isEmpty, !Task.isCancelled { record.record(.access(.unreachable)) } }
+
         func next() {
+            // No other address for a login that is over.
+            guard record.check() == nil else { return }
             while let address = waiting.popFirst() {
                 guard let connection = try? dialer.connection(to: address.literal, forwardPort: purpose.forwardPort)
                 else { continue }
@@ -43,7 +49,11 @@ struct TransportLogin: SSHAdapter {
                     })
                 }
                 Task {
-                    let connected = await blocking { (try? connection.connect()) != nil }
+                    let connected = await blocking {
+                        // Its turn may come after the limit.
+                        guard record.check() == nil else { return false }
+                        return (try? connection.connect()) != nil
+                    }
                     if let deadline, clock.now() >= deadline {
                         step.yield(.expired(index))
                     } else {
@@ -69,8 +79,9 @@ struct TransportLogin: SSHAdapter {
                     guard pending.remove(index) != nil else { continue }
                     // A slow teardown must not delay cancellation of the other dials.
                     let connection = started[index].connection
-                    expired[index] = Task { await blocking { connection.close() } }
                     next()
+                    lost()
+                    expired[index] = Task { await blocking { connection.close() } }
                 case .failed(let index):
                     guard pending.remove(index) != nil else { continue }
                     next()
@@ -83,6 +94,7 @@ struct TransportLogin: SSHAdapter {
 
         for limit in limits { limit.cancel() }
         for (_, timer) in started { timer.cancel() }
+        lost()
         if Task.isCancelled { winner = nil }
         // Every loser is gone before the first SSH byte.
         await withTaskGroup(of: Void.self) { group in

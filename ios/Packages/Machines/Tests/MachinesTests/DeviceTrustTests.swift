@@ -9,7 +9,7 @@ struct DeviceTrustTests {
         _ = try await store.ticket()
         try await store.publish([desk: [a, b]])
         try await store.publish([mac: [c]], from: other)
-        let damaged = try #require(MachineID("broken"))
+        let damaged = try #require(MachineID("broken.lab.ts.net"))
         try await store.publish([desk: [c]], bad: [other, damaged])
         let snapshot = try await store.snapshot()
         #expect(snapshot.machines.count == 3)
@@ -52,7 +52,7 @@ extension DeviceTrustTests {
         let bytes = PublishedLedger()
         let store = TrustStore(storage: TrustMemory(), registrations: MachineRegistrations(store: bytes))
         let before = await store.recoveryStatus()
-        let consent = try await store.requestReset(scene: UUID()) { $0 == .trustAndRegistrations }
+        let consent = try await store.requestReset(scene: UUID()) { $0.scope == .trustAndRegistrations }
         await #expect(throws: TrustError.published) { try await store.reset(consent) }
         #expect(await store.currentEpochs() == [:])
         #expect(await store.recoveryStatus().revision != before.revision)
@@ -101,7 +101,7 @@ private final class ProtectedLedger: TrustStorage, RegistrationProtection {
     #expect(await owner.isCurrent(attempt.epoch, for: desk) == true)
     let damage = try adapter.sealRegistrations(Data([1, 2, 3]))
     try damage.write(to: path)
-    let consent = try await owner.requestReset(scene: UUID()) { $0 == .trustAndRegistrations }
+    let consent = try await owner.requestReset(scene: UUID()) { $0.scope == .trustAndRegistrations }
     try await owner.reset(consent)
     let copies = try FileManager.default.contentsOfDirectory(at: folder.appendingPathComponent("recovery"),
                                                              includingPropertiesForKeys: nil)

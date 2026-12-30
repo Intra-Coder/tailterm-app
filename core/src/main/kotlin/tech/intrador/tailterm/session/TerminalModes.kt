@@ -7,7 +7,7 @@ private const val ESC = "\u001b"
 
 /**
  * The modes of the remote program that decide what scrolling sends it, read from the CSI
- * sequences in its output. It follows termlib 0.4.0's libvterm (`state.c`) for what turns them
+ * sequences in its output. It follows termlib 0.5.2's libvterm (`state.c`) for what turns them
  * on and off, plus xterm's alternate scroll (`?1007`, on by default), which libvterm ignores.
  *
  * Output is read on one thread and [wheel] is called on another.

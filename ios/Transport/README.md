@@ -63,13 +63,9 @@ e perde bytes sem erro. Por isso `files.go` mantém sua própria janela de bloco
 
 ## Em aberto
 
-- `OpenTerminal` devolve `channelRefused` também quando a Máquina fecha o canal sem responder ao comando, que pode ter
-  rodado. `Run` separa os dois casos. Não afeta o salvamento.
-- Num download, bytes depois do fim seguidos de um STATUS de permissão no mesmo bloco terminam em `permission`, e não
-  no `fileFailed` do contrato. O download falha do mesmo jeito.
-- Fechar um terminal ou comando que ainda despeja saída, com a conexão viva, deixa na fila o que chega até a Máquina
-  fechar o canal: cerca de 2 MiB, medidos no Linux, enquanto quem chama guardar o objeto. O canal já fechado não os
-  entrega. Causa: `put` ainda enfileira depois de `Close`.
+- `CreateStaging` cuja conexão, ou cujo SFTP, acaba depois de a Máquina criar o arquivo e antes de a chamada voltar: o
+  handle é fechado aqui, mas o arquivo vazio pode ficar na Máquina. Quem chama recebe o erro e sabe o nome que pediu. A
+  fatia Salvar decide quando o remover.
 
 ## Arquivos
 

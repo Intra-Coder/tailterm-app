@@ -7,7 +7,7 @@ import unittest
 
 SWIFT = """#!/bin/bash
 [[ $1 == package && $* == *Beta* ]] && sleep 60
-[[ $* == *RemoteScreen*--show-bin-path* ]] && echo /built
+if [[ $* == *RemoteScreen*--show-bin-path* ]]; then ${SHOW_PATH:-echo /built}; exit; fi
 [[ $1 == test ]] || exit 0
 case "$*" in
   *Alpha*)
@@ -47,7 +47,7 @@ class Packages(unittest.TestCase):
         self.assertRegex(output, "::error file=.*Beta/Package.swift::Tests failed")
         self.assertRegex(output, r"Gamma: build \d+ s, tests \d+ s, status 0")
 
-    def screen(self, client):
+    def screen(self, client, show="echo /built"):
         """RemoteScreen alone, with this script in place of the client check of PrivateRoute."""
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
@@ -59,7 +59,8 @@ class Packages(unittest.TestCase):
             (root / "bin/swift").chmod(0o755)
             result = subprocess.run(
                 ["bash", str(Path(__file__).resolve().with_name("test-packages.sh")), "Packages"], cwd=root,
-                env=dict(os.environ, PATH=f"{root}/bin:{os.environ['PATH']}", PACKAGE_SCRATCH=str(root / "build")),
+                env=dict(os.environ, PATH=f"{root}/bin:{os.environ['PATH']}", PACKAGE_SCRATCH=str(root / "build"),
+                         PACKAGE_BUILD_LIMIT="2s", SHOW_PATH=show),
                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
         return result.returncode, result.stdout
 
@@ -70,6 +71,15 @@ class Packages(unittest.TestCase):
         code, output = self.screen("exit 1")
         self.assertEqual(code, 1, output)
         self.assertIn("::The client check of PrivateRoute failed", output)
+
+    def test_the_folder_of_modules_that_never_comes(self):
+        for show in ("sleep 20", "false"):
+            with self.subTest(show):
+                code, output = self.screen('echo "client of $1"', show)
+                self.assertEqual(code, 1, output)
+                self.assertRegex(output, "::error file=.*RemoteScreen/Package.swift::No folder of modules .* no answer in 2s")
+                self.assertNotIn("client of", output)
+                self.assertRegex(output, r"RemoteScreen: build \d+ s, tests \d+ s, status 0")
 
 
 if __name__ == "__main__":

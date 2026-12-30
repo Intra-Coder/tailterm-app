@@ -29,7 +29,7 @@ struct TailtermApp: App {
                     return
                 }
                 #endif
-                DeviceEvents.shared.start()
+                await DeviceEvents.shared.start()
             }
             .onChange(of: phase) { _, value in
                 if value == .active { DeviceEvents.shared.changed() }

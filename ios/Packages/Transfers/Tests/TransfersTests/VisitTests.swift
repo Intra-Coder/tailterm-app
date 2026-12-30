@@ -9,7 +9,7 @@ import Transfers
     let disk = try Disk()
     let last = Gate()
     let source = Source([Data([1]), Data([2, 3])], last: last)
-    let visit = Transfers(cache: disk.cache(), source: { _ in source })
+    let visit = Transfers(cache: await disk.cache(), source: { _ in source })
     let file = try await intent(size: 2)
     let running = Task { await visit.send(.open(file)) }
     try await eventually { await last.count == 1 }
@@ -29,7 +29,7 @@ import Transfers
 
 @Test func unknownAndShrinking() async throws {
     let emptyDisk = try Disk()
-    let empty = Transfers(cache: emptyDisk.cache(), source: { _ in Source([]) })
+    let empty = Transfers(cache: await emptyDisk.cache(), source: { _ in Source([]) })
     await empty.send(.open(try await intent(size: 10)))
     #expect(await empty.state.phase == .ready)
     #expect(await empty.state.total == nil)
@@ -37,7 +37,7 @@ import Transfers
     let disk = try Disk()
     for announced: UInt64? in [nil, 0, 100, 2] {
         let last = Gate()
-        let visit = Transfers(cache: disk.cache(), source: { _ in Source(last: last) })
+        let visit = Transfers(cache: await disk.cache(), source: { _ in Source(last: last) })
         let file = try await intent(size: announced)
         let transfer = Task { await visit.send(.open(file)) }
         try await eventually { await last.count == 1 }
@@ -59,7 +59,7 @@ import Transfers
     let old = Source(last: last, closing: closing)
     let second = Source()
     let calls = Mutex<[RemotePath]>([])
-    let visit = Transfers(cache: disk.cache(), source: { target in
+    let visit = Transfers(cache: await disk.cache(), source: { target in
         calls.withLock { $0.append(target) }
         return target == path("/foto.png") ? old : second
     })
@@ -86,7 +86,7 @@ import Transfers
     for event: TransferEvent in [.dismiss, .close, .ended(.dropped), .ended(.identityMismatch)] {
         let last = Gate(), closing = Gate()
         let source = Source(last: last, closing: closing)
-        let visit = Transfers(cache: disk.cache(), source: { _ in source })
+        let visit = Transfers(cache: await disk.cache(), source: { _ in source })
         let file = try await intent()
         let running = Task { await visit.send(.open(file)) }
         try await eventually { await last.count == 1 }
@@ -119,7 +119,7 @@ import Transfers
     ] {
         let calls = Mutex<[RemotePath]>([])
         let reconnects = Mutex(0)
-        let visit = Transfers(cache: disk.cache(), reconnect: { _ in
+        let visit = Transfers(cache: await disk.cache(), reconnect: { _ in
             reconnects.withLock { $0 += 1 }
             return .success(())
         }, source: { target in
@@ -146,7 +146,7 @@ import Transfers
     try await lateReadIdentity()
     let disk = try Disk()
     let opens = Mutex(0), ends = Mutex(0)
-    let visit = Transfers(cache: disk.cache(), identityChanged: { ends.withLock { $0 += 1 } }, source: { _ in
+    let visit = Transfers(cache: await disk.cache(), identityChanged: { ends.withLock { $0 += 1 } }, source: { _ in
         opens.withLock { $0 += 1 }
         return Source(error: .ended(.identityMismatch))
     })

@@ -12,13 +12,25 @@ public struct Machine: Sendable, Equatable {
         var loginUser: String { self == .macOS ? "macuser" : "alex" }
     }
 
+    /// Reported, but not connectable and tied to nothing that was saved.
+    public enum Problem: String, Sendable { case invalidName, repeated }
+
+    /// The first label, to show. Different Machines may share it.
     public let name: String
+    /// Canonical, unless `problem` says that the name is invalid: then it is only text to show.
     public let magicDNSName: String
     public let tailnetAddresses: [String]
     public let os: OS
     public let online: Bool
     public let hostKeyCount: Int
-    public var address: String { name }
+    public let problem: Problem?
+    /// The entry of the Seed that answered.
+    public let isSelf: Bool
+    /// The node's stable identifier, when this answer gives it to one Machine only.
+    public let node: String?
+    public let hostKeyLines: [String]
+    public let hasUnreadableKeys: Bool
+    public var address: String { magicDNSName }
     public var loginUser: String { os.loginUser }
 }
 
@@ -33,6 +45,8 @@ public struct Discovery: Sendable {
     /// The last valid answer and its origin survive an unsuccessful refresh.
     public let machines: [Machine]
     public let source: Source?
+    /// Machines of that answer whose name has nothing to show.
+    public let nameless: Int
 }
 
 public actor MachineDirectory {
@@ -61,11 +75,11 @@ public actor MachineDirectory {
                 continue
             }
             try Task.checkCancellation()
-            guard let answer, let machines = TailscaleStatus.machines(in: answer) else { continue }
+            guard let answer, let status = StatusAnswer(answer) else { continue }
 
             let result = Discovery(
-                seedsTried: tried, refreshed: true, machines: machines,
-                source: .init(seed: name, answeredAt: clock())
+                seedsTried: tried, refreshed: true, machines: status.machines,
+                source: .init(seed: name, answeredAt: clock()), nameless: status.nameless
             )
             lastAnswer = result
             return result
@@ -73,7 +87,8 @@ public actor MachineDirectory {
         try Task.checkCancellation()
         return Discovery(
             seedsTried: tried, refreshed: false,
-            machines: lastAnswer?.machines ?? [], source: lastAnswer?.source
+            machines: lastAnswer?.machines ?? [], source: lastAnswer?.source,
+            nameless: lastAnswer?.nameless ?? 0
         )
     }
 }

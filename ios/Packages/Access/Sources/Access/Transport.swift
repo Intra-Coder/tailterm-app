@@ -2,7 +2,7 @@
 /// adapts the generated classes to these protocols and decides nothing.
 ///
 /// Every method may block its thread. Access never calls one from the main thread or from the
-/// cooperative pool. `close` ends every wait.
+/// cooperative pool, except `probe` before it accepts the key. `close` ends every wait.
 public protocol SSHDialer: Sendable {
     /// `TransportNewConnection`. An IP literal, port 22. Nothing is sent.
     func connection(to literal: String, forwardPort: UInt16) throws(SSHCode) -> any SSHConnection
@@ -16,6 +16,8 @@ public protocol SSHConnection: AnyObject, Sendable {
     /// One reader. After `.ended`, returns it again.
     func next() -> SSHEvent
     func answer(_ question: Int64, trusted: Bool) throws(SSHCode)
+    /// Until `.loggedIn` it uses no network and returns at once: `wrongState` while the connection
+    /// stands, or how it ended.
     func probe() throws(SSHCode)
     func openTerminal(command: [UInt8], columns: Int32, rows: Int32) throws(SSHCode) -> any SSHChannel
     func run(_ command: [UInt8]) throws(SSHCode) -> any SSHChannel
@@ -113,7 +115,8 @@ public enum SSHCode: String, Error, CaseIterable {
     case `internal` = "internal"
     case invalidArgument, wrongState
     case channelRefused, commandRefused
-    /// A write or a resize on a channel that the Machine has ended.
+    /// A write or a resize on a channel that the Machine has ended, or a terminal that it closed
+    /// without answering the start. That command may have run.
     case eof
     case forwardingDenied, forwardingUnsupported, portRefused, targetConnectFailed
     case filesUnavailable, missing, permission, notFile, tooManyLinks, fileFailed

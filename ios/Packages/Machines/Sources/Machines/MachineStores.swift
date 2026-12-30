@@ -6,7 +6,9 @@ public protocol MachineStore<Value>: Sendable {
     func save(_ value: Value) throws
 }
 
-public enum StorageFailure: Error { case load, save }
+/// `stale`: what was edited is no longer what is saved, and saving it again never helps. Read it again.
+/// `removed`: the Machine left this device since, and nothing is kept for it.
+public enum StorageFailure: Error { case load, save, stale, removed }
 
 extension MachineStore {
     func read() throws(StorageFailure) -> Value? {
@@ -19,23 +21,31 @@ extension MachineStore {
 }
 
 public struct MachineStores: Sendable {
+    let trust: TrustStore
     package var registrations: MachineRegistrations
     let cache: DiscoveryCache
-    let manual: any MachineStore<[String]>
-    let recent: any MachineStore<[String]>
-    let options: any MachineStore<[String: MachineOptions]>
+    let typed: TypedNames
+    var manual: any MachineStore<[String]> { typed.store }
+    let recent: any MachineStore<[MachineID]>
+    let options: any MachineStore<[MachineID: MachineOptions]>
     let seeds: any MachineStore<[String]>
+
+    func preferences<Result: Sendable>(
+        _ body: (Settlement.Preferences) throws(StorageFailure) -> Result
+    ) throws(StorageFailure) -> Result { try trust.settlement.with(body) }
 
     public init(
         trust: TrustStore,
-        recent: any MachineStore<[String]>, options: any MachineStore<[String: MachineOptions]>,
+        recent: any MachineStore<[MachineID]>, options: any MachineStore<[MachineID: MachineOptions]>,
         seeds: any MachineStore<[String]>
     ) {
+        self.trust = trust
         self.cache = trust.cache
-        self.manual = trust.manual
+        self.typed = trust.typed
         self.registrations = trust.registrations
         self.recent = recent
         self.options = options
         self.seeds = seeds
+        trust.settlement.attach(.init(recent: recent, options: options, seeds: seeds))
     }
 }

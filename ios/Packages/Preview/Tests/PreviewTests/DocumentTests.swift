@@ -30,7 +30,15 @@ let markdown = RemotePath(bytes: Array("/docs/readme.md".utf8))
     #expect(doc.blocks.last?.code?.copy() == "sem linguagem")
 }
 
-func vectors() throws -> [String: String] {
+private func vectors() async throws -> [String: String] {
+    try await withCheckedThrowingContinuation { continuation in
+        DispatchQueue.global().async {
+            continuation.resume(with: Result { try readVectors() })
+        }
+    }
+}
+
+private func readVectors() throws -> [String: String] {
     var root = URL(fileURLWithPath: #filePath)
     for _ in 0..<6 { root.deleteLastPathComponent() }
     let file = root.appendingPathComponent("contracts/Preview/vectors.tsv")
@@ -43,8 +51,8 @@ func vectors() throws -> [String: String] {
     return result
 }
 
-@Test func androidVectors() throws {
-    let source = try vectors()
+@Test func androidVectors() async throws {
+    let source = try await vectors()
     func blocks(_ key: String) throws -> [PreviewDocument.Block] {
         let text = try #require(source[key])
         return try #require(PreviewDocument.parse(text, at: markdown).document).blocks
@@ -65,8 +73,9 @@ func vectors() throws -> [String: String] {
     #expect(try blocks("automatic")[0].runs.filter { if case .review = $0.link { true } else { false } }.count == 3)
 }
 
-@Test func tableCells() throws {
-    let text = try #require(vectors()["table"])
+@Test func tableCells() async throws {
+    let source = try await vectors()
+    let text = try #require(source["table"])
     let table = try #require(PreviewDocument.parse(text, at: markdown).document?.blocks.first)
     #expect(table.kind == .table(columns: 3))
     #expect(table.children.map(\.kind) == [.header, .body])
@@ -79,8 +88,8 @@ func vectors() throws -> [String: String] {
     #expect(rows[0].children[0].runs.first?.image?.path?.bytes == Array("/docs/x.png".utf8))
 }
 
-@Test func inertHTML() throws {
-    let source = try vectors()
+@Test func inertHTML() async throws {
+    let source = try await vectors()
     for (key, text) in source where key.hasPrefix("html") {
         let document = PreviewDocument.parse(text, at: markdown).document
         #expect(document?.images.isEmpty ?? true)

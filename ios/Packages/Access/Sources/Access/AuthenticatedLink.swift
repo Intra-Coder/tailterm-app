@@ -20,7 +20,8 @@ public final class AuthenticatedLink: Sendable {
 
     deinit { core.abandon() }
 
-    /// xterm-256color, truecolor. Without a command, the login shell.
+    /// xterm-256color, truecolor. Without a command, the login shell. After `channelRefused` the
+    /// command did not run. After any other failure it may have.
     public func openPTY(command: [UInt8] = [], columns: Int = 80, rows: Int = 24)
         async throws(AccessError) -> PTYChannel {
         guard core.purpose == .session, let columns = Int32(exactly: columns), let rows = Int32(exactly: rows) else {

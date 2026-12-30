@@ -11,6 +11,18 @@ extension TrustStore {
         var waiting: [UUID: (scene: UUID, continuation: CheckedContinuation<TrustError?, Never>)] = [:]
     }
 
+    /// The owner said yes to this key in Access, which asks once for all windows. The first key
+    /// accepted for a Machine wins. `over` says whether the login ended meanwhile: nothing suspends
+    /// between it and the write.
+    public func accept(_ key: HostKeyBlob, for attempt: TrustAttempt, unless over: @Sendable () -> Bool) throws(TrustError) {
+        guard try origin(of: key, for: attempt) == nil else { return }
+        var record = try current(attempt)
+        record.pins[attempt.machine] = [key: TrustOrigin(touched: true)]
+        guard !over() else { throw .cancelled }
+        try save(record, changed: [attempt.machine])
+        registrations.accepted([attempt.machine])
+    }
+
     /// Session and File browser share the question, never a connection. A waiter
     /// may leave without dismissing or answering the owner's question.
     public func acceptIfUnpinned(
@@ -44,11 +56,7 @@ extension TrustStore {
         }
         do throws(TrustError) {
             guard approved else { throw .declined }
-            if try origin(of: key, for: attempt) == nil {
-                var record = try current(attempt)
-                record.pins[attempt.machine] = [key: TrustOrigin(touched: true)]
-                try save(record, changed: [attempt.machine])
-            }
+            try accept(key, for: attempt, unless: { false })
         } catch {
             failure = error == .cancelled ? .stale : error
             throw error
@@ -93,5 +101,6 @@ extension TrustStore {
         guard record.pins[id]?[binding.key]?.allowsRemoteScreen == false else { throw .stale }
         record.pins[id]?[binding.key]?.touched = true
         try save(record, changed: [id])
+        registrations.accepted([id])
     }
 }

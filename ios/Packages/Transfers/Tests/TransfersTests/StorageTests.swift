@@ -1,3 +1,4 @@
+import Preview
 import FileBrowser
 import FileListing
 import Foundation
@@ -17,7 +18,7 @@ private func permissions(_ url: URL) throws -> Int {
     let disk = try Disk()
     let privacy = Privacy()
     let stages = Mutex<[TransferCache.Stage]>([])
-    let cache = TransferCache(in: disk.base, privacy: privacy) { stage in stages.withLock { $0.append(stage) } }
+    let cache = await TransferCache(in: disk.base, privacy: privacy) { stage in stages.withLock { $0.append(stage) } }
     let visit = Transfers(cache: cache, source: { _ in Source() })
     let name = String(repeating: "..\\", count: 300) + ".PNG"
     let file = try await intent(name, prefix: [255])
@@ -37,7 +38,7 @@ private func permissions(_ url: URL) throws -> Int {
     let disk = try Disk()
     let file = try await intent()
     for failure in ["protect", "exclude", "space"] {
-        let cache = TransferCache(in: disk.base, privacy: Privacy(fail: failure))
+        let cache = await TransferCache(in: disk.base, privacy: Privacy(fail: failure))
         let visit = Transfers(cache: cache, source: { _ in Source() })
         await visit.send(.open(file))
         #expect(await visit.state.phase == .failed(failure == "space" ? .noSpace : .download))
@@ -57,20 +58,20 @@ private func permissions(_ url: URL) throws -> Int {
     try fm.createDirectory(at: nested, withIntermediateDirectories: true)
     try fm.createSymbolicLink(at: nested.appendingPathComponent("link"), withDestinationURL: outsider)
     try Data([1]).write(to: nested.appendingPathComponent("stale.part"))
-    let visit = Transfers(cache: disk.cache(), source: { _ in Source() })
+    let visit = Transfers(cache: await disk.cache(), source: { _ in Source() })
     #expect(disk.files.isEmpty)
     #expect(try Data(contentsOf: marker) == Data([42]))
     await visit.send(.close)
     try fm.removeItem(at: disk.folder)
     try fm.createSymbolicLink(at: disk.folder, withDestinationURL: outsider)
-    let unsafe = disk.cache()
+    let unsafe = await disk.cache()
     let blocked = Transfers(cache: unsafe, source: { _ in Source() })
     await blocked.send(.open(try await intent()))
     #expect(unsafe.cleanupWarning)
     #expect(await blocked.takeOpening() == nil)
     #expect(try fm.contentsOfDirectory(atPath: outsider.path) == ["marker"])
     try fm.removeItem(at: disk.folder)
-    unsafe.retryCleanup()
+    await unsafe.retryCleanup()
     #expect(!unsafe.cleanupWarning)
     await blocked.send(.retry)
     #expect(await blocked.takeOpening() != nil)
@@ -84,7 +85,7 @@ private func permissions(_ url: URL) throws -> Int {
 @Test func killedProcess() async throws {
     let env = ProcessInfo.processInfo.environment
     if let stage = env["TRANSFER_KILL"], let parent = env["TRANSFER_PARENT"] {
-        let cache = TransferCache(in: URL(fileURLWithPath: parent), privacy: Privacy()) { step in
+        let cache = await TransferCache(in: URL(fileURLWithPath: parent), privacy: Privacy()) { step in
             if step.rawValue == stage { kill(getpid(), SIGKILL) }
         }
         let visit = Transfers(cache: cache, source: { _ in Source() })
@@ -107,7 +108,7 @@ private func permissions(_ url: URL) throws -> Int {
         #expect(child.terminationStatus == SIGKILL)
         #expect(disk.files.count == 1)
         #expect(disk.files.first?.hasSuffix(stage == "renamed" ? ".png" : ".part") == true)
-        let cache = disk.cache()
+        let cache = await disk.cache()
         #expect(disk.files.isEmpty)
         let visit = Transfers(cache: cache, source: { _ in Source() })
         await visit.send(.open(try await intent()))
@@ -124,12 +125,16 @@ private func permissions(_ url: URL) throws -> Int {
     let name = "private-marker-71829.png"
     let bytes = "private-content-72816"
     if env["TRANSFER_OUTPUT"] != nil {
+        try await checkSFTPOutput(name, bytes)
         let disk = try Disk()
-        let visit = Transfers(cache: disk.cache(), source: { _ in
+        let visit = Transfers(cache: await disk.cache(), source: { _ in
             Source([Data(bytes.utf8)], error: .permission)
         })
         await visit.send(.open(try await intent(name)))
         #expect(await visit.state.phase == .failed(.permission))
+        await #expect(throws: ImageFailure.refused) {
+            try await adapter(visit).preview(path("/" + name), limit: 64) { _ in true }
+        }
         await visit.send(.close)
         return
     }

@@ -15,7 +15,7 @@ import Testing
         tap.answer.resolve(true)
         let link = try await login.value
         #expect(link.key == FakeKey.a && link.machine == World.desk)
-        #expect(world.last.decisions == [true] && world.last.loginUsers == ["alex"])
+        #expect(world.last.decisions == [true] && world.last.loginUsers == ["demo"])
         #expect(await world.pins()?[FakeKey.a]?.touched == true)
         await link.close()
 
@@ -99,6 +99,28 @@ import Testing
         await link.close()
     }
 
+    /// The row was read before another machine took the name. Its login user was chosen for the first.
+    @Test func aRowOfTheMachineBeforeOpensNothing() async throws {
+        let world = World(), old = try await world.trust.begin(for: World.desk, scene: UUID())
+        let registrations = await world.trust.registrations
+        var row = Machine(manual: World.desk)
+        row.mark = try registrations.mark(of: World.desk)
+        var target = try #require(Target(row))
+        func login() async -> AccessError? {
+            do throws(AccessError) { await (try world.access.connect(target, purpose: .session, ui: TestUI())).close() } catch { return error }
+            return nil
+        }
+        #expect(await login() == nil)
+        let logins = world.transport.connections.count
+        try registrations.advance(World.desk, by: Succession(from: old.epoch.persistentID, to: UUID(), node: nil))
+        #expect(await login() == .trustWithdrawn)
+        // Read when nothing could tell whose the name was.
+        row.mark = nil
+        target = try #require(Target(row))
+        #expect(await login() == .trustWithdrawn)
+        #expect(world.transport.connections.count == logins)
+    }
+
     // MARK: One question per Machine and key
 
     @Test func waitersShareTheQuestionNotTheConnection() async {
@@ -153,7 +175,7 @@ import Testing
         await until { !first.asked.isEmpty }
         let two = Task { () -> AccessError? in
             do throws(AccessError) {
-                await (try world.access.connect(Target(machine: World.desk, loginUser: "alex"), purpose: .files, ui: slow)).close()
+                await (try world.access.connect(world.row(), purpose: .files, ui: slow)).close()
             } catch { return error }
             return nil
         }

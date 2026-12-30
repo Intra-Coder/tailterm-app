@@ -93,11 +93,11 @@ import Testing
 
     @Test func nothingPrivateReachesADescription() async throws {
         let world = World(), secret = "s3cret"
-        let target = Target(machine: MachineID(secret)!, loginUser: secret, reportedAddresses: ["100.99.98.97"])
+        let target = Target(machine: MachineID(secret)!, loginUser: secret, reportedAddresses: ["100.64.0.97"], mark: nil)
         let link = try await world.connect()
         let page = ApprovalURL(banner: Array("https://login.tailscale.com/a/s3cret".utf8))!
         let values: [Any] = [
-            target, link, page, IPAddress(literal: "100.99.98.97")!, TailnetPeer([IPAddress(literal: "100.99.98.97")!],
+            target, link, page, IPAddress(literal: "100.64.0.97")!, TailnetPeer([IPAddress(literal: "100.64.0.97")!],
             machine: target.machine, epoch: link.epoch)!, HostAlgorithms(preferring: [FakeKey.a]),
             AccessError.hostKeyMismatch(FakeKey.a.display), AccessError.trust(.mismatch(FakeKey.a.display)),
             ForwardError.access(.hostKeyMismatch(FakeKey.a.display)), LinkEnd.failed(.hostKeyMismatch(FakeKey.a.display)),
@@ -108,7 +108,7 @@ import Testing
             var dumped = ""
             dump(value, to: &dumped)
             for text in ["\(value)", String(reflecting: value), dumped] {
-                for leak in [secret, "100.99", "SHA256", "desk", "ed25519", FakeKey.a.display.fingerprint] {
+                for leak in [secret, "100.64", "SHA256", "desk", "ed25519", FakeKey.a.display.fingerprint] {
                     #expect(!text.contains(leak), "\(type(of: value))")
                 }
             }

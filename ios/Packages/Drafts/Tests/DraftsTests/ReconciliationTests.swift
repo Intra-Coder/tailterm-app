@@ -1,4 +1,5 @@
 import Foundation
+@testable import Machines
 import Testing
 @testable import Drafts
 
@@ -486,16 +487,29 @@ private func interruptedTransfer(_ lab: Lab) async throws -> DraftStore {
     #expect(try await store.load(lab.x, path: path).draft?.edit.base == sent)
 }
 
-@Test func previousSettlesAllShadows() async throws {
+@Test func previousChoiceCoversAllShadows() async throws {
     let lab = try await Lab()
     let store = try await interruptedTransfer(lab)
     let current = try await Lab.scope(name)
     let chosen = try #require(try await store.copies(lab.x, path: path).first { $0.edit.revision == 6 })
     let ref = try #require(chosen.pending)
-    let proof = PreviousVerification(copy: chosen.reference, current: current, attempt: ref.id, outcome: .verified)
+    let proof = PreviousVerification(copy: chosen.reference, visitor: MachineStanding(current), path: path, destination: target,
+                                     attempt: ref.id, outcome: .verified)
     try await store.finishPrevious(proof, choice: RecordedChoice(verification: proof))
-    #expect(try await !store.hasPreviousPublication(current, path: path, destination: target))
-    #expect(try await store.pending(lab.x).pending.isEmpty)
+    #expect(try await !store.isBlocked(current, path: path, destination: target))
+    #expect(try await store.pending(lab.x).pending.map(\.id) == [ref.id])
+
+    // In the Machine and epoch it was sent from, no copy of the attempt stays in the way either.
+    let same = try await Lab()
+    let again = try await interruptedTransfer(same)
+    var own = MachineStanding(same.x)
+    own.isDisputed = true
+    let shown = try #require(try await again.blocking(own, path: path, destination: target).first)
+    let decided = PreviousVerification(copy: shown.reference, visitor: own, path: path, destination: target,
+                                       attempt: shown.attempt, outcome: .verified)
+    try await again.finishPrevious(decided, choice: RecordedChoice(verification: decided))
+    #expect(try await again.blocking(own, path: path, destination: target).isEmpty)
+    #expect(try await again.copies(same.x, path: path).map(\.pending?.id) == [nil, nil])
 }
 
 @Test func publishedShadowKeepsItsOwnBase() async throws {

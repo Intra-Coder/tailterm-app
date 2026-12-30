@@ -67,17 +67,22 @@ struct DraftFolder: DraftDisk, PrivateValue {
         } catch { throw DraftError.storage }
     }
 
-    private func file(_ id: UUID) -> URL {
+    private func file(_ id: UUID) -> URL { Self.file(id, in: root) }
+
+    private static func file(_ id: UUID, in root: URL) -> URL {
         root.appendingPathComponent(id.uuidString).appendingPathExtension("draft")
     }
 
-    func snapshot() throws -> [UUID: Data] {
+    func snapshot() throws -> [UUID: Data] { try Self.snapshot(of: root) }
+
+    /// Only reads. Whoever writes to the folder may be in the middle of something.
+    static func snapshot(of root: URL) throws -> [UUID: Data] {
         let files = try FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)
         var records = [UUID: Data]()
         for url in files {
             if url.pathExtension == "staging" { continue }
             guard let id = UUID(uuidString: url.deletingPathExtension().lastPathComponent),
-                  file(id).lastPathComponent == url.lastPathComponent,
+                  file(id, in: root).lastPathComponent == url.lastPathComponent,
                   try url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true
             else { throw DraftError.storage }
             records[id] = try Data(contentsOf: url)

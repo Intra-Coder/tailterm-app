@@ -1,17 +1,33 @@
 import FileBrowser
 import FileListing
 import Foundation
+import Machines
 
 private actor LocalPDF: TransferSource {
-    let file: FileHandle
-    init(_ file: FileHandle) { self.file = file }
+    private let queue = DiskQueue("tailterm.transfers.pdf")
+    nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
+
+    private let checkpoint: @Sendable (TransferCache.Stage) -> Void
+    init(_ cache: TransferCache) { checkpoint = cache.checkpoint }
+
+    private var file: FileHandle?
+    func open(_ cache: TransferCache, _ url: URL) throws { file = try cache.openPDF(url) }
     func read() throws(FileError) -> TransferBlock {
         do {
-            guard let data = try file.read(upToCount: 64 * 1024), !data.isEmpty else { return .end }
+            checkpoint(.readingPDF)
+            guard let data = try file?.read(upToCount: 64 * 1024), !data.isEmpty else { return .end }
             return .bytes(data)
         } catch { throw .failed }
     }
-    func close() { try? file.close() }
+    // If creating the destination fails, no Reader takes ownership.
+    isolated deinit { close() }
+
+    func close() {
+        guard let file else { return }
+        try? file.close()
+        self.file = nil
+        checkpoint(.closedPDF)
+    }
 }
 
 extension Transfers {
@@ -22,14 +38,13 @@ extension Transfers {
         guard state.phase == .viewing(.pdf), copying == nil, state.sharing != .delivering,
               let viewing else { throw .download }
         shareState(.preparing)
-        guard let file = try? cache.openPDF(viewing.url) else {
-            shareState(.failed)
-            throw .download
-        }
         let id = generation
         let target = RemotePath(bytes: Array("copy.pdf".utf8))
         let copy = Task {
-            await cache.download(target, source: { _ in LocalPDF(file) })
+            let file = LocalPDF(cache)
+            do { try await file.open(cache, viewing.url) }
+            catch { return Download(result: .failure(.download)) }
+            return await cache.download(target, source: { _ in file })
         }
         copying = copy
         let result = await withTaskCancellationHandler { await copy.value } onCancel: { copy.cancel() }
@@ -52,13 +67,13 @@ extension Transfers {
     func discardCopy(_ copy: Task<Download, Never>) async {
         let result = await copy.value
         guard copying == copy else { return }
-        copying = nil
-        if case .success(let url) = result.result { cache.remove(url) }
+        if case .success(let url) = result.result { await cache.remove(url) }
+        if copying == copy { copying = nil }
     }
 
-    public func finish(_ delivery: PDFDelivery) {
+    public func finish(_ delivery: PDFDelivery) async {
         guard let owner = deliveries.removeValue(forKey: delivery.url) else { return }
-        cache.remove(delivery.url)
+        await cache.remove(delivery.url)
         if viewing == owner { shareState(.idle) }
     }
 

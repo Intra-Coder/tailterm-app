@@ -19,5 +19,6 @@ import Drafts
     #expect(try await fresh.load(lab.x, path: path).draft?.edit == edit())
     let locked = try DraftStore.open(directory: root, installation: lab.installation) { throw DraftError.unavailableNow }
     await #expect(throws: DraftError.unavailableNow) { try await locked.load(lab.x, path: path) }
+    await #expect(throws: DraftError.unavailableNow) { try await locked.pending(lab.x) }
     #expect(try await fresh.load(lab.x, path: path).draft?.edit == edit())
 }

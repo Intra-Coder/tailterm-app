@@ -72,7 +72,7 @@ public final class SSHAccess: Access {
     private func query(_ seed: Seed, retry: Bool, ui: any AccessUI)
         async throws(AccessError) -> (snapshot: TrustSnapshot, json: String) {
         guard let machine = MachineID(seed.name) else { throw .unreachable }
-        let target = Target(machine: machine, loginUser: seed.loginUser)
+        let target = Target(machine: machine, loginUser: seed.loginUser, mark: nil)
         return try await run(target, .seed, .seed(retry: retry), ui) { [trust] link, attempt in
             let result = await Self.answer(of: link, attempt, trust)
             if case .failure(let error) = result { attempt.fail(error) }
@@ -90,9 +90,9 @@ public final class SSHAccess: Access {
             let candidate = try await trusted { () async throws(TrustError) in
                 try await DiscoveryCandidate(json, from: link.machine, ticket: ticket)
             }
-            // The connection must still be the one that was checked.
-            if let cause = attempt.cause { throw cause }
-            try await trusted { () async throws(TrustError) in try await trust.commit(candidate, ticket: ticket) }
+            try await trusted { () async throws(TrustError) in
+                try await trust.commit(candidate, ticket: ticket, unless: { !attempt.publishes() })
+            }
             guard case .present(let snapshot) = await trust.state() else { throw .trust(.unavailableNow) }
             return .success((snapshot, json))
         } catch {
@@ -107,13 +107,24 @@ public final class SSHAccess: Access {
         use: @escaping @Sendable (AuthenticatedLink, LoginAttempt) async -> Result<Value, AccessError>
     ) async throws(AccessError) -> Value {
         let record = purpose.ending ?? EndRecord()
-        let news = TrustNews(), observation = trust.observe { news.receive($0) }
+        let news = TrustNews(about: target.machine, record)
+        // A cancellation is heard from before the news, so that the first of the two stays.
+        let (observation, opened) = await withTaskCancellationHandler {
+            let observation = trust.observe { news.receive($0) }
+            do throws(AccessError) {
+                let opening = try await trusted { [trust] () async throws(TrustError) in
+                    if purpose == .seed { return try await trust.begin(for: target.machine, scene: ui.scene) }
+                    return try await trust.begin(for: target.machine, scene: ui.scene, as: target.mark)
+                }
+                return (observation, Result<TrustAttempt, AccessError>.success(opening))
+            } catch { return (observation, .failure(error)) }
+        } onCancel: {
+            record.record(.access(.cancelled))
+        }
         let opening: TrustAttempt
-        do throws(AccessError) {
-            opening = try await trusted { [trust] () async throws(TrustError) in
-                try await trust.begin(for: target.machine, scene: ui.scene)
-            }
-        } catch {
+        switch opened {
+        case .success(let attempt): opening = attempt
+        case .failure(let error):
             observation.cancel()
             throw record.record(.access(error)).accessError
         }
@@ -146,7 +157,11 @@ public final class SSHAccess: Access {
         async throws(AccessError) -> AuthenticatedLink {
         attempt.progress(.reaching)
         if purpose.approvalWait == nil { attempt.limit(.seconds(30)) }
-        let answers = try await addresses(of: target.machine)
+        // A Seed typed by its short name was tied to its full one by its key. In another tailnet the
+        // same short name is another Machine.
+        var name = target.machine
+        if case .present(let snapshot) = await trust.state(), let full = snapshot.links[name] { name = full }
+        let answers = try await addresses(of: name)
         guard !answers.isEmpty else { throw .unreachable }
         guard let peer = TailnetPeer(answers, machine: opening.machine, epoch: opening.epoch) else { throw .outsideTailnet }
         // A Seed has one limit for everything. Elsewhere the wait for the key has its own.

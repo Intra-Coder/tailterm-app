@@ -69,6 +69,10 @@ final class ConnectionUITests: XCTestCase {
         try mark("start")
         tap("row-aurora")
         expectSheet("Confirmar a identidade de aurora")
+        // The short name asks, and the full one says which Machine it is.
+        let title = app.staticTexts["sheet-title"].firstMatch, identity = app.staticTexts["machine-identity"].firstMatch
+        XCTAssertEqual(identity.label, "aurora.exemplo.ts.net")
+        XCTAssertGreaterThanOrEqual(identity.frame.minY, title.frame.maxY)
         shot("identity")
         Thread.sleep(forTimeInterval: 1)
         tap("identity-trust")
@@ -250,7 +254,9 @@ final class ConnectionUITests: XCTestCase {
         shot("large-identity")
         XCTAssertTrue(app.buttons["identity-refuse"].isHittable)
         Thread.sleep(forTimeInterval: 1)
-        // The buttons stay, and what is above them shows the fingerprint from its first line to its last.
+        // Refusing stays in sight. Trusting comes after the fingerprint, which is read from its first line to its last.
+        let trust = app.buttons["identity-trust"].firstMatch
+        XCTAssertGreaterThanOrEqual(trust.frame.minY, app.buttons["copy-fingerprint"].frame.maxY)
         let edge = app.buttons["identity-refuse"].frame.minY
         let fingerprint = app.descendants(matching: .any)["fingerprint"].firstMatch
         func scroll(until done: () -> Bool) -> Bool {
@@ -268,6 +274,8 @@ final class ConnectionUITests: XCTestCase {
         let finished = scroll { app.buttons["copy-fingerprint"].frame.maxY <= edge }
         XCTAssertTrue(finished)
         shot("large-fingerprint-end")
+        let last = scroll { trust.isHittable && trust.frame.maxY <= edge }
+        XCTAssertTrue(last)
         tap("identity-trust")
         expect("Não foi possível conectar a duna")
         XCTAssertTrue(app.staticTexts["sheet-title"].waitForNonExistence(timeout: 5))

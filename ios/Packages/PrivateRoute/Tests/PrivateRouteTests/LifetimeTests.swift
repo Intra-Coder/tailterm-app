@@ -347,3 +347,87 @@ extension LifetimeTests {
         #expect(lab.transport.connections.allSatisfy { $0.channels.isEmpty })
     }
 }
+
+extension LifetimeTests {
+    @Test func retainedReplyBeforeChannelEnd() async throws {
+        for drop in [false, true] {
+            let lab = ScreenLab()
+            let link = try await lab.open()
+            let stream = try #require(link.consume())
+            let ssh = lab.transport.connections[0]
+            let channel = ssh.channels[0]
+            let losses = Mutex<[RouteError]>([])
+            _ = await stream.attach { cause in losses.withLock { $0.append(cause) } }
+            await stream.passwordSupplied()
+            try await stream.writeResponse { $0.append(contentsOf: repeatElement(0, count: 16)) }
+            let refusal: [UInt8] = [0, 0, 0, 1]
+            if drop {
+                channel.send(refusal)
+                ssh.end(.dropped)
+                try await until { await link.loss == .access(.dropped) }
+                #expect(try await stream.read(upTo: 4) == refusal)
+            } else {
+                // Leave a complete payload in front of EOF while the reader drains
+                // the channel. Consume it in small pieces before asking for more.
+                let payload = Array(repeating: UInt8(42), count: 4096)
+                channel.send(payload)
+                try await until { ssh.blockedCalls == 2 }
+                channel.finish(.eof)
+                try await until { ssh.blockedCalls == 1 }
+                var received: [UInt8] = []
+                while received.count < payload.count {
+                    received += try await stream.read(upTo: 16)
+                    await Task.yield()
+                }
+                #expect(received == payload)
+            }
+            #expect(losses.withLock { $0.isEmpty })
+            if !drop {
+                let read = Task { try await stream.read(upTo: 1) }
+                defer { read.cancel() }
+                try await until { ssh.closeCalls == 1 }
+                await #expect(throws: RouteError.access(.dropped)) { _ = try await read.value }
+                #expect(losses.withLock { $0 } == [.access(.dropped)])
+            }
+            await stream.close()
+        }
+    }
+
+    @available(macOS 26, iOS 26, *)
+    @Test(arguments: [false, true])
+    func ownerCloseWithPasswordWriteBlocked(_ queued: Bool) async throws {
+        func submit(_ stream: isolated RouteStream) -> Task<Void, any Error> {
+            Task.immediate {
+                try await stream.writeResponse { $0.append(contentsOf: repeatElement(0, count: 16)) }
+            }
+        }
+
+        let lab = ScreenLab()
+        let losses = Mutex<[RouteError]>([])
+        let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui) {
+            _, cause in losses.withLock { $0.append(cause) }
+        }
+        let stream = try #require(link.consume())
+        _ = await stream.attach { cause in losses.withLock { $0.append(cause) } }
+        let ssh = lab.transport.connections[0]
+        let channel = ssh.channels[0]
+        channel.holdsWrites = true
+        defer { channel.holdsWrites = false }
+        let first = queued ? Task { try await stream.write([1]) } : nil
+        if queued { try await until { ssh.blockedCalls == 3 } }
+        await stream.passwordSupplied()
+        let write = await submit(stream)
+        try await until { ssh.blockedCalls == 3 }
+        let close = Task { await stream.close() }
+        try await until { channel.isClosed }
+        channel.holdsWrites = false
+        await close.value
+        if let first {
+            await #expect(throws: RouteError.access(.cancelled)) { try await first.value }
+        }
+        await #expect(throws: RouteError.access(.cancelled)) { try await write.value }
+        #expect(await link.loss == nil)
+        #expect(losses.withLock { $0.isEmpty })
+        #expect(channel.written.isEmpty)
+    }
+}

@@ -7,6 +7,7 @@ let macAnswer = """
     {"Self":{"DNSName":"desk.lab.ts.net.","OS":"macOS","TailscaleIPs":["100.64.0.7","fd00::7"]}}
     """
 let defaultSeeds = ["acorn", "pine", "elm"]
+let fullSeeds = defaultSeeds.map { $0 + ".lab.ts.net" }
 
 func androidFixture() throws -> String {
     let here = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -40,10 +41,17 @@ extension Memory: MachineCacheStorage where Value == MachineCache {
 struct Stores: Sendable {
     let cache = Memory<MachineCache>()
     let manual = Memory<[String]>()
-    let recent = Memory<[String]>()
-    let options = Memory<[String: MachineOptions]>()
+    let recent = Memory<[MachineID]>()
+    let options = Memory<[MachineID: MachineOptions]>()
     let seeds = Memory<[String]>()
     let now = Memory<Date>()
+
+    /// Seeds by their full names, which another Seed can publish without a link.
+    static func full() -> Stores {
+        let stores = Stores()
+        try! stores.seeds.save(fullSeeds)
+        return stores
+    }
 
     let registrations = MachineRegistrations(store: Memory<Data>())
     var storage: MachineStores {
@@ -103,3 +111,5 @@ func firstWithinDeadline<Value: Sendable>(
         return await group.next() ?? nil
     }
 }
+
+func id(_ name: String) -> MachineID { MachineID(name)! }

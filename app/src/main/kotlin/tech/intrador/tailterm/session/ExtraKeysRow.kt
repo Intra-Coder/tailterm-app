@@ -156,7 +156,7 @@ private fun ExtraKey(
  * The emulator picks the bytes, because only it knows the program's cursor-key mode: Home and End,
  * like the arrows, send `CSI H` and `CSI F` normally and `SS3 H` and `SS3 F` in application mode;
  * Page Up and Page Down send `CSI 5~` and `CSI 6~` in both
- * ([keyboard.c](https://github.com/connectbot/termlib/blob/0.4.0/lib/src/main/cpp/libvterm/src/keyboard.c)).
+ * ([keyboard.c](https://github.com/connectbot/termlib/blob/0.5.2/lib/src/main/cpp/libvterm/src/keyboard.c)).
  */
 private fun dispatchKeyBytes(emulator: TerminalEmulator, id: ExtraKeyId, mask: Int) {
     when (id) {

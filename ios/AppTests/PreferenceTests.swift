@@ -61,8 +61,7 @@ final class PreferenceTests: XCTestCase, @unchecked Sendable {
         _ = try await (first, second)
         let written = try XCTUnwrap(DeviceStorage.Names(storage: files.device).load())
         XCTAssertEqual(Set(written), ["lua", "sol"])
-        XCTAssertNil(try XCTUnwrap(files.read(.manual)).range(of: Data("lua".utf8)))
-        XCTAssertThrowsError(try files.write(Data("[]".utf8), to: .manual))
+        XCTAssertNil(try Data(contentsOf: files.device.url("manual")).range(of: Data("lua".utf8)))
         state = await list.state
         XCTAssertEqual(state.machines.map(\.name), ["2024", "lua", "oficina", "sol"])
         try await list.addManual("mapa")
@@ -75,7 +74,8 @@ final class PreferenceTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(state.manualReadFailed)
         var problem = await trust.recoveryStatus().problem
         XCTAssertEqual(problem, .unavailableNow)
-        XCTAssertThrowsError(try files.damaged(.manual))
+        XCTAssertEqual(state.manualCondition, .unavailableNow)
+        await MainActor.run { XCTAssertTrue(events.locked); XCTAssertNil(events.problem) }
         asked.value = false
         await events.changed()?.value
         state = await list.state
@@ -90,13 +90,13 @@ final class PreferenceTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(FileManager.default.fileExists(atPath: files.device.url("registrations/epochs").path))
         let epochs = await trust.currentEpochs()
         XCTAssertEqual(Set(epochs?.keys.map(\.name) ?? []), ["lua", "mapa", "sol"])
-        var one = try await list.editOptions(for: "lua")
-        var two = try await list.editOptions(for: "sol")
+        var one = try await list.editOptions(for: id("lua"))
+        var two = try await list.editOptions(for: id("sol"))
         one.loginUser = "piloto"
         two.autoTmux = true
         try await list.save(one)
         try await list.save(two)
-        await list.opened("lua")
+        try await list.opened(XCTUnwrap(state.machines.first { $0.name == "lua" }))
         state = await list.state
         XCTAssertEqual(state.recent.map(\.name), ["lua"])
         XCTAssertTrue(state.machines.contains { $0.autoTmux && $0.name == "sol" })
@@ -118,23 +118,19 @@ final class PreferenceTests: XCTestCase, @unchecked Sendable {
         } catch {}
         state = await list.state
         XCTAssertTrue(state.manualReadFailed)
-        XCTAssertEqual(try files.read(.manual), Data("invalid".utf8))
-        let manualRepair = try XCTUnwrap(try files.damaged(.manual))
-        try await manualRepair.add("mar", in: list)
+        XCTAssertEqual(state.manualCondition, .damaged)
+        XCTAssertEqual(try Data(contentsOf: files.device.url("manual")), Data("invalid".utf8))
+        try await list.addManual("mar") { name in name == "mar" }
         state = await list.state
         XCTAssertFalse(state.manualReadFailed)
         XCTAssertEqual(state.machines.map(\.name), ["2024", "mar", "oficina"])
-        do {
-            try await manualRepair.add("novo", in: list)
-            XCTFail("Obsolete manual replacement")
-        } catch {}
         try files.write(Data("invalid".utf8), to: .options)
         let repair = try XCTUnwrap(try files.damaged(.options))
-        var draftOptions = try await repair.editOptions("mar", in: list)
+        var draftOptions = try await repair.editOptions(id("mar"), in: list)
         draftOptions.autoTmux = true
         XCTAssertEqual(try files.read(.options), Data("invalid".utf8))
         try await repair.save(draftOptions, in: list)
-        let saved = try await list.editOptions(for: "mar")
+        let saved = try await list.editOptions(for: id("mar"))
         XCTAssertTrue(saved.autoTmux)
         do {
             try await repair.save(draftOptions, in: list)
@@ -143,7 +139,7 @@ final class PreferenceTests: XCTestCase, @unchecked Sendable {
         try Data("invalid".utf8).write(to: files.device.url("cache"))
         XCTAssertThrowsError(try DeviceStorage.Cache(storage: files.device).load())
         try files.write(Data("invalid".utf8), to: .recent)
-        await list.opened("mar")
+        await list.opened(list.state.machines.first { $0.name == "mar" }!)
         state = await list.state
         XCTAssertEqual(state.recent.map(\.name), ["mar"])
     }
@@ -159,29 +155,23 @@ final class PreferenceTests: XCTestCase, @unchecked Sendable {
             do {
                 try await list.save(draft)
                 XCTFail("Unconfirmed replacement of unreadable Seeds")
-            } catch { XCTAssertEqual(error, .save) }
+            } catch { XCTAssertEqual(error, .load) }
             XCTAssertEqual(try files.read(.seeds), bytes)
         }
         try files.write(original, to: .seeds)
     }
 
+    private func id(_ name: String) throws -> MachineID { try XCTUnwrap(MachineID(name)) }
+
     private func checkReportedOptions(in list: MachineList, files: PreferenceFiles) async throws {
         XCTAssertThrowsError(try ManualAddress("2024"))
-        var numeric = try await list.editOptions(for: "2024")
+        var numeric = try await list.editOptions(for: id("2024.exemplo.ts.net"))
         numeric.autoTmux = true
         try await list.save(numeric)
         let rows = await list.state.machines
         XCTAssertTrue(rows.contains { $0.magicDNSName == "2024.exemplo.ts.net" && $0.autoTmux })
         XCTAssertTrue(rows.contains { $0.name == "lua" && $0.loginUser == "piloto" })
         XCTAssertNil(try files.damaged(.options))
-        let saved = try XCTUnwrap(try files.read(.options))
-        var invalid = try await list.editOptions(for: "bad_name")
-        invalid.autoTmux = true
-        do {
-            try await list.save(invalid)
-            XCTFail("Unusable option key was saved")
-        } catch { XCTAssertEqual(error, .save) }
-        XCTAssertTrue(try files.read(.options) == saved)
     }
 
     func testKeyPreferencesAndInvalidData() async throws {
@@ -200,7 +190,13 @@ final class PreferenceTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(damaged.damaged)
         XCTAssertEqual(damaged.editor.draft, KeyLayout())
         XCTAssertEqual(try files.read(.keys), Data([0]))
+        var feedback = await keys.saveFeedback(replacing: damaged)
+        XCTAssertTrue(feedback.failed)
+        XCTAssertNil(feedback.change)
         try await keys.save(encoded, physical: false, replacing: damaged)
+        feedback = await keys.saveFeedback(replacing: damaged)
+        XCTAssertFalse(feedback.failed)
+        XCTAssertEqual(feedback.change, .edited)
         do {
             try await keys.save(encoded, physical: true, replacing: damaged)
             XCTFail("Obsolete key replacement")
@@ -269,12 +265,18 @@ final class PreferenceTests: XCTestCase, @unchecked Sendable {
         let files = temporary().files
         try files.write(Data([0]), to: .seeds)
         let damaged = try XCTUnwrap(try files.damaged(.seeds))
-        let failure = files.saveFeedback(for: .options, damage: nil, keyRevision: nil)
+        let failure = files.saveFeedback(damage: nil)
         XCTAssertTrue(failure.failed)
-        XCTAssertFalse(failure.conflict)
+        XCTAssertNil(failure.change)
         try files.write(Data(#"["brisa"]"#.utf8), to: .seeds)
-        let conflict = files.saveFeedback(for: .seeds, damage: damaged, keyRevision: nil)
+        let conflict = files.saveFeedback(damage: damaged)
         XCTAssertFalse(conflict.failed)
-        XCTAssertTrue(conflict.conflict)
+        XCTAssertEqual(conflict.change, .edited)
+        // Saving the same thing again would never work: the sheet offers what is saved now.
+        let stale = files.saveFeedback(damage: nil, error: StorageFailure.stale)
+        XCTAssertTrue(stale.change == .edited && !stale.failed)
+        let removed = files.saveFeedback(damage: nil, error: StorageFailure.removed)
+        XCTAssertTrue(removed.change == .removed && !removed.failed)
+        XCTAssertTrue(files.saveFeedback(damage: nil, error: StorageFailure.save).failed)
     }
 }

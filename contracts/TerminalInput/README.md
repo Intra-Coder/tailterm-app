@@ -183,8 +183,8 @@ Device means iPhone and iPad, including the hardware keyboard and trackpad.
 
 ## Android test and patch index
 
-The typed key vectors follow [KeyboardHandler](https://github.com/connectbot/termlib/blob/0.4.0/lib/src/main/java/org/connectbot/terminal/KeyboardHandler.kt),
-[libvterm keyboard.c](https://github.com/connectbot/termlib/blob/0.4.0/lib/src/main/cpp/libvterm/src/keyboard.c)
+The typed key vectors follow [KeyboardHandler](https://github.com/connectbot/termlib/blob/0.5.2/lib/src/main/java/org/connectbot/terminal/KeyboardHandler.kt),
+[libvterm keyboard.c](https://github.com/connectbot/termlib/blob/0.5.2/lib/src/main/cpp/libvterm/src/keyboard.c)
 and the classic control mapping in KeyboardBytes.kt. P-074 has no Android unit test.
 The table covers the Kotlin tests in this slice. Other connector tests concern login, transport,
 output filtering or termination and stay with Access and Shell.

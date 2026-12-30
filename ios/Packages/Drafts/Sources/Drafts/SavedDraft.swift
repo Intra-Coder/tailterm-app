@@ -17,9 +17,11 @@ public struct SavedDraft: Sendable, PrivateValue {
 }
 
 extension Entry {
-    func saved(excluding current: [MachineID: MachineEpoch]) -> SavedDraft? {
-        guard let identity, let machine = MachineID(identity.machine),
-              current[machine]?.persistentID != identity.epoch, let payload else { return nil }
+    /// Of an identity that ended, or of a Machine that the list no longer shows.
+    func saved(outside roster: MachineRoster) -> SavedDraft? {
+        guard let identity, let machine = MachineID(identity.machine), let payload else { return nil }
+        let isCurrent = roster.standings[machine]?.epoch.persistentID == identity.epoch
+        guard !isCurrent || roster.listed?.contains(machine) == false else { return nil }
         let attempt = payload.pending
         let differs = payload.edit.flatMap { edit in
             attempt.map { (try? Platform.digest(edit.fileBytes)) != $0.sentHash }
@@ -31,12 +33,14 @@ extension Entry {
     }
 }
 
-/// Only RemoteSave may supply these two pieces of evidence, after a new
-/// authenticated visit and after the person's choice has reached disk.
+/// Only RemoteSave may supply these two pieces of evidence, after an authenticated visit to
+/// `visitor`, whose file the person saw, and after their choice has reached disk.
 struct PreviousVerification: Equatable, Sendable, PrivateValue {
     enum Outcome: Sendable { case verified, abandonedAfterFailedCheck }
     let copy: DraftCopyRef
-    let current: DraftScope
+    let visitor: MachineStanding
+    let path: Data
+    let destination: Data
     let attempt: UUID
     let outcome: Outcome
 }

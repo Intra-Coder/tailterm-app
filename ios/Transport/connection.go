@@ -6,9 +6,12 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"os"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	"golang.org/x/crypto/ssh"
@@ -21,7 +24,7 @@ type limits struct {
 	reanswer  time.Duration // a program comparing a key in a re-exchange
 	login     time.Duration // a held login, Approval included
 	keepalive time.Duration
-	reply     time.Duration // silence after a keepalive
+	reply     time.Duration // silence after a keepalive, or after a TCP one before the login ends
 	files     time.Duration // the start of the SFTP subsystem
 }
 
@@ -212,6 +215,7 @@ func (c *Connection) login(user string) {
 
 // attach takes over a connection whose login is complete.
 func (c *Connection) attach(client *ssh.Client) {
+	c.socket.probe(false, c.limits.keepalive, c.limits.reply) // the SSH ones begin here
 	c.mu.Lock()
 	c.client = client
 	c.state = stateLoggedIn
@@ -301,12 +305,29 @@ func (c *Connection) ask(blob []byte, rekey bool) bool {
 	}
 	timer := time.NewTimer(limit)
 	defer timer.Stop()
+	var lost <-chan struct{}
+	stop := func() {}
+	if !rekey { // a program answers that one at once
+		c.socket.probe(true, c.limits.keepalive, c.limits.reply) // until attach
+		lost, stop = c.socket.watch()
+		defer stop()
+	}
 	select {
+	case <-lost: // nobody may accept the key of a connection that is gone
+		c.finish(CodeDropped)
 	case trusted := <-q.answer:
 		if !trusted {
 			c.finish(CodeHostKeyRefused)
+			return false
 		}
-		return trusted
+		stop() // the last bytes and the end may have come with the answer
+		select {
+		case <-lost:
+			c.finish(CodeDropped)
+			return false
+		default:
+			return true
+		}
 	case <-timer.C:
 		c.finish(CodeHostKeyUnanswered)
 	case <-c.done:
@@ -431,11 +452,18 @@ func wait[T any](c *Connection, closed <-chan struct{}, work func() (T, error)) 
 		value T
 		err   error
 	}
-	results := make(chan result, 1)
+	results, gone := make(chan result), make(chan struct{})
+	defer close(gone)
 	var none T
 	if !c.spawn(func() {
 		value, err := work()
-		results <- result{value, err}
+		select {
+		case results <- result{value, err}:
+		case <-gone: // nobody else can close what came too late
+			if value, ok := any(value).(interface{ Close() }); ok && err == nil {
+				value.Close()
+			}
+		}
 	}) {
 		return none, c.stateError()
 	}
@@ -530,11 +558,74 @@ type socket struct {
 	start  time.Time
 	heard  atomic.Int64
 	broken atomic.Bool
+	ahead  []byte // read by watch, for the next Read
+}
+
+// maxAhead is far more than a Machine has to say before it knows the answer. One
+// that gets there is cut off: past it, its end could not be noticed.
+const maxAhead = 64 << 10
+
+// watch reads ahead while the SSH library does not read, which is how the end of
+// the connection is noticed: it waits inside the host key callback. lost closes at
+// that end, and stop hands the socket back with every byte kept.
+func (s *socket) watch() (lost <-chan struct{}, stop func()) {
+	ended, stopped := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(stopped)
+		b := make([]byte, 4<<10)
+		for {
+			n, err := s.Conn.Read(b[:min(len(b), maxAhead-len(s.ahead))])
+			if n > 0 {
+				s.heard.Store(int64(s.now()))
+				s.ahead = append(s.ahead, b[:n]...)
+			}
+			if errors.Is(err, os.ErrDeadlineExceeded) {
+				return
+			}
+			if err != nil || len(s.ahead) == maxAhead {
+				close(ended)
+				return
+			}
+		}
+	}()
+	return ended, func() {
+		s.SetReadDeadline(time.Unix(1, 0))
+		<-stopped
+		s.SetReadDeadline(time.Time{})
+	}
+}
+
+// probe makes TCP end a connection whose network went silent for idle and reply
+// together. SSH has nothing to ask before the login ends. The system of the
+// Machine answers by itself, so waiting for a person there is not silence.
+func (s *socket) probe(on bool, idle, reply time.Duration) {
+	tcp, ok := s.Conn.(*net.TCPConn)
+	if !ok {
+		return
+	}
+	tcp.SetKeepAliveConfig(net.KeepAliveConfig{Enable: on, Idle: idle, Interval: reply / 2, Count: 2})
+	// While sent bytes wait for their acknowledgement, TCP repeats them instead
+	// of probing, for many minutes unless told otherwise. 0 is the system's limit.
+	option, limit := 0x80, (idle+reply)/time.Second // TCP_RXT_CONNDROPTIME of Apple's systems
+	if runtime.GOOS == "linux" {
+		option, limit = 0x12, (idle+reply)/time.Millisecond // TCP_USER_TIMEOUT
+	}
+	if !on {
+		limit = 0
+	}
+	if raw, err := tcp.SyscallConn(); err == nil {
+		raw.Control(func(fd uintptr) { syscall.SetsockoptInt(int(fd), syscall.IPPROTO_TCP, option, int(limit)) })
+	}
 }
 
 func (s *socket) now() time.Duration { return time.Since(s.start) }
 
 func (s *socket) Read(b []byte) (int, error) {
+	if len(s.ahead) > 0 {
+		n := copy(b, s.ahead)
+		s.ahead = s.ahead[n:]
+		return n, nil
+	}
 	n, err := s.Conn.Read(b)
 	if n > 0 {
 		s.heard.Store(int64(s.now()))

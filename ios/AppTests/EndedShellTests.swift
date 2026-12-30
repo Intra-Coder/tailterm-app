@@ -42,7 +42,8 @@ final class EndedShellTests: XCTestCase {
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
         let trust = TrustStore(adapter: TestTrustStorage(), directory: folder, manual: NoManual(), hasDrafts: { false })
         let access = try XCTUnwrap(TestComposition.access(trust: trust), "Run ios/Scripts/check.sh")
-        let target = Target(machine: try XCTUnwrap(MachineID("aurora")), loginUser: "demo")
+        let machine = try XCTUnwrap(MachineID("aurora"))
+        let target = Target(machine: machine, loginUser: "demo", mark: try await trust.registrations.mark(of: machine))
         let link = try await soon("login") { try await access.connect(target, purpose: .session, ui: Yes()) }
         let terminal = try await soon("terminal") { try await link.openPTY() }
 

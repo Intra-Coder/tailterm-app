@@ -95,7 +95,7 @@ extension ProtectionTests {
         memory.fault = .authentication
         stores.cache.failWrites.withLock { $0 = fault == "clear" }
         memory.failWrites = fault == "trust"
-        let consent = try await trust.requestReset(scene: UUID()) { $0 == .trust }
+        let consent = try await trust.requestReset(scene: UUID()) { $0.scope == .trust }
         if fault == "success" {
             try await trust.reset(consent)
         } else {

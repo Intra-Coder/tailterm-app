@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -325,6 +326,280 @@ func TestCommandOutcome(t *testing.T) {
 			_, _, last := collect(t, ch)
 			equal(t, last.End, test.want)
 		})
+	}
+}
+
+// A terminal whose start got no answer may have run its command. One that was
+// refused, or that failed before the start was sent, did not.
+func TestTerminalOutcome(t *testing.T) {
+	for _, test := range []struct{ name, command, at, how, want string }{
+		{"exec-unanswered", "true", "exec", "close", EndEOF},
+		{"shell-unanswered", "", "shell", "close", EndEOF},
+		{"exec-refused", "true", "exec", "refuse", CodeChannelRefused},
+		{"shell-refused", "", "shell", "refuse", CodeChannelRefused},
+		{"pty-unanswered", "true", "pty-req", "close", CodeChannelRefused},
+		{"pty-refused", "true", "pty-req", "refuse", CodeChannelRefused},
+		{"exec-dropped", "true", "exec", "drop", CodeDropped},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			var c *Connection
+			p := &peer{early: func(name string, ch ssh.Channel, r *ssh.Request) bool {
+				if name != test.at {
+					return false
+				}
+				switch test.how {
+				case "close":
+					ch.Close()
+				case "refuse":
+					r.Reply(false, nil)
+				case "drop":
+					c.socket.Conn.Close()
+				}
+				return true
+			}}
+			c = accept(t, dial(t, start(t, p).address, 0), "demo")
+			_, err := soon2(t, func() (*Channel, error) { return c.OpenTerminal([]byte(test.command), 80, 24) })
+			fails(t, err, test.want)
+			if test.how != "drop" {
+				check(t, c.Probe())
+			}
+		})
+	}
+}
+
+// What arrives after Close is dropped, with the connection alive.
+func TestCloseEmptiesQueue(t *testing.T) {
+	const size = 1 << 20 // over maxUnread, and it fits in the SSH window with nobody reading
+	for _, kind := range []string{"command", "terminal"} {
+		t.Run(kind, func(t *testing.T) {
+			sent := make(chan struct{})
+			p := &peer{exec: func(_ string, ch ssh.Channel) int {
+				ch.Write(make([]byte, size))
+				close(sent)
+				return -1
+			}}
+			c := accept(t, dial(t, start(t, p).address, 0), "demo")
+			var ch *Channel
+			var err error
+			if kind == "command" {
+				ch, err = c.Run([]byte("pour"))
+			} else {
+				ch, err = c.OpenTerminal([]byte("pour"), 80, 24)
+			}
+			check(t, err)
+			soon(t, "all sent", func() bool { <-sent; return true })
+			held := func() (blocks, unread int, over bool) {
+				ch.mu.Lock()
+				defer ch.mu.Unlock()
+				return len(ch.queue), ch.unread, ch.last != nil
+			}
+			soon(t, "a full queue", func() bool {
+				for {
+					if _, unread, _ := held(); unread >= maxUnread {
+						return true
+					}
+					time.Sleep(time.Millisecond)
+				}
+			})
+			ch.Close()
+			soon(t, "the end of the channel", func() bool {
+				for {
+					if _, _, over := held(); over {
+						return true
+					}
+					time.Sleep(time.Millisecond)
+				}
+			})
+			if blocks, unread, _ := held(); blocks != 0 || unread != 0 {
+				t.Fatal("queued after Close:", blocks, "outputs,", unread, "bytes")
+			}
+			check(t, c.Probe())
+			equal(t, ch.Read().End, CodeClosed)
+		})
+	}
+}
+
+// The end of a connection is noticed while the owner reads the fingerprint, when
+// the SSH library does not read.
+func TestDropDuringQuestion(t *testing.T) {
+	for _, how := range []string{"closed", "reset"} {
+		t.Run(how, func(t *testing.T) {
+			conns := make(chan net.Conn, 1)
+			c := dial(t, start(t, &peer{wrap: func(conn net.Conn) net.Conn { conns <- conn; return conn }}).address, 0)
+			check(t, c.Connect())
+			check(t, c.Login("demo"))
+			event := next(t, c)
+			equal(t, event.Kind, EventHostKey)
+			fails(t, c.Probe(), CodeWrongState) // at once, for whoever is about to save the answer
+			conn := <-conns
+			if how == "reset" {
+				check(t, conn.(*net.TCPConn).SetLinger(0))
+			}
+			conn.Close()
+			equal(t, next(t, c).Code, CodeDropped)
+			fails(t, c.Probe(), CodeDropped)
+			fails(t, c.Answer(event.Question, true), CodeDropped)
+		})
+	}
+	const ceiling = 65536 // what the contract says, whatever the code has
+	// The end of a Machine that says too much could not be noticed.
+	t.Run("too-much", func(t *testing.T) {
+		conns := make(chan net.Conn, 1)
+		c := dial(t, start(t, &peer{wrap: func(conn net.Conn) net.Conn { conns <- conn; return conn }}).address, 0)
+		check(t, c.Connect())
+		check(t, c.Login("demo"))
+		event := next(t, c)
+		equal(t, event.Kind, EventHostKey)
+		conn := <-conns
+		// One odd byte: whole blocks alone would stop exactly at the ceiling.
+		_, err := conn.Write(make([]byte, ceiling/2+1))
+		check(t, err)
+		time.Sleep(50 * time.Millisecond)
+		fails(t, c.Probe(), CodeWrongState)
+		go conn.Write(make([]byte, ceiling))
+		equal(t, next(t, c).Code, CodeDropped)
+		fails(t, c.Answer(event.Question, true), CodeDropped)
+		soon(t, "Close", func() bool { c.Close(); return true })
+		equal(t, len(c.socket.ahead), ceiling)
+	})
+	// The yes and the last byte before the ceiling, or the end, at the same instant.
+	for _, how := range []string{"full-at-the-yes", "closed-at-the-yes"} {
+		t.Run(how, func(t *testing.T) {
+			c := dial(t, start(t, &peer{}).address, 0)
+			check(t, c.Connect())
+			c.socket.Conn = &brink{Conn: c.socket.Conn, ends: how == "closed-at-the-yes"}
+			trusted := make(chan bool, 1)
+			go func() { trusted <- c.ask([]byte("key"), false) }()
+			event := next(t, c)
+			equal(t, event.Kind, EventHostKey)
+			check(t, c.Answer(event.Question, true))
+			equal(t, <-trusted, false)
+			equal(t, next(t, c).Code, CodeDropped)
+		})
+	}
+	// What arrives during the question is kept for the login.
+	t.Run("bytes", func(t *testing.T) {
+		pass := make(chan struct{})
+		p := &peer{wrap: func(conn net.Conn) net.Conn { return &late{Conn: conn, pass: pass} }}
+		c := dial(t, start(t, p).address, 0)
+		check(t, c.Connect())
+		check(t, c.Login("demo"))
+		event := next(t, c)
+		equal(t, event.Kind, EventHostKey)
+		before := c.socket.heard.Load()
+		close(pass)
+		soon(t, "bytes during the question", func() bool {
+			for c.socket.heard.Load() == before {
+				time.Sleep(time.Millisecond)
+			}
+			return true
+		})
+		check(t, c.Answer(event.Question, true))
+		equal(t, next(t, c).Kind, EventLoggedIn)
+		check(t, c.Probe())
+	})
+	// A network that goes silent sends no end. TCP asks until the login ends.
+	t.Run("silent", func(t *testing.T) {
+		c := dial(t, start(t, &peer{}).address, 0)
+		check(t, c.Connect())
+		option := func(level, name int) (value int) {
+			raw, err := c.socket.Conn.(*net.TCPConn).SyscallConn()
+			check(t, err)
+			check(t, raw.Control(func(fd uintptr) { value, err = syscall.GetsockoptInt(int(fd), level, name) }))
+			check(t, err)
+			return value
+		}
+		becomes := func(level, name, want int) {
+			t.Helper()
+			for range 5000 {
+				if option(level, name) == want {
+					return
+				}
+				time.Sleep(time.Millisecond)
+			}
+			t.Fatal("stuck: TCP probes")
+		}
+		asks := func(want int) { t.Helper(); becomes(syscall.SOL_SOCKET, syscall.SO_KEEPALIVE, want) }
+		asks(0)
+		check(t, c.Login("demo"))
+		event := next(t, c)
+		asks(1)
+		becomes(syscall.IPPROTO_TCP, syscall.TCP_KEEPIDLE, 15)
+		becomes(syscall.IPPROTO_TCP, syscall.TCP_KEEPINTVL, 5)
+		becomes(syscall.IPPROTO_TCP, syscall.TCP_KEEPCNT, 2)
+		becomes(syscall.IPPROTO_TCP, 0x12, 25000) // TCP_USER_TIMEOUT
+		check(t, c.Answer(event.Question, true))
+		equal(t, next(t, c).Kind, EventLoggedIn)
+		asks(0)
+		becomes(syscall.IPPROTO_TCP, 0x12, 0)
+	})
+}
+
+// A network that dies before the login ends is a drop within the time of the
+// probes. A Machine that is there and waits for a person is not, however long.
+func TestSilentLogin(t *testing.T) {
+	limits := productLimits
+	limits.keepalive, limits.reply = time.Second, 2*time.Second
+	for _, when := range []string{"question", "answer", "approval", "never"} {
+		t.Run(when, func(t *testing.T) {
+			t.Parallel()
+			conns, release := make(chan net.Conn, 1), make(chan struct{})
+			p := start(t, &peer{
+				wrap:    func(conn net.Conn) net.Conn { conns <- conn; return conn },
+				banners: func(send func(string)) { send("approve"); <-release },
+			})
+			t.Cleanup(sync.OnceFunc(func() {
+				if when != "never" {
+					close(release)
+				}
+			}))
+			c := dialWith(t, p.address, 0, limits)
+			check(t, c.Connect())
+			check(t, c.Login("demo"))
+			event, conn := next(t, c), <-conns
+			equal(t, event.Kind, EventHostKey)
+			if when == "question" || when == "answer" {
+				silence(t, conn, c.socket.Conn)
+			}
+			start := time.Now()
+			if when != "question" {
+				// In "answer" these bytes are never acknowledged, so TCP does not probe.
+				check(t, c.Answer(event.Question, true))
+			}
+			if when == "approval" || when == "never" {
+				equal(t, next(t, c).Kind, EventBanner)
+			}
+			if when == "never" {
+				time.Sleep(3 * (limits.keepalive + limits.reply))
+				close(release)
+				equal(t, next(t, c).Kind, EventLoggedIn)
+				check(t, c.Probe())
+				return
+			}
+			if when == "approval" {
+				silence(t, conn, c.socket.Conn)
+				start = time.Now()
+			}
+			equal(t, next(t, c).Code, CodeDropped)
+			if took := time.Since(start); took > 5*time.Second {
+				t.Fatal("noticed only after", took)
+			}
+		})
+	}
+}
+
+// silence makes the system discard all that arrives at the sockets before TCP sees
+// it, so nothing is acknowledged: a network that died without a word. No packet of
+// this computer has the TTL that they now ask for.
+func silence(t testing.TB, ends ...net.Conn) {
+	t.Helper()
+	for _, conn := range ends {
+		raw, err := conn.(*net.TCPConn).SyscallConn()
+		check(t, err)
+		check(t, raw.Control(func(fd uintptr) {
+			err = syscall.SetsockoptInt(int(fd), syscall.IPPROTO_IP, syscall.IP_MINTTL, 255)
+		}))
+		check(t, err)
 	}
 }
 

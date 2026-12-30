@@ -2,30 +2,39 @@ import Foundation
 
 extension TrustStore {
     /// Access calls this before login. A refusal stops automatic fallback until
-    /// the owner explicitly requests another attempt in the originating UI.
+    /// the owner explicitly requests another attempt in the originating UI. `over` says whether the
+    /// login ended meanwhile: nothing suspends between it and the question or a write.
     public func verifySeed(
         _ attempt: TrustAttempt, key: HostKeyBlob, retry: Bool = false,
+        unless over: @Sendable () -> Bool = { false },
         ask: @Sendable (SeedPrompt) async -> Bool
     ) async throws(TrustError) -> SeedTicket {
         let id = attempt.machine
         try validate(attempt)
+        // Another answer ended this search during the login. It asks and keeps nothing.
+        guard attempt.search == searches else { throw .stale }
         // This name needs a fresh publication from another Seed. No write was attempted here.
         guard !needsRefresh.contains(id) else { throw .refreshRequired }
         var record = try current(attempt)
         let saved = try origin(of: key, for: attempt)
-        if !record.hasEstablishedSeed {
+        // After a full removal nothing but a touch brings the key of this name back.
+        let removed = saved == nil ? try registrations.read().removed.contains(id.name) : false
+        if !record.hasEstablishedSeed || removed {
             guard firstQuestion == nil else { throw .waitingForDecision }
             guard !retryRequired || retry else { throw .retryRequired }
             firstQuestion = attempt
             defer { if firstQuestion == attempt { firstQuestion = nil } }
-            retryRequired = true
-            let consent = try await seedDecision(attempt, key: key, ask: ask)
+            let consent = try await seedDecision(attempt, key: key, first: true, unless: over, ask: ask)
+            guard !over() else { throw .cancelled }
             try confirmSeed(consent)
             retryRequired = false
         } else if saved == nil {
             record.pins[id] = [key: TrustOrigin(automaticSource: id)]
+            guard !over() else { throw .cancelled }
             try save(record, changed: [id])
         }
+        // The question took its time too.
+        guard attempt.search == searches else { throw .stale }
         let binding = Binding(attempt: attempt, version: versions[id], key: key)
         nextQuery += 1
         return SeedTicket(id: issue(.query(binding, nextQuery), scene: attempt.scene))
@@ -57,10 +66,14 @@ extension TrustStore {
     }
 
     private func seedDecision(
-        _ attempt: TrustAttempt, key: HostKeyBlob, ask: @Sendable (SeedPrompt) async -> Bool
+        _ attempt: TrustAttempt, key: HostKeyBlob, first: Bool = false,
+        unless over: @Sendable () -> Bool = { false }, ask: @Sendable (SeedPrompt) async -> Bool
     ) async throws(TrustError) -> SeedConsent {
         let binding = Binding(attempt: attempt, version: versions[attempt.machine], key: key)
         _ = try seedRecord(binding)
+        guard !over() else { throw .cancelled }
+        // From here on, an end without a yes counts as a refusal.
+        if first { retryRequired = true }
         guard await ask(SeedPrompt(machine: attempt.machine, key: key.display, scene: attempt.scene)) else {
             throw .declined
         }
@@ -94,5 +107,6 @@ extension TrustStore {
         try save(record, changed: [id], release: [id])
         failedAutomatic[id] = nil
         needsRefresh.remove(id)
+        registrations.accepted([id])
     }
 }

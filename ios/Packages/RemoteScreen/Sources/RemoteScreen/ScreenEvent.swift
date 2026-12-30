@@ -8,7 +8,7 @@ public enum ScreenEnd: Error, Equatable {
 
     public var canRetry: Bool {
         switch self {
-        case .authenticationFailed, .background, .routeLost, .timeout, .unreachable, .dropped, .inputOverflow: true
+        case .closedByOwner, .authenticationFailed, .background, .routeLost, .timeout, .unreachable, .dropped, .inputOverflow: true
         default: false
         }
     }

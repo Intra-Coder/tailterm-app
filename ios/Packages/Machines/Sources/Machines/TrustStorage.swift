@@ -34,6 +34,7 @@ public struct TrustContainer: Sendable, Equatable {
 
 /// The platform owns authenticated storage. Replacing the complete record
 /// returns only after durable commit. After rename, any further error must be DurableFile.Failure.published.
+/// Throw TrustError.stale, with nothing changed, if the evidence is not the one of the last read.
 public protocol TrustStorage: AnyObject, Sendable {
     func read() throws -> TrustContainer
     func discardOrphan() throws

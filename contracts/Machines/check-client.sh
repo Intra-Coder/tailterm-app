@@ -35,6 +35,10 @@ for type in MachineEpoch TrustAttempt TrustOrigin HostKey SeedTicket SeedConsent
     reject "_ = $type($args)" 'inaccessible'
     reject "_ = try JSONDecoder().decode($type.self, from: Data())" 'Decodable'
 done
+reject '_ = MachineStanding(machine: attempt.machine, epoch: attempt.epoch, node: nil, keys: [blob])' 'inaccessible'
+reject '_ = MachineRoster(standings: [:], listed: nil)' 'inaccessible'
+reject 'let removal = try await store.removal(of: attempt.machine)
+        try await store.remove(removal) { _, _ in }' 'inaccessible'
 reject '_ = HostKeyBlob(bytes: [], algorithm: "ssh-rsa")' 'extra argument'
 reject '_ = try JSONDecoder().decode(HostKeyBlob.self, from: Data())' 'Decodable'
 reject 'var origin = try await store.origin(of: blob, for: attempt)

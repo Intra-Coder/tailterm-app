@@ -38,7 +38,7 @@ Este PR não tem tela. A composição usa os valores de `BrowserState`, inclusiv
 | `loginRefused`, `policyDenied`, `unknownLoginUser` | `.refused` |
 | `declined` (HostKeyDeclined) ou `cancelled` (ClosedByOwner) | `.cancelled` |
 | `hostKeyMismatch` ou divergência na verificação de confiança | `.identityMismatch` |
-| `sftpUnavailable` | `.sftpUnavailable` |
+| `sftpUnavailable` | Na abertura da visita, sem canais SFTP, `.sftpUnavailable` sem repetição. Em uma operação de Transfers nos canais já abertos, `.dropped` com repetição após reconexão. |
 | `approvalDenied` | `.approvalDenied` |
 | `approvalExpired` | `.approvalExpired` |
 

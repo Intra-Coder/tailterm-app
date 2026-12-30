@@ -33,7 +33,7 @@ func previewEndMatrix() async throws {
         for readFirst in (end == .drop ? [false, true] : [false]) {
             let disk = try Disk()
             let gate = Gate(), calls = Mutex(0)
-            let visit = Transfers(cache: disk.cache()) { target in
+            let visit = Transfers(cache: await disk.cache()) { target in
                 if target == path("/ready.png") { return Source() }
                 calls.withLock { $0 += 1 }
                 return Source(error: .ended(.dropped), last: gate)
@@ -93,7 +93,7 @@ extension Transfers {
 
 func grantAcrossBatches() async throws {
     let disk = try Disk()
-    let visit = Transfers(cache: disk.cache()) { _ in
+    let visit = Transfers(cache: await disk.cache()) { _ in
         Issue.record("A retired request started reading")
         return Source()
     }
@@ -114,7 +114,7 @@ func vpnAndFileErrors() async throws {
     let prompt = Mutex<(@Sendable (VisitWait?) async -> Void)?>(nil)
     let retryGate = Gate(), reads = Gate(), old = Gate()
     let primary = try await intent("atlas.pdf")
-    let visit = Transfers(cache: disk.cache(), reconnect: { update in
+    let visit = Transfers(cache: await disk.cache(), reconnect: { update in
         prompt.withLock { $0 = update }
         await retryGate.wait()
         return .failure(.cancelled)
@@ -165,7 +165,7 @@ func vpnAndFileErrors() async throws {
     await visit.send(.close)
     #expect(disk.files.isEmpty)
 
-    let full = TransferCache(in: disk.base, privacy: Privacy(fail: "space"))
+    let full = await TransferCache(in: disk.base, privacy: Privacy(fail: "space"))
     let noSpace = Transfers(cache: full) { _ in Source() }
     await #expect(throws: TransferFailure.noSpace) { try await noSpace.preview(path("/full.png")) }
     await noSpace.send(.close)
@@ -176,7 +176,7 @@ func vpnAndFileErrors() async throws {
 // replacement or close wins the actor. No timing window or real host needed.
 func staleMainResults() async throws {
     let disk = try Disk()
-    let cache = disk.cache()
+    let cache = await disk.cache()
     let ends = Mutex(0)
     let visit = Transfers(cache: cache, identityChanged: { ends.withLock { $0 += 1 } }) { _ in Source() }
     let a = try await intent("a.png"), b = try await intent("b.pdf")
@@ -210,7 +210,7 @@ private extension Transfers {
 
 func previewIdentityAfterClose() async throws {
     let disk = try Disk()
-    let visit = Transfers(cache: disk.cache(), identityChanged: {
+    let visit = Transfers(cache: await disk.cache(), identityChanged: {
         Issue.record("A closed visit reported another end")
     }) { _ in Source() }
     await #expect(throws: TransferFailure.cancelled) {
@@ -224,7 +224,7 @@ func previewMainDrop() async throws {
     let disk = try Disk()
     let main = try await intent("atlas.pdf")
     let gate = Gate()
-    let visit = Transfers(cache: disk.cache()) { target in
+    let visit = Transfers(cache: await disk.cache()) { target in
         if target == main.destination { return Source(error: .ended(.dropped)) }
         return Source(last: target == path("/ready.png") ? nil : gate)
     }

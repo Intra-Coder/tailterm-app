@@ -44,6 +44,8 @@ final class ConnectionWindow {
     private var link: AuthenticatedLink?
     /// Takes the tap on the question in `sheet`. Nothing else ever answers.
     private var reply: AsyncStream<Bool>.Continuation?
+    /// The question was shown and got no tap, even if Access took it back.
+    private var unanswered = false
 
     #if TAILTERMTEST && targetEnvironment(simulator)
     /// A page in a given state, to look at. It connects to nothing.
@@ -61,20 +63,21 @@ final class ConnectionWindow {
     /// or this would never run.
     isolated deinit { task?.cancel() }
 
-    func connect(_ machine: Machine, user: String, access: (any Access)?) {
+    /// `trust` only tells whether an identity is saved. Without it, nothing says that one is not.
+    func connect(_ machine: Machine, user: String, access: (any Access)?, trust: TrustStore? = nil) {
         leave()
         self.machine = machine
         guard let access else {
             phase = .unavailable
             return
         }
-        guard let id = MachineID(machine.name), id.name == machine.name else {
+        guard let id = machine.id else {
             return end(.failed(.outsideTailnet, machine: machine.name))
         }
         phase = .connecting
         let attempt = UUID()
         current = attempt
-        let target = Target(machine: id, loginUser: user, reportedAddresses: machine.tailnetAddresses)
+        let target = Target(machine: id, loginUser: user, reportedAddresses: machine.tailnetAddresses, mark: machine.mark)
         let (news, sink) = AsyncStream<News>.makeStream()
         let window = Window(scene: scene, news: sink)
         let watching = Task { [weak self] in
@@ -95,15 +98,25 @@ final class ConnectionWindow {
                 case nil: await link.close()
                 }
             }
-            self?.finished(failure, wasOpen: link != nil, attempt)
+            // A list or another window may have saved it while this one asked.
+            let unsaved = failure == .dropped && link == nil ? await Self.hasNoIdentity(id, in: trust) : false
+            self?.finished(failure, wasOpen: link != nil, unsaved: unsaved, attempt)
+        }
+    }
+
+    private static func hasNoIdentity(_ id: MachineID, in trust: TrustStore?) async -> Bool {
+        switch await trust?.state() {
+        case .absent: true
+        case .present(let snapshot): snapshot.pins[id] == nil
+        case .unavailableNow, .corrupt, nil: false
         }
     }
 
     /// With the login user as the options have it now. A Machine that left the list is not connected to.
-    func retry(in machines: [Machine], user: (Machine) -> String, access: (any Access)?) {
+    func retry(in machines: [Machine], user: (Machine) -> String, access: (any Access)?, trust: TrustStore? = nil) {
         guard let machine else { return }
         if let listed = machines.first(where: { $0.name == machine.name }) {
-            return connect(listed, user: user(listed), access: access)
+            return connect(listed, user: user(listed), access: access, trust: trust)
         }
         leave()
         self.machine = machine
@@ -118,6 +131,7 @@ final class ConnectionWindow {
         task = nil
         link = nil
         reply = nil
+        unanswered = false
         approval = nil
         pageFailed = false
         wait(for: nil)
@@ -145,6 +159,7 @@ final class ConnectionWindow {
         case .question(let question, let reply):
             wait(for: nil)
             self.reply = reply
+            unanswered = true
             sheet = .question(question)
         // The sheet closes, and a tap on its way out finds no question.
         case .withdrawn(let id): if case .question(let question) = sheet, question.id == id { closeQuestion() }
@@ -164,6 +179,7 @@ final class ConnectionWindow {
     private func answer(_ question: Question, _ trusted: Bool) {
         guard case .question(question) = sheet else { return }
         reply?.yield(trusted)
+        unanswered = false
         closeQuestion()
     }
 
@@ -220,9 +236,11 @@ final class ConnectionWindow {
         phase = .open
     }
 
-    private func finished(_ failure: AccessError?, wasOpen: Bool, _ attempt: UUID) {
+    private func finished(_ failure: AccessError?, wasOpen: Bool, unsaved: Bool, _ attempt: UUID) {
         guard attempt == current, let machine else { return }
         let approving = approval != nil
+        // The question was open here, or in the window that this one waits for.
+        let asking: ConnectionEnding.Asking? = (unanswered || elsewhere != nil) && unsaved ? .session : nil
         // Access has already given up on a question that is still here.
         closeQuestion()
         wait(for: nil)
@@ -231,7 +249,7 @@ final class ConnectionWindow {
         pageFailed = false
         closePage()
         guard let failure else { return end(.disconnected(machine.name)) }
-        end(.failed(failure, machine: machine.name, wasOpen: wasOpen, approving: approving))
+        end(.failed(failure, machine: machine.name, wasOpen: wasOpen, approving: approving, asking: asking))
         switch failure {
         case .hostKeyMismatch(let key):
             sheet = .mismatch(Mismatch(machine: machine, key: key, wasOpen: wasOpen))

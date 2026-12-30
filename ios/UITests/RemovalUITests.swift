@@ -1,0 +1,413 @@
+import UIKit
+import XCTest
+
+/// "Tirar da lista manual" and "Remover". Every name and address is invented.
+final class RemovalUITests: XCTestCase {
+    @MainActor private lazy var app = XCUIApplication()
+    @MainActor private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    private let gone = "nas.tail1234.ts.net"
+
+    override func tearDown() async throws {
+        let failed = (testRun?.totalFailureCount ?? 0) > 0
+        await MainActor.run {
+            // The log is all that is left of a failure on the Mac.
+            if failed { print(XCUIApplication().debugDescription) }
+            XCUIDevice.shared.orientation = .portrait
+        }
+    }
+
+    @MainActor
+    private func launch(_ flags: [String] = [], theme: String = "light", width: Int? = nil) {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        app.launchArguments = ["-sample-machines", "-sample-removal", "-reset-sample"] + flags
+        app.launchEnvironment = ["TAILTERM_THEME": theme]
+        app.launchEnvironment["TAILTERM_WIDTH"] = width.map(String.init)
+        app.launch()
+    }
+
+    @MainActor
+    private func button(_ id: String, line: UInt = #line) -> XCUIElement {
+        let found = app.buttons[id].firstMatch
+        XCTAssertTrue(found.exists || found.waitForExistence(timeout: 8), "Missing \(id)", line: line)
+        return found
+    }
+
+    /// Rows below the screen do not exist yet. The first collection is the list, also with a sheet over it.
+    @MainActor
+    private func reachRow(_ element: XCUIElement, line: UInt = #line) {
+        for _ in 0..<14 where !element.exists || !element.isHittable {
+            app.collectionViews.firstMatch.swipeUp(velocity: .slow)
+        }
+        XCTAssertTrue(element.exists, line: line)
+    }
+
+    @MainActor
+    private func options(_ row: String, line: UInt = #line) {
+        // At the largest size the small iPhone shows what is above the rows, and no row yet.
+        let ready = NSPredicate(format: "identifier BEGINSWITH 'row-' OR label BEGINSWITH 'Lista obtida de '")
+        XCTAssertTrue(app.descendants(matching: .any).matching(ready).firstMatch.waitForExistence(timeout: 12), line: line)
+        let found = app.buttons["row-" + row].firstMatch
+        reachRow(found, line: line)
+        found.tap()
+        XCTAssertTrue(app.textFields["login-user"].firstMatch.waitForExistence(timeout: 8), line: line)
+    }
+
+    @MainActor
+    private func title(_ text: String, line: UInt = #line) {
+        let found = app.staticTexts["sheet-title"].firstMatch
+        XCTAssertTrue(found.waitForExistence(timeout: 8), line: line)
+        let same = NSPredicate(format: "label == %@", text)
+        expectation(for: same, evaluatedWith: found)
+        waitForExpectations(timeout: 40)
+    }
+
+    @MainActor
+    private func shot(_ name: String) {
+        let item = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+        item.name = "TTExample-removal-" + name
+        item.lifetime = .keepAlways
+        add(item)
+    }
+
+    /// At the largest size Cancelar stays at the bottom, and the text and Remover pass behind it. A touch on
+    /// a Remover still half covered would cancel.
+    @MainActor
+    private func reachRemover(line: UInt = #line) {
+        let last = button("removal-remove", line: line), edge = button("removal-close", line: line).frame.minY
+        app.scrollSheet(to: last, line: line)
+        for _ in 0..<8 where last.frame.maxY > edge { app.dragUp() }
+        XCTAssertLessThanOrEqual(last.frame.maxY, edge, line: line)
+    }
+
+    /// The button waits half a second, so that a touch meant for the text before does not count.
+    @MainActor
+    private func confirm() {
+        let remove = button("removal-remove")
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+        remove.tap()
+    }
+
+    /// HM28 and HM29. The sentence says what the row does, and it does that.
+    @MainActor
+    func testTheManualMarkGoes() {
+        launch()
+        options("farol")
+        let effect = app.staticTexts["unmark-effect"].firstMatch
+        app.scrollSheet(to: effect)
+        XCTAssertTrue(effect.label.hasPrefix("Ela continua na lista enquanto a consulta a informar."))
+        XCTAssertFalse(app.buttons["remove"].exists)
+        shot("unmark-stays")
+        button("unmark").tap()
+        XCTAssertTrue(effect.waitForNonExistence(timeout: 8))
+        app.scrollSheet(to: app.textFields["login-user"].firstMatch, down: false)
+        button("leave").tap()
+        options("mar")
+        app.scrollSheet(to: effect)
+        XCTAssertTrue(effect.label.hasPrefix("Ela sai da lista, porque a consulta não a oferece para conexão."))
+        // Named without an identity: the sheet never says that it was left out.
+        let remove = app.buttons["remove"].firstMatch
+        app.scrollSheet(to: remove)
+        remove.tap()
+        title("Remover mar.tail1234.ts.net?")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(
+            format: "label BEGINSWITH 'Ela apareceu na última consulta, respondida por atlas' AND label ENDSWITH 'mas sem identidade para conferir.'"
+        )).firstMatch.exists)
+        shot("unidentified")
+        button("removal-close").tap()
+        let unmark = app.buttons["unmark"].firstMatch
+        app.scrollSheet(to: unmark, down: false)
+        button("unmark").tap()
+        XCTAssertTrue(app.buttons["row-mar"].firstMatch.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["row-farol"].firstMatch.waitForExistence(timeout: 8))
+    }
+
+    /// HM29 with something typed: one question, and "Continuar editando" can still save.
+    @MainActor
+    func testWhatWasTypedOutlivesTheRow() {
+        launch()
+        for keeps in [true, false] {
+            let row = keeps ? gone : "mar", name = keeps ? gone : "mar"
+            options(row)
+            let field = app.textFields["login-user"].firstMatch
+            field.tap()
+            field.typeText("piloto\n")
+            let unmark = app.buttons["unmark"].firstMatch
+            app.scrollSheet(to: unmark)
+            unmark.tap()
+            let alert = app.alerts.firstMatch
+            XCTAssertTrue(alert.staticTexts["Descartar as alterações?"].waitForExistence(timeout: 8))
+            XCTAssertTrue(alert.staticTexts["\(name) já saiu da lista. O que você mudou nas opções não foi salvo."].exists)
+            shot(keeps ? "typed-row-left" : "typed-row-left-again")
+            alert.buttons[keeps ? "Continuar editando" : "Descartar"].tap()
+            if keeps {
+                XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+                button("save").tap()
+            }
+            XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+            XCTAssertTrue(app.buttons["row-farol"].firstMatch.waitForExistence(timeout: 8))
+            XCTAssertFalse(app.buttons["row-" + row].firstMatch.exists)
+        }
+    }
+
+    /// Cancel keeps all. Remover takes the row away and leaves its homonym.
+    @MainActor
+    func testRemoverAsksAndRemoves() {
+        launch()
+        options(gone)
+        let remove = app.buttons["remove"].firstMatch
+        app.scrollSheet(to: remove)
+        XCTAssertTrue(app.buttons["unmark"].exists)
+        shot("options")
+        remove.tap()
+        title("Remover \(gone)?")
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Ela não apareceu na última consulta, respondida por atlas'")).firstMatch.exists)
+        for lost in ["opções", "identidade salva"] { XCTAssertTrue(app.staticTexts[lost].exists, lost) }
+        XCTAssertFalse(app.staticTexts["textos não salvos"].exists)
+        XCTAssertLessThan(button("removal-close").frame.minY, button("removal-remove").frame.minY)
+        shot("question")
+        turn(.landscapeLeft)
+        XCTAssertTrue(button("removal-remove").isHittable)
+        shot("question-landscape")
+        turn(.portrait)
+        button("removal-close").tap()
+        app.scrollSheet(to: remove)
+        remove.tap()
+        title("Remover \(gone)?")
+        confirm()
+        XCTAssertTrue(app.buttons["row-" + gone].firstMatch.waitForNonExistence(timeout: 8))
+        XCTAssertFalse(app.staticTexts["sheet-title"].exists)
+        // Its homonym was typed by the short name, and is now the only one.
+        options("nas")
+        app.scrollSheet(to: remove)
+        XCTAssertFalse(app.buttons["unmark"].exists)
+        remove.tap()
+        title("Remover nas?")
+        XCTAssertTrue(app.staticTexts["Ela sai da lista."].exists)
+        shot("typed")
+    }
+
+    /// HM31. The search arrives with the question open.
+    @MainActor
+    func testASearchThatNamesItCancels() {
+        launch(["-sample-removal-returns"])
+        options(gone)
+        let remove = app.buttons["remove"].firstMatch
+        app.scrollSheet(to: remove)
+        remove.tap()
+        title("\(gone) apareceu na consulta")
+        XCTAssertTrue(app.staticTexts["Nada foi apagado."].exists)
+        XCTAssertFalse(app.buttons["removal-remove"].exists)
+        shot("appeared")
+        button("removal-close").tap()
+        XCTAssertTrue(app.staticTexts["unmark-effect"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(remove.exists)
+    }
+
+    /// HM32. Only directions, there and back.
+    @MainActor
+    func testASeedLeavesTheSeedsFirst() {
+        launch()
+        options("atlas")
+        let remove = app.buttons["remove"].firstMatch
+        app.scrollSheet(to: remove)
+        remove.tap()
+        title("atlas também é máquina de consulta")
+        XCTAssertTrue(app.staticTexts["Adicione outra antes, para a lista continuar funcionando."].exists)
+        XCTAssertFalse(app.buttons["removal-remove"].exists)
+        shot("seed")
+        button("removal-seeds").tap()
+        XCTAssertTrue(app.textFields["seed-name"].firstMatch.waitForExistence(timeout: 8))
+        // The list has a bar too, and a small window shows the title in the page, not in the bar.
+        app.navigationBars.containing(.button, identifier: "save").buttons.firstMatch.tap()
+        XCTAssertTrue(app.textFields["seed-name"].firstMatch.waitForNonExistence(timeout: 8))
+        app.scrollSheet(to: app.textFields["login-user"].firstMatch, down: false)
+        XCTAssertFalse(app.staticTexts["sheet-title"].exists)
+        button("leave").tap()
+        XCTAssertTrue(app.buttons["row-atlas"].firstMatch.waitForExistence(timeout: 8))
+    }
+
+    /// The frame changes before the screen stops turning.
+    @MainActor
+    private func turn(_ orientation: UIDeviceOrientation, line: UInt = #line) {
+        XCUIDevice.shared.orientation = orientation
+        let window = app.windows.firstMatch, limit = Date().addingTimeInterval(8)
+        func done() -> Bool { (window.frame.width > window.frame.height) == orientation.isLandscape }
+        while !done() && Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+        XCTAssertTrue(done(), line: line)
+        RunLoop.current.run(until: Date().addingTimeInterval(1.5))
+    }
+
+    /// The sheet of Remover is open here, and another window takes the Machine out.
+    @MainActor
+    private func takenOut(_ how: String, typing: Bool) -> XCUIElement {
+        launch(["-sample-taken-" + how])
+        options(gone)
+        let field = app.textFields["login-user"].firstMatch
+        if typing {
+            field.tap()
+            field.typeText("piloto\n")
+        }
+        let remove = app.buttons["remove"].firstMatch
+        app.scrollSheet(to: remove)
+        remove.tap()
+        title("Remover \(gone)?")
+        XCTAssertTrue(app.staticTexts["sheet-title"].firstMatch.waitForNonExistence(timeout: 20))
+        return field
+    }
+
+    @MainActor
+    func testARemovalElsewhereSaysThatTheEditWasNotSaved() {
+        let field = takenOut("removed", typing: true)
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.staticTexts["\(gone) não está mais na lista"].waitForExistence(timeout: 8))
+        XCTAssertTrue(alert.staticTexts["Suas alterações não foram salvas."].exists)
+        XCTAssertEqual(alert.buttons.count, 1)
+        shot("taken-removed")
+        alert.buttons["Fechar"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["row-" + gone].firstMatch.exists)
+    }
+
+    @MainActor
+    func testAnEditOutlivesTheRowTakenOutElsewhere() {
+        let field = takenOut("unmarked", typing: true)
+        let alert = app.alerts.firstMatch
+        XCTAssertTrue(alert.staticTexts["Descartar as alterações?"].waitForExistence(timeout: 8))
+        XCTAssertTrue(alert.staticTexts["\(gone) já saiu da lista. O que você mudou nas opções não foi salvo."].exists)
+        shot("taken-unmarked")
+        alert.buttons["Continuar editando"].tap()
+        XCTAssertTrue(alert.waitForNonExistence(timeout: 5))
+        button("save").tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+    }
+
+    @MainActor
+    func testWithoutAnEditOptionsClosesByItself() {
+        let field = takenOut("removed", typing: false)
+        XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        XCTAssertTrue(app.buttons["row-farol"].firstMatch.waitForExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["row-" + gone].firstMatch.exists)
+    }
+
+    /// The last row left, so the title takes the focus, and it had scrolled away with the list.
+    @MainActor
+    func testTheTitleComesBackAfterTheLastRow() {
+        launch(["-large-sample"], width: pad ? 320 : nil)
+        options(gone)
+        // The keyboard would cover part of the button.
+        if app.keyboards.firstMatch.waitForExistence(timeout: 3) { app.typeText("\n") }
+        let remove = app.buttons["remove"].firstMatch
+        app.scrollSheet(to: remove)
+        for _ in 0..<4 where remove.frame.maxY > app.frame.maxY - 80 { app.dragUp() }
+        remove.tap()
+        title("Remover \(gone)?")
+        reachRemover()
+        confirm()
+        XCTAssertTrue(app.buttons["row-" + gone].firstMatch.waitForNonExistence(timeout: 8))
+        let heading = app.staticTexts["Todas as máquinas · 4"].firstMatch
+        XCTAssertTrue(heading.waitForExistence(timeout: 8))
+        XCTAssertTrue(heading.isHittable)
+    }
+
+    private func mark(_ phase: String) throws {
+        if phase.hasSuffix("-stop") { Thread.sleep(forTimeInterval: 1) }
+        try Data().write(to: FileManager.default.temporaryDirectory.appendingPathComponent("tailterm-" + phase))
+        if phase.hasSuffix("-start") { Thread.sleep(forTimeInterval: 2) }
+    }
+
+    /// The two ways out of the list, one after the other. Recorded on the iPhone.
+    @MainActor
+    func testBothWaysOutOfTheList() throws {
+        guard !pad else { return }
+        launch()
+        XCTAssertTrue(app.buttons["row-farol"].firstMatch.waitForExistence(timeout: 12))
+        try mark("unmark-start")
+        let list = app.collectionViews.firstMatch
+        for _ in 0..<2 { list.swipeUp(velocity: .slow) }
+        for _ in 0..<2 { list.swipeDown(velocity: .slow) }
+        options(gone)
+        let field = app.textFields["login-user"].firstMatch
+        field.tap()
+        field.typeText("piloto\n")
+        let unmark = app.buttons["unmark"].firstMatch
+        app.scrollSheet(to: unmark)
+        unmark.tap()
+        let keep = app.alerts.buttons["Continuar editando"].firstMatch
+        XCTAssertTrue(keep.waitForExistence(timeout: 8))
+        Thread.sleep(forTimeInterval: 1)
+        keep.tap()
+        XCTAssertTrue(keep.waitForNonExistence(timeout: 5))
+        button("save").tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+        XCTAssertFalse(app.buttons["row-" + gone].firstMatch.exists)
+        try mark("unmark-stop")
+
+        try mark("remove-start")
+        options("mar")
+        let remove = app.buttons["remove"].firstMatch
+        for confirms in [false, true] {
+            app.scrollSheet(to: remove)
+            remove.tap()
+            title("Remover mar.tail1234.ts.net?")
+            Thread.sleep(forTimeInterval: 1)
+            if confirms { confirm() } else { button("removal-close").tap() }
+            XCTAssertTrue(app.staticTexts["sheet-title"].firstMatch.waitForNonExistence(timeout: 8))
+        }
+        XCTAssertTrue(app.buttons["row-mar"].firstMatch.waitForNonExistence(timeout: 8))
+        try mark("remove-stop")
+    }
+
+    /// 253 letters, 320 points and the largest size: nothing is cut. Only Cancelar is always in sight,
+    /// and Remover comes after all that would be lost.
+    @MainActor
+    func testTheLongestNameFits() {
+        launch(["-sample-removal-long", "-large-sample"], theme: "dark", width: pad ? 320 : nil)
+        let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'row-longa'")).firstMatch
+        reachRow(row)
+        row.tap()
+        let remove = app.buttons["remove"].firstMatch
+        XCTAssertTrue(app.textFields["login-user"].firstMatch.waitForExistence(timeout: 8))
+        app.scrollSheet(to: remove)
+        remove.tap()
+        let title = app.staticTexts["sheet-title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 8))
+        XCTAssertEqual(title.label.count, "Remover ?".count + 253)
+        XCTAssertGreaterThanOrEqual(title.frame.minX, app.frame.minX)
+        XCTAssertLessThanOrEqual(title.frame.maxX, app.frame.maxX)
+        XCTAssertGreaterThan(title.frame.height, 200)
+        XCTAssertTrue(button("removal-close").isHittable)
+        let last = button("removal-remove"), lost = app.staticTexts["opções"].firstMatch
+        XCTAssertTrue(lost.exists)
+        XCTAssertGreaterThanOrEqual(last.frame.minY, lost.frame.maxY)
+        shot("large-question")
+        reachRemover()
+        XCTAssertTrue(button("removal-close").isHittable)
+        shot("large-question-end")
+    }
+}
+
+private extension XCUIApplication {
+    @MainActor
+    func dragUp() {
+        coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.05, thenDragTo: coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)),
+                   withVelocity: XCUIGestureVelocity(rawValue: 600), thenHoldForDuration: 0.1)
+    }
+
+    /// Scrolls the sheet in front until the element can be touched. A swipe starts on the keyboard of
+    /// the small iPhone and moves nothing, so this drags only the part above it. Each file has its own:
+    /// a shared one would make every draft run all the interface tests.
+    @MainActor
+    func scrollSheet(to element: XCUIElement, down: Bool = true, line: UInt = #line) {
+        let high = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        let low = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let slow = XCUIGestureVelocity(rawValue: 600)
+        for _ in 0..<30 where !element.exists || !element.isHittable {
+            (down ? low : high).press(forDuration: 0.05, thenDragTo: down ? high : low, withVelocity: slow, thenHoldForDuration: 0.1)
+        }
+        XCTAssertTrue(element.exists && element.isHittable, "Out of reach: \(element)", line: line)
+    }
+}

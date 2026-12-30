@@ -94,6 +94,16 @@ struct Attempt: Sendable, Equatable, Codable, PrivateValue {
     // True when the current text was chosen from an independent lineage.
     var detached: Bool?
     var shadows: [ShadowReceipt]?
+    // The node it was sent to, when it was known.
+    var node: NodeWitness?
+    // Where the person already chose what stays, without knowing whether this was saved.
+    var choices: [Choice]?
+
+    struct Choice: Sendable, Hashable, Codable, PrivateValue {
+        let machine: String
+        let epoch: UUID
+        let destination: Data
+    }
     var binding: UInt64 { choice ?? 0 }
     var temporary: Data {
         destination.prefix(through: destination.lastIndex(of: 47)!) + Data((".tailterm-save-" + id.uuidString).utf8)
@@ -167,14 +177,12 @@ public struct DiscardConsent: Sendable, PrivateValue {
 }
 
 /// Only the integration with the authenticated publishing service may construct evidence.
+/// `visitor` is the Machine that a later verification read. Without it, this is the answer that the
+/// sending itself received.
 /// An interrupted preparation has a separate local transition, never a caller assertion.
 struct SaveEvidence: Sendable, PrivateValue {
     enum Result: Sendable { case published(Version), rejected }
     let attempt: PendingRef
     let result: Result
-}
-
-struct RemovalRemainder: Sendable, PrivateValue {
-    let unattributed: Int
-    let otherEpochs: Int
+    var visitor: MachineStanding?
 }

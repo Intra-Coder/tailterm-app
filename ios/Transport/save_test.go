@@ -8,8 +8,10 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -358,4 +360,132 @@ func TestOpenSSHSave(t *testing.T) {
 	equal(t, content(t, name), text)
 	outcome, _ = s.save(name, "late", &version{3, 0, "00"})
 	equal(t, outcome, "exited 40")
+}
+
+// Closing after the end of the connection still forgets the handle.
+func TestStagingCloseAfterEnd(t *testing.T) {
+	for _, end := range []string{"dropped", "closed", "alive"} {
+		t.Run(end, func(t *testing.T) {
+			c, files := openFiles(t, &peer{})
+			staging, err := files.CreateStaging([]byte(filepath.Join(t.TempDir(), "new")))
+			check(t, err)
+			registered := func() int { return entries(files, "handlesMu", "handles") }
+			equal(t, registered(), 1)
+			if end == "dropped" {
+				c.finish(CodeDropped)
+			}
+			if end != "alive" {
+				soon(t, "Close", func() bool { c.Close(); return true })
+			}
+			soon(t, "Staging.Close", func() bool { staging.Close(); return true })
+			if end == "alive" {
+				soon(t, "the close", func() bool {
+					for registered() != 0 {
+						time.Sleep(time.Millisecond)
+					}
+					return true
+				})
+			}
+			equal(t, registered(), 0)
+		})
+	}
+}
+
+// entries counts a register of the SFTP library, under its lock.
+func entries(files *Files, lock, register string) int {
+	inside := reflect.ValueOf(files.client).Elem()
+	mu := (*sync.Mutex)(inside.FieldByName(lock).Addr().UnsafePointer())
+	mu.Lock()
+	defer mu.Unlock()
+	return inside.FieldByName(register).Len()
+}
+
+// The connection ends after the Machine described the open file and before the
+// download starts to read. The lock of the connection holds it at that point.
+func TestOpenDownloadAtTheEnd(t *testing.T) {
+	var c *Connection
+	held := make(chan struct{})
+	p := &peer{tap: &tap{change: func(request, reply []byte) [][]byte {
+		if request[0] == 8 { // FSTAT
+			c.mu.Lock()
+			close(held)
+		}
+		return [][]byte{reply}
+	}}}
+	c, files := openFiles(t, p)
+	name, _ := sample(t, 3*blockSize)
+	opened := make(chan error, 1)
+	go func() {
+		_, err := files.OpenDownload([]byte(name))
+		opened <- err
+	}()
+	soon(t, "FSTAT", func() bool { <-held; return true })
+	soon(t, "its answer", func() bool {
+		for entries(files, "Mutex", "inflight") != 0 {
+			time.Sleep(time.Millisecond)
+		}
+		return true
+	})
+	equal(t, entries(files, "handlesMu", "handles"), 1)
+	// What finish does, without letting go of the lock before it.
+	c.end = CodeDropped
+	close(c.done)
+	c.changed.Broadcast()
+	c.socket.Close()
+	c.mu.Unlock()
+	fails(t, soon(t, "OpenDownload", func() error { return <-opened }), CodeDropped)
+	soon(t, "Close", func() bool { c.Close(); return true })
+	equal(t, entries(files, "handlesMu", "handles"), 0)
+}
+
+// The Machine creates the file, and whoever asked for it already gave up: the
+// connection ended, or only its SFTP. Nobody else can close that handle.
+func TestCreateStagingTooLate(t *testing.T) {
+	for _, end := range []string{"closed", "dropped"} {
+		t.Run(end, func(t *testing.T) {
+			created, answer := make(chan struct{}), make(chan struct{})
+			p := &peer{tap: &tap{}}
+			p.tap.change = func(request, reply []byte) [][]byte {
+				if request[0] == 3 { // OPEN
+					close(created)
+					<-answer
+				}
+				return [][]byte{reply}
+			}
+			c, files := openFiles(t, p)
+			name := filepath.Join(t.TempDir(), "new")
+			made := make(chan error, 1)
+			go func() {
+				_, err := files.CreateStaging([]byte(name))
+				made <- err
+			}()
+			soon(t, "OPEN", func() bool { <-created; return true })
+			// Whoever waits hears of the end, and nothing closes yet: the lock of the
+			// connection holds the SFTP client, and the socket is left open.
+			c.mu.Lock()
+			if end == "closed" {
+				go files.Close()
+			} else {
+				c.end = CodeDropped
+				close(c.done)
+				c.mu.Unlock()
+			}
+			fails(t, soon(t, "CreateStaging", func() error { return <-made }), end)
+			close(answer)
+			soon(t, "its answer", func() bool {
+				for entries(files, "Mutex", "inflight") != 0 {
+					time.Sleep(time.Millisecond)
+				}
+				return true
+			})
+			if end == "closed" {
+				c.mu.Unlock()
+			} else {
+				c.socket.Close()
+			}
+			soon(t, "Close", func() bool { c.Close(); return true })
+			equal(t, entries(files, "handlesMu", "handles"), 0)
+			check(t, os.Remove(name)) // the empty file stays on the Machine
+		})
+	}
 }
