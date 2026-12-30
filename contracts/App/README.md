@@ -152,7 +152,8 @@ teste. Esses nomes só existem com `TAILTERMTEST`, e `test-code.sh` os procura n
 - Fechar a página de Aprovação não cancela o login. O painel permite reabri-la. O aviso
   atrasado de uma página não fecha a seguinte. Só a
   URL aceita por Access abre, e nunca vai a log.
-- Na identidade trocada não há como prosseguir.
+- Na identidade trocada não há como prosseguir. Uma linha sem marca de identidade
+  pede que a pessoa atualize a lista.
 - As duas folhas de identidade têm o nome curto no título e o DNS completo logo abaixo, ou "Conecta por" e o que foi
   digitado (HM6).
 - Se a conexão cai com a pergunta da identidade aberta e sem toque, nesta janela ou na outra
@@ -264,7 +265,8 @@ Regras:
   seção, e antes de a lista chegar ela não existe
   (`testAShortNameNeverBecomesOneOfTwoMachines`, `testARowWithAProblemHidesNoSession`, `testASessionOutsideTheListStaysWithinReachUntilItCloses`,
   `testTwoSessionsOfOneRowAreBothWithinReach`, `testNothingIsOutsideAListThatHasNotCome`).
-- Sessão e Arquivos usam enlaces distintos. Alternar entre eles na mesma janela mantém a visita e a Sessão da mesma Máquina.
+- Sessão e Arquivos usam enlaces distintos. No iPad, alternar entre Arquivos e a Sessão da mesma Máquina mantém a pasta aberta.
+  No iPhone, voltar de Arquivos à lista encerra a visita.
   Remover encerra os enlaces daquela identidade. Para uma Sessão aberta por endereço e depois associada a um nome completo,
   Remover conta e encerra a Sessão também pelo primeiro nome completo associado.
 - Reconectar só tira a Sessão encerrada quando outra a substitui. Se a Máquina saiu da lista ou há homônimas, a última saída
@@ -375,7 +377,8 @@ Regras:
   (`SessionLoginTests`, sobre o `SSHAccess` de produção).
 - Cancelar a Aprovação volta a Máquinas, mesmo com outra Sessão aberta. Ao fechar a Sessão, a janela limpa a seleção e o
   foco. A aba que entra no lugar é da fatia Abas (`testApprovalIsGrantedOrCancelled`,
-  `testClosingTheSessionLeavesNothingSelected`).
+  `testClosingTheSessionLeavesNothingSelected` e, na lista do iPad,
+  `testDisconnectClearsTheSelectedMachineInTheSidebar`).
 - Saída zero e Desconectar fecham a Sessão. Os outros fins deixam a saída na tela, com o motivo embaixo.
 - Terminal que não abriu tem página própria, com Tentar de novo e Voltar, e o app não repete sozinho: o comando pode ter sido
   executado. O que já estava aberto continua "Sessão encerrada".

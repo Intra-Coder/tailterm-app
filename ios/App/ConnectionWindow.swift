@@ -78,6 +78,12 @@ final class ConnectionWindow {
         session?.release(id)
     }
 
+    /// Desconectar leaves the Machine available for Reconectar without selecting it.
+    var selectedMachine: Machine? {
+        if case .ended(let ending) = phase, !ending.selectsMachine { return nil }
+        return machine
+    }
+
     /// The Session on this page, ended or not.
     var session: LiveSession? { if case .open(let live) = phase { live } else { nil } }
 
@@ -243,8 +249,11 @@ final class ConnectionWindow {
         sheet = .mismatch(Mismatch(machine: machine, key: identity.key, wasOpen: true))
     }
 
-    func closeIdentity() {
-        if case .mismatch = sheet { sheet = nil }
+    @discardableResult
+    func dismissMismatch(_ mismatch: Mismatch) -> Bool {
+        guard case .mismatch(mismatch) = sheet else { return false }
+        sheet = nil
+        return true
     }
 
     // MARK: What Access tells
@@ -358,7 +367,9 @@ final class ConnectionWindow {
     private func fail(_ cause: AccessError, _ machine: Machine, wasOpen: Bool = false, approving: Bool = false,
                       asking: ConnectionEnding.Asking? = nil) {
         let name = cause == .chooseMachine ? machine.magicDNSName ?? machine.name : machine.name
-        end(.failed(cause, machine: name, wasOpen: wasOpen, approving: approving, asking: asking, terminal: filesCause == nil))
+        // Access also refuses a row that arrived without a mark. No change of trust is implied.
+        let reason: AccessError = cause == .trustWithdrawn && machine.mark == nil ? .trust(.refreshRequired) : cause
+        end(.failed(reason, machine: name, wasOpen: wasOpen, approving: approving, asking: asking, terminal: filesCause == nil))
     }
 
     /// Access asks from its own tasks. Everything reaches the window on the main actor, in order.
