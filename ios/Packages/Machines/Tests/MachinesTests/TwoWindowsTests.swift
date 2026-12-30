@@ -358,8 +358,9 @@ private final class Flaky: MachineStore {
         #expect(await list.state.machines.map(\.id) == [mac])
         await list.refresh()
         #expect(await list.state.machines.map(\.id) == [mac])
-        guard !stillFails else { return }
-        #expect(await site.list(site.stores(), reply: Memory()).state.machines.map(\.id) == [mac])
+        let reopened = site.list(site.stores(), reply: Memory())
+        await reopened.refresh()
+        #expect(await reopened.state.machines.map(\.id) == (stillFails ? [] : [mac]))
     }
 
     /// The Seeds change on the actor of the list, while another one checks them and erases.

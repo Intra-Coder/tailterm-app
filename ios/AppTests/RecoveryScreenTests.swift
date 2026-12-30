@@ -11,7 +11,11 @@ struct RecoveryScreenTests {
     private let support = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
     private let service = "test.tailterm." + UUID().uuidString
 
-    private func open() throws -> (device: DeviceStorage, trust: TrustStore, list: MachineList, composition: DeviceComposition) {
+    private typealias Opened = (device: DeviceStorage, trust: TrustStore, list: MachineList, composition: DeviceComposition)
+
+    private func open() throws -> Opened { try Self.open(support: support, service: service) }
+
+    private nonisolated static func open(support: URL, service: String) throws -> Opened {
         let composition = DeviceComposition(arguments: [], support: support, service: service)
         composition.availability.value = true
         let device = composition.files.device
@@ -23,9 +27,25 @@ struct RecoveryScreenTests {
         return (device, trust, list, composition)
     }
 
-    private func clean() {
+    private func clean() { Self.clean(support: support, service: service) }
+
+    private nonisolated static func clean(support: URL, service: String) {
         try? AppleVault(service: service).remove()
         try? FileManager.default.removeItem(at: support)
+    }
+
+    private func withTestStorage(_ work: () async throws -> Void) async throws {
+        let support = support, service = service
+        let cleanup: @Sendable () -> Void = { Self.clean(support: support, service: service) }
+        let disk = DiskDesk()
+        do { try await work() }
+        catch { await disk.run(cleanup); throw error }
+        await disk.run(cleanup)
+    }
+
+    private func openOnDisk() async throws -> Opened {
+        let support = support, service = service
+        return try await DiskDesk().run { try Self.open(support: support, service: service) }
     }
 
     /// Answers the question as its alert does, and returns what the alert said.
@@ -84,7 +104,8 @@ struct RecoveryScreenTests {
                     #expect(text.contains("adicionar de novo à mão") == (manual != .intact))
                     #expect(text.contains("Pode haver textos não salvos que não abrem agora. Nenhum é apagado.") == (drafts != .intact))
                     #expect(text.contains("rascunhos continuam") == (scope == .trust && manual == .intact && drafts == .intact))
-                    #expect(text.contains("em Ajustes") == (scope == .trustAndRegistrations && drafts == .intact))
+                    #expect(text.contains("Se houver textos não salvos, eles continuam neste aparelho.") == (scope == .trustAndRegistrations && drafts == .intact))
+                    #expect(!text.contains("em Ajustes"))
                     #expect(!text.contains("  ") && text.hasSuffix("."))
                 }
             }
@@ -657,6 +678,54 @@ struct RecoveryScreenTests {
         #expect(await sheet.save(in: app.list) == .listed)
     }
 
+    @Test func aTemporarilyUnreadableManualListCannotHideAHomonym() async throws {
+        try await withTestStorage {
+            let names = Unconfirmed()
+            names.confirms.value = true
+            let app = try await withManualNames(names)
+            try await app.addManual("nas.tail1234.ts.net")
+            let sheet = AddMachine()
+            sheet.entry = "nas"
+            // The list comes back as the write would begin.
+            names.failedReads.withLock { $0 = 2 }
+            #expect(await sheet.save(in: app) == .failed)
+            #expect(await app.state.added.map(\.id?.name) == ["nas.tail1234.ts.net"])
+            #expect(await sheet.save(in: app) == .homonyms)
+            #expect(sheet.homonyms?.machines.map(\.name) == ["nas.tail1234.ts.net"])
+            sheet.acceptHomonyms()
+            #expect(await sheet.save(in: app) == .added)
+        }
+    }
+
+    @Test func aWriteFinishedInAnotherWindowClearsTheWarningBeforeNamesReturn() async throws {
+        try await withTestStorage {
+            let names = Unconfirmed()
+            let list = try await withManualNames(names)
+            let first = AddMachine(), second = AddMachine()
+            first.entry = "desk"
+            #expect(await first.save(in: list) == .failed)
+            #expect(first.failure == .pending("desk"))
+            names.confirms.value = true
+            second.entry = "desk"
+            #expect(await second.save(in: list) == .added)
+            names.failedReads.withLock { $0 = 1 }
+            let state = await list.state
+            #expect(state.manualCondition == .unavailableNow && state.unfinished.isEmpty)
+            first.know(state)
+            #expect(first.failure == nil && first.entry == "desk")
+            #expect(await list.state.manualCondition == .intact)
+        }
+    }
+
+    private func withManualNames(_ names: Unconfirmed) async throws -> MachineList {
+        let folder = support.appendingPathComponent("unconfirmed")
+        try await DiskDesk().run { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let trust = TrustStore(adapter: Unsteady(fails: nil), directory: folder, manual: names,
+                               unlocked: { true }, hasDrafts: { false })
+        let files = DeviceComposition(arguments: [], support: support, service: service).files
+        return MachineList(stores: files.machines(trust: trust), clock: Date.init, query: { _ in nil })
+    }
+
     /// Remover over the storage of the product: the drafts that it counts are the ones that it erases.
     @Test func removalCountsAndErasesTheDraftsOfTheDevice() async throws {
         defer { clean() }
@@ -691,6 +760,64 @@ struct RecoveryScreenTests {
         let last = removal()
         await last.refresh()
         #expect(last.offer == .blocked)
+    }
+
+    @Test func aRemovalButtonTapKeepsTheRevisionItDisplayed() async throws {
+        try await withTestStorage {
+            let app = try await openOnDisk()
+            let desk = try #require(MachineID("desk"))
+            try await app.list.addManual(desk.name)
+            let marks = Mutex<Set<Data>>([])
+            let erased = Mutex(false)
+            let removal = MachineRemoval(desk, list: app.list, drafts: { _ in
+                let current = marks.withLock { $0 }
+                return RemovalDrafts(texts: current.count, marks: current) { erased.withLock { $0 = true } }
+            }, sessions: { 0 })
+            await removal.open()
+            try #require(removal.shown != nil)
+            let seen = removal.revision
+            let tapped = PreferenceSheet.performRemoval(.remove, seen: seen, removal: removal, openSeeds: {}) {
+                marks.withLock { $0 = [Data([1])] }
+                await removal.refresh()
+            }
+            await (try #require(tapped)).value
+            #expect(removal.revision != seen && removal.shown?.drafts?.texts == 1)
+            #expect(removal.outcome == nil && !erased.withLock { $0 })
+            let confirmed = PreferenceSheet.performRemoval(.remove, seen: removal.revision, removal: removal, openSeeds: {})
+            await (try #require(confirmed)).value
+            #expect(removal.outcome == .removed && erased.withLock { $0 })
+        }
+    }
+
+    @Test func removingFromAnUnwritableCacheSurvivesReopeningOffline() async throws {
+        try await withTestStorage {
+            let app = try await openOnDisk()
+            let machine = try #require(MachineID("nas.tail1234.ts.net"))
+            let cache = DeviceStorage.Cache(storage: app.device)
+            let disk = DiskDesk()
+            let oldAnswer = #"{"Self":{},"Peer":{"0":{"DNSName":"nas.tail1234.ts.net.","OS":"linux","Online":true,"TailscaleIPs":["100.64.0.41"]}}}"#
+            let online = MachineList(stores: app.composition.files.machines(trust: app.trust), clock: Date.init,
+                                     query: { _ in oldAnswer })
+            try await online.addManual(machine.name)
+            await online.refresh()
+            #expect(try await disk.run { try cache.load()?.machines.map(\.id) == [machine] })
+
+            let trust = TrustStore(adapter: app.device, directory: app.device.root, manual: DeviceStorage.Names(storage: app.device),
+                                   cache: UnwritableCache(cache: cache), unlocked: app.device.unlocked, hasDrafts: app.device.hasDrafts)
+            let offline = MachineList(stores: app.composition.files.machines(trust: trust), clock: Date.init, query: { _ in nil })
+            let removal = MachineRemoval(machine, list: offline, drafts: { _ in RemovalDrafts() }, sessions: { 0 })
+            await removal.open()
+            try #require(removal.shown != nil)
+            await removal.remove(removal.revision)
+            #expect(removal.outcome == .removed)
+            let cacheURL = app.device.url("cache")
+            #expect(await disk.run { FileManager.default.fileExists(atPath: cacheURL.path) })
+
+            let reopened = try await openOnDisk()
+            #expect(await !reopened.list.state.machines.contains { $0.id == machine })
+            await reopened.list.refresh()
+            #expect(await !reopened.list.state.machines.contains { $0.id == machine })
+        }
     }
 
     #if DEBUG
@@ -897,9 +1024,16 @@ private final class Unconfirmed: RecoverableNames {
     let confirms = LockedFlag(false)
     private let names = Mutex<[String]?>(nil)
     let reading = Mutex<(any Error)?>(nil)
+    let failedReads = Mutex(0)
     /// Refuses to write, with nothing changed.
     let full = LockedFlag(false)
     func load() throws -> [String]? {
+        let unavailable = failedReads.withLock { remaining in
+            guard remaining > 0 else { return false }
+            remaining -= 1
+            return true
+        }
+        if unavailable { throw StorageFailure.load }
         if let error = reading.withLock({ $0 }) { throw error }
         return names.withLock { $0 }
     }
@@ -915,4 +1049,13 @@ private final class Unconfirmed: RecoverableNames {
         reading.withLock { $0 = nil }
     }
     func synchronizeManual() throws { if !confirms.value { throw DurableFile.Failure.published } }
+}
+
+/// The disk refuses to replace or unlink the archive, and still accepts the invalidation.
+private struct UnwritableCache: MachineCacheStorage {
+    let cache: DeviceStorage.Cache
+    func load() throws -> MachineCache? { try cache.load() }
+    func save(_ value: MachineCache) throws { throw StorageFailure.save }
+    func remove() throws { throw StorageFailure.save }
+    func invalidate() throws { try cache.invalidate() }
 }

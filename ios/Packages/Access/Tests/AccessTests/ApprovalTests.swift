@@ -104,7 +104,7 @@ private let page = "https://login.tailscale.com/a/1234abcd"
         world.last.banner(page)
         world.last.banner(page)
         world.last.banner(page + "2")
-        await until { world.clock.waits == [.seconds(1)] }
+        await until { world.clock.waits == [.seconds(1)] && ui.approvals.map(\.text) == [page] }
         world.clock.advance(.milliseconds(999))
         #expect(world.clock.waits == [.milliseconds(1)])
         #expect(ui.approvals.map(\.text).contains(page + "2") == false)
@@ -117,10 +117,11 @@ private let page = "https://login.tailscale.com/a/1234abcd"
         let other = TestUI(), (closing, ended) = await held(other)
         closing.last.banner(page)
         closing.last.banner(page + "2")
-        await until { closing.clock.waits == [.seconds(1)] }
+        await until { closing.clock.waits == [.seconds(1)] && other.approvals.map(\.text) == [page] }
         closing.last.end(.dropped)
         #expect(await ended.value == .dropped)
         closing.clock.advance(.seconds(2))
+        await closing.checks.delivered()
         #expect(other.approvals.map(\.text) == [page])
     }
 

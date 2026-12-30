@@ -517,7 +517,7 @@ private final class Names: RecoverableNames {
         let sheet = try d.sheet()
         #expect(sheet.title == "A remoção de \(desk.name) não terminou" && sheet.actions == [.close, .finish])
         #expect(sheet.actions.map(RemovalText.label) == ["Fechar", "Terminar remoção"])
-        #expect(sheet.paragraphs == ["Parte do que havia dela pode já ter sido apagada deste aparelho. Ela continua na lista até terminar."])
+        #expect(sheet.paragraphs == ["Parte do que havia dela pode já ter sido apagada deste aparelho. Tente terminar a remoção."])
         #expect(await d.list.state.machines.contains { $0.id == desk })
         // Failing before the first change of a new attempt does not bring back what is gone.
         d.readable = false
@@ -528,6 +528,41 @@ private final class Names: RecoverableNames {
         await r.remove()
         #expect(r.outcome == .removed)
         #expect(try d.names.load() == [] && d.site.options.load() == [:])
+    }
+
+    @Test func anotherWindowFinishesAnInterruptedRemoval() async throws {
+        let d = try await Desk(), r = d.removal!
+        try await d.opened()
+        d.names.fails.withLock { $0 = true }
+        await r.remove()
+        #expect(r.step == .unfinished && r.shown != nil)
+
+        d.names.fails.withLock { $0 = false }
+        try await d.list.remove(d.list.removal(of: desk)) { _, _ in }
+        await r.refresh()
+        #expect(r.outcome == .gone && r.shown == nil)
+        #expect(await !d.list.state.machines.contains { $0.id == desk })
+    }
+
+    @Test func removalWaitsWhenTheOldCacheCannotBeInvalidated() async throws {
+        let d = try await Desk(), r = d.removal!
+        try await d.search(named)
+        d.site.cache.failWrites.withLock { $0 = true }
+        d.site.cache.failInvalidation.withLock { $0 = true }
+        try await d.search(nobody)
+        await r.open()
+        await r.remove()
+        #expect(r.step == .cachePending && r.outcome == nil)
+        let notice = try d.sheet()
+        #expect(notice.paragraphs == ["Não foi possível atualizar a lista guardada neste aparelho. Tente terminar a remoção."])
+        #expect(notice.actions == [.close, .finish])
+        #expect(try d.names.load() == [desk.name])
+
+        d.site.cache.failWrites.withLock { $0 = false }
+        d.site.cache.failInvalidation.withLock { $0 = false }
+        await r.remove()
+        #expect(r.outcome == .removed)
+        #expect(try d.site.cache.load()?.machines.contains { $0.id == desk } == false)
     }
 
     @Test func finishingNeverErasesWhatCameAfter() async throws {

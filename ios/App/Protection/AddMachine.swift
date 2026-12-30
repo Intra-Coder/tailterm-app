@@ -17,7 +17,7 @@ final class AddMachine {
     private var refusal: AddFailure?
     /// "Falta concluir a gravação" ends with the write, whichever window finished it.
     var failure: AddFailure? {
-        if case .pending(let name) = refusal, saved != nil, !unfinished.contains(name) { nil } else { refusal }
+        if case .pending(let name) = refusal, !unfinished.contains(name) { nil } else { refusal }
     }
     /// "Já existe uma máquina chamada…", until the person chooses one or adds the name anyway.
     var homonyms: HomonymQuestion?
@@ -44,7 +44,7 @@ final class AddMachine {
         for await state in await list.states() { know(state) }
     }
 
-    private func know(_ state: MachineListState) {
+    func know(_ state: MachineListState) {
         unfinished = state.unfinished
         saved = state.manualCondition == .intact ? Set(state.added.compactMap(\.id?.name)) : nil
     }
@@ -54,11 +54,14 @@ final class AddMachine {
         refusal = nil
         let name = name
         do {
-            guard await !list.isListed(name) else { return .listed }
-            homonyms = await HomonymQuestion(adding: name, to: list.state, accepted: accepted)
+            let state = await list.state
+            guard state.unfinished.contains(name) || !state.isListed(name) else { return .listed }
+            // Without the added names, the list cannot say which homonyms need a question.
+            guard state.manualCondition != .unavailableNow else { throw StorageFailure.load }
+            homonyms = HomonymQuestion(adding: name, to: state, accepted: accepted)
             guard homonyms == nil else { return .homonyms }
             let question = question
-            try await list.addManual(name) { first in
+            try await list.addManual(name, requireReplacement: state.manualCondition == .damaged) { first in
                 guard await question.ask(first) else { return false }
                 await agreed()
                 return true

@@ -80,7 +80,7 @@ extension ResetQuestion {
         let texts: String? = if drafts != .intact {
             "Pode haver textos não salvos que não abrem agora. Nenhum é apagado."
         } else if scope == .trustAndRegistrations {
-            "Se houver textos não salvos, eles ficam em Ajustes, para copiar ou descartar."
+            "Se houver textos não salvos, eles continuam neste aparelho."
         } else { nil }
         let kept = switch manual {
         case .intact: texts == nil ? "Suas máquinas adicionadas, opções e rascunhos continuam."

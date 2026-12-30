@@ -129,7 +129,11 @@ enum RemovalText {
         case .failed:
             return Sheet(title: "Não foi possível remover \(name)", paragraphs: ["Nada foi apagado."], actions: [.close, .retry])
         case .unfinished:
-            return Sheet(title: "A remoção de \(name) não terminou", paragraphs: ["Parte do que havia dela pode já ter sido apagada deste aparelho. Ela continua na lista até terminar."], actions: [.close, .finish])
+            return Sheet(title: "A remoção de \(name) não terminou", paragraphs: ["Parte do que havia dela pode já ter sido apagada deste aparelho. Tente terminar a remoção."], actions: [.close, .finish])
+        case .cachePending:
+            return Sheet(title: "A remoção de \(name) não terminou",
+                         paragraphs: ["Não foi possível atualizar a lista guardada neste aparelho. Tente terminar a remoção."],
+                         actions: [.close, .finish])
         case .unconfirmed:
             return Sheet(title: "A remoção de \(name) não terminou",
                          paragraphs: ["Ela pode já ter saído da lista. Termine para confirmar."], actions: [.close, .finish])

@@ -287,7 +287,8 @@ public actor MachineList {
     }
 
     /// The confirmation belongs to this one normalized name and this original.
-    public func addManual(_ entry: String, confirm: @Sendable (String) async -> Bool) async throws {
+    public func addManual(_ entry: String, requireReplacement: Bool = false,
+                          confirm: @Sendable (String) async -> Bool) async throws {
         let name = try ManualAddress(entry).name
         guard let id = MachineID(name) else { throw ManualAddress.Failure.invalidLabel }
         do { _ = try stores.manual.load() }
@@ -298,6 +299,8 @@ public actor MachineList {
             try await stores.trust.replaceManual(evidence, name: name, id: id)
             return
         }
+        // The confirmation to replace a damaged list cannot authorize an ordinary addition.
+        guard !requireReplacement else { throw TrustError.stale }
         try addManual(name)
     }
 
