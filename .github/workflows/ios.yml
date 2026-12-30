@@ -327,7 +327,7 @@ jobs:
       (github.event_name != 'schedule' || needs.directory.outputs.mac == 'true')
     name: simulator (${{ matrix.family }}, ${{ matrix.part }})
     runs-on: macos-26
-    timeout-minutes: 96
+    timeout-minutes: 126
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.directory.outputs.matrix) }}
@@ -455,7 +455,7 @@ jobs:
           MAC_SCOPE: ${{ steps.history.outputs.scope }}
           MAC_CLASSES: ${{ matrix.classes }}
         # Leave time for history, checkout, cleanup, results and media.
-        timeout-minutes: 70
+        timeout-minutes: 100
         shell: bash
         run: |
           rm -f -- "$MAC_RESULTS"

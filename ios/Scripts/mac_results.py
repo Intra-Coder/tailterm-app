@@ -386,10 +386,11 @@ SessionWindowsTests SlowDeviceTests SystemResolverTests WorkspaceTests published
 # A class without a number is new: it counts as a long one, and the summary names it.
 UNMEASURED_UI, UNMEASURED = 10 * 60, 90
 # From the start of the build step to the first test, and the share of it that only Release takes.
-# Measured on the iPhone: 12 to 14 minutes, without the tests of TerminalInput. The iPad was not measured yet.
-SETUP, RELEASE = {"iPhone": 14 * 60, "iPad": 13 * 60}, {"iPhone": 60, "iPad": 3 * 60}
-# Building and running the tests of TerminalInput, on the iPhone only: 8.5 to 11.5 minutes measured.
-TERMINAL_SECONDS = 10 * 60
+# The first job, which also does what ONCE names, reached its first test after 51 minutes on the iPhone and 28 on the
+# iPad, on a slow Mac. SETUP, PROVA_SECONDS and TERMINAL_SECONDS add up to that. The other jobs take SETUP - RELEASE.
+SETUP, RELEASE = {"iPhone": 20 * 60, "iPad": 13 * 60}, {"iPhone": 7 * 60, "iPad": 3 * 60}
+# Building and running the tests of TerminalInput, on the iPhone only.
+TERMINAL_SECONDS = 15 * 60
 # A job should end by TARGET. CAP limits the Macs of each device: `ios.yml` declares that many outputs and
 # receipts, and `mac_selection.py` looks for as many. When nothing fits TARGET, another Mac that saves less
 # than GAIN is not asked for.
@@ -409,7 +410,7 @@ def once(family):
 
 # Prova installs and tests the app on both devices. The first iPhone job also
 # builds the configurations whose Swift compiler settings are compared.
-PROVA_SECONDS = {"iPhone": 2 * 60, "iPad": 6 * 60}
+PROVA_SECONDS = {"iPhone": 16 * 60, "iPad": 15 * 60}
 
 
 def seconds(family, name):

@@ -21,7 +21,7 @@ class MacWorkflow(unittest.TestCase):
         job = yaml.safe_load(workflow.read_text())["jobs"]["simulator"]
         steps = job["steps"]
         build = next(step for step in steps if step.get("name") == "Build unsigned and run simulator tests")
-        self.assertEqual(build["timeout-minutes"], 70)
+        self.assertEqual(build["timeout-minutes"], 100)
         before = sum(step["timeout-minutes"] for step in steps[:steps.index(build)])
         self.assertGreaterEqual(job["timeout-minutes"] - before - build["timeout-minutes"], 7)
 
@@ -251,9 +251,9 @@ targets:
         simulator, directory = jobs["simulator"], jobs["directory"]
         self.assertEqual(simulator["strategy"]["matrix"], "${{ fromJSON(needs.directory.outputs.matrix) }}")
         self.assertFalse(simulator["strategy"]["fail-fast"])
-        self.assertEqual(simulator["timeout-minutes"], 96)
+        self.assertEqual(simulator["timeout-minutes"], 126)
         build = next(s for s in simulator["steps"] if s.get("name") == "Build unsigned and run simulator tests")
-        self.assertEqual((build["timeout-minutes"], build["env"]["MAC_CLASSES"]), (70, "${{ matrix.classes }}"))
+        self.assertEqual((build["timeout-minutes"], build["env"]["MAC_CLASSES"]), (100, "${{ matrix.classes }}"))
         import mac_results
         self.assertEqual(mac_results.CAP, dict.fromkeys(("iPhone", "iPad"), history.PARTS))
         parts = range(1, history.PARTS + 1)

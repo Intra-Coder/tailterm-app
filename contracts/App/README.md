@@ -534,6 +534,8 @@ class without a time counts as ten minutes if it drives the screen and ninety se
 otherwise, and the summary of `directory` names it. As few jobs are asked for as keep
 each one, build included, within 45 minutes, up to the `CAP` of the device. A class
 that alone passes that, or a suite that the cap cannot keep within it, is a warning.
+The first iPhone job is expected at 51 minutes before any class, so it gets none while
+others can take them.
 Every class belongs to exactly one job, and the first one also proves Release and the
 Debug build. On the iPhone that first job alone compiles and runs the tests of
 `TerminalInput`, and `macos` fails when they did not run. Their pass needs a result bundle
