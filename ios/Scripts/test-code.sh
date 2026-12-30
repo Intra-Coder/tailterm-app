@@ -7,10 +7,10 @@ set -euo pipefail
 export LC_ALL=C
 app=$1
 wanted=$2
-names=(NewTestConnection TestDialer TestServer TestComposition TestTrustStorage TestWindows TestApprovalPage TAILTERM_TEST_PORTS TAILTERM_STILLNESS)
-found() { grep -rqaF "$1" "$app"; }
+names=(-sample-machines protectionRequest NewTestConnection TestDialer TestServer TestComposition TestTrustStorage TestWindows TestApprovalPage TAILTERM_TEST_PORTS TAILTERM_STILLNESS)
+found() { grep -rqaF -- "$1" "$app"; }
 status=0
-# Both builds have these. Without them the app holds no transport and proves nothing.
+# Every build has these. Without them the app holds no transport and proves nothing.
 for name in tailterm.local/transport.NewConnection TransportDialer; do
     if ! found "$name"; then echo "$name is missing from $app" >&2; status=1; fi
 done

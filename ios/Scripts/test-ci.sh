@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+python3 -B test_prova.py
 diff -u <(printf '%s\n' regular inlineTest annotated) <(
     awk -f directory-tests.awk <<'KT'
     @Test
@@ -128,6 +129,9 @@ done
 cd "$sandbox/ios/Scripts"
 printf '#!/bin/bash\nexit 0\n' > test-ci.sh
 printf '#!/bin/bash\nexit 0\n' > test-code.sh
+# Prova's own checks run separately from the Debug server and cache scenarios here.
+printf 'prova() { return 0; }\n' > prova.sh
+printf 'raise SystemExit(0)\n' > prova.py
 cat > transport.sh <<'SH'
 #!/bin/bash
 [[ $2 == test ]] || exit 0
