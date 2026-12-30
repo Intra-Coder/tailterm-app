@@ -170,7 +170,9 @@ case "$scenario" in
         exit 0 ;;
     ci-*)
         echo "Test Suite 'ManualNoticeUITests' started at 12."
-        echo "Test Case '-[TailtermUITests.ManualNoticeUITests testAddingIsOfferedOnlyWhenItWorks]' passed (0.2 seconds)."
+        for method in $(python3 -B -c 'import mac_results as m; print(*m.methods(m.inputs())["ManualNoticeUITests"])'); do
+            echo "Test Case '-[TailtermUITests.ManualNoticeUITests $method]' passed (0.2 seconds)."
+        done
         if [[ $scenario != ci-incomplete ]]; then echo "Test Suite 'ManualNoticeUITests' passed at 12."; fi
         if [[ $scenario == ci-class || $scenario == ci-incomplete ]]; then
             echo "Test Suite 'EndedShellTests' started at 12."

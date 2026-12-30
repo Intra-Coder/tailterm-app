@@ -145,9 +145,11 @@ Test Suite 'FilesUITests' passed at 12."""
         output, plan = self.make_plan(previous)
         folder = output / "rest"
         self.assertEqual((folder / "minimum-iPad").read_text(), "5")
-        log = """Test Suite 'ManualNoticeUITests' started at 12.
-Test Case '-[TailtermUITests.ManualNoticeUITests testAddingIsOfferedOnlyWhenItWorks]' passed (0.2 seconds).
-Test Suite 'ManualNoticeUITests' passed at 12."""
+        cases = "\n".join(
+            f"Test Case '-[TailtermUITests.ManualNoticeUITests {method}]' passed (0.2 seconds)."
+            for method in plan["expected"]["ManualNoticeUITests"]
+        )
+        log = f"Test Suite 'ManualNoticeUITests' started at 12.\n{cases}\nTest Suite 'ManualNoticeUITests' passed at 12."
         cache = output / "receipt"
         with patch.dict(os.environ, GITHUB_RUN_ID="456", GITHUB_STEP_SUMMARY=str(output / "summary"),
                         GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="sample/repo"):
@@ -211,9 +213,11 @@ Test Suite 'SessionUITests' passed at 12.""")
         previous = {"passes": {n: [v, "123"] for n, v in initial["keys"].items() if n not in pending}, "failures": []}
         out, plan = self.make_plan(previous)
         folder = out / "rest"
-        good = """Test Suite 'ManualNoticeUITests' started at 12.
-Test Case '-[TailtermUITests.ManualNoticeUITests testAddingIsOfferedOnlyWhenItWorks]' passed (0.2 seconds).
-Test Suite 'ManualNoticeUITests' passed at 12."""
+        cases = "\n".join(
+            f"Test Case '-[TailtermUITests.ManualNoticeUITests {method}]' passed (0.2 seconds)."
+            for method in plan["expected"]["ManualNoticeUITests"]
+        )
+        good = f"Test Suite 'ManualNoticeUITests' started at 12.\n{cases}\nTest Suite 'ManualNoticeUITests' passed at 12."
         bad = """Test Suite 'MachineUITests' started at 12.
 Test Case '-[TailtermUITests.MachineUITests testMachinePreferencesSurviveRelaunch]' failed (1 seconds).
 Test Suite 'MachineUITests' failed at 12."""
