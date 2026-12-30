@@ -99,21 +99,45 @@ do projeto termina em `.teste`. O script `ios/Scripts/install.sh` instala apenas
 Debug, com o nome Tailterm teste e o identificador fornecido na linha de comando.
 Preserve esse identificador nas renovações.
 
+## Tailterm Prova
+
+O esquema `TailtermProva` instala no simulador o app otimizado com as condições
+de compilação de Release. O nome visível é Tailterm Prova e o identificador
+termina em `.prova`, com contêiner próprio. O esquema executa só os testes de
+tela da Prova. O esquema `Tailterm` arquiva Release. A consulta e o login
+continuam desligados.
+
+Nos simuladores, `DurableFile.protect` e `DeviceStorage.probe` dispensam apenas
+a confirmação da classe de proteção informada pelo sistema de arquivos.
+O pedido de proteção e a conferência da exclusão de backup continuam em
+`DurableFile.protect`. No aparelho, os dois pontos exigem a classe completa em
+Debug, Release e Prova. Os ganchos de teste continuam restritos a Debug.
+
+`testManualMachineSurvivesRelaunch` parte de um simulador descartável,
+adiciona uma Máquina pela tela sem argumentos de exemplo e confere a lista
+depois de encerrar e reabrir o processo, no iPhone e no iPad simulados.
+O CI compara os ajustes efetivos de Release e Prova no mesmo SDK com
+[`prova-settings.tsv`](../../ios/Scripts/prova-settings.tsv), confere os destinos
+dos frameworks e varre todo o app Prova por dublês, com controle positivo em
+Debug. A prova de tela cobre a gravação local observável após reabrir o app.
+Ela não comprova proteção efetiva de arquivos, Chaves no aparelho, assinatura
+de distribuição nem Tailscale real.
+
 ## Transporte e servidor de teste
 
-`ios/Scripts/transport.sh PASTA product|test` compila `ios/Transport` com o gomobile. O Go vem de go.dev com
+`ios/Scripts/transport.sh PASTA product|simulator|test` compila `ios/Transport` com o gomobile. O Go vem de go.dev com
 SHA-256 fixo. O gomobile, o gobind e as dependências vêm de `go.mod` e `go.sum`. O módulo que o gomobile
 gera não tem `go.sum`, e o Go o confere em sum.golang.org. Ferramentas e caches ficam em PASTA. Nada usa sudo
 nem o Go da conta. O framework vai para `ios/Packages/TransportBridge/build`, fora do Git.
 
-| | `product` | `test` |
-| --- | --- | --- |
-| Alvo | iPhone e iPad, arm64 | Simulador |
-| Marca do Go | nenhuma | `tailtermtest` |
-| Usado por | Release e `install.sh` | Debug no simulador |
+| | `product` | `simulator` | `test` |
+| --- | --- | --- | --- |
+| Alvo | iPhone e iPad, arm64 | Simulador | Simulador |
+| Marca do Go | nenhuma | nenhuma | `tailtermtest` |
+| Usado por | Release e `install.sh` | Prova | Debug no simulador |
 
 O desvio para o servidor de teste precisa das duas marcas: `tailtermtest` no Go e `TAILTERMTEST` no Swift, esta só em
-Debug para o simulador. `test-code.sh` procura os nomes dele em todos os arquivos do app: em Release
+Debug para o simulador. `test-code.sh` procura os nomes dele em todos os arquivos do app: em Release e Prova
 nenhum pode existir, e no build de teste todos têm de existir. Assim, um nome que mudou não passa despercebido.
 
 `check.sh` inicia [o servidor de teste](../../ios/Transport/README.md#servidor-de-teste-do-app) para cada família e o liga à
