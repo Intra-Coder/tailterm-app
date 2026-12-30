@@ -328,7 +328,7 @@ TIMES = {
         # No complete green run yet: these leave room for what did not finish or did not exist.
         "RemovalUITests": 900, "FilesUITests": 330, "SessionUITests": 300,
         # Estimated from the number of tests, not yet measured.
-        "SessionTabsUITests": 180,
+        "SessionTabsUITests": 120,
         "FilesWindowsTests": 20, "ReopeningTests": 15,
     },
     "iPad": {
@@ -339,7 +339,7 @@ TIMES = {
         # Not yet measured on the iPad.
         "WorkspaceUITests": 300, "WorkspaceWindowUITests": 300,
         # Estimated from the number of tests, not yet measured.
-        "FilesUITests": 540, "SessionUITests": 360, "SessionTabsUITests": 180, "SessionTests": 40, "SessionRowTests": 30,
+        "FilesUITests": 540, "SessionUITests": 360, "SessionTabsUITests": 120, "SessionTests": 40, "SessionRowTests": 30,
         "FilesWindowsTests": 20, "ReopeningTests": 15,
     },
 }
