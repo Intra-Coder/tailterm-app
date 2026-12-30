@@ -32,8 +32,10 @@ jobs:
 
       - name: Install Android SDK and enable KVM
         run: |
-          (set +o pipefail; yes | sdkmanager --licenses >/dev/null)
-          sdkmanager 'platforms;android-37.1' 'build-tools;37.0.0'
+          sdk_bin="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (set +o pipefail; yes | "$sdk_bin/sdkmanager" --licenses >/dev/null)
+          "$sdk_bin/sdkmanager" 'platforms;android-37.1' 'build-tools;37.0.0' \
+            'emulator' 'platform-tools' 'system-images;android-31;default;x86_64'
           test -c /dev/kvm
           sudo chgrp "$(id -gn)" /dev/kvm
           sudo chmod g+rw /dev/kvm
@@ -44,18 +46,32 @@ jobs:
         run: timeout 900 ./gradlew assembleTrial
 
       - name: Verify the Seeds screens on Android
-        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
-        with:
-          api-level: 31
-          arch: x86_64
-          profile: pixel_4
-          emulator-boot-timeout: 180
-          disable-linux-hw-accel: false
-          disable-spellchecker: true
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -accel on
-          script: |
-            timeout 45 adb install app/build/outputs/apk/trial/app-trial.apk
-            timeout 540 python3 app/acceptance/seeds.py "$RUNNER_TEMP/tailterm-seeds"
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/tailterm-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          printf 'no\n' | "$avdmanager" create avd -n tailterm-seeds -d pixel_4 \
+            -k 'system-images;android-31;default;x86_64'
+          adb start-server
+          timeout 780 "$ANDROID_HOME/emulator/emulator" -avd tailterm-seeds -accel on \
+            -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim \
+            > "$RUNNER_TEMP/tailterm-emulator.log" 2>&1 &
+          trap 'timeout 10 adb -e emu kill >/dev/null 2>&1 || true' EXIT
+          if ! timeout 180 bash -c '
+            adb -e wait-for-device
+            until [[ "$(adb -e shell getprop sys.boot_completed)" == 1 ]]; do sleep 2; done
+          '; then
+            grep -Ei 'error|KVM|accel' "$RUNNER_TEMP/tailterm-emulator.log" | tail -25 || true
+            exit 1
+          fi
+          adb -e shell wm dismiss-keyguard
+          adb -e shell settings put global window_animation_scale 0
+          adb -e shell settings put global transition_animation_scale 0
+          adb -e shell settings put global animator_duration_scale 0
+          adb -e shell settings put secure show_ime_with_hard_keyboard 1
+          timeout 45 adb -e install app/build/outputs/apk/trial/app-trial.apk
+          timeout 540 python3 app/acceptance/seeds.py "$RUNNER_TEMP/tailterm-seeds"
 
       - name: Upload Seeds screen artifacts
         if: always()
