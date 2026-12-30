@@ -21,9 +21,13 @@ struct SessionTabsExample: View {
     var body: some View {
         GeometryReader { space in
             if let window {
-                let metrics = Page.metrics(size: space.size, compact: widthClass == .compact)
+                let width = sampleWidth.map { min($0, space.size.width) } ?? space.size.width
+                let metrics = Page.metrics(size: CGSize(width: width, height: space.size.height),
+                                           compact: widthClass == .compact || width <= 500)
                 let placement = window.placement(metrics)
                 layout(window, placement)
+                    .frame(width: width)
+                    .frame(maxWidth: .infinity)
                     .onChange(of: space.size, initial: true) { tabs.arrange(metrics, in: window) }
                     .onChange(of: placement.files) { tabs.arrange(metrics, in: window) }
                     .onChange(of: window.focusMachine, initial: true) { _, row in
@@ -65,10 +69,22 @@ struct SessionTabsExample: View {
         .onContinueUserActivity(TabsExampleOrigin.activityType) { activity in
             if let window { example.receiveMove(activity, in: window) }
         }
-        .task { await example.loadMachines() }
+        .task(id: window.map(ObjectIdentifier.init)) {
+            await example.loadMachines()
+            if let window, ProcessInfo.processInfo.arguments.contains("-mixed-sample") {
+                example.showMixedTabs(in: window)
+            }
+        }
         .ignoresSafeArea(.keyboard)
         .environment(\.dynamicTypeSize, ProcessInfo.processInfo.arguments.contains("-large-sample") ? .accessibility5 : typeSize)
         .preferredColorScheme(theme)
+        .saturation(ProcessInfo.processInfo.arguments.contains("-gray-sample") ? 0 : 1)
+    }
+
+    private var sampleWidth: CGFloat? {
+        guard let value = ProcessInfo.processInfo.environment["TAILTERM_WIDTH"],
+              let points = Int(value), (320...500).contains(points) else { return nil }
+        return CGFloat(points)
     }
 
     private var theme: ColorScheme? {
@@ -290,6 +306,8 @@ private final class TabsExampleOrigin {
     enum Next { case ready, waiting, failing, approval }
 
     var next = Next.ready
+    private var staged: [String: Next] = [:]
+    private var showedMixedTabs = false
     var machines: [Machine] = []
     var recent: [Machine] = []
     var inputStatus = ""
@@ -323,8 +341,19 @@ private final class TabsExampleOrigin {
         machines = await list.state.machines
     }
 
+    func showMixedTabs(in window: SessionTabWindow) {
+        guard !showedMixedTabs, machines.count == 3 else { return }
+        showedMixedTabs = true
+        for name in ["oficina", "estudio", "barco"] {
+            guard let machine = machines.first(where: { $0.name == name }) else { continue }
+            if name == "estudio" { staged[machine.rowID] = .failing }
+            if name == "barco" { staged[machine.rowID] = .waiting }
+            tabs.open(machine, in: window, new: true)
+        }
+    }
+
     func open(_ request: SessionTabSource.Request, approval: @MainActor (URL) -> Void) async throws -> any LoginTerminal {
-        let stage = next
+        let stage = staged.removeValue(forKey: request.machine.rowID) ?? next
         next = .ready
         if stage == .failing { throw CancellationError() }
         if stage == .waiting || stage == .approval {

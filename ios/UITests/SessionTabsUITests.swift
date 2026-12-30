@@ -5,13 +5,19 @@ final class SessionTabsUITests: XCTestCase {
     @MainActor private lazy var app = XCUIApplication()
     @MainActor private var terminal: XCUIElement { app.descendants(matching: .any)["session-terminal"].firstMatch }
 
-    @MainActor private func launch(theme: String = "light", large: Bool = false) {
+    @MainActor private func launch(theme: String = "light", large: Bool = false, mixed: Bool = false, gray: Bool = false) {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
         app.launchArguments = ["-sample-session-tabs"] + (large ? ["-large-sample"] : [])
+            + (mixed ? ["-mixed-sample"] : []) + (gray ? ["-gray-sample"] : [])
         app.launchEnvironment = ["TAILTERM_THEME": theme]
+        if mixed { app.launchEnvironment["TAILTERM_WIDTH"] = "320" }
         app.launch()
-        XCTAssertTrue(button("tabs-machine-oficina").waitForExistence(timeout: 10))
+        if mixed {
+            XCTAssertTrue(button("tabs-actions").waitForExistence(timeout: 10))
+        } else {
+            XCTAssertTrue(button("tabs-machine-oficina").waitForExistence(timeout: 10))
+        }
     }
 
     @MainActor private func button(_ id: String) -> XCUIElement { app.buttons[id].firstMatch }
@@ -87,12 +93,26 @@ final class SessionTabsUITests: XCTestCase {
         expect("estudio")
         open("oficina")
         expect("oficina")
+        open("barco")
+        expect("barco")
+        tap("session-tab-2")
+        expect("oficina")
         simulate("Derrubar estúdio")
         let ended = button("session-tab-1")
         let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", "Encerrada"), object: ended)
         XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 5), .completed)
         expect("oficina")
         action("Desconectar todas")
+        let warning = app.alerts["Desconectar as 2 sessões?"]
+        XCTAssertTrue(warning.waitForExistence(timeout: 5))
+        XCTAssertTrue(warning.staticTexts["Os comandos em execução nas sessões sem tmux podem ser interrompidos."].exists)
+        screenshot("confirmação de desconexão")
+        warning.buttons["Cancelar"].tap()
+        expect("oficina")
+        tap("session-tab-3")
+        expect("barco")
+        action("Desconectar todas")
+        warning.buttons["Desconectar todas"].tap()
         expect("estudio")
         XCTAssertTrue(app.staticTexts["A conexão com estudio caiu"].waitForExistence(timeout: 5))
         action("Reconectar")
@@ -151,17 +171,46 @@ final class SessionTabsUITests: XCTestCase {
                 launch(theme: theme, large: large)
                 open("oficina")
                 expect("oficina")
+                let height = terminal.frame.height
                 open("oficina", another: true)
                 expect("oficina")
+                XCTAssertEqual(terminal.frame.height, height, accuracy: 1)
+                if large {
+                    let picker = button("session-tab-picker")
+                    XCTAssertTrue(picker.label.contains("2 de 2"))
+                    picker.tap()
+                }
                 let second = button("session-tab-2")
                 XCTAssertTrue(second.waitForExistence(timeout: 5))
-                XCTAssertTrue(second.label.contains("oficina 2"))
+                XCTAssertTrue(second.label.contains("oficina · 2"))
                 XCTAssertTrue(second.label.contains("Conectada"))
                 XCTAssertGreaterThanOrEqual(second.frame.height, 44)
-                XCTAssertGreaterThanOrEqual(button("tabs-actions").frame.height, 44)
+                if !large {
+                    XCTAssertLessThanOrEqual(second.frame.width, 200)
+                    let strip = app.scrollViews["session-tab-strip"].firstMatch
+                    XCTAssertEqual(second.frame.intersection(strip.frame).width, second.frame.width, accuracy: 1)
+                }
                 screenshot("abas \(theme) \(large ? "acessibilidade" : "comum")")
+                if large {
+                    tap("session-tab-1")
+                    XCTAssertTrue(button("session-tab-picker").label.contains("1 de 2"))
+                }
                 app.terminate()
             }
+        }
+        for large in [false, true] {
+            launch(large: large, mixed: true, gray: true)
+            if large {
+                XCTAssertTrue(button("session-tab-picker").label.contains("3 de 3"))
+                tap("session-tab-picker")
+            }
+            for (id, status) in [(1, "Conectada"), (2, "Encerrada"), (3, "Conectando")] {
+                let state = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", status),
+                                                     object: button("session-tab-\(id)"))
+                XCTAssertEqual(XCTWaiter.wait(for: [state], timeout: 5), .completed)
+            }
+            screenshot("320 pt · cinza · \(large ? "acessibilidade" : "comum")")
+            app.terminate()
         }
         launch()
         XCTAssertFalse(terminal.exists)
@@ -182,6 +231,17 @@ final class SessionTabsUITests: XCTestCase {
         action("Fechar aba")
         expect("oficina")
         XCTAssertFalse(app.alerts["Fechar aba?"].exists)
+        tap("tabs-actions")
+        XCTAssertFalse(button("Desconectar todas").exists)
+        tap("Desconectar")
+        open("barco")
+        expect("tmux mobile")
+        open("barco", another: true)
+        expect("tmux mobile")
+        action("Desconectar todas")
+        XCTAssertTrue(button("tabs-machine-barco").waitForExistence(timeout: 5))
+        XCTAssertFalse(app.alerts["Desconectar as 2 sessões?"].exists)
+        XCTAssertFalse(terminal.exists)
     }
 
     @MainActor func testFilesKeepTheFolderWhenTheTerminalCloses() {

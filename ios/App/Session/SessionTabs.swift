@@ -52,6 +52,7 @@ final class SessionTab: Identifiable {
     fileprivate(set) var failure: String?
     fileprivate(set) var status = Status.connecting
     fileprivate(set) var used: UInt64 = 0
+    fileprivate var connectionRevision = 0
     @ObservationIgnored fileprivate var attempt: UUID?
     @ObservationIgnored fileprivate var login: Task<Void, Never>?
 
@@ -157,10 +158,14 @@ final class SessionTabs {
     }
     var mostRecent: SessionTab? { tabs.max { $0.used < $1.used } }
 
-    func title(_ tab: SessionTab) -> String {
+    func number(_ tab: SessionTab) -> Int? {
         let matching = tabs.filter { $0.name == tab.name }
-        guard matching.count > 1, let index = matching.firstIndex(where: { $0 === tab }) else { return tab.name }
-        return "\(tab.name) \(index + 1)"
+        guard matching.count > 1, let index = matching.firstIndex(where: { $0 === tab }) else { return nil }
+        return index + 1
+    }
+
+    func title(_ tab: SessionTab) -> String {
+        number(tab).map { "\(tab.name) · \($0)" } ?? tab.name
     }
 
     func owner(of tab: SessionTab) -> SessionTabWindow? {
@@ -271,8 +276,21 @@ final class SessionTabs {
         remove(tab, reason: .vanished)
     }
 
-    func disconnectAll() {
-        for tab in tabs where tab.status != .ended { disconnect(tab) }
+    struct Disconnection {
+        fileprivate let targets: [(tab: SessionTab, revision: Int)]
+        let needsConfirmation: Bool
+        var count: Int { targets.count }
+    }
+
+    func disconnection() -> Disconnection? {
+        let live = tabs.filter { $0.status != .ended }
+        guard live.count >= 2 else { return nil }
+        return Disconnection(targets: live.map { ($0, $0.connectionRevision) },
+                             needsConfirmation: live.contains { !$0.machine.autoTmux })
+    }
+
+    func disconnect(_ request: Disconnection) {
+        for (tab, revision) in request.targets where tab.connectionRevision == revision { disconnect(tab) }
     }
 
     private func contains(_ window: SessionTabWindow) -> Bool { windows.values.contains { $0 === window } }
@@ -293,6 +311,7 @@ final class SessionTabs {
 
     private func start(_ tab: SessionTab, reconnecting: Bool) {
         cancel(tab)
+        tab.connectionRevision += 1
         tab.status = .connecting
         tab.failure = nil
         let attempt = UUID()
@@ -308,6 +327,7 @@ final class SessionTabs {
                 tab.failure = "A máquina não está disponível na lista."
                 return
             }
+            tab.machine = machine
             await source.recordRecent(machine)
             guard tab.attempt == attempt else { return }
             do {

@@ -34,6 +34,10 @@ fechar a janela, a conexão continua e a aba fica disponível para outra janela.
   Arquivos, a substituta precisa ser da mesma máquina. A visita, sua pasta
   e seu estado pertencem à composição de Arquivos. A saída zero e o
   cancelamento da primeira Aprovação levam a Máquinas.
+- `disconnection()` fornece à tela o conjunto de tentativas vivas que pode
+  encerrar em grupo e informa se há comandos sujeitos à interrupção. A
+  confirmação vale para essas tentativas. Uma conexão iniciada depois que
+  o aviso abriu fica fora do pedido, assim como uma aba encerrada por erro.
 - Cada aba tem um emulador próprio. Uma nova tentativa troca o transporte,
   reinicia os modos e conserva o emulador, a grade e a fonte. A troca de aba
   revoga a permissão de entrada local antes que outra a receba. Uma escrita
