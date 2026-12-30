@@ -194,6 +194,8 @@ schemes:
             - PlatformUITests/testBackGestureFromAManualMachine
             - PlatformUITests/testIconAndLaunchScreenAssets
             - PlatformUITests/testNoWayBackBesideTheListOnAWideIPad
+            - PlatformUITests/testPortugueseOnEnglishDevice
+            - PlatformUITests/testWindowWithoutLinksAndFormAboveKeyboard
             - PreferenceFailureUITests/testANameOfDigitsNeedsTheRest
             - PreferenceFailureUITests/testOptionsOfAMachineThatLeftSaveNothing
             - PreferenceFailureUITests/testRejectedOptionsKeepTheDraft

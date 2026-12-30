@@ -35,6 +35,14 @@ wrong = [key for key, ok in [
 if wrong:
     sys.exit("Unexpected in Info.plist: " + ", ".join(wrong))
 PY
+# The app speaks only Portuguese: a folder of another language at its root is one more.
+for folder in "$app"/*.lproj; do
+    [[ -e $folder ]] || continue
+    case ${folder##*/} in
+    pt-BR.lproj | Base.lproj) ;;
+    *) echo "Unexpected localization in the app: ${folder##*/}" >&2; status=1 ;;
+    esac
+done
 if found com.apple.developer.associated-domains; then echo "Associated domain in $app" >&2; status=1; fi
 if [[ $wanted == absent ]]; then
     if ! grep -qaF -- tech.intrador.tailterm.device "$app/Tailterm"; then

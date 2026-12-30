@@ -62,12 +62,20 @@ def inputs():
     return {p: (ROOT / p).read_bytes() for p in paths.decode().split("\0") if p}
 
 
+# An attribute with its arguments, which may hold parentheses and strings.
+ATTRIBUTE = r'''@\w+(?:\((?:"(?:\\.|[^"\\\n])*"|[^()"]|\((?:"(?:\\.|[^"\\\n])*"|[^()"]|\([^()]*\))*\))*\))?'''
+DECLARATION = re.compile(rf"^([ \t]*)((?:{ATTRIBUTE}\s+)*)func (\w+)\(", re.M)
+
+
 def methods(files):
     result = {}
     for name in MODULES:
         text = files.get(source(name), b"").decode()
-        names = re.findall(r"^ +(?:@MainActor )?func (test\w+)\(", text, re.M)
-        names += re.findall(r"^ *(?:@MainActor )?@Test(?:\(.*\))?\s+func (\w+)\(", text, re.M)
+        names = []
+        # The attributes come in any order: `@Test @MainActor` as much as `@MainActor @Test`.
+        for indent, attributes, function in DECLARATION.findall(text):
+            if re.search(r"@Test\b", attributes) or (indent and function.startswith("test")):
+                names.append(function)
         if names:
             result[name] = sorted(names)
     return result
@@ -259,7 +267,6 @@ NOT_APPLICABLE = {
     ("iPad", "RemovalUITests", "testBothWaysOutOfTheList"),
     ("iPhone", "ConnectionUITests", "testTrustInAThirdOfTheWindow"),
     ("iPhone", "FilesUITests", "testChoosingFromTheSidebarKeepsTheSession"),
-    ("iPad", "PlatformUITests", "testBackGestureFromAManualMachine"),
     ("iPhone", "PlatformUITests", "testNoWayBackBesideTheListOnAWideIPad"),
 }
 
@@ -363,7 +370,7 @@ TIMES = {
         # No complete green run yet: these leave room for what did not finish or did not exist.
         "RemovalUITests": 900, "FilesUITests": 330, "SessionUITests": 300,
         # Estimated from the number of tests, not yet measured.
-        "FilesWindowsTests": 20, "ReopeningTests": 15, "PlatformUITests": 240,
+        "FilesWindowsTests": 20, "ReopeningTests": 15, "PlatformUITests": 480,
     },
     "iPad": {
         # Removal is the figure of the iPhone: the iPad run stopped before its end.
@@ -376,7 +383,7 @@ TIMES = {
         "WorkspaceUITests": 300, "WorkspaceWindowUITests": 300,
         # Estimated from the number of tests, not yet measured.
         "FilesUITests": 540, "SessionUITests": 360, "SessionTests": 40, "SessionRowTests": 30,
-        "FilesWindowsTests": 20, "ReopeningTests": 15, "PlatformUITests": 240,
+        "FilesWindowsTests": 20, "ReopeningTests": 15, "PlatformUITests": 600,
     },
 }
 # The other hosted classes of today take about a second each.

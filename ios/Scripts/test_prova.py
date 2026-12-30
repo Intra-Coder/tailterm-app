@@ -160,6 +160,13 @@ class ProvaChecks(unittest.TestCase):
                 self.assertIn("Unexpected in Info.plist: " + key, result.stderr)
                 self.assertNotEqual(result.returncode, 0, key)
             (app / "Info.plist").write_bytes(plistlib.dumps(declared))
+            for folder, accepted in [("pt-BR.lproj", True), ("Base.lproj", True), ("en.lproj", False)]:
+                (app / folder).mkdir()
+                result = subprocess.run(command, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode == 0, accepted, folder + result.stderr)
+                if not accepted:
+                    self.assertIn("Unexpected localization in the app: " + folder, result.stderr)
+                (app / folder).rmdir()
             resource.write_text("com.apple.developer.associated-domains")
             self.assertNotEqual(subprocess.run(command, capture_output=True, timeout=5).returncode, 0)
             resource.unlink()

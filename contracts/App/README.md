@@ -112,14 +112,16 @@ Os testes de função em `ios/UITests` podem ser selecionados com
 O esquema `Tailterm` arquiva Release. A consulta e o login
 continuam desligados.
 
-`PlatformUITests` usa o app instalado, sem argumento de exemplo: janela,
-formulário do cadastro e declarações do `Info.plist` (P-001), português com o
-aparelho em inglês (P-004), ícone e recursos da abertura, e o gesto de voltar.
-Os dois últimos não levam número de função, porque nenhum deles vê o quadro da
-tela de abertura nem estreita a janela do iPad, e ficam fora da seleção padrão
-do esquema Prova. O teste do Reduzir Movimento usa a chave dos Ajustes do
-simulador. `test-code.sh` recusa, em todos os builds, esquema de URL, domínio
-associado, outro sistema mínimo, outra família de aparelhos ou outro idioma.
+`PlatformUITests` usa o app instalado, sem argumento de exemplo: janela, folhas
+com teclado e declarações do `Info.plist`, português com o aparelho em inglês,
+ícone e recursos da abertura, e o gesto de voltar. Nenhum método leva número de
+função, porque o app instalado não chega às telas que pedem login e o simulador
+não mostra os quadros da abertura e da transição. Por isso todos ficam fora da
+seleção padrão do esquema Prova. No iPad, a janela estreita é feita pelo canto,
+e o teste do Reduzir Movimento usa a chave dos Ajustes do simulador.
+`test-code.sh` recusa, em todos os builds, esquema de URL, domínio associado,
+outro sistema mínimo, outra família de aparelhos ou outro idioma, inclusive uma
+pasta `.lproj` de outra língua.
 
 Nos simuladores, `DurableFile.protect` e `DeviceStorage.probe` dispensam apenas
 a confirmação da classe de proteção informada pelo sistema de arquivos.

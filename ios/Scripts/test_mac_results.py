@@ -216,6 +216,35 @@ Test Suite '{suite}' passed at 12."""
             self.assertEqual(set(expected) - passed - partial, set(), family)
             self.assertEqual(partial, {name for device, name, _ in skips if device == family}, family)
 
+    def test_attributes_in_any_order_are_counted(self):
+        source = '''struct PlatformBundleTests {
+    @Test func first() {}
+    @Test @MainActor func second() throws {}
+    @MainActor @Test func third() {}
+    @Test("a (b", arguments: [(1, 2)])
+    @MainActor
+    func fourth(value: Int) {}
+    func helper() {}
+}
+'''
+        files = {mac.source("PlatformBundleTests"): source.encode()}
+        self.assertEqual(mac.methods(files)["PlatformBundleTests"], ["first", "fourth", "second", "third"])
+
+    def test_the_log_of_the_platform_bundle_tests_proves_the_class(self):
+        """The log is written by hand: one built from the inventory would agree with whatever it lost."""
+        log = """◇ Suite PlatformBundleTests started.
+◇ Test noLinkOpensTheApp() started.
+✔ Test noLinkOpensTheApp() passed after 0.001 seconds.
+◇ Test runsFromIOS26OnIPhoneAndIPad() started.
+✔ Test runsFromIOS26OnIPhoneAndIPad() passed after 0.001 seconds.
+◇ Test speaksOnlyPortuguese() started.
+✔ Test speaksOnlyPortuguese() passed after 0.001 seconds.
+◇ Test opensOnTheSurfaceWithTheMarkOfTheAppearance() started.
+✔ Test opensOnTheSurfaceWithTheMarkOfTheAppearance() passed after 0.020 seconds.
+✔ Suite PlatformBundleTests passed after 0.030 seconds."""
+        passed, _ = mac.outcomes(log, mac.methods(self.files), "iPhone")
+        self.assertIn("PlatformBundleTests", passed)
+
     def test_declared_skip(self):
         log = """Test Suite 'FilesUITests' started at 12.
 Test Case '-[TailtermUITests.FilesUITests testFilesWidths]' skipped (0.055 seconds).
