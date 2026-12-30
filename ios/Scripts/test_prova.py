@@ -143,7 +143,7 @@ class ProvaChecks(unittest.TestCase):
     def test_port_failure_stops_the_inventory_before_boot(self):
         import prova_network as network
         from unittest.mock import patch
-        hosts = self.release.parent / "hosts"
+        hosts = self.work / "hosts"
         hosts.write_bytes(b"")
         with patch.object(network, "guard"), patch.object(network, "HOSTS", hosts), \
                 patch.object(network, "admin") as admin, patch.object(network, "bound_socket", side_effect=PermissionError), \
@@ -151,7 +151,7 @@ class ProvaChecks(unittest.TestCase):
             inventory = start.return_value
             inventory.poll.return_value = None
             with self.assertRaises(PermissionError):
-                network.probe(self.release.parent, "iPhone")
+                network.probe(self.work, "iPhone")
             start.assert_called_once_with(["xcrun", "simctl", "list", "-j"], stdout=network.subprocess.PIPE)
             inventory.communicate.assert_not_called()
             inventory.kill.assert_called_once_with()
@@ -185,7 +185,7 @@ class ProvaChecks(unittest.TestCase):
                 patch.object(network.subprocess, "check_output", return_value=b"device runtime"), \
                 patch.object(network.subprocess, "run", side_effect=run):
             setup.return_value.__enter__.return_value.accept.return_value = (MagicMock(), None)
-            network.probe(self.release.parent, "iPad")
+            network.probe(self.work, "iPad")
         self.assertEqual(events, ["list", "reserve", "create", "bootstatus", "iphonesimulator", "ready", "spawn"])
 
     def test_network_restores_hosts_and_alias_on_failure(self):
