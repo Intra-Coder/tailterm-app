@@ -322,7 +322,7 @@ final class RemovalUITests: XCTestCase {
     /// The two ways out of the list, one after the other. Recorded on the iPhone.
     @MainActor
     func testBothWaysOutOfTheList() throws {
-        guard !pad else { return }
+        try XCTSkipIf(pad)
         launch()
         XCTAssertTrue(app.buttons["row-farol"].firstMatch.waitForExistence(timeout: 12))
         try mark("unmark-start")

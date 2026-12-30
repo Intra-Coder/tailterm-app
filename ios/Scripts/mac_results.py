@@ -244,6 +244,11 @@ NOT_APPLICABLE = {
     ("iPhone", "ConnectionUITests", "testNoRowIsTheCurrentOneWhileInDoubt"),
     ("iPhone", "SessionTests", "testATurnAsksForTheKeyboardAgain"),
     ("iPhone", "SessionUITests", "testTheKeyboardOfTheIPadLeavesTheExtraKeysWhole"),
+    ("iPhone", "ListStateUITests", "testResizeWhileSearching"),
+    ("iPhone", "WorkspaceUITests", "testDesignWidths"),
+    ("iPhone", "WorkspaceWindowUITests", "testTheQuestionIsShownAndPassesOn"),
+    ("iPhone", "WorkspaceWindowUITests", "testTheWindowWithAnEditHearsAboutTheRemoval"),
+    ("iPad", "RemovalUITests", "testBothWaysOutOfTheList"),
 }
 
 

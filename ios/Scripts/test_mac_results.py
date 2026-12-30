@@ -125,6 +125,47 @@ Test Suite '{suite}' passed at 12."""
                 self.assertEqual(mac.outcomes(log, {suite: [method]}, "iPhone"), (set(), {suite}))
                 self.assertEqual(mac.outcomes(log, {suite: [method]}, "iPad"), (set(), set()))
 
+    def hidden_skips(self, text):
+        """What leaves a test out without XCTest saying so: a return by device and a disabled @Test or @Suite."""
+        code = re.sub(r'"(?:\\.|[^"\\\n])*"', '""', text)
+        found = []
+        functions = list(re.finditer(r"\bfunc (\w+)\(", code))
+        device = r"(?:userInterfaceIdiom|\b(?:pad|phone|tablet)\b)"
+        for leave in re.finditer(rf"\b(?:guard|if)\b[^\n{{}}]*{device}[^{{}}]*\{{\s*return\b", code):
+            before = [f for f in functions if f.start() < leave.start()]
+            if not before:
+                continue
+            function = before[-1]
+            attributes = code[before[-2].end() if len(before) > 1 else 0:function.start()]
+            if not (function[1].startswith("test") or "@Test" in attributes):
+                continue
+            # After a check, the test has already proved something on this device.
+            if not re.search(r"XCTAssert|\bexpect\w*\(|#require\(", code[function.end():leave.start()]):
+                found.append(function[1])
+        for attribute in re.finditer(r"@(?:Test|Suite)\(", code):
+            depth, end = 1, attribute.end()
+            while depth and end < len(code):
+                depth += {"(": 1, ")": -1}.get(code[end], 0)
+                end += 1
+            if re.search(r"\.(?:disabled|enabled)\b", code[attribute.end():end]):
+                found.append("disabled")
+        return found
+
+    def test_hidden_skips_are_noticed(self):
+        for text, found in (
+            ("func testA() {\n guard pad else { return }\n XCTAssert(x)\n}", ["testA"]),
+            ("func testA() {\n guard UIDevice.current.userInterfaceIdiom == .pad else {\n return\n }\n}", ["testA"]),
+            ("func testA() {\n launch()\n if !pad { return }\n}", ["testA"]),
+            ("@Test func wide() {\n if phone { return }\n}", ["wide"]),
+            ("func testA() {\n XCTAssert(x)\n guard pad else { return }\n}", []),
+            ("func open() {\n guard pad else { return }\n}", []),
+            ("func testA() {\n if pad { tap() }\n}", []),
+            ('@Test(\n "a (b",\n arguments: list(1),\n .disabled("later"))\nfunc a() {}', ["disabled"]),
+            ("@Suite(\n .enabled(if: flag)\n)\nstruct A {}", ["disabled"]),
+            ('@Test("a.disabled") func a() { button.disabled(true) }', []),
+        ):
+            self.assertEqual(self.hidden_skips(text), found, text)
+
     def skips_in_the_code(self):
         """(family, class, method) of every test that skips itself on a device. Another kind of skip fails here."""
         found = set()
@@ -136,7 +177,7 @@ Test Suite '{suite}' passed at 12."""
             if not path.startswith(("ios/UITests/", "ios/AppTests/")):
                 continue
             text = data.decode()
-            self.assertNotRegex(text, r"\.(disabled|enabled)\(if\b|@Test\([^\n]*\.disabled", path)
+            self.assertEqual(self.hidden_skips(text), [], path)
             method = None
             for line in text.splitlines():
                 if declared := re.search(r"\bfunc (\w+)\(", line):
