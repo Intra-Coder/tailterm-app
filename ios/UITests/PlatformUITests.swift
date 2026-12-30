@@ -6,8 +6,10 @@ import XCTest
 /// None does: the installed app cannot reach the screens behind a login, and the simulator does not
 /// show the frames of the launch screen or of a transition.
 final class PlatformUITests: XCTestCase {
-    /// The names this test typed into the form, which its teardown takes out.
+    /// The names typed into the form and not yet seen out of the list.
     @MainActor private static var added: [String] = []
+    /// The frame of the window before it was narrowed, until it is seen back.
+    @MainActor private static var full: CGRect?
 
     /// Catches a URL scheme or associated domain, another minimum system or device family,
     /// a window that does not fill the screen and a keyboard over the field or the error of the form.
@@ -21,6 +23,7 @@ final class PlatformUITests: XCTestCase {
         // The simulator keeps the entitlements inside the executable.
         let name = try XCTUnwrap(installed.info["CFBundleExecutable"] as? String)
         let executable = try Data(contentsOf: installed.url.appendingPathComponent(name))
+        XCTAssertFalse(executable.isEmpty)
         XCTAssertNil(executable.range(of: Data("com.apple.developer.associated-domains".utf8)))
 
         XCUIDevice.shared.appearance = .light
@@ -34,24 +37,35 @@ final class PlatformUITests: XCTestCase {
         add("cedar", to: app)
         expectSheetsAboveKeyboard(app, "portrait")
 
-        // The insets of the sides in landscape are the one of the top in portrait.
-        let inset = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-            .flatMap(\.windows).first?.safeAreaInsets.top ?? 0
-        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
-        XCUIDevice.shared.orientation = .landscapeLeft
-        XCTAssertTrue(Self.eventually(8) { app.windows.firstMatch.frame.width > app.windows.firstMatch.frame.height },
-                      "The app did not turn")
-        let window = app.windows.firstMatch.frame
-        for button in [app.buttons["add-machine"], app.buttons["settings"]] {
-            XCTAssertTrue(button.isHittable)
-            XCTAssertTrue(window.contains(button.frame), "\(button.identifier) leaves the window")
-            if UIDevice.current.userInterfaceIdiom == .phone {
-                XCTAssertLessThanOrEqual(button.frame.maxX, window.maxX - inset, "\(button.identifier) is under the side inset")
-            }
+        // An iPhone with a cut out screen keeps at each side in landscape what its bar leaves at the top
+        // in portrait. Without such a value there is nothing to compare with, and the test fails.
+        var side: CGFloat?
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            let bar = app.navigationBars["Máquinas"].firstMatch
+            XCTAssertTrue(bar.waitForExistence(timeout: 5))
+            let top = bar.frame.minY - app.windows.firstMatch.frame.minY
+            XCTAssertGreaterThanOrEqual(top, 44, "The app shows no margin to hold the sides to: \(top)")
+            side = top
         }
-        attach(XCUIScreen.main.screenshot(), "platform-window-landscape")
-        expectSheetsAboveKeyboard(app, "landscape")
-        XCUIDevice.shared.orientation = .portrait
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        for (orientation, shape) in [(UIDeviceOrientation.landscapeLeft, "landscape-left"),
+                                     (.landscapeRight, "landscape-right")] {
+            turn(app, to: orientation)
+            let window = app.windows.firstMatch.frame
+            for button in [app.buttons["add-machine"], app.buttons["settings"]] {
+                XCTAssertTrue(button.isHittable)
+                XCTAssertFalse(button.frame.isEmpty)
+                XCTAssertTrue(window.contains(button.frame), "\(button.identifier) leaves the window")
+                if let side {
+                    XCTAssertGreaterThanOrEqual(button.frame.minX, window.minX + side, "\(button.identifier) in \(shape)")
+                    XCTAssertLessThanOrEqual(button.frame.maxX, window.maxX - side, "\(button.identifier) in \(shape)")
+                }
+            }
+            attach(XCUIScreen.main.screenshot(), "platform-window-" + shape)
+            expectSheetsAboveKeyboard(app, shape)
+            // Through portrait: from one landscape to the other the frame would not tell that it turned.
+            turn(app, to: .portrait)
+        }
 
         if UIDevice.current.userInterfaceIdiom == .pad {
             narrowWindow(of: app)
@@ -81,6 +95,7 @@ final class PlatformUITests: XCTestCase {
         expectAboveKeyboard([user], in: app, "platform-options-" + shape)
         app.buttons["leave"].firstMatch.tap()
         XCTAssertTrue(user.waitForNonExistence(timeout: 5), "The Options did not close")
+        Self.expectList(app)
 
         app.buttons["settings"].tap()
         let seeds = app.buttons["edit-seeds"]
@@ -95,6 +110,7 @@ final class PlatformUITests: XCTestCase {
         XCTAssertTrue(close.waitForExistence(timeout: 5))
         close.tap()
         XCTAssertTrue(seeds.waitForNonExistence(timeout: 5), "The settings did not close")
+        Self.expectList(app)
     }
 
     @MainActor
@@ -102,6 +118,9 @@ final class PlatformUITests: XCTestCase {
         let keyboard = app.keyboards.firstMatch
         XCTAssertTrue(keyboard.waitForExistence(timeout: 8), "No keyboard in \(name)")
         let window = app.windows.firstMatch.frame
+        // A keyboard out of the screen, or only its bar, would leave everything above it.
+        XCTAssertGreaterThan(keyboard.frame.height, 100, "No keyboard on the screen in \(name)")
+        XCTAssertLessThan(keyboard.frame.minY, window.maxY, "No keyboard on the screen in \(name)")
         for element in elements {
             XCTAssertTrue(element.isHittable, "\(element) in \(name)")
             XCTAssertGreaterThan(element.frame.minY, window.minY, name)
@@ -278,7 +297,7 @@ final class PlatformUITests: XCTestCase {
         cancelRemoval.tap()
         XCTAssertTrue(cancelRemoval.waitForNonExistence(timeout: 5))
         app.buttons["leave"].firstMatch.tap()
-        XCTAssertTrue(app.textFields["login-user"].firstMatch.waitForNonExistence(timeout: 5))
+        Self.expectList(app)
 
         // The page of a Machine, on both devices. Only a stack has a way back from it.
         reach(machine, in: app)
@@ -298,16 +317,16 @@ final class PlatformUITests: XCTestCase {
         executionTimeAllowance = 900
         continueAfterFailure = false
         addTeardownBlock { @MainActor in Self.removeAdded() }
+        // What the switch says is what the device does. This process is not asked.
+        Self.setReduceMotion(false)
         let app = launch()
         add("cedar", to: app)
         if UIDevice.current.userInterfaceIdiom == .pad { narrowWindow(of: app) }
-        XCTAssertFalse(UIAccessibility.isReduceMotionEnabled, "Reduce Motion was already on")
         goBackByGesture(app, "motion")
 
         addTeardownBlock { @MainActor in Self.setReduceMotion(false) }
         app.terminate()
         Self.setReduceMotion(true)
-        XCTAssertTrue(Self.eventually(10) { UIAccessibility.isReduceMotionEnabled }, "Reduce Motion did not turn on")
         app.launch()
         if UIDevice.current.userInterfaceIdiom == .pad { narrowWindow(of: app) }
         goBackByGesture(app, "reduced")
@@ -333,6 +352,7 @@ final class PlatformUITests: XCTestCase {
         XCTAssertFalse(app.navigationBars.buttons["BackButton"].exists)
         let page = app.navigationBars["cedar"].firstMatch
         XCTAssertTrue(page.waitForExistence(timeout: 5))
+        XCTAssertGreaterThan(page.frame.minX, app.windows.firstMatch.frame.minX + 100, "The page is not beside the list")
         let window = app.windows.firstMatch
         let frame = title.frame
         for x in [2, page.frame.minX - window.frame.minX + 2] {
@@ -399,28 +419,51 @@ final class PlatformUITests: XCTestCase {
     /// told nothing. It fails when the simulator does not follow.
     @MainActor
     private func narrowWindow(of app: XCUIApplication) {
-        addTeardownBlock { @MainActor in Self.fillScreen() }
         let window = app.windows.firstMatch
-        let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.size
+        let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard").frame
+        if Self.full == nil {
+            let start = window.frame
+            XCTAssertTrue(!screen.isEmpty && start == screen, "The window did not start filling the screen: \(start)")
+            Self.full = start
+        }
+        addTeardownBlock { @MainActor in Self.restoreWindow() }
         if window.frame.width > 500 {
             Self.dragCorner(of: window.frame, to: CGPoint(x: screen.width * 0.35, y: screen.height * 0.8))
         }
-        XCTAssertTrue(Self.eventually(8) { window.frame.width <= 500 },
+        XCTAssertTrue(Self.eventually(8) { window.frame.width > 0 && window.frame.width <= 500 },
                       "The window did not become narrow: \(window.frame). Windowed apps must be on in the simulator.")
     }
 
-    /// The simulator keeps the size of a window, so the next test needs it back.
+    /// The simulator keeps the frame of a window, so the next test needs it back: the same size and place.
+    /// When the corner does not give it back, windowed apps are turned off, which fills the screen.
     @MainActor
-    private static func fillScreen() {
+    private static func restoreWindow() {
+        guard let start = full else { return }
         let app = XCUIApplication()
         app.activate()
         let window = app.windows.firstMatch
-        let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard").frame.size
-        if window.frame.width < screen.width * 0.95 {
-            dragCorner(of: window.frame, to: CGPoint(x: screen.width - 1, y: screen.height - 1))
+        if window.waitForExistence(timeout: 8) && window.frame != start && !window.frame.isEmpty {
+            dragCorner(of: window.frame, to: CGPoint(x: start.maxX - 1, y: start.maxY - 1))
         }
-        XCTAssertTrue(eventually(8) { window.frame.width >= screen.width * 0.95 },
-                      "The window did not fill the screen again: \(window.frame)")
+        if eventually(8, until: { window.frame == start }) {
+            full = nil
+            return
+        }
+        let left = window.frame
+        app.terminate()
+        let settings = openSettings(["Multitasking & Gestures"])
+        let fullScreen = settings.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == 'Full Screen Apps'")).firstMatch
+        XCTAssertTrue(fullScreen.waitForExistence(timeout: 5), "The window stayed at \(left) and Settings cannot fill it")
+        fullScreen.tap()
+        settings.terminate()
+        app.launch()
+        guard eventually(8, until: { window.frame == start }) else {
+            XCTFail("The window stayed at \(window.frame) and the next tests inherit it")
+            return
+        }
+        full = nil
+        XCTFail("The corner left the window at \(left). Windowed apps were turned off to fill the screen.")
     }
 
     @MainActor
@@ -431,16 +474,17 @@ final class PlatformUITests: XCTestCase {
                    withVelocity: .default, thenHoldForDuration: 0.3)
     }
 
-    /// `simctl ui` has no switch for Reduce Motion, so the test uses the one in Settings.
+    /// Settings in English, opened page by page.
     @MainActor
-    private static func setReduceMotion(_ on: Bool) {
+    private static func openSettings(_ pages: [String]) -> XCUIApplication {
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         settings.launchArguments = ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]
         settings.terminate()
         settings.launch()
         // The iPad keeps the list of pages at the side.
         let side: CGFloat = UIDevice.current.userInterfaceIdiom == .pad ? 0.15 : 0.5
-        for (label, x) in [("Accessibility", side), ("Motion", 0.6)] {
+        for (index, label) in pages.enumerated() {
+            let x = index == 0 ? side : 0.6
             let item = settings.cells.containing(NSPredicate(format: "label == %@", label)).firstMatch
             let low = settings.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.75))
             let high = settings.coordinate(withNormalizedOffset: CGVector(dx: x, dy: 0.35))
@@ -450,6 +494,13 @@ final class PlatformUITests: XCTestCase {
             XCTAssertTrue(item.waitForExistence(timeout: 5), "Settings has no \(label)")
             item.tap()
         }
+        return settings
+    }
+
+    /// `simctl ui` has no switch for Reduce Motion, so the test uses the one in Settings.
+    @MainActor
+    private static func setReduceMotion(_ on: Bool) {
+        let settings = openSettings(["Accessibility", "Motion"])
         let toggle = settings.switches["Reduce Motion"].firstMatch
         XCTAssertTrue(toggle.waitForExistence(timeout: 5))
         if (toggle.value as? String == "1") != on {
@@ -459,6 +510,23 @@ final class PlatformUITests: XCTestCase {
             predicate: NSPredicate(format: "value == %@", on ? "1" : "0"), object: toggle)
         XCTAssertEqual(XCTWaiter.wait(for: [done], timeout: 5), .completed)
         settings.terminate()
+    }
+
+    /// The list is in front: no sheet covers it and the app is alive.
+    @MainActor
+    private static func expectList(_ app: XCUIApplication, line: UInt = #line) {
+        let add = app.buttons["add-machine"].firstMatch
+        XCTAssertTrue(eventually(8) { add.exists && add.isHittable }, "The list is not in front", line: line)
+    }
+
+    @MainActor
+    private func turn(_ app: XCUIApplication, to orientation: UIDeviceOrientation, line: UInt = #line) {
+        XCUIDevice.shared.orientation = orientation
+        let window = app.windows.firstMatch
+        XCTAssertTrue(Self.eventually(8) {
+            let frame = window.frame
+            return !frame.isEmpty && (frame.width > frame.height) == orientation.isLandscape
+        }, "The app did not turn", line: line)
     }
 
     @MainActor
@@ -471,6 +539,9 @@ final class PlatformUITests: XCTestCase {
         let ready = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == true AND enabled == true"), object: app.buttons["add-machine"])
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
+        let screen = XCUIApplication(bundleIdentifier: "com.apple.springboard").frame
+        XCTAssertTrue(Self.eventually(8) { !screen.isEmpty && app.windows.firstMatch.frame == screen },
+                      "The window does not fill the screen: another run left it altered")
         return app
     }
 
@@ -497,9 +568,11 @@ final class PlatformUITests: XCTestCase {
         field.typeText(name)
         Self.added.append(name)
         app.buttons["save"].firstMatch.tap()
-        if field.waitForNonExistence(timeout: 8) { return }
-        XCTAssertTrue(app.staticTexts["Essa máquina já está na lista."].exists, "Not added: \(name)")
-        discard(app)
+        if !field.waitForNonExistence(timeout: 8) {
+            XCTAssertTrue(app.staticTexts["Essa máquina já está na lista."].exists, "Not added: \(name)")
+            discard(app)
+        }
+        Self.expectList(app)
     }
 
     /// Leaves the form that has something typed, with one touch: a second one would hide a touch ignored.
@@ -519,42 +592,65 @@ final class PlatformUITests: XCTestCase {
         XCTAssertTrue(confirm.waitForNonExistence(timeout: 5))
     }
 
-    /// Takes out what the test added, so the next test finds the list as it was. A name that is not
-    /// there fails: skipping it would hide a Machine that was lost or a list that did not load.
+    /// Takes out what the tests added, so the next one finds the list as it was. A name leaves `added`
+    /// only when a list read again does not show it: after a failure half way it is tried again.
     @MainActor
     private static func removeAdded() {
-        let names = added
-        added = []
+        let names = Set(added).sorted()
+        guard !names.isEmpty else { return }
         XCUIDevice.shared.orientation = .portrait
         let app = XCUIApplication()
-        app.terminate()
-        app.launch()
-        XCTAssertTrue(app.buttons["add-machine"].waitForExistence(timeout: 15))
+        var problems: [String] = []
+        relaunch(app)
         for name in names {
             let options = app.buttons["Opções de " + name].firstMatch
             _ = options.waitForExistence(timeout: 2)
             for _ in 0..<6 where !(options.exists && options.isHittable) { app.swipeUp() }
             for _ in 0..<12 where !(options.exists && options.isHittable) { app.swipeDown() }
             guard options.exists && options.isHittable else {
-                XCTFail("The cleanup found no \(name) to remove")
+                problems.append("found no \(name) to remove")
                 continue
             }
             options.tap()
-            let user = app.textFields["login-user"].firstMatch
-            app.waitForFocused(user)
+            app.waitForFocused(app.textFields["login-user"].firstMatch)
             let remove = app.buttons["remove"].firstMatch
             app.scrollSheet(to: remove)
             remove.tap()
             let confirm = app.buttons["removal-remove"].firstMatch
-            XCTAssertTrue(confirm.waitForExistence(timeout: 5), "No question about removing \(name)")
+            guard confirm.waitForExistence(timeout: 5) else {
+                problems.append("no question about removing \(name)")
+                relaunch(app)
+                continue
+            }
             // The button ignores a touch for half a second after it appears.
             Thread.sleep(forTimeInterval: 1.5)
             confirm.tap()
-            XCTAssertTrue(confirm.waitForNonExistence(timeout: 8), "The touch on Remover of \(name) did nothing")
-            XCTAssertTrue(user.waitForNonExistence(timeout: 8), "The Options of \(name) stayed over the list")
-            XCTAssertTrue(app.buttons["add-machine"].isHittable, "The list is covered after removing \(name)")
-            XCTAssertTrue(options.waitForNonExistence(timeout: 8), "Still in the list: \(name)")
+            let add = app.buttons["add-machine"].firstMatch
+            if !(confirm.waitForNonExistence(timeout: 8) && eventually(8, until: { add.exists && add.isHittable })) {
+                problems.append("the touch on Remover of \(name) did not come back to the list")
+                relaunch(app)
+            }
         }
+        // Rows out of the screen do not exist, so the whole list is passed.
+        relaunch(app)
+        var shown = Set<String>()
+        for step in 0..<7 {
+            if step > 0 { app.swipeUp() }
+            for name in names where app.buttons["Opções de " + name].exists { shown.insert(name) }
+        }
+        added.removeAll { !shown.contains($0) }
+        problems += shown.sorted().map { "\($0) is still in the list" }
+        XCTAssertTrue(problems.isEmpty, "The cleanup: " + problems.joined(separator: "; "))
+    }
+
+    /// The app started again with its list read: only then can a Machine be added.
+    @MainActor
+    private static func relaunch(_ app: XCUIApplication) {
+        app.terminate()
+        app.launch()
+        let ready = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "exists == true AND enabled == true"), object: app.buttons["add-machine"])
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)
     }
 
     /// The back button of the system says either "Voltar" or the title of the page before.
