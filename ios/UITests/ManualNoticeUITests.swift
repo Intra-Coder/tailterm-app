@@ -341,12 +341,10 @@ final class ManualNoticeUITests: XCTestCase {
         app.terminate()
     }
 
+    #if DEBUG
     /// Only Debug can keep a write from ending, so this is not the proof of a whole function.
     @MainActor
     func testSavingHoldsTheSheetUntilTheWriteEnds() throws {
-        #if !DEBUG
-        throw XCTSkip("Only Debug holds a write")
-        #else
         let files = try AppPreferences()
         addTeardownBlock { files.release() }
         let app = launchClean()
@@ -417,8 +415,8 @@ final class ManualNoticeUITests: XCTestCase {
 
         removeAllManualMachines(in: app)
         app.terminate()
-        #endif
     }
+    #endif
 
     @MainActor
     private func turn(_ app: XCUIApplication, to orientation: UIDeviceOrientation, line: UInt = #line) {
