@@ -215,3 +215,427 @@ extension ListStateUITests {
         shot("keys")
     }
 }
+
+extension ListStateUITests {
+    @MainActor
+    func testSeedSettingsValidatesAndManagesList_P037() {
+        var app = launchClean()
+        openSeeds(in: app)
+        ensureDefaultSeeds(in: app)
+
+        for entry in ["1. acorn", "2. pine", "3. elm"] {
+            let row = app.staticTexts[entry].firstMatch
+            scrollSheet(to: row, in: app)
+            XCTAssertTrue(row.exists)
+        }
+
+        let field = app.textFields["seed-name"].firstMatch
+        let addButton = app.buttons["Adicionar"].firstMatch
+        scrollSheet(to: field, in: app, down: false)
+        XCTAssertFalse(addButton.isEnabled)
+
+        let invalidSeed = "Use o nome da máquina na tailnet, como homelab ou homelab.exemplo.ts.net."
+        let duplicateSeed = "Esse nome já está na lista."
+        let numericSeed = "Um nome só de números não funciona sozinho. Use o nome completo, como 2024.exemplo.ts.net."
+        let rejected: [(String, String)] = [
+            (" PINE ", duplicateSeed),
+            ("-bad", invalidSeed),
+            ("bad-", invalidSeed),
+            ("box.example.com", invalidSeed),
+            ("2024", numericSeed),
+            (String(repeating: "a", count: 64), invalidSeed),
+        ]
+        for (index, item) in rejected.enumerated() {
+            let (entry, expected) = item
+            scrollSheet(to: field, in: app, down: false)
+            field.tap()
+            field.typeText(entry)
+            let reason = app.staticTexts["seed-error"].firstMatch
+            XCTAssertTrue(reason.waitForExistence(timeout: 5), "Missing error for \(entry)")
+            XCTAssertEqual(reason.label, expected, "Unexpected error for \(entry)")
+            XCTAssertFalse(addButton.isEnabled, "Adicionar enabled for \(entry)")
+            if index == rejected.count - 1 {
+                tapButton("leave", in: app)
+                let alert = app.alerts.firstMatch
+                XCTAssertTrue(alert.waitForExistence(timeout: 5))
+                alert.buttons["Descartar"].tap()
+                XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+                tapButton("edit-seeds", in: app)
+                XCTAssertTrue(field.waitForExistence(timeout: 8))
+            } else {
+                field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: entry.count))
+                XCTAssertTrue(reason.waitForNonExistence(timeout: 5))
+            }
+        }
+
+        let longSeed = "x-" + String(repeating: "a", count: 60) + "z"
+        let additions: [(typed: String, rowText: String)] = [
+            (" Box-1 ", "4. box-1"),
+            (longSeed, "5. \(longSeed)"),
+            ("Cedar.Example.TS.NET.", "6. cedar.example.ts.net"),
+        ]
+        for item in additions {
+            addSeed(item.typed, in: app)
+            let row = app.staticTexts[item.rowText].firstMatch
+            scrollSheet(to: row, in: app)
+            XCTAssertTrue(row.exists)
+        }
+
+        let removeBox = app.buttons["Remover box-1"].firstMatch
+        scrollSheet(to: removeBox, in: app)
+        removeBox.tap()
+        XCTAssertTrue(app.staticTexts["4. box-1"].firstMatch.waitForNonExistence(timeout: 5))
+        for rowText in ["4. \(longSeed)", "5. cedar.example.ts.net"] {
+            let row = app.staticTexts[rowText].firstMatch
+            scrollSheet(to: row, in: app)
+            XCTAssertTrue(row.exists)
+        }
+
+        tapButton("save", in: app)
+        XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+
+        app.terminate()
+        app = launchClean()
+        openSeeds(in: app)
+        for rowText in ["1. acorn", "2. pine", "3. elm", "4. \(longSeed)", "5. cedar.example.ts.net"] {
+            let row = app.staticTexts[rowText].firstMatch
+            scrollSheet(to: row, in: app)
+            XCTAssertTrue(row.exists)
+        }
+
+        removeAllSeeds(in: app)
+        let empty = app.staticTexts["Nenhuma máquina de consulta configurada."].firstMatch
+        scrollSheet(to: empty, in: app)
+        XCTAssertTrue(empty.exists)
+        tapButton("save", in: app)
+        XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+
+        app.terminate()
+        app = launchClean()
+        openSeeds(in: app)
+        scrollSheet(to: empty, in: app)
+        XCTAssertTrue(empty.exists)
+
+        restoreDefaultSeeds(in: app)
+        app.terminate()
+    }
+
+    /// Covers the accessible Move menu, end bounds and persistence on Seeds and Extra Keys.
+    /// Drag-by-handle and edge scrolling are not exercised here.
+    @MainActor
+    func testReorderingSeedsAndKeysByMoveMenu() {
+        var app = launchClean()
+        openSeeds(in: app)
+        ensureDefaultSeeds(in: app)
+
+        let firstSeed = app.buttons["move-seed-0"].firstMatch
+        scrollSheet(to: firstSeed, in: app)
+        firstSeed.tap()
+        XCTAssertTrue(app.buttons["Mover para baixo"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Mover para cima"].exists)
+        app.buttons["Mover para baixo"].firstMatch.tap()
+        for rowText in ["1. pine", "2. acorn", "3. elm"] {
+            let row = app.staticTexts[rowText].firstMatch
+            scrollSheet(to: row, in: app)
+            XCTAssertTrue(row.exists)
+        }
+
+        let lastSeed = app.buttons["move-seed-2"].firstMatch
+        scrollSheet(to: lastSeed, in: app)
+        lastSeed.tap()
+        XCTAssertTrue(app.buttons["Mover para cima"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Mover para baixo"].exists)
+        app.buttons["Mover para cima"].firstMatch.tap()
+        for rowText in ["1. pine", "2. elm", "3. acorn"] {
+            let row = app.staticTexts[rowText].firstMatch
+            scrollSheet(to: row, in: app)
+            XCTAssertTrue(row.exists)
+        }
+
+        tapButton("save", in: app)
+        XCTAssertTrue(app.textFields["seed-name"].firstMatch.waitForNonExistence(timeout: 8))
+
+        app.terminate()
+        app = launchClean()
+        openSeeds(in: app)
+        for rowText in ["1. pine", "2. elm", "3. acorn"] {
+            let row = app.staticTexts[rowText].firstMatch
+            scrollSheet(to: row, in: app)
+            XCTAssertTrue(row.exists)
+        }
+
+        for name in ["elm", "acorn"] {
+            let remove = app.buttons["Remover \(name)"].firstMatch
+            scrollSheet(to: remove, in: app)
+            remove.tap()
+            XCTAssertTrue(remove.waitForNonExistence(timeout: 5))
+        }
+        XCTAssertFalse(app.buttons["move-seed-0"].exists)
+        restoreDefaultSeeds(in: app)
+
+        openKeys(in: app)
+        restoreDefaultKeys(in: app)
+
+        let firstKey = app.buttons["move-Escape"].firstMatch
+        let secondKey = app.buttons["move-Paste"].firstMatch
+        scrollSheet(to: firstKey, in: app, down: false)
+        firstKey.tap()
+        XCTAssertTrue(app.buttons["Mover para baixo"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Mover para cima"].exists)
+        app.buttons["Mover para baixo"].firstMatch.tap()
+        scrollSheet(to: firstKey, in: app)
+        XCTAssertTrue(secondKey.exists && firstKey.exists)
+        XCTAssertLessThan(secondKey.frame.midY, firstKey.frame.midY)
+
+        let lastKey = app.buttons["move-PageDown"].firstMatch
+        let beforeLastKey = app.buttons["move-PageUp"].firstMatch
+        scrollSheet(to: lastKey, in: app)
+        lastKey.tap()
+        XCTAssertTrue(app.buttons["Mover para cima"].firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.buttons["Mover para baixo"].exists)
+        app.buttons["Mover para cima"].firstMatch.tap()
+        scrollSheet(to: beforeLastKey, in: app)
+        XCTAssertTrue(lastKey.exists && beforeLastKey.exists)
+        XCTAssertLessThan(lastKey.frame.midY, beforeLastKey.frame.midY)
+
+        tapButton("save", in: app)
+        XCTAssertTrue(app.buttons["move-Escape"].firstMatch.waitForNonExistence(timeout: 8))
+
+        app.terminate()
+        app = launchClean()
+        openKeys(in: app)
+        scrollSheet(to: firstKey, in: app, down: false)
+        XCTAssertTrue(secondKey.exists && firstKey.exists)
+        XCTAssertLessThan(secondKey.frame.midY, firstKey.frame.midY)
+        scrollSheet(to: beforeLastKey, in: app)
+        XCTAssertTrue(lastKey.exists && beforeLastKey.exists)
+        XCTAssertLessThan(lastKey.frame.midY, beforeLastKey.frame.midY)
+
+        restoreDefaultKeys(in: app)
+        tapButton("save", in: app)
+        XCTAssertTrue(app.buttons["move-Escape"].firstMatch.waitForNonExistence(timeout: 8))
+        app.terminate()
+    }
+
+    /// Covers visibility in place, preview, Arrows as a single choice, last-key lock and restore defaults.
+    /// Drag-by-handle is not exercised here.
+    @MainActor
+    func testExtraKeysVisibilityLockAndRestore() {
+        var app = launchClean()
+        openKeys(in: app)
+        restoreDefaultKeys(in: app)
+
+        let arrowCaps = ["Seta para a esquerda", "Seta para cima", "Seta para baixo", "Seta para a direita"]
+        for cap in arrowCaps {
+            XCTAssertTrue(app.staticTexts[cap].firstMatch.exists, "Missing arrow preview \(cap)")
+        }
+
+        let arrowsSwitch = app.switches["Setas"].firstMatch
+        scrollSheet(to: arrowsSwitch, in: app)
+        XCTAssertEqual(app.switches.matching(NSPredicate(format: "label == 'Setas'")).count, 1)
+        XCTAssertEqual(arrowsSwitch.value as? String, "1")
+        toggleSwitch(arrowsSwitch)
+        XCTAssertEqual(arrowsSwitch.value as? String, "0")
+
+        let tabMove = app.buttons["move-Tab"].firstMatch
+        let arrowsMove = app.buttons["move-Arrows"].firstMatch
+        let pipeMove = app.buttons["move-Pipe"].firstMatch
+        scrollSheet(to: pipeMove, in: app)
+        XCTAssertTrue(tabMove.exists && arrowsMove.exists && pipeMove.exists)
+        XCTAssertLessThan(tabMove.frame.midY, arrowsMove.frame.midY)
+        XCTAssertLessThan(arrowsMove.frame.midY, pipeMove.frame.midY)
+
+        scrollSheet(to: app.switches["Mostrar com teclado físico"].firstMatch, in: app, down: false)
+        for cap in arrowCaps {
+            XCTAssertTrue(app.staticTexts[cap].firstMatch.waitForNonExistence(timeout: 5), "Arrow preview remained: \(cap)")
+        }
+
+        scrollSheet(to: arrowsSwitch, in: app)
+        toggleSwitch(arrowsSwitch)
+        XCTAssertEqual(arrowsSwitch.value as? String, "1")
+        scrollSheet(to: app.switches["Mostrar com teclado físico"].firstMatch, in: app, down: false)
+        for cap in arrowCaps {
+            XCTAssertTrue(app.staticTexts[cap].firstMatch.waitForExistence(timeout: 5), "Arrow preview did not return: \(cap)")
+        }
+
+        let toHide = ["Colar", "Ctrl", "Alt", "Tab", "Setas", "Barra vertical", "Barra", "Hífen", "Til", "Home", "End", "PgUp", "PgDn"]
+        for title in toHide {
+            let item = app.switches[title].firstMatch
+            scrollSheet(to: item, in: app)
+            toggleSwitch(item)
+            XCTAssertEqual(item.value as? String, "0", "Failed to hide \(title)")
+        }
+
+        let footer = app.staticTexts["Escolha as teclas mostradas sob o terminal e arraste para mudar a ordem. Vale para todas as sessões."].firstMatch
+        scrollSheet(to: footer, in: app)
+        XCTAssertTrue(footer.exists)
+
+        let escape = app.switches["Esc"].firstMatch
+        scrollSheet(to: escape, in: app, down: false)
+        XCTAssertEqual(escape.value as? String, "1")
+        XCTAssertFalse(escape.isEnabled)
+        let lockReason = app.staticTexts["Pelo menos uma tecla fica visível"].firstMatch
+        XCTAssertTrue(lockReason.waitForExistence(timeout: 5))
+        toggleSwitch(escape)
+        XCTAssertEqual(escape.value as? String, "1")
+
+        let physical = app.switches["Mostrar com teclado físico"].firstMatch
+        scrollSheet(to: physical, in: app, down: false)
+        toggleSwitch(physical)
+        XCTAssertEqual(physical.value as? String, "1")
+        let moveEscape = app.buttons["move-Escape"].firstMatch
+        scrollSheet(to: moveEscape, in: app)
+        moveEscape.tap()
+        tapButton("Mover para baixo", in: app)
+
+        restoreDefaultKeys(in: app)
+        XCTAssertTrue(lockReason.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(physical.value as? String, "0")
+        let movePaste = app.buttons["move-Paste"].firstMatch
+        scrollSheet(to: movePaste, in: app)
+        XCTAssertTrue(escape.isEnabled)
+        XCTAssertEqual(escape.value as? String, "1")
+        XCTAssertEqual(app.switches["Colar"].firstMatch.value as? String, "1")
+        XCTAssertTrue(moveEscape.exists && movePaste.exists)
+        XCTAssertLessThan(moveEscape.frame.midY, movePaste.frame.midY)
+        scrollSheet(to: physical, in: app, down: false)
+        for cap in arrowCaps {
+            XCTAssertTrue(app.staticTexts[cap].firstMatch.waitForExistence(timeout: 5))
+        }
+
+        let alt = app.switches["Alt"].firstMatch
+        scrollSheet(to: alt, in: app)
+        toggleSwitch(alt)
+        XCTAssertEqual(alt.value as? String, "0")
+        tapButton("save", in: app)
+        XCTAssertTrue(moveEscape.waitForNonExistence(timeout: 8))
+
+        app.terminate()
+        app = launchClean()
+        openKeys(in: app)
+        scrollSheet(to: alt, in: app)
+        XCTAssertEqual(alt.value as? String, "0")
+
+        restoreDefaultKeys(in: app)
+        tapButton("save", in: app)
+        XCTAssertTrue(moveEscape.waitForNonExistence(timeout: 8))
+        app.terminate()
+    }
+
+    @MainActor
+    private func launchClean() -> XCUIApplication {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        let app = XCUIApplication()
+        app.launchArguments = []
+        app.launchEnvironment = [:]
+        app.launch()
+        let settings = app.buttons["settings"].firstMatch
+        expectation(for: NSPredicate(format: "exists == true AND isEnabled == true"), evaluatedWith: settings)
+        waitForExpectations(timeout: 12)
+        return app
+    }
+
+    @MainActor
+    private func tapButton(_ id: String, in app: XCUIApplication, line: UInt = #line) {
+        let button = app.buttons[id].firstMatch
+        XCTAssertTrue(button.exists || button.waitForExistence(timeout: 8), "Missing button \(id)", line: line)
+        button.tap()
+    }
+
+    @MainActor
+    private func openSeeds(in app: XCUIApplication, line: UInt = #line) {
+        tapButton("settings", in: app, line: line)
+        tapButton("edit-seeds", in: app, line: line)
+        XCTAssertTrue(app.textFields["seed-name"].firstMatch.waitForExistence(timeout: 8), line: line)
+    }
+
+    @MainActor
+    private func openKeys(in app: XCUIApplication, line: UInt = #line) {
+        tapButton("settings", in: app, line: line)
+        tapButton("edit-keys", in: app, line: line)
+        XCTAssertTrue(app.switches.firstMatch.waitForExistence(timeout: 8), line: line)
+    }
+
+    @MainActor
+    private func addSeed(_ entry: String, in app: XCUIApplication, line: UInt = #line) {
+        let field = app.textFields["seed-name"].firstMatch
+        let addButton = app.buttons["Adicionar"].firstMatch
+        scrollSheet(to: field, in: app, down: false, line: line)
+        field.tap()
+        field.typeText(entry)
+        XCTAssertFalse(app.staticTexts["seed-error"].exists, "Unexpected seed error for \(entry)", line: line)
+        XCTAssertTrue(addButton.isEnabled, "Adicionar disabled for \(entry)", line: line)
+        addButton.tap()
+    }
+
+    @MainActor
+    private func removeAllSeeds(in app: XCUIApplication, line: UInt = #line) {
+        let query = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Remover '"))
+        for _ in 0..<20 {
+            if !query.firstMatch.exists {
+                let empty = app.staticTexts["Nenhuma máquina de consulta configurada."].firstMatch
+                if empty.exists { break }
+                let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.52))
+                let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.28))
+                low.press(forDuration: 0.05, thenDragTo: high, withVelocity: XCUIGestureVelocity(rawValue: 600), thenHoldForDuration: 0.1)
+                if !query.firstMatch.exists { break }
+            }
+            let button = query.firstMatch
+            scrollSheet(to: button, in: app, line: line)
+            let label = button.label
+            button.tap()
+            XCTAssertTrue(app.buttons[label].firstMatch.waitForNonExistence(timeout: 5), line: line)
+        }
+    }
+
+    @MainActor
+    private func ensureDefaultSeeds(in app: XCUIApplication, line: UInt = #line) {
+        let expected = ["1. acorn", "2. pine", "3. elm"]
+        if expected.allSatisfy({ app.staticTexts[$0].firstMatch.exists }) &&
+            !app.buttons["move-seed-3"].exists {
+            return
+        }
+        restoreDefaultSeeds(in: app, line: line)
+        openSeeds(in: app, line: line)
+    }
+
+    @MainActor
+    private func restoreDefaultSeeds(in app: XCUIApplication, line: UInt = #line) {
+        removeAllSeeds(in: app, line: line)
+        for name in ["acorn", "pine", "elm"] {
+            addSeed(name, in: app, line: line)
+        }
+        tapButton("save", in: app, line: line)
+        XCTAssertTrue(app.textFields["seed-name"].firstMatch.waitForNonExistence(timeout: 8), line: line)
+    }
+
+    @MainActor
+    private func restoreDefaultKeys(in app: XCUIApplication, line: UInt = #line) {
+        let more = app.buttons["Mais opções"].firstMatch
+        scrollSheet(to: more, in: app, down: false, line: line)
+        more.tap()
+        tapButton("Restaurar padrão", in: app, line: line)
+    }
+
+    @MainActor
+    private func toggleSwitch(_ element: XCUIElement) {
+        element.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+    }
+
+    @MainActor
+    private func scrollSheet(to element: XCUIElement, in app: XCUIApplication, down: Bool = true, line: UInt = #line) {
+        let high = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.28))
+        let low = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.54))
+        let slow = XCUIGestureVelocity(rawValue: 600)
+        for _ in 0..<24 where !element.exists || !element.isHittable {
+            (down ? low : high).press(forDuration: 0.05, thenDragTo: down ? high : low, withVelocity: slow, thenHoldForDuration: 0.1)
+        }
+        if !element.exists || !element.isHittable {
+            for _ in 0..<24 where !element.exists || !element.isHittable {
+                (down ? high : low).press(forDuration: 0.05, thenDragTo: down ? low : high, withVelocity: slow, thenHoldForDuration: 0.1)
+            }
+        }
+        XCTAssertTrue(element.exists && element.isHittable, "Out of reach: \(element)", line: line)
+    }
+}
