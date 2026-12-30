@@ -145,7 +145,7 @@ jobs:
     needs: directory
     if: needs.directory.result == 'success' && (github.event_name != 'schedule' || needs.directory.outputs.mac == 'true')
     name: simulator (${{ matrix.family }})
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 90
     strategy:
       fail-fast: false
