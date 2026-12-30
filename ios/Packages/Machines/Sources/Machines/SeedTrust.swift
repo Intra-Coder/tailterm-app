@@ -9,6 +9,7 @@ extension TrustStore {
         unless over: @Sendable () -> Bool = { false },
         ask: @Sendable (SeedPrompt) async -> Bool
     ) async throws(TrustError) -> SeedTicket {
+        let seedRevision = settlement.seedRevision
         let id = attempt.machine
         try validate(attempt)
         // Another answer ended this search during the login. It asks and keeps nothing.
@@ -25,8 +26,16 @@ extension TrustStore {
             firstQuestion = attempt
             defer { if firstQuestion == attempt { firstQuestion = nil } }
             let consent = try await seedDecision(attempt, key: key, first: true, unless: over, ask: ask)
-            guard !over() else { throw .cancelled }
-            try confirmSeed(consent)
+            try confirmSeed(consent) { () throws(TrustError) in
+                do throws(TrustError) {
+                    guard settlement.seedRevision == seedRevision else { throw .stale }
+                    try active(attempt.scene)
+                    guard !over() else { throw .cancelled }
+                } catch {
+                    retryRequired = false
+                    throw error
+                }
+            }
             retryRequired = false
         } else if saved == nil {
             record.pins[id] = [key: TrustOrigin(automaticSource: id)]
@@ -96,6 +105,12 @@ extension TrustStore {
     }
 
     public func confirmSeed(_ consent: SeedConsent) throws(TrustError) {
+        try confirmSeed(consent, beforeWrite: {})
+    }
+
+    private func confirmSeed(
+        _ consent: SeedConsent, beforeWrite: () throws(TrustError) -> Void
+    ) throws(TrustError) {
         guard case .seed(let binding) = try consume(consent.id) else { throw .stale }
         var record = try seedRecord(binding)
         let id = binding.attempt.machine
@@ -104,7 +119,7 @@ extension TrustStore {
         origin.confirmedSeed = true
         record.pins[id, default: [:]][binding.key] = origin
         record.alerts[id] = nil
-        try save(record, changed: [id], release: [id])
+        try save(record, changed: [id], release: [id], beforeWrite: beforeWrite)
         failedAutomatic[id] = nil
         needsRefresh.remove(id)
         registrations.accepted([id])

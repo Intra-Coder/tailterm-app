@@ -13,6 +13,7 @@ final class Settlement: Sendable {
 
     private struct State {
         var preferences: Preferences?
+        var seedRevision = UUID()
         /// Whether the record may hold a replacement still to finish.
         var open = true
         /// Whether the record is being written with one right now. Whoever reads meanwhile still sees
@@ -94,9 +95,14 @@ final class Settlement: Sendable {
         }
     }
 
-    /// Only one window at a time. The Seeds wait for no replacement, and can be saved while the trust cannot be read.
-    func alone(_ body: () throws(StorageFailure) -> Void) throws(StorageFailure) {
-        try state.withLock { _ throws(StorageFailure) in try body() }
+    var seedRevision: UUID { state.withLock { $0.seedRevision } }
+
+    /// Only one window at a time. The Seeds can be saved while the trust cannot be read.
+    func savingSeeds(_ body: () throws(StorageFailure) -> Void) throws(StorageFailure) {
+        try state.withLock { state throws(StorageFailure) in
+            try body()
+            state.seedRevision = UUID()
+        }
     }
 
     /// For what also leaves the trust and the epochs, without another window in between. `body` must
