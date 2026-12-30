@@ -24,7 +24,8 @@ MODULES.update({
     "QuestionDropTests": APP, "PreferenceTests": APP,
     "WorkspaceTests": "WorkspaceLayout Machines", "publishedVectors": "Drafts",
 })
-SUPPORT = {"ios/AppTests/MachineFixture.swift", "ios/UITests/RenderedContrast.swift", "ios/UITests/TestSignal.swift"}
+SUPPORT = {"ios/AppTests/MachineFixture.swift", "ios/UITests/ClipRecording.swift",
+           "ios/UITests/RenderedContrast.swift", "ios/UITests/TestSignal.swift"}
 GALLERY = "ConnectionGalleryTests"
 MEDIA = (UI - {"ProtectionInterruption"}) | {GALLERY}
 

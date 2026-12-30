@@ -313,9 +313,7 @@ final class RemovalUITests: XCTestCase {
     }
 
     private func mark(_ phase: String) throws {
-        if phase.hasSuffix("-stop") { Thread.sleep(forTimeInterval: 1) }
-        try Data().write(to: FileManager.default.temporaryDirectory.appendingPathComponent("tailterm-" + phase))
-        if phase.hasSuffix("-start") { Thread.sleep(forTimeInterval: 2) }
+        try ClipRecording.mark(phase)
     }
 
     /// The two ways out of the list, one after the other. Recorded on the iPhone.
