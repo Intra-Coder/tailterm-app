@@ -275,20 +275,25 @@ final class SeedQuestionSheetTests: XCTestCase {
 
     private func keyHandler(for input: String, modifiers: UIKeyModifierFlags, in controller: UIViewController)
         -> (UIViewController, UIKeyCommand)? {
-        if let command = controller.keyCommands?.first(where: { $0.input == input && $0.modifierFlags == modifiers }) {
-            return (controller, command)
+        // SwiftUI has its own Escape at the root of the sheet: who has the focus comes first.
+        // Without one, any controller counts, so that "no handler" still looks everywhere.
+        var found: (UIViewController, UIKeyCommand)?
+        var queue = [controller]
+        while let next = queue.popLast() {
+            if let command = next.keyCommands?.first(where: { $0.input == input && $0.modifierFlags == modifiers }) {
+                if next.isFirstResponder { return (next, command) }
+                found = found ?? (next, command)
+            }
+            queue.append(contentsOf: next.children.reversed())
         }
-        for child in controller.children {
-            if let handler = keyHandler(for: input, modifiers: modifiers, in: child) { return handler }
-        }
-        return nil
+        return found
     }
 
     private func send(_ input: String, modifiers: UIKeyModifierFlags = [], in sheet: UIViewController) throws {
         let (responder, command) = try XCTUnwrap(keyHandler(for: input, modifiers: modifiers, in: sheet))
         XCTAssertTrue(responder.isFirstResponder)
         XCTAssertTrue(command.wantsPriorityOverSystemBehavior)
-        XCTAssertTrue(UIApplication.shared.sendAction(command.action, to: nil, from: command, for: nil))
+        XCTAssertTrue(UIApplication.shared.sendAction(try XCTUnwrap(command.action), to: nil, from: command, for: nil))
     }
 
     private func scrollView(in view: UIView) -> UIScrollView? {
@@ -301,7 +306,7 @@ final class SeedQuestionSheetTests: XCTestCase {
 
     private struct MissingAppearance: Error {}
 
-    @Observable private final class QuestionSlot {
+    @Observable final class QuestionSlot {
         var open = true
         var presentation: SeedQuestionPresentation
 

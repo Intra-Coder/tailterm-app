@@ -25,8 +25,8 @@ struct SeedQuestionExample: View {
               let key = HostKeyBlob(openSSH: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f") else { return }
         result = nil
         var now = ContinuousClock.now
-        presentation = SeedQuestionPresentation(prompt: SeedPrompt(machine: machine, key: key.display, scene: UUID()),
-                                                attempt: AttemptID(), now: { now }) { _ in
+        let question = SeedExample.question(machine: machine, key: key.display)
+        presentation = SeedQuestionPresentation(prompt: question.prompt, attempt: question.attempt, now: { now }) { _ in
             now += .milliseconds(500)
         } answered: { _, answer in
             result = answer == .refuse ? "Identidade recusada" : "Identidade aceita"
