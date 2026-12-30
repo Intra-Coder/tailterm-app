@@ -33,6 +33,7 @@ MODULES.update({
     "SystemResolverTests": APP,
     "SeedQuestionSheetTests": APP,
     "ListAskerTests": APP,
+    "TransferAppTests": APP + " Transfers",
     "WorkspaceTests": "WorkspaceLayout Machines Access TransportBridge FileBrowser FileListing Drafts KeySettings",
     "publishedVectors": "Drafts",
 })

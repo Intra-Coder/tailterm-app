@@ -4,6 +4,8 @@ import WorkspaceLayout
 
 @main
 struct TailtermApp: App {
+    @MainActor init() { _ = TransferStorage.shared }
+
     var body: some Scene {
         WindowGroup {
             #if DEBUG && targetEnvironment(simulator)

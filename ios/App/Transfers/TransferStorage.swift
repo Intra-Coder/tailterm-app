@@ -53,12 +53,18 @@ struct DeviceTransferPrivacy: FilePrivacy {
 @MainActor @Observable
 final class TransferStorage {
     static let shared = TransferStorage()
+    #if DEBUG
+    private(set) static var started = false
+    #endif
 
     private let setup = Task { await TransferCache(in: .cachesDirectory, privacy: DeviceTransferPrivacy()) }
     private(set) var warning = false
     private(set) var cleaning = false
 
     private init() {
+        #if DEBUG
+        Self.started = true
+        #endif
         Task { [setup] in
             let cache = await setup.value
             for await warning in cache.cleanupChanges {
