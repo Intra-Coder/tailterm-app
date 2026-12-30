@@ -12,18 +12,28 @@ final class ConnectionScenes {
         weak var connection: ConnectionWindow?
         weak var files: FilesModel?
     }
-    private var searches: [UUID: (scene: ObjectIdentifier, close: @MainActor () -> Void)] = [:]
+    struct SearchEntry {
+        let scene: ObjectIdentifier
+        let activate: @MainActor (@escaping @MainActor () -> Void) -> Void
+        let close: @MainActor () -> Void
+    }
+    private var searches: [UUID: SearchEntry] = [:]
 
     func keep(_ scene: UIWindowScene, for window: ListAsker.Window, services: MachineServices) {
-        searches[window.scene] = (ObjectIdentifier(scene), {
+        keep(SearchEntry(scene: ObjectIdentifier(scene), activate: { [weak scene] failed in
+            guard let scene, UIApplication.shared.connectedScenes.contains(scene) else { return failed() }
+            Self.show(scene, failed: failed)
+        }, close: {
             services.asker?.update(window, active: false, showsList: false)
             Task { await services.asker?.close(window, list: services.list) }
-        })
+        }), for: window.scene)
     }
 
-    func showSearch(_ id: UUID) {
-        guard let entry = searches[id] else { return }
-        Self.show(UIApplication.shared.connectedScenes.first { ObjectIdentifier($0) == entry.scene } as? UIWindowScene) {}
+    func keep(_ entry: SearchEntry, for id: UUID) { searches[id] = entry }
+
+    func showSearch(_ id: UUID, failed: @escaping @MainActor () -> Void) {
+        guard let entry = searches[id] else { return failed() }
+        entry.activate(failed)
     }
 
     private var entries: [UUID: Entry] = [:]
@@ -62,7 +72,9 @@ final class ConnectionScenes {
     /// until Access says who asks next.
     func showAsker(of connection: ConnectionWindow) {
         guard let asker = connection.elsewhere else { return }
-        if searches[asker] != nil { return showSearch(asker) }
+        if searches[asker] != nil {
+            return showSearch(asker) { [weak connection] in connection?.failedToShow(asker) }
+        }
         Self.show(entries[asker]?.scene) { [weak connection] in connection?.failedToShow(asker) }
     }
 

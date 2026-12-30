@@ -21,6 +21,18 @@ enum TestSignal {
                        "Could not post example event \(event)", line: line)
     }
 
+    static func queueQuestion(on channel: String) {
+        let queued = XCTestExpectation(description: "Seed question waiting behind the sheet")
+        var registration: Int32 = 0
+        let status = notify_register_dispatch(address("seed-question-queued", on: channel), &registration, .global()) { _ in
+            queued.fulfill()
+        }
+        guard status == 0 else { return XCTFail("Could not observe the queued question") }
+        defer { _ = notify_cancel(registration) }
+        post("query-again", on: channel)
+        XCTAssertEqual(XCTWaiter.wait(for: [queued], timeout: 12), .completed)
+    }
+
     static func closeWindow(_ event: String, on channel: String, line: UInt = #line) {
         let closed = XCTestExpectation(description: "Example window closed")
         var registration: Int32 = 0

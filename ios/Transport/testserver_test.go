@@ -131,6 +131,27 @@ func TestTestServer(t *testing.T) {
 			equal(t, event.Kind, kind)
 		})
 	}
+	t.Run("independent approvals", func(t *testing.T) {
+		for _, denied := range []string{"", "list-"} {
+			session, _ := begin(t, "approval")
+			search, _ := begin(t, "list-approval")
+			equal(t, strings.Contains(string(next(t, session).Data), "/a/exemplo"), true)
+			equal(t, strings.Contains(string(next(t, search).Data), "/a/1234abcd"), true)
+			other, waiting, refused := "list-", search, session
+			if denied == "list-" {
+				other, waiting, refused = "", session, search
+			}
+			signal(denied + "deny")
+			equal(t, next(t, refused).Kind, EventEnded)
+			signal(other + "grant")
+			event := next(t, waiting)
+			if event.Kind == EventBanner {
+				event = next(t, waiting)
+			}
+			equal(t, event.Kind, EventLoggedIn)
+			waiting.Close()
+		}
+	})
 	t.Run("down", func(t *testing.T) {
 		c, err := NewTestConnection(ports["down"], 0)
 		check(t, err)

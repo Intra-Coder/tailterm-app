@@ -77,7 +77,9 @@ enum TestServer {
 enum TestComposition {
     private struct QueryResolver: AddressResolver {
         func addresses(for name: String) async throws -> [IPAddress] {
-            [IPAddress(literal: "100.64.0.1")!]
+            await TestEvents.waitForSettings()
+            let address = name == "birch.example.ts.net" ? "100.64.0.5" : "100.64.0.1"
+            return [IPAddress(literal: address)!]
         }
     }
 
@@ -85,7 +87,11 @@ enum TestComposition {
         guard let port = TestServer.ports["shell"] else { return nil }
         let addresses = ["100.64.0.1", "100.64.0.2", "100.64.0.3", "100.64.0.5",
                          "100.64.0.7", "100.64.0.8", "100.64.0.9"]
-        let ports = Dictionary(uniqueKeysWithValues: addresses.map { ($0, port) })
+        var ports = Dictionary(uniqueKeysWithValues: addresses.map { ($0, port) })
+        if ProcessInfo.processInfo.arguments.contains("-sample-approvals") {
+            ports["100.64.0.1"] = TestServer.ports["list-approval"]
+            ports["100.64.0.5"] = TestServer.ports["approval"]
+        }
         return SSHAccess(trust: trust, resolver: QueryResolver(), dialer: TestDialer(ports: ports), networks: { nil })
     }
 

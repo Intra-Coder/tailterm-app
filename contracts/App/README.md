@@ -9,6 +9,10 @@ com o mesmo identificador. Confiança, Seeds, Opções, Recentes e cache permane
 Sem consulta, salvar Seeds e desbloquear o aparelho só atualizam dados locais.
 A lista e as conexões usam o mesmo `SSHAccess` e `TrustStore`, com `SystemResolver`,
 `TransportDialer` e redes desconhecidas. Cada janela reserva a apresentação no `ListAsker`.
+Uma busca automática espera uma janela ativa com a lista visível. Puxar a lista,
+usar ⌘R ou tocar em Tentar de novo inicia a tentativa nessa janela, seguindo a ordem
+das Seeds. Ajustes, Opções, Sessão e Arquivos liberam a fila ao fechar a folha.
+A lista permite responder na outra janela ou reabrir a página de Aprovação.
 O simulador de testes exige `-product-network` para usar a rede de produto. Os exemplos
 não a usam. `-login-off` exercita o caminho desligado em Debug.
 
@@ -115,6 +119,11 @@ Os testes de função em `ios/UITests` podem ser selecionados com
 `-only-testing:TailtermUITests/Classe/testAlgo_P030`.
 O esquema `Tailterm` arquiva Release. A consulta e o login
 continuam desligados.
+
+Na parte 1 de cada simulador, antes do build, o CI reserva até seis minutos para
+conferir a resolução da primeira Seed e a conexão à porta 22 no apelido local do
+Mac descartável. C1, C28, C29 e C36 seguem abertos. Essa verificação não prova
+Chaves, bloqueio, assinatura nem Tailscale reais.
 
 Nos simuladores, `DurableFile.protect` e `DeviceStorage.probe` dispensam apenas
 a confirmação da classe de proteção informada pelo sistema de arquivos.
