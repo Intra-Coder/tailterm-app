@@ -128,6 +128,24 @@ final class ConnectionUITests: XCTestCase {
     }
 
     @MainActor
+    func testFailedListApprovalShowsItsAddressUntilCancellation() {
+        launch(flags: ["-sample-query", "-sample-approvals", "-sample-page-fails"])
+        expectSheet("Confirmar a identidade de acorn")
+        XCTAssertTrue(app.buttons["seed-refuse"].firstMatch.isHittable)
+        expectAvailable("seed-trust")
+        tap("seed-trust")
+        let address = app.descendants(matching: .any)["search-approval-address"].firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 12))
+        let expected = "https://login.tailscale.com/a/1234abcd"
+        XCTAssertTrue(address.label == expected || address.value as? String == expected)
+        XCTAssertTrue(app.staticTexts["Não foi possível abrir a página"].exists)
+        XCTAssertTrue(app.staticTexts["Abra este endereço em outro aparelho:"].exists)
+        XCTAssertEqual(app.buttons["search-approval-open"].firstMatch.label, "Tentar abrir")
+        tap("search-approval-cancel")
+        XCTAssertTrue(address.waitForNonExistence(timeout: 8))
+    }
+
+    @MainActor
     func testSettingsDismissalPresentsTheQueuedQuestion() {
         launch(flags: ["-sample-query", "-sample-held-query"])
         tap("settings")

@@ -6,6 +6,10 @@ import SwiftUI
 
 /// The Tailscale page, inside the app, so that iOS keeps the waiting login alive.
 struct ApprovalPage: View {
+    static let failure = "Não foi possível abrir a página"
+    static let instructions = "Abra este endereço em outro aparelho:"
+    static let retry = "Tentar abrir"
+
     static func title(_ name: String) -> String { "\(name) pede sua aprovação" }
 
     let url: URL

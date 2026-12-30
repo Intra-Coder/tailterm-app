@@ -315,7 +315,15 @@ struct WorkspaceView: View {
                           let list = machinesWindow.services?.list {
                     VStack {
                         approvalTitle(name)
-                        WideButton(title: "Abrir página de aprovação") { questions.reopenApproval() }
+                        if let address = questions.failedApproval {
+                            Text(ApprovalPage.failure).font(.headline)
+                            Text(ApprovalPage.instructions)
+                            Text(verbatim: address).font(.body.monospaced()).textSelection(.enabled)
+                                .accessibilityIdentifier("search-approval-address")
+                        }
+                        WideButton(title: questions.failedApproval == nil ? "Abrir página de aprovação" : ApprovalPage.retry) {
+                            questions.reopenApproval()
+                        }
                             .buttonStyle(.borderedProminent)
                             .foregroundStyle(palette.color(.onPrimary))
                             .accessibilityIdentifier("search-approval-open")

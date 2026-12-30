@@ -94,7 +94,7 @@ struct ConnectionView: View {
         switch window.phase {
         case .unavailable: "Entrar em \(name) ainda não está disponível"
         case .connecting where window.elsewhere != nil: "Responda na outra janela"
-        case .connecting where window.pageFailed: "Não foi possível abrir a página"
+        case .connecting where window.pageFailed: ApprovalPage.failure
         case .connecting where window.approval != nil: ApprovalPage.title(name)
         case .connecting: "Conectando a \(name)…"
         case .open, .filesOpen: name
@@ -112,7 +112,7 @@ struct ConnectionView: View {
         case .unavailable: "Esta versão ainda não consegue conferir a identidade das máquinas."
         case .connecting where window.elsewhere != nil:
             "Diga lá se você confia em \(name). A resposta vale para esta janela também."
-        case .connecting where window.pageFailed: "Abra este endereço em outro aparelho:"
+        case .connecting where window.pageFailed: ApprovalPage.instructions
         case .connecting where window.approval != nil:
             "Entre no Tailscale e aprove o acesso. A conexão continua sozinha. Pode levar até 30 minutos."
         case .connecting, .open, .filesOpen: nil
@@ -128,7 +128,7 @@ struct ConnectionView: View {
                 action("Mostrar", "connection-show", prominent: true, show)
                 action("Cancelar", "connection-cancel", cancel)
             case .connecting where window.approval != nil:
-                action(window.pageFailed ? "Tentar abrir" : "Abrir página", "approval-open", prominent: true) { window.openPage() }
+                action(window.pageFailed ? ApprovalPage.retry : "Abrir página", "approval-open", prominent: true) { window.openPage() }
                 action("Cancelar", "connection-cancel", cancel)
             case .connecting: action("Cancelar", "connection-cancel", cancel)
             case .open, .filesOpen: EmptyView()

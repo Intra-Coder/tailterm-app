@@ -403,7 +403,8 @@ final class ListAskerTests: XCTestCase {
         guard case .approval = page.content else { return XCTFail("Expected Approval") }
         app.asker.update(first, active: false, showsList: true)
         XCTAssertEqual(first.presentation?.id, page.id)
-        first.dismiss(page.id)
+        first.closeApproval(page.id, failed: true)
+        XCTAssertEqual(first.failedApproval, app.login.approval.text)
         let waiting = await app.list.state.waiting
         XCTAssertEqual(waiting, .approval("acorn.example.ts.net", first.scene))
         first.reopenApproval()
@@ -411,6 +412,8 @@ final class ListAskerTests: XCTestCase {
         app.asker.update(first, active: true, showsList: true)
         let reopened = try await presented(in: first)
         XCTAssertNotEqual(page.id, reopened.id)
+        first.closeApproval(page.id, failed: true)
+        XCTAssertNil(first.failedApproval)
         first.dismiss(page.id)
         XCTAssertEqual(first.presentation?.id, reopened.id)
         await app.asker.close(first, list: app.list)

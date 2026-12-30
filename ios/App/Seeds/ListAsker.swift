@@ -146,6 +146,14 @@ final class ListAsker {
         private var answers: [UUID: Answer] = [:]
         fileprivate weak var search: Search?
 
+        fileprivate(set) var failedApproval: String?
+
+        func closeApproval(_ id: UUID, failed: Bool) {
+            guard presentation?.id == id, case .approval(let address, _) = presentation?.content else { return }
+            failedApproval = failed ? address.text : nil
+            dismiss(id)
+        }
+
         func reopenApproval() { search?.reopenApproval() }
 
         fileprivate func update(active: Bool, showsList: Bool) {
@@ -308,6 +316,7 @@ final class ListAsker {
             guard let approval, let pending, pending.waitsForApproval,
                   let window, !window.closed,
                   approval.presentation.map(window.contains) != true else { return }
+            window.failedApproval = nil
             let id = window.enqueue(Presentation(content: .approval(approval.url, approval.attempt))) {
                 pending.waitsForApproval
             }
@@ -317,6 +326,7 @@ final class ListAsker {
         private func withdrawApproval() {
             let id = approval?.presentation
             approval = nil
+            window?.failedApproval = nil
             if let id { window?.dismiss(id) }
         }
 
