@@ -136,8 +136,9 @@ def preferences(name, entries):
 
 def private_file(name, payload):
     shell("run-as", PACKAGE, "mkdir", "-p", "files/datastore")
-    adb("exec-in", "run-as", PACKAGE, "sh", "-c",
-        f"'cat > files/datastore/{name}.preferences_pb'", data=payload)
+    path = f"files/datastore/{name}.preferences_pb"
+    adb("shell", "-T", "run-as", PACKAGE, "tee", path, data=payload)
+    assert adb("shell", "-T", "run-as", PACKAGE, "cat", path) == payload, f"Incomplete fixture: {name}"
 
 
 def screenshot(output, name):
@@ -310,6 +311,8 @@ def record_save(output):
         require("1. cedar")
         press("Voltar")
         screen(lambda nodes: not has(nodes, SAVE) and has(nodes, CONFIGURE), "return to Machines")
+        if recorder.poll() is not None:
+            raise RuntimeError("The recorder stopped before returning to Machines")
     finally:
         if recorder.poll() is None:
             shell('pid=$(pidof screenrecord); if [ -n "$pid" ]; then kill -INT "$pid"; fi')
