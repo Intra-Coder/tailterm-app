@@ -17,7 +17,10 @@ extension PreviewDocument {
             let context = context(raw)
             return builderFor(context).leave(type, context)
         }
-        parser.enter_span = { type, detail, raw in builderFor(context(raw)).open(type, detail) }
+        parser.enter_span = { type, detail, raw in
+            let context = context(raw)
+            return builderFor(context).open(type, detail, context)
+        }
         parser.leave_span = { type, _, raw in builderFor(context(raw)).close(type) }
         parser.text = { type, bytes, size, raw in
             let context = context(raw)
@@ -73,7 +76,7 @@ private final class Builder {
     var spans: [(MD_SPANTYPE, Document.Style, PreviewLink)] = []
     private var style: Document.Style = []
     private var link: PreviewLink = .none
-    private var image: (depth: Int, path: RemotePath?, link: PreviewLink)?
+    private var image: (depth: Int, path: RemotePath?, link: PreviewLink, sourcePosition: Int)?
     private var alt = ""
 
     init(_ markdown: RemotePath, source: String, budget: Duration) {
@@ -168,7 +171,7 @@ private final class Builder {
         return 0
     }
 
-    func open(_ type: MD_SPANTYPE, _ detail: UnsafeMutableRawPointer?) -> Int32 {
+    func open(_ type: MD_SPANTYPE, _ detail: UnsafeMutableRawPointer?, _ context: PreviewContext) -> Int32 {
         guard consume(), frames.count + spans.count < 64 else { return 1 }
         spans.append((type, style, link))
         switch type {
@@ -183,7 +186,9 @@ private final class Builder {
         case MD_SPAN_IMG where image == nil:
             let source = detail!.load(as: MD_SPAN_IMG_DETAIL.self).src
             guard consume(Int(source.size) + markdown.bytes.count) else { return 1 }
-            image = (spans.count, PreviewImage.resolve(decode(source, image: true), at: markdown), link)
+            guard Int(context.start) < offsets.count else { return 1 }
+            image = (spans.count, PreviewImage.resolve(decode(source, image: true), at: markdown),
+                     link, Int(offsets[Int(context.start)]))
         default: break
         }
         return 0
@@ -198,7 +203,8 @@ private final class Builder {
             let occurrence = PreviewImage(alt: text.isEmpty ? nil : text, link: image.link,
                                           path: image.path, revision: revision)
             images.append(occurrence)
-            frames.last?.block.runs.append(.init(text: text, style: style, link: link, image: occurrence))
+            frames.last?.block.runs.append(.init(text: text, style: style, link: link, image: occurrence,
+                                                sourcePosition: image.sourcePosition))
             self.image = nil
             alt = ""
         }
@@ -209,7 +215,8 @@ private final class Builder {
                 _ context: PreviewContext) -> Int32 {
         guard consume(count) else { return 1 }
         if type == MD_TEXT_HTML { return 0 }
-        guard let frame = frames.last, Int(context.end) < offsets.count else { return 1 }
+        guard let frame = frames.last, Int(context.start) < offsets.count,
+              Int(context.end) < offsets.count else { return 1 }
         frame.extend(to: Int(offsets[Int(context.end)]))
         let text: String
         switch type {
@@ -230,7 +237,10 @@ private final class Builder {
             if text == "\n" || text == "\r" || text == "\r\n" { frame.breaks.append(start..<start + count) }
         }
         else if image != nil { alt += text }
-        else { frame.block.runs.append(.init(text: text, style: style, link: link, image: nil)) }
+        else {
+            frame.block.runs.append(.init(text: text, style: style, link: link, image: nil,
+                                          sourcePosition: Int(offsets[Int(context.start)])))
+        }
         return 0
     }
 }
