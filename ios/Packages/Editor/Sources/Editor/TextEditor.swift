@@ -464,6 +464,12 @@ public actor TextEditor: PrivateValue {
         guard !view.closed else { return }
         guard !needsCopy || state.durable
                 || (disputed && !unsavedText) else { return }
+        let final = state
+        if final.durable, final.dirty, let edit {
+            // An unanswered publication can still consume the submitted copy.
+            let publicationCanSettle = final.status == .saving || final.needsDraftRetry || claim.besideASend
+            view.remainder = publicationCanSettle && isBeingSent(edit) ? .unknown : .stored
+        }
         close()
     }
 

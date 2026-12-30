@@ -22,6 +22,71 @@ private func disputeWithOnePending(_ lab: Lab) async throws -> TextEditor {
     return try await lab.open()
 }
 
+@Test func forcedExitReportsTheDraftWrittenAtClose() async throws {
+    let lab = try await Lab()
+    let editor = try await lab.open()
+    await editor.inactive()
+    #expect(await !editor.state.dirty)
+
+    // Input after the first flush still belongs to this opening.
+    await editor.type("texto final")
+    #expect(await !editor.state.durable)
+    await editor.endVisit()
+
+    let closed = await editor.state
+    #expect(closed.closed && closed.remainder == .stored)
+    #expect(try await lab.draft()?.edit.text == "texto final")
+}
+
+@Test func forcedExitUsesTheSaveResultIfItArrivesAfterTheFirstFlush() async throws {
+    let lab = try await Lab()
+    let gate = Gate()
+    let editor = try await lab.open()
+    await editor.type("texto publicado")
+    await lab.machine.saving(gate: gate)
+    let save = Task {
+        await editor.save()
+        await gate.returned()
+    }
+    await gate.wait()
+    await editor.inactive()
+    let before = await editor.state
+    #expect(before.dirty && before.durable)
+
+    await gate.resume()
+    await save.value
+    #expect(await editor.state.status == .saved)
+    await editor.endVisit()
+
+    let closed = await editor.state
+    #expect(closed.closed && closed.remainder == nil)
+    #expect(try await lab.draft() == nil)
+}
+
+@Test(arguments: [false, true])
+func forcedExitDistinguishesTheSendingCopyFromALaterEdit(_ newEdit: Bool) async throws {
+    let lab = try await Lab()
+    let gate = Gate()
+    let editor = try await lab.open()
+    await editor.type("texto em envio")
+    await lab.machine.saving(gate: gate)
+    let save = Task {
+        await editor.save()
+        await gate.returned()
+    }
+    await gate.wait()
+    if newEdit { await editor.type("texto posterior") }
+    await editor.endVisit()
+
+    let closed = await editor.state
+    #expect(closed.closed)
+    #expect(closed.remainder == (newEdit ? .stored : .unknown))
+    #expect(try await lab.draft()?.edit.text == (newEdit ? "texto posterior" : "texto em envio"))
+    await gate.resume()
+    await save.value
+    #expect(try await lab.draft()?.edit.text == (newEdit ? "texto posterior" : nil))
+}
+
 // MARK: Confirmed discard closes
 
 @Test func discardAndCloseClosesWhenDeleteFails() async throws {

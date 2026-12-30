@@ -25,8 +25,8 @@ final class FilesLogin {
         self.access = access
         self.user = user
         self.content = content
-        content?.identityChanged = { [weak self] in await self?.invalidateIdentity() }
         self.reopening = reopening
+        content?.identityChanged = { [weak self] in await self?.invalidateIdentity() }
         removalObserver = trust?.observe { [weak self] event in
             guard case .removed(let id) = event else { return }
             Task { @MainActor in

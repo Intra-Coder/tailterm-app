@@ -64,7 +64,6 @@ final class EditorSession {
     private(set) var typed = false
     private(set) var finished = false
     private var endingFilesVisit = false
-    private var keptOnForcedExit = false
     private(set) var filesPreviewVisible = false
     let hasFilesPreview: Bool
     var previewPosition = 0
@@ -188,11 +187,11 @@ final class EditorSession {
         let notice: String?
         switch final?.remainder {
         case .stored?:
-            notice = savingToClose
+            notice = savingToClose && !endingFilesVisit
                 ? "\(file.name) foi salvo\nUma cópia do seu texto ficou neste aparelho. Ela será conferida quando você abrir o arquivo de novo."
                 : "Uma cópia de \(file.name) ficou neste aparelho."
         case .unknown?: notice = "Pode ter ficado uma cópia de \(file.name) neste aparelho."
-        case .none?, nil: notice = keptOnForcedExit ? "Uma cópia de \(file.name) ficou neste aparelho." : nil
+        case .none?, nil: notice = nil
         }
         actions.closed(notice)
     }
@@ -287,8 +286,6 @@ final class EditorSession {
         input?.view.resignFirstResponder()
         // Keep this buffer alive while its protected journal is being flushed.
         Task { [self] in
-            await editor.inactive()
-            keptOnForcedExit = editor.assumeIsolated { $0.state.durable && $0.state.dirty }
             await editor.endVisit()
             refresh()
         }
