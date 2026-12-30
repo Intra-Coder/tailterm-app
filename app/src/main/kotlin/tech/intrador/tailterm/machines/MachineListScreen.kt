@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -62,6 +64,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -330,6 +333,7 @@ private fun MachineList(
     val offline = state.machines.filterNot { it.online }
     val noSeeds = (state as? MachineListState.Discovered)?.discovery is Discovery.NoSeeds
     val listState = rememberLazyListState()
+    val layoutDirection = LocalLayoutDirection.current
     LaunchedEffect(noSeeds) {
         // Cached rows can appear while Seed settings are still loading. Reveal the notice
         // above those rows even when the lazy list has already anchored to the first row.
@@ -341,6 +345,8 @@ private fun MachineList(
         // The floating Adicionar rises 16 dp above the navigation bar and is 56 dp tall: the last
         // card scrolls clear of it with the same 16 dp to spare.
         contentPadding = PaddingValues(
+            start = contentPadding.calculateStartPadding(layoutDirection),
+            end = contentPadding.calculateEndPadding(layoutDirection),
             bottom = contentPadding.calculateBottomPadding() + FabHeight + MaterialTheme.spacing.lg * 2,
         ),
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.sm),

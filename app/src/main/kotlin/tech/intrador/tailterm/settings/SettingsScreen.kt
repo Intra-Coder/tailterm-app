@@ -71,7 +71,7 @@ fun SettingsScreen(
         topBar = {
             Box {
                 TopAppBar(
-                    title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    title = { Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis) },
                     navigationIcon = {
                         IconButton(onClick = requestLeave, enabled = !saving) {
                             Icon(

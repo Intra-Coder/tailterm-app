@@ -79,9 +79,93 @@ def require(text):
     return screen(lambda nodes: has(nodes, text), text)
 
 
+def bounds(node):
+    return tuple(map(int, re.findall(r"\d+", node.attrib["bounds"])))
+
+
 def center(node):
-    x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.attrib["bounds"]))
+    x1, y1, x2, y2 = bounds(node)
     return (x1 + x2) // 2, (y1 + y2) // 2
+
+
+def node_with_text(nodes, text, exact=False):
+    candidates = [
+        node for node in nodes
+        if any(
+            (node.get(attribute) == text if exact else text in node.get(attribute, ""))
+            for attribute in ("text", "content-desc")
+        )
+    ]
+    assert candidates, f"Expected node with {'exact ' if exact else ''}label {text!r}"
+    return candidates[0]
+
+
+def clickable_ancestor(nodes, target):
+    parents = {child: parent for parent in nodes for child in parent if child in nodes}
+    node = target
+    while node is not None and node.get("clickable") != "true":
+        node = parents.get(node)
+    return node or target
+
+
+def safe_horizontal_bounds(display_width, display_height):
+    safe_left = 0
+    safe_right = display_width
+    dump = shell("dumpsys", "window", "displays") + "\n" + shell("dumpsys", "window", "windows")
+    side_types = (
+        "ITYPE_NAVIGATION_BAR",
+        "navigationBars",
+        "ITYPE_LEFT_DISPLAY_CUTOUT",
+        "ITYPE_RIGHT_DISPLAY_CUTOUT",
+        "displayCutout",
+    )
+    pattern = re.compile(
+        r"InsetsSource\s+[^\n]*type=(" + "|".join(side_types) + r")\b[^\n]*frame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]([^\n]*)"
+    )
+    for source_type, raw_x1, raw_y1, raw_x2, raw_y2, tail in pattern.findall(dump):
+        if "visible=false" in tail:
+            continue
+        x1, y1, x2, y2 = map(int, (raw_x1, raw_y1, raw_x2, raw_y2))
+        if x2 <= x1 or y2 <= y1:
+            continue
+        if "NAVIGATION_BAR" in source_type or source_type == "navigationBars":
+            if y2 - y1 <= display_height // 2:
+                continue
+        if x1 == 0 and x2 < display_width // 2:
+            safe_left = max(safe_left, x2)
+        elif x2 == display_width and x1 > display_width // 2:
+            safe_right = min(safe_right, x1)
+    return safe_left, safe_right
+
+
+def assert_safe_horizontal_margins(targets, display_size, label):
+    width, height = display_size
+    safe_left, safe_right = safe_horizontal_bounds(width, height)
+    assert safe_left > 0 or safe_right < width, (
+        f"Expected side inset in landscape for {label}, got safe=[{safe_left},{safe_right}] in {width}x{height}"
+    )
+    for name, node in targets:
+        x1, y1, x2, y2 = bounds(node)
+        assert x1 >= safe_left and x2 <= safe_right, (
+            f"{label}: {name} bounds=[{x1},{y1}][{x2},{y2}] cross safe horizontal bounds [{safe_left},{safe_right}]"
+        )
+    print(f"Verified safe horizontal margins for {label}: safe=[{safe_left},{safe_right}] in {width}x{height}", flush=True)
+
+
+def check_settings_title(nodes, display_size, label):
+    width, _ = display_size
+    title = node_with_text(nodes, "Máquinas de consulta", exact=True)
+    back = clickable_ancestor(nodes, node_with_text(nodes, "Voltar", exact=True))
+    save = clickable_ancestor(nodes, node_with_text(nodes, SAVE, exact=True))
+    tx1, ty1, tx2, ty2 = bounds(title)
+    bx1, by1, bx2, by2 = bounds(back)
+    sx1, sy1, sx2, sy2 = bounds(save)
+    assert tx1 >= bx2, f"{label}: title [{tx1},{ty1}][{tx2},{ty2}] overlaps back button [{bx1},{by1}][{bx2},{by2}]"
+    assert tx2 <= sx1, f"{label}: title [{tx1},{ty1}][{tx2},{ty2}] overlaps save button [{sx1},{sy1}][{sx2},{sy2}]"
+    assert bx1 >= 0 and sx2 <= width, f"{label}: buttons out of display width {width}: back={bx1}, save={sx2}"
+    height = ty2 - ty1
+    print(f"{label}: title height={height}px bounds=[{tx1},{ty1}][{tx2},{ty2}] back_x2={bx2} save_x1={sx1}", flush=True)
+    return height
 
 
 def tap(node):
@@ -168,7 +252,7 @@ def screenshot(output, name, landscape=None):
         width, height = (int.from_bytes(png[offset:offset + 4], "big") for offset in (16, 20))
         if landscape is None or landscape == (width > height):
             (output / f"{name}.png").write_bytes(png)
-            return
+            return width, height
         if time.monotonic() >= until:
             raise AssertionError(f"Unexpected display size {width}x{height} for {name}")
         time.sleep(0.2)
@@ -421,6 +505,7 @@ def seed_fixture(scenario):
 
 
 def capture_states(output):
+    title_heights = {}
     for mode, theme in (("no", "claro"), ("yes", "escuro")):
         shell("cmd", "uimode", "night", mode)
         for font_scale, rotation, layout in (
@@ -435,13 +520,32 @@ def capture_states(output):
                 start()
                 shell("wm", "user-rotation", "lock", str(rotation))
                 nodes = assert_unconfigured()
-                screenshot(output, f"maquinas-{suffix}", landscape=rotation != 0)
+                display_size = screenshot(output, f"maquinas-{suffix}", landscape=rotation != 0)
+                if rotation == 0:
+                    safe_left, safe_right = safe_horizontal_bounds(*display_size)
+                    assert safe_left == 0 and safe_right == display_size[0], (
+                        f"Unexpected portrait horizontal inset [{safe_left},{safe_right}] in {display_size}"
+                    )
                 if scenario != "vazio":
                     machine = "homelab" if scenario == "manual" else "cedar"
-                    if not has(nodes, machine):
+                    overflow_label = f"Mais opções de {machine}"
+                    need_card_actions = rotation != 0 and scenario == "cache"
+                    if not has(nodes, machine) or (need_card_actions and not has(nodes, overflow_label)):
                         scroll(down=False)
-                        require(machine)
-                        screenshot(output, f"maquinas-linhas-{suffix}", landscape=rotation != 0)
+                        nodes = require(machine)
+                        if need_card_actions:
+                            nodes = require(overflow_label)
+                        display_size = screenshot(output, f"maquinas-linhas-{suffix}", landscape=rotation != 0)
+                    if need_card_actions:
+                        assert_safe_horizontal_margins(
+                            [
+                                (machine, node_with_text(nodes, machine)),
+                                ("Arquivos", clickable_ancestor(nodes, node_with_text(nodes, "Arquivos"))),
+                                ("Opções", clickable_ancestor(nodes, node_with_text(nodes, overflow_label))),
+                            ],
+                            display_size,
+                            f"MachineListScreen ({suffix})",
+                        )
                     if scenario == "cache" and rotation == 0:
                         assert has(nodes, "Lista obtida de acorn")
                 elif rotation == 0 and font_scale == "1.0":
@@ -451,14 +555,31 @@ def capture_states(output):
                     start()
                     assert_unconfigured()
                     configure_from_notice()
-                    require("Ex.: servidor")
-                    screenshot(output, f"campo-seeds-{theme}-{layout}", landscape=rotation != 0)
+                    seed_nodes = require("Ex.: servidor")
+                    display_size = screenshot(output, f"campo-seeds-{theme}-{layout}", landscape=False)
+                    if theme == "claro":
+                        title_heights[layout] = check_settings_title(seed_nodes, display_size, f"SettingsScreen ({theme}-{layout})")
                 else:
                     configure_from_notice()
                     wait_for_ime()
                     shell("input", "keyevent", "KEYCODE_BACK")
-                    require("Ex.: servidor")
-                    screenshot(output, f"campo-seeds-{theme}-{layout}", landscape=rotation != 0)
+                    seed_nodes = require("Ex.: servidor")
+                    display_size = screenshot(output, f"campo-seeds-{theme}-{layout}", landscape=rotation != 0)
+                    if rotation != 0:
+                        assert_safe_horizontal_margins(
+                            [
+                                ("explanation", node_with_text(seed_nodes, "Uma máquina de consulta")),
+                                ("name field", editables(seed_nodes)[0]),
+                            ],
+                            display_size,
+                            f"SeedSettingsScreen ({theme}-{layout})",
+                        )
+                    elif theme == "claro":
+                        title_heights[layout] = check_settings_title(seed_nodes, display_size, f"SettingsScreen ({theme}-{layout})")
+                        assert title_heights["200-em-pe"] >= title_heights["100-em-pe"] * 3, (
+                            f"Expected Settings title to wrap to two lines at 200% font scale: "
+                            f"100%={title_heights['100-em-pe']}px, 200%={title_heights['200-em-pe']}px"
+                        )
                 stop()
 
 
