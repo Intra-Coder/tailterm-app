@@ -10,7 +10,7 @@ public enum Reopening: Sendable, Equatable {
 
 extension MachineList {
     /// The one rule for "is it the same Machine?" and "did it leave the list?". Keep the Machine of the
-    /// answer for the next question: it never knows less than the one before, except the mark.
+    /// answer for the next question: options belong to one registration only.
     /// `trusted` says that the trust and the registrations could be read.
     public func reopening(_ last: Machine, trusted: Bool) -> Reopening {
         Self.reopening(last, in: state, trusted: trusted, options: savedOptions())
@@ -22,48 +22,38 @@ extension MachineList {
         let answered = (list.phase == .ready || list.phase == .empty) && list.source != nil
         let complete = trusted && answered && !list.manualReadFailed
         // A row that cannot connect is never the answer: it has no identity to compare.
-        let rows = list.machines.filter { $0.id != nil }
-        if let row = rows.first(where: { $0.id == last.id }) {
+        let identity = ConnectionIdentity(last)
+        if last.isAddress && list.machines.contains(where: last.conflicts) { return .choose }
+        if let row = list.machines.first(where: identity.matches) {
             return .open(Machine(row, keeping: last, options: options))
         }
-        let claims = last.addressClaimants(in: list.machines)
-        if claims.count > 1 { return .choose }
-        if let row = claims.first, row.id != nil { return .open(Machine(row, keeping: last, options: options)) }
         if list.machines.contains(where: last.conflicts) { return .choose }
         guard complete else { return .open(Machine(last, keeping: last, options: options)) }
         return list.machines.contains(where: last.resembles) ? .choose : .removed
     }
 }
 
-/// The exact name used for login and, for an address, the first unambiguous full name seen later.
+/// List updates can refresh a destination, never change the identity that authenticated.
 public struct ConnectionIdentity {
     public let opened: Machine
-    public private(set) var discovered: Machine?
+    public private(set) var machine: Machine
 
-    public init(_ machine: Machine) { opened = machine }
-
-    public var machine: Machine { discovered ?? opened }
+    public init(_ machine: Machine) {
+        opened = machine
+        self.machine = machine
+    }
 
     public func matches(_ row: Machine) -> Bool {
-        guard let id = row.id else { return false }
-        return opened.id == id || discovered?.id == id
+        row.id != nil && row.id == opened.id
     }
 
     public mutating func follow(_ rows: [Machine]) {
-        guard discovered == nil else { return }
-        let claims = opened.addressClaimants(in: rows)
-        guard claims.count == 1, let row = claims.first, row.id?.isFullName == true, row.mark != nil else { return }
-        discovered = row
+        guard let row = rows.first(where: matches), row.mark != nil, row.mark == opened.mark else { return }
+        machine = Machine(row, keeping: machine, options: nil)
     }
 }
 
 private extension Machine {
-    /// A repeated row is evidence of ambiguity, but its missing ID prevents a login.
-    func addressClaimants(in rows: [Machine]) -> [Machine] {
-        guard isAddress, let id else { return [] }
-        return rows.filter { $0.magicDNSName != nil && $0.addresses.contains(id.name) }
-    }
-
     func resembles(_ row: Machine) -> Bool {
         shortName != nil && row.shortName == shortName || !addresses.isDisjoint(with: row.addresses)
     }
@@ -71,7 +61,7 @@ private extension Machine {
     /// The resemblance is to a Machine that the list knows by another full name, or cannot connect to.
     func conflicts(_ row: Machine) -> Bool { row.magicDNSName != nil && resembles(row) }
 
-    private var isAddress: Bool { id.map { !$0.isFullName && !$0.isShortName } ?? false }
+    var isAddress: Bool { id.map { !$0.isFullName && !$0.isShortName } ?? false }
     /// Written in one way, whoever reported them.
     private var addresses: Set<String> {
         Set(tailnetAddresses.map { MachineID($0)?.name ?? $0 } + (isAddress ? [id?.name].compactMap(\.self) : []))
@@ -88,10 +78,16 @@ private extension Machine {
         tailnetAddresses = row.tailnetAddresses.isEmpty ? last.tailnetAddresses : row.tailnetAddresses
         status = row.status
         defaultLoginUser = row.os == nil ? last.defaultLoginUser : row.defaultLoginUser
-        options = saved.map { saved in
-            [row.id, last.id].lazy.compactMap { $0.flatMap { saved[$0] } }.first ?? MachineOptions()
-        } ?? last.options
-        knowsOptions = saved != nil || last.knowsOptions
+        if let saved {
+            options = row.id.flatMap { saved[$0] } ?? MachineOptions()
+            knowsOptions = true
+        } else if row.mark != nil && row.mark == last.mark {
+            options = last.options
+            knowsOptions = last.knowsOptions
+        } else {
+            options = MachineOptions()
+            knowsOptions = false
+        }
         // Never an older one: a row without a mark opens nothing, and the login refuses it.
         mark = row.mark
     }

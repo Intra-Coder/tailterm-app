@@ -35,7 +35,7 @@ import Testing
         await remote.close()
     }
 
-    @MainActor @Test func filesKeepTheFirstFullNameOfAnAddress() {
+    @MainActor @Test func filesNeverAdoptTheNameAtAnAddress() {
         let address = Machine(manual: "100.64.0.1")
         let mark = IdentityMark(epoch: nil, all: 0, own: 0)
         var first = Machine(reported: "aurora.exemplo.ts.net", ["100.64.0.1"])
@@ -49,7 +49,7 @@ import Testing
         login.follow([first])
         login.follow([other])
         #expect(login.isFor(address))
-        #expect(login.isFor(first))
+        #expect(!login.isFor(first))
         #expect(!login.isFor(other))
     }
 

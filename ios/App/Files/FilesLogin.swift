@@ -26,7 +26,7 @@ final class FilesLogin {
         removalObserver = trust?.observe { [weak self] event in
             guard case .removed(let id) = event else { return }
             Task { @MainActor in
-                guard let self, self.location.discovered?.id == id else { return }
+                guard let self, self.location.opened.id == id else { return }
                 await self.visit?.removed()
             }
         }

@@ -17,6 +17,8 @@ private struct World: Sendable {
     /// Full names in the answer, all of them Linux.
     var reported: [String] = []
     var answers = true
+    var address: String?
+    var options: [MachineID: MachineOptions] = [:]
 
     var readable: Bool { [manual, registrations, trust, query].allSatisfy { $0 == .readable } }
 
@@ -69,11 +71,12 @@ private struct World: Sendable {
         }
         let trust = TrustStore(testing: sources, registrations: MachineRegistrations(store: ledger),
                                manual: Store { let world = now(); return try world.read(world.manual, world.added) })
-        let stores = MachineStores(trust: trust, recent: Store { nil }, options: Store { nil }, seeds: Store { ["semente"] })
+        let stores = MachineStores(trust: trust, recent: Store { nil }, options: Store { now().options }, seeds: Store { ["semente"] })
         let list = MachineList(stores: stores, clock: Date.init, query: { _ in
             let world = now()
+            let addresses = world.address.map { #""TailscaleIPs":["\#($0)"],"# } ?? ""
             let peers = world.reported.enumerated().map { index, name in
-                #""p\#(index)":{"OS":"linux","DNSName":"\#(name).","Online":true,"sshHostKeys":["x"]}"#
+                #""p\#(index)":{\#(addresses)"OS":"linux","DNSName":"\#(name).","Online":true,"sshHostKeys":["x"]}"#
             }
             return try world.read(world.query, world.answers ? #"{"Self":{},"Peer":{\#(peers.joined(separator: ","))}}"# : nil)
         })
@@ -95,11 +98,13 @@ private struct Outcome: Equatable, CustomStringConvertible {
 
 @MainActor private protocol Caller: AnyObject {
     init(_ machine: Machine, _ app: Reopened) async throws
+    var window: ConnectionWindow { get }
     func again() async throws -> AccessError
 }
 
 @MainActor private final class FilesCaller: Caller {
     let files: FilePresentation
+    var window: ConnectionWindow { files.login.window }
     init(_ machine: Machine, _ app: Reopened) async throws {
         var machine = machine
         machine.mark = try app.previousRegistrations.mark(of: #require(machine.id))
@@ -147,6 +152,10 @@ private struct Outcome: Equatable, CustomStringConvertible {
     let cause = try await caller.again()
     let calls = app.access.calls.dropFirst(before)
     #expect(calls.count <= 1)
+    if cause == .chooseMachine {
+        #expect(calls.isEmpty)
+        #expect(caller.window.isInDoubt)
+    }
     return Outcome(login: calls.first.map { $0.0.loginUser + "@" + $0.0.machine.name }, cause: cause)
 }
 
@@ -162,6 +171,68 @@ private func opened(_ dns: String) throws -> Machine {
 private enum Row: CaseIterable { case same, withoutFullName, renamed, otherTailnet, absent }
 
 @Suite struct ReopeningTests {
+    @MainActor @Test(arguments: [true, false]) func anAddressNeedsAChoiceBeforeDialling(_ inFiles: Bool) async throws {
+        let address = "100.64.0.1", first = "aurora.exemplo.ts.net", second = "brisa.exemplo.ts.net"
+        for names in [[first], [first, second], [second, first]] {
+            let app = Reopened()
+            app.world = World(added: [address])
+            await app.services.list.refresh()
+            let machine = try #require(await app.services.list.state.machines.first)
+            let caller: any Caller = inFiles ? try await FilesCaller(machine, app) : try await ConnectionCaller(machine, app)
+            // The page stays open while another window changes the list.
+            for manual in World.Source.allCases {
+                for added in [[address], []] {
+                    app.world = World(manual: manual, added: added, reported: names, address: address)
+                    #expect(try await ask(caller, app) == .choose)
+                }
+            }
+        }
+    }
+
+    @MainActor @Test func aDroppedTerminalCannotReconnectToTheNewName() async throws {
+        let app = Reopened(), address = "100.64.0.1"
+        app.world = World(added: [address])
+        await app.services.list.refresh()
+        let row = try #require(await app.services.list.state.machines.first)
+        let terminal = ScriptedTerminal(), live = LiveSession(row, terminal)
+        let window = ConnectionWindow()
+        Sessions.shared.add(live)
+        defer { window.leave(); Sessions.shared.remove(live); live.disconnect() }
+        try #require(window.goBack(to: live))
+        app.world = World(reported: ["aurora.exemplo.ts.net"], address: address)
+        await app.services.list.refresh()
+        live.follow(await app.services.list.state.machines)
+        terminal.end(.dropped)
+        let deadline = ContinuousClock.now + .seconds(8)
+        while !live.hasEnded && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(live.hasEnded)
+        window.retry(user: app.services.user, access: app.access, reopening: app.services.reopening)
+        while !window.isInDoubt && app.access.calls.isEmpty && ContinuousClock.now < deadline { await Task.yield() }
+        #expect(window.isInDoubt)
+        #expect(window.session === live)
+        #expect(app.access.calls.isEmpty)
+    }
+
+    @MainActor @Test(arguments: [true, false]) func everyTargetUsesTheCurrentRow(_ inFiles: Bool) async throws {
+        let app = Reopened()
+        let name = "aurora.exemplo.ts.net"
+        app.world = World(reported: [name])
+        await app.services.list.refresh()
+        let row = try #require(await app.services.list.state.machines.first)
+        let id = try #require(row.id)
+        let mark = try #require(row.mark)
+        let caller: any Caller = inFiles ? try await FilesCaller(row, app) : try await ConnectionCaller(row, app)
+        if !inFiles {
+            #expect(app.access.calls.first?.0 == Target(machine: id, loginUser: linuxUser, mark: mark))
+        }
+        app.world.options = [id: MachineOptions(loginUser: "demo")]
+        #expect(try await ask(caller, app) == .open(name, "demo"))
+        #expect(app.access.calls.last?.0 == Target(machine: id, loginUser: "demo", mark: mark))
+        app.world.registrations = .locked
+        #expect(try await ask(caller, app) == .open(name, "demo"))
+        #expect(app.access.calls.last?.0 == Target(machine: id, loginUser: "demo", mark: nil))
+    }
+
     /// Every source in every state, for every kind of row, in Files and in the connection page.
     @MainActor @Test(arguments: [true, false]) func everyCombinationOfSourcesAndRows(_ inFiles: Bool) async throws {
         let mac = "aurora.exemplo.ts.net"
