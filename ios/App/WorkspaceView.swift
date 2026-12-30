@@ -133,10 +133,12 @@ struct WorkspaceView: View {
                     }
                     .sheet(item: searchSheet(questions, cover: false), onDismiss: { displayedSearch = nil }) { item in
                         ListPresentation(window: questions, item: item) { _ in EmptyView() }
+                            .environment(\.dynamicTypeSize, typeSize)
                             .onAppear { displayedSearch = (item.id, false) }
                     }
                     .fullScreenCover(item: searchSheet(questions, cover: true), onDismiss: { displayedSearch = nil }) { item in
                         ListPresentation(window: questions, item: item) { _ in EmptyView() }
+                            .environment(\.dynamicTypeSize, typeSize)
                             .onAppear { displayedSearch = (item.id, true) }
                     }
             }

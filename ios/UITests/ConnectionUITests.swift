@@ -522,10 +522,17 @@ final class ConnectionUITests: XCTestCase {
         let cancel = app.buttons["search-approval-cancel"].firstMatch
         let title = app.staticTexts["search-approval-title"].firstMatch
         var standardHeight: CGFloat = 0
+        var standardPageHeight: CGFloat = 0
         for variant in (pad ? ["ipad-sidebar"] : ["iphone-light", "iphone-dark", "iphone-AX5"]) {
             let large = variant == "iphone-AX5"
             startListApproval(theme: variant == "iphone-dark" ? "dark" : "light",
                               flags: large ? ["-large-sample"] : [])
+            let pageHeight = app.staticTexts["approval-heading"].firstMatch.frame.height
+            if large {
+                XCTAssertGreaterThan(pageHeight, standardPageHeight)
+            } else {
+                standardPageHeight = pageHeight
+            }
             try TestSignal.send("list-grant")
             XCTAssertTrue(search.waitForNonExistence(timeout: 10))
             XCTAssertTrue(app.buttons["row-birch"].firstMatch.waitForExistence(timeout: 12))
