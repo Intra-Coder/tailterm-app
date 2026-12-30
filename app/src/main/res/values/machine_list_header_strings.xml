@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Machine list's top app bar, source line and Adicionar button (#56). -->
+<!-- The Machine list's top app bar, source line and Adicionar button. -->
 <resources>
     <string name="machines_seeds_action">Configurar máquinas de consulta</string>
     <!-- The source line under the top bar: "Lista obtida de acorn · há 3 min". -->

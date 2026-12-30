@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Machine list's recent Machines, search and launcher shortcuts (#57). -->
+<!-- The Machine list's recent Machines, search and launcher shortcuts. -->
 <resources>
     <string name="machines_recent_section">Recentes</string>
     <!-- %1$d: how many Machines the list has. -->

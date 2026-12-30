@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools">
-    <!-- The app's window theme: the platform's DayNight theme, without the platform action bar
-         (#58): every screen draws its own Material top app bar, so the window declares none rather
+    <!-- The app's window theme: the platform's DayNight theme, without the platform action bar:
+         every screen draws its own Material top app bar, so the window declares none rather
          than hiding one at run time. The platform has no public DayNight.NoActionBar variant, so
          the two window attributes below drop the bar.
 

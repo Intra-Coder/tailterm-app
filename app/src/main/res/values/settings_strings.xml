@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The settings-screen pattern (#58): top app bar, Salvar, the discard prompt and the
+<!-- The settings-screen pattern: top app bar, Salvar, the discard prompt and the
      TalkBack move actions of a reorderable list. -->
 <resources>
     <string name="settings_back">Voltar</string>
