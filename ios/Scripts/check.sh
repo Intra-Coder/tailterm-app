@@ -49,7 +49,7 @@ run_prova() {
     if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then printf '%s\n' "- $message" >> "$GITHUB_STEP_SUMMARY"; fi
     return "$status"
 }
-clean() { python3 "$ios/Scripts/simulator-owner.py" clean "$work"; }
+clean() { python3 "$ios/Scripts/simulator-owner.py" clean "${1:-$work}"; }
 
 if [[ -e $output/prova && ${MAC_PART:-1} == 1 ]]; then
     rm -f "$output/prova-ok"
@@ -59,8 +59,10 @@ if [[ -e $output/prova && ${MAC_PART:-1} == 1 ]]; then
     fi
     if run_prova "transporte do simulador" prova_transport; then
         for family in "${families[@]}"; do
-            run_prova "tela e pacote · $family" prova "$family" || true
-            if ! run_prova "limpeza do simulador · $family" clean; then clean; fi
+            owner=$(mktemp -d "$work/tailterm.XXXXXXXX")
+            run_prova "tela e pacote · $family" prova "$family" "$owner" || true
+            # A simulator that stays fails the job at the end, and the exit tries it again. Debug still runs.
+            if ! run_prova "limpeza do simulador · $family" clean "$owner"; then clean "$owner" || true; fi
         done
         if [[ ${2:-} != iPad ]]; then
             run_prova "ajustes, esquemas e proteção" prova_shared_checks || true
