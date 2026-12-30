@@ -16,6 +16,11 @@ public enum PreviewLink: Sendable {
         let asciiSite: String?
     }
 
+    public func hasSameTarget(as other: PreviewLink) -> Bool {
+        guard case .review(let first) = self, case .review(let second) = other else { return false }
+        return first.revision === second.revision && first.address.utf8.elementsEqual(second.address.utf8)
+    }
+
     init(_ address: String, revision: Revision) {
         guard address.unicodeScalars.count <= 8192, hasScheme(address) else {
             self = .inactive(visible: LinkReview.visible(address))

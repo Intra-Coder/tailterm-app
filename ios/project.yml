@@ -36,6 +36,8 @@ packages:
     path: Packages/TransportBridge
   Shell:
     path: Packages/Shell
+  Preview:
+    path: Packages/Preview
   TerminalInput:
     path: Packages/TerminalInput
 targets:
@@ -97,6 +99,7 @@ targets:
       - package: TransportBridge
       - package: Shell
       - package: TerminalInput
+      - package: Preview
     scheme:
       testTargets: [TailtermTests, TailtermUITests]
   TailtermTests:
@@ -193,6 +196,12 @@ schemes:
             - PreferenceFailureUITests/testOptionsOfAMachineThatLeftSaveNothing
             - PreferenceFailureUITests/testRejectedOptionsKeepTheDraft
             - PreferenceFailureUITests/testSeedRepairConflictKeepsDraftOrOpensCurrentList
+            - PreviewUITests/testDocumentAndReadingPosition
+            - PreviewUITests/testFormattingAndCopy
+            - PreviewUITests/testImageProgressAndFailure
+            - PreviewUITests/testReviewShowsActualDestination
+            - PreviewUITests/testSpaceWarningIsShownOnce
+            - PreviewUITests/testTableAndLargestLetters
             - ProtectionInterruption/testReopenAtEachCommitBoundary
             - ProtectionUITests/testOtherStatesAndSizes
             - ProtectionUITests/testResetKeepsTheAddedMachines

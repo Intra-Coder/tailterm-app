@@ -1,4 +1,4 @@
-# Prévia de Markdown · Linux
+# Prévia de Markdown
 
 Uma instância de `MarkdownPreview` por editor e por visita autenticada à Máquina. A tela entrega o texto atual por valor em `edit` e observa `PreviewState`. O analisador síncrono também está disponível em `PreviewDocument.parse` para ensaios fora da linha principal. O documento é imutável para a tela. Nenhum caminho abre URL, lê arquivo remoto, escreve no clipboard ou registra conteúdo, nome, caminho ou endereço.
 
@@ -51,7 +51,16 @@ Falta de espaço é do aparelho, não da Máquina. O adaptador a informa como `.
 
 Uma queda comunicada depois de `reconnect` reaproveita o pedido em curso uma vez na conexão atual. Uma leitura cancelada ocupa sua vaga e seu caminho até retornar. Outros caminhos usam as vagas restantes. Uma cópia pronta continua disponível até fechar o documento, inclusive durante queda, reconexão e saída da prévia. Uma imagem pronta não é conferida de novo. Para ver uma versão nova, feche e reabra o arquivo. Identidade divergente apaga também as prontas, e a tela trata a leitura que falhar com `undecodable`. `readySurvivesDisconnect` prova a retenção da URL pela Prévia. A existência dos bytes no disco depende do adaptador.
 
-## Integração pendente
+## Integração da tela iOS
+
+- A composição cria um `PreviewSession(path:machineName:downloads:)` por arquivo e visita autenticada. O modelo conserva as cópias prontas ao alternar modos. A composição chama `reconnect()` quando a visita recupera a conexão e `close()` ao fechar o arquivo ou encerrar a visita. O retorno de `close()` indica falha na limpeza. Uma visita com identidade divergente encerra o modelo anterior.
+- `MarkdownPreviewScreen(session:text:position:onPosition:onEdit:openAddress:)` recebe o texto atual e a posição em UTF-16. `onPosition` devolve a posição de leitura, inclusive antes de `onEdit`. O Editor pode ajustar esse valor com as substituições antes de mostrar a prévia outra vez. A tela deixa a prévia ao desaparecer e mantém o documento anterior enquanto prepara o próximo. O Editor é responsável por conservar separadamente o cursor e o foco do teclado.
+- `openAddress` recebe somente o endereço exato que o pacote liberou após confirmação. A composição pede ao sistema para abrir esse endereço e informa se conseguiu. Na falha, a folha mantém o site, o endereço e as ações para cancelar ou tentar mais uma vez.
+- O índice de apresentação é montado fora da linha principal. Linhas de tabela, itens e linhas de código participam da rolagem vertical sob demanda com as âncoras do pacote. Acessibilidade usa cabeçalhos junto dos valores. Tabelas largas e código conservam a posição horizontal entre linhas. Links em parágrafos quebram entre grupos de texto quando o alvo de toque não cabe na linha.
+- O quadro de imagem reserva altura antes da leitura. A miniatura só é decodificada a partir da cópia local perto do quadro visível. A tela pede novamente na volta ao quadro, e `request(_:returningToViewport:)` libera uma tentativa para uma falha passageira de leitura. As recusas definitivas e a cópia inválida continuam seguindo a política abaixo. Um caminho retirado fica fora dos estados do documento até voltar a aparecer. Uma cópia pronta reaproveitável fica emprestada até o fechamento. O estado conserva a ocorrência de falta de espaço e a tela mostra o aviso uma vez por visita ao arquivo.
+- Em Debug no simulador, `-sample-preview` abre o pacote real com uma origem controlável. `PreviewUITests` exercita posição, estados do documento, formatação, cópia, revisão, andamento, repetição, falta de espaço e tabela nos dois aparelhos. As capturas ficam como anexos do XCTest. O esquema TailtermProva pula o exemplo. A prova de ponta a ponta depende da ligação com Editor, Sessão, Arquivos e Transfers.
+
+## Origem das imagens
 
 O protocolo `PreviewDownloads` recebe `RemotePath`, usa `Entry` e `FileError` de uma visita e devolve uma URL local emprestada. `stat` segue links simbólicos na mesma Máquina, como no Android, e informa os metadados do arquivo resolvido, inclusive tamanho e data de modificação. O resultado `Entry?` reserva `nil` para tipos especiais sem representação em `Entry.Kind` (FIFO, soquete ou dispositivo). Recusar sem leitura e sem repetir na edição. Um caminho ausente gera `.missing`. Distinguir `.permission`, `.missing`, `.ended` e `.failed`, inclusive quando a falha é passageira. O adaptador respeita a decisão de `accept` **antes de gravar cada bloco**, inclusive se o tamanho mudar. EOF confirmado é o único sucesso. Falta de espaço ao gravar vira `.noSpace`. O teto de 67.108.864 bytes não vale para o download principal. O adaptador interrompe leituras no cancelamento e remove parciais. `close` espera as tentativas terminarem antes de `clear()`. O retorno `true` de `clear()` significa falha na limpeza e ativa `cleanupWarning`. `false` significa sucesso.
 
@@ -73,7 +82,7 @@ O alvo [PreviewTransfers](../../ios/Packages/Transfers/Sources/PreviewTransfers)
 
 ## Origem e reprodução
 
-[MD4C](https://github.com/mity/md4c/tree/f9e5eb232b95b737373ae706648cb75bd259ed1a), MIT, apenas analisador e entidades. Incluir a licença nos avisos de terceiros do app na fatia da tela. [ORIGIN](../../ios/Packages/Preview/Sources/CMarkdown/ORIGIN) fixa o arquivo e cada fonte. Cada atualização da biblioteca exige reconferir o patch. O CI offline verifica o resultado e o original após reversão.
+[MD4C](https://github.com/mity/md4c/tree/f9e5eb232b95b737373ae706648cb75bd259ed1a), MIT, apenas analisador e entidades. A licença acompanha os recursos da tela em `MD4C-LICENSE.txt`. [ORIGIN](../../ios/Packages/Preview/Sources/CMarkdown/ORIGIN) fixa o arquivo e cada fonte. Cada atualização da biblioteca exige reconferir o patch. O CI offline verifica o resultado e o original após reversão.
 
 ```sh
 bash contracts/Preview/verify.sh
@@ -120,7 +129,7 @@ Medições da segunda rodada em Linux x86_64 com Swift 6.2.4, binário de testes
 
 Na terceira rodada, um endereço inativo com 1 MiB de U+0001 levou 0,98 s, contra 0,53 s com letras comuns, também em debug. Antes levava 5,4 s e era recusado por tempo. Não há teste de tempo para isso, porque o servidor é compartilhado.
 
-A suíte contém 50 testes. O script injeta 90 defeitos, incluindo as cinco mutações do primeiro parecer e as três proteções do parecer seguinte. O CI não roda este script. O script altera uma cópia temporária do MD4C para `referenceGap` e exercita publicação atrasada, cancelamento por edição, espera no fechamento e exclusão por caminho em `stalePublication`, `editCancelsRemovedPath`, `clearJoinsCancelledRead` e `otherPathsUseFreeSlots`. A origem fixada permanece intacta. Cada defeito reintroduzido fez falhar seu teste. Os tempos são por grupo. Não representam o aparelho. Para reproduzir, após `swift test`, rode `/usr/bin/time -v ios/Packages/Preview/.build/debug/PreviewPackageTests.xctest --testing-library swift-testing --filter fullMiB` e repita para `emptyAndHostile`. Para testar cada defeito em isolamento rode `python3 contracts/Preview/mutations.py`. Com `--scratch-path` personalizado, passe a mesma pasta como primeiro argumento do script.
+A suíte do pacote inclui `ViewportTests` para retorno ao quadro, exclusão de caminhos do documento, cancelamento da espera, falta de espaço e cópia de NULs adjacentes. O script injeta 90 defeitos, incluindo as cinco mutações do primeiro parecer e as três proteções do parecer seguinte. O CI não roda este script. O script altera uma cópia temporária do MD4C para `referenceGap` e exercita publicação atrasada, cancelamento por edição, espera no fechamento e exclusão por caminho em `stalePublication`, `editCancelsRemovedPath`, `clearJoinsCancelledRead` e `otherPathsUseFreeSlots`. A origem fixada permanece intacta. Cada defeito reintroduzido fez falhar seu teste. Os tempos são por grupo. Não representam o aparelho. Para reproduzir, após `swift test`, rode `/usr/bin/time -v ios/Packages/Preview/.build/debug/PreviewPackageTests.xctest --testing-library swift-testing --filter fullMiB` e repita para `emptyAndHostile`. Para testar cada defeito em isolamento rode `python3 contracts/Preview/mutations.py`. Com `--scratch-path` personalizado, passe a mesma pasta como primeiro argumento do script.
 
 ## Revisão da origem
 
