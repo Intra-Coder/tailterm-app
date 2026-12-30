@@ -42,6 +42,7 @@ struct TailtermApp: App {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
                 DeviceEvents.shared.changed(locking: true)
             }
+            .editorExampleRoute()
             .onReceive(NotificationCenter.default.publisher(for: .deviceStorageChanged)) { _ in
                 DeviceEvents.shared.changed()
             }

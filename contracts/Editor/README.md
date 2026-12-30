@@ -622,6 +622,49 @@ Outros pontos para acompanhamento.
 | P-127 | S5, H10 | `recoveryAndConsent`, `equalAndUndo`, `unknownThenTwoCopies`, `restoreWhileEditing`, `lossAndRecovery` cobrem recuperação, T35 e T39. | Matar o app e reabrir com aviso, testar falha temporária e definitiva e troca de geração no aparelho. |
 | P-128 | H5, H7, H8, H10 | `pendingAcrossAliases`, `damagedDestinationOnly`, `privateDiagnostics`, `recoveryAndConsent` cobrem inventário, descarte e privacidade. | Faixa em Arquivos sem editor aberto, Ajustes, verificação por Salvar, logs, restauração e miniaturas sem sentinelas. |
 
+## Tela iOS
+
+A composição de Arquivos cria um `EditorSession` para a abertura e passa o
+mesmo objeto ao `EditorScreen` quando muda de pilha para painel. `File`
+leva o nome exibido, a Máquina, os caminhos original e resolvido em bytes,
+o tamanho listado e a cena. `EditorVisit` recebe o leitor e Salvar da
+Sessão. O editor não estabelece conexão por conta própria. O retorno
+`Actions.closed` autoriza retirar a rota e entrega o aviso de saída
+quando houver. A composição encaminha também o gesto de voltar a
+`EditorSession.close()`.
+
+`EditorDrafts.open(on:)` usa a instalação de Proteção e o escritor
+compartilhado de `DeviceStorage`. A pasta do diário recebe proteção completa
+e exclusão do backup. O diário cifrado usa as chaves da instalação.
+Inatividade e segundo plano chamam `inactive()`. O app solicita tempo de
+execução para concluir a gravação no segundo plano e cobre o texto na
+miniatura. Uma interrupção abrupta continua sujeita ao intervalo de
+gravação do pacote.
+
+A sessão conserva uma única instância de `UITextView`, com a seleção e
+o histórico de desfazer. No iOS, o ator do Editor usa o executor principal
+para aceitar a alteração de texto no mesmo turno do teclado. A leitura,
+o envio e o disco continuam em seus adaptadores. A tela consulta instantâneos
+para atualizar a apresentação durante as operações. Cada toque de
+confirmação usa a `Question` exibida, inclusive quando a pessoa continua
+digitando. A saída oferece copiar todo o texto quando o inventário contém
+cópia ilegível ou a última conferência das cópias falhou.
+
+As ações opcionais encaminham a cena já aberta, outro caminho do mesmo
+arquivo, Ajustes e os detalhes da identidade. Salvar informa a espera pela
+reserva e o caminho da reserva recusada. O verificador recebe a referência
+de publicação e relata o resultado. O Editor consulta o diário e relê o
+arquivo após a ação de Salvar. Arquivos apresenta pendências com o editor
+fechado. Ajustes apresenta e descarta rascunhos ilegíveis com a confirmação
+de Drafts. A composição da Sessão apresenta aprovação e os detalhes da
+identidade.
+
+Em Debug, `-sample-editor` abre o mesmo Editor e o mesmo diário
+com uma Máquina de exemplo. Os testes de `EditorUITests` usam a origem
+controlada em iPhone e iPad. As capturas ficam anexadas aos resultados dos
+testes. A prova de matar e reabrir suspende o relógio periódico do exemplo
+para que a cópia dependa da gravação acionada pela inatividade da cena.
+
 ## Kotlin
 
 Referências em `core/src/test/kotlin/tech/intrador/tailterm/files`. Cada nome aparece na tabela de seu arquivo. Casos de publicação ficam com Salvar, conforme o [ADR 0002](../../docs/adr/0002-save-replaces-with-mv-on-the-same-connection.md).
