@@ -15,11 +15,11 @@ struct ListPresentation<Other: View>: View {
                     [weak window, id = item.id] _, answer in window?.answer(id, trust: answer == .trust)
                 }
                 ListQuestionContent(presentation: presentation)
-            case .approval(let address, _):
+            case .approval(let address, _, let name):
                 if let url = address.url {
-                    ApprovalPage(url: url) { _ in window.dismiss(item.id) }
+                    ApprovalPage(url: url, machine: name) { window.closeApproval(item.id, failed: $0) }
                 } else {
-                    Color.clear.onAppear { window.dismiss(item.id) }
+                    Color.clear.onAppear { window.closeApproval(item.id, failed: true) }
                 }
             case .other:
                 other(item.id)

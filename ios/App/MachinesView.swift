@@ -22,12 +22,31 @@ private extension Machine {
 @Observable @MainActor
 final class MachinesWindow {
     var services: MachineServices?
-    var state: MachineListState?
+    var state: MachineListState? {
+        didSet {
+            if state?.search?.id != oldValue?.search?.id || state?.waiting != oldValue?.waiting {
+                showFailed = false
+            }
+        }
+    }
+    var showFailed = false
+
+    func failedToShow(_ request: MachineListState) {
+        guard let state, state.search?.id == request.search?.id,
+              state.waiting == request.waiting, state.waiting != nil else { return }
+        showFailed = true
+        AccessibilityNotification.Announcement(ConnectionView.showFailed).post()
+    }
     var browser = MachineBrowser()
     var sheet: PreferencePage?
     var questions: ListAsker.Window?
 
     var canRefresh: Bool { services?.asker != nil || services?.sample == true }
+
+    var noAnswer: (title: String, offerAdd: Bool) {
+        canRefresh ? ("Nenhuma máquina de consulta respondeu.", false) :
+            ("A busca de máquinas ainda não está disponível nesta versão", true)
+    }
 
     func refresh() async {
         guard let services else { return }
@@ -403,7 +422,7 @@ struct MachinesView: View {
                 if reason == .seedsUnreadable && window.seedDamage {
                     action("Máquinas de consulta…") { window.sheet = .seeds }
                 }
-                if case .noAnswer = reason, window.services?.sample == false, canAdd {
+                if case .noAnswer = reason, window.noAnswer.offerAdd, canAdd {
                     Text("Você pode adicionar uma máquina pelo nome.")
                     action("Adicionar máquina") { window.sheet = .add }
                 }
@@ -528,9 +547,7 @@ struct MachinesView: View {
         case .trust(.unavailableNow): "Não foi possível ler as identidades salvas"
         case .trust(.corrupt): "Não foi possível verificar as identidades salvas"
         case .trust: "A lista não foi atualizada"
-        case .noAnswer:
-            window.services?.sample == true ? "Nenhuma máquina de consulta respondeu." :
-                "A busca de máquinas ainda não está disponível nesta versão"
+        case .noAnswer: window.noAnswer.title
         }
     }
 

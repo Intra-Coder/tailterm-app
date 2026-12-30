@@ -104,7 +104,7 @@ final class ListAsker {
     struct Presentation: Identifiable, Sendable {
         enum Content: Sendable {
             case question(SeedPrompt, AttemptID)
-            case approval(ApprovalURL, AttemptID)
+            case approval(ApprovalURL, AttemptID, String)
             case other
         }
         let id = UUID()
@@ -145,6 +145,14 @@ final class ListAsker {
         private var queue: [Entry] = []
         private var answers: [UUID: Answer] = [:]
         fileprivate weak var search: Search?
+
+        fileprivate(set) var failedApproval: String?
+
+        func closeApproval(_ id: UUID, failed: Bool) {
+            guard presentation?.id == id, case .approval(let address, _, _) = presentation?.content else { return }
+            failedApproval = failed ? address.text : nil
+            dismiss(id)
+        }
 
         func reopenApproval() { search?.reopenApproval() }
 
@@ -306,9 +314,11 @@ final class ListAsker {
 
         func reopenApproval() {
             guard let approval, let pending, pending.waitsForApproval,
+                  case .approval(let name, _) = pending.waiting,
                   let window, !window.closed,
                   approval.presentation.map(window.contains) != true else { return }
-            let id = window.enqueue(Presentation(content: .approval(approval.url, approval.attempt))) {
+            window.failedApproval = nil
+            let id = window.enqueue(Presentation(content: .approval(approval.url, approval.attempt, name))) {
                 pending.waitsForApproval
             }
             self.approval?.presentation = id
@@ -317,6 +327,7 @@ final class ListAsker {
         private func withdrawApproval() {
             let id = approval?.presentation
             approval = nil
+            window?.failedApproval = nil
             if let id { window?.dismiss(id) }
         }
 

@@ -76,6 +76,21 @@ private struct FileWindowResolver: AddressResolver {
 }
 
 @Suite struct FilesWindowsTests {
+    @MainActor @Test func noAnswerUsesTheSearchCapabilityWithoutSampleFlags() {
+        var services = FileWorkspace().services
+        let window = MachinesWindow()
+        window.services = services
+        #expect(!window.canRefresh)
+        #expect(window.noAnswer.offerAdd)
+        #expect(window.noAnswer.title == "A busca de máquinas ainda não está disponível nesta versão")
+        services.asker = ListAsker(trust: services.trust)
+        window.services = services
+        #expect(!services.sample)
+        #expect(window.canRefresh)
+        #expect(!window.noAnswer.offerAdd)
+        #expect(window.noAnswer.title == "Nenhuma máquina de consulta respondeu.")
+    }
+
     @MainActor @Test func aTurnThatCoversTheTerminalKeepsItsQuestion() async throws {
         let app = FileWorkspace()
         let machine = try await app.machine("birch")

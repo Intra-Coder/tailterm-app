@@ -121,7 +121,9 @@ O esquema `Tailterm` arquiva Release. A consulta e o login
 continuam desligados em Release.
 
 Na parte 1 de cada simulador, o CI exige um Mac descartável hospedado pelo GitHub
-e reserva até nove minutos para verificar a rede antes do build. O simulador resolve
+e reserva até 19 minutos para verificar a rede antes do build. São até 180 segundos
+para resolver o nome e conectar no simulador. A reserva inclui a criação,
+a inicialização e a limpeza do simulador. O simulador resolve
 a primeira Seed padrão pelo `/etc/hosts` com `getaddrinfo` e abre uma conexão TCP
 em 100.64.0.1:22. Se a verificação falhar, o build para.
 

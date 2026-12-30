@@ -128,6 +128,24 @@ final class ConnectionUITests: XCTestCase {
     }
 
     @MainActor
+    func testFailedListApprovalShowsItsAddressUntilCancellation() {
+        launch(flags: ["-sample-query", "-sample-approvals", "-sample-page-fails"])
+        expectSheet("Confirmar a identidade de acorn")
+        XCTAssertTrue(app.buttons["seed-refuse"].firstMatch.isHittable)
+        expectAvailable("seed-trust")
+        tap("seed-trust")
+        let address = app.descendants(matching: .any)["search-approval-address"].firstMatch
+        XCTAssertTrue(address.waitForExistence(timeout: 12))
+        let expected = "https://login.tailscale.com/a/1234abcd"
+        XCTAssertTrue(address.label == expected || address.value as? String == expected)
+        XCTAssertTrue(app.staticTexts["Não foi possível abrir a página"].exists)
+        XCTAssertTrue(app.staticTexts["Abra este endereço em outro aparelho:"].exists)
+        XCTAssertEqual(app.buttons["search-approval-open"].firstMatch.label, "Tentar abrir")
+        tap("search-approval-cancel")
+        XCTAssertTrue(address.waitForNonExistence(timeout: 8))
+    }
+
+    @MainActor
     func testSettingsDismissalPresentsTheQueuedQuestion() {
         launch(flags: ["-sample-query", "-sample-held-query"])
         tap("settings")
@@ -474,6 +492,151 @@ final class ConnectionUITests: XCTestCase {
     }
 
     @MainActor
+    private func startListApproval(theme: String = "light", flags: [String] = []) {
+        launch(theme: theme, flags: ["-sample-query", "-sample-approvals"] + flags)
+        expectSheet("Confirmar a identidade de acorn")
+        let key = app.descendants(matching: .any)["fingerprint"].firstMatch
+        XCTAssertTrue(key.waitForExistence(timeout: 8))
+        XCTAssertFalse((key.value as? String ?? "").isEmpty)
+        if flags.contains("-large-sample") { revealSeedTrust().tap() }
+        else { tap("seed-trust") }
+        XCTAssertTrue(app.staticTexts["approval-search"].firstMatch.waitForExistence(timeout: 12))
+        let heading = app.staticTexts["approval-heading"].firstMatch
+        XCTAssertEqual(heading.label, "acorn pede sua aprovação")
+        XCTAssertLessThan(heading.frame.maxY, app.buttons["approval-page-close"].firstMatch.frame.midY)
+        if !pad { XCTAssertEqual(app.sheets.count, 0) }
+    }
+
+    @MainActor
+    private func attachApproval(_ name: String) {
+        let item = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        item.name = "TTExample-connection-approval-" + name
+        item.lifetime = .keepAlways
+        add(item)
+    }
+
+    @MainActor
+    func testListApprovalBesideAnOpenSessionOrInPhoneSizes() async throws {
+        let search = app.staticTexts["approval-search"].firstMatch
+        let open = app.buttons["search-approval-open"].firstMatch
+        let cancel = app.buttons["search-approval-cancel"].firstMatch
+        let title = app.staticTexts["search-approval-title"].firstMatch
+        var standardHeight: CGFloat = 0
+        for variant in (pad ? ["ipad-sidebar"] : ["iphone-light", "iphone-dark", "iphone-AX5"]) {
+            let large = variant == "iphone-AX5"
+            startListApproval(theme: variant == "iphone-dark" ? "dark" : "light",
+                              flags: large ? ["-large-sample"] : [])
+            try TestSignal.send("list-grant")
+            XCTAssertTrue(search.waitForNonExistence(timeout: 10))
+            XCTAssertTrue(app.buttons["row-birch"].firstMatch.waitForExistence(timeout: 12))
+            if pad {
+                XCUIDevice.shared.orientation = .landscapeLeft
+                let window = app.windows.firstMatch
+                let deadline = ContinuousClock.now + .seconds(8)
+                while window.frame.width < window.frame.height && ContinuousClock.now < deadline {
+                    await Task.yield()
+                }
+                XCTAssertGreaterThan(window.frame.width, window.frame.height)
+                tap("row-birch")
+                XCTAssertTrue(app.staticTexts["approval-session"].firstMatch.waitForExistence(timeout: 12))
+                try TestSignal.send("grant")
+                expectTerminal()
+            }
+            TestSignal.post("query-again", on: events)
+            XCTAssertTrue(search.waitForExistence(timeout: 12))
+            tap("approval-page-close")
+            expectAvailable("search-approval-open")
+            expectAvailable("search-approval-cancel")
+            XCTAssertEqual(title.label, "acorn pede sua aprovação")
+            XCTAssertEqual(open.label, "Abrir página de aprovação")
+            XCTAssertLessThanOrEqual(title.frame.maxY, open.frame.minY)
+            XCTAssertLessThanOrEqual(open.frame.maxY, cancel.frame.minY)
+            XCTAssertTrue(app.windows.firstMatch.frame.contains(cancel.frame))
+            if pad {
+                XCTAssertTrue(terminal.isHittable)
+                XCTAssertLessThanOrEqual(open.frame.maxX, terminal.frame.minX)
+            } else if large {
+                XCTAssertGreaterThan(title.frame.height, standardHeight)
+            } else {
+                standardHeight = title.frame.height
+            }
+            attachApproval(variant)
+            cancel.tap()
+            XCTAssertTrue(open.waitForNonExistence(timeout: 8))
+            if pad { disconnect() }
+        }
+    }
+
+    @MainActor
+    func testConcurrentApprovalsOnPhoneOrActivationAcrossWindowsOnPad() throws {
+        if pad { try checkOtherWindowShowsFailureThenBringsTheApprovalForward() }
+        else { try checkPhoneOpensSessionWhileSearchStillWaitsForApproval() }
+    }
+
+    @MainActor
+    private func checkOtherWindowShowsFailureThenBringsTheApprovalForward() throws {
+        startListApproval(flags: ["-sample-windows", "-sample-fail-first-activation"])
+        TestSignal.post("open-window", on: events)
+        let show = app.buttons["search-show-window"].firstMatch
+        XCTAssertTrue(show.waitForExistence(timeout: 20))
+        expectAvailable("search-show-window")
+        XCTAssertEqual(show.label, "Responder na outra janela")
+        XCTAssertEqual(app.staticTexts["search-approval-title"].firstMatch.label, "acorn pede sua aprovação")
+        attachApproval("ipad-two-windows")
+        show.tap()
+        let failure = app.staticTexts["search-show-failed"].firstMatch
+        XCTAssertTrue(failure.waitForExistence(timeout: 8))
+        XCTAssertEqual(failure.label, "Não foi possível mostrar a outra janela.")
+        show.tap()
+        expectAvailable("approval-page-close")
+        tap("approval-page-close")
+        expectAvailable("search-approval-cancel")
+        tap("search-approval-cancel")
+        XCTAssertTrue(failure.waitForNonExistence(timeout: 8))
+    }
+
+    @MainActor
+    private func checkPhoneOpensSessionWhileSearchStillWaitsForApproval() throws {
+        startListApproval()
+        try TestSignal.send("list-grant")
+        let row = app.buttons["row-birch"].firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 12))
+        let search = app.staticTexts["approval-search"].firstMatch
+        XCTAssertTrue(search.waitForNonExistence(timeout: 8))
+        TestSignal.post("query-again", on: events)
+        XCTAssertTrue(search.waitForExistence(timeout: 12))
+        tap("approval-page-close")
+        expectAvailable("search-approval-open")
+        expectAvailable("row-birch")
+        row.tap()
+        let pending = app.staticTexts["search-waiting"].firstMatch
+        XCTAssertTrue(pending.waitForExistence(timeout: 12))
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+        app.activate()
+        XCTAssertTrue(pending.waitForExistence(timeout: 10))
+        XCTAssertTrue(app.staticTexts["approval-session"].firstMatch.exists)
+        XCTAssertEqual(app.staticTexts["approval-heading"].firstMatch.label, "birch pede sua aprovação")
+        XCTAssertFalse(search.exists)
+        XCTAssertEqual(app.buttons.matching(identifier: "approval-page-close").count, 1)
+        tap("approval-page-close")
+        expect("birch pede sua aprovação")
+        let cancel = app.buttons["connection-cancel"].firstMatch
+        expectAvailable("connection-cancel")
+        let bounds = app.windows.firstMatch.frame
+        XCTAssertEqual(cancel.frame.minX - bounds.minX, 16, accuracy: 2)
+        XCTAssertEqual(bounds.maxX - cancel.frame.maxX, 16, accuracy: 2)
+        tap("connection-cancel")
+        expectAvailable("search-approval-open")
+        tap("search-approval-open")
+        XCTAssertTrue(search.waitForExistence(timeout: 10))
+        try TestSignal.send("list-grant")
+        XCTAssertTrue(search.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(row.waitForExistence(timeout: 8))
+        XCTAssertFalse(terminal.exists)
+    }
+
+    @MainActor
     func testSessionAndSearchApprovalsSurviveBackgroundAndCancelIndependently() async throws {
         let session = app.staticTexts["approval-session"].firstMatch
         let search = app.staticTexts["approval-search"].firstMatch
@@ -532,6 +695,7 @@ final class ConnectionUITests: XCTestCase {
             close.firstMatch.tap()
             XCTAssertTrue(reopen.waitForExistence(timeout: 8))
             expect("birch pede sua aprovação")
+            XCTAssertEqual(app.staticTexts["search-approval-title"].firstMatch.label, "acorn pede sua aprovação")
             XCTAssertEqual(reopen.label, "Abrir página de aprovação")
             XCTAssertLessThanOrEqual(reopen.frame.maxX, app.collectionViews.firstMatch.frame.maxX)
             for action in ["connection-cancel", "search-approval-cancel", "search-approval-open"] {

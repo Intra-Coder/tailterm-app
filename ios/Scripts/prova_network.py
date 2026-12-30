@@ -148,7 +148,7 @@ def compile_lookup(source, binary):
 
 
 def lookup(simulator, binary):
-    result = subprocess.run(["xcrun", "simctl", "spawn", simulator, binary], timeout=90)
+    result = subprocess.run(["xcrun", "simctl", "spawn", simulator, binary], timeout=180)
     if result.returncode:
         reasons = {
             1: "getaddrinfo failed or returned no addresses",
