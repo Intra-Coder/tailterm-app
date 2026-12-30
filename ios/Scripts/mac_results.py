@@ -40,6 +40,8 @@ SUPPORT = {"ios/AppTests/MachineFixture.swift", "ios/AppTests/ScriptedTerminal.s
            "ios/UITests/RenderedContrast.swift", "ios/UITests/TestSignal.swift"}
 GALLERIES = {"ConnectionGalleryTests", "FilesGalleryTests", "ListGalleryTests", "SessionGalleryTests"}
 MEDIA = (UI - {"ProtectionInterruption"}) | GALLERIES
+# Prova runs separately on a fresh simulator, with the full app and no cached passes.
+PROVA = {"ios/AppTests/Prova/ProvaUITests.swift": APP}
 
 
 def source(name):
@@ -70,7 +72,7 @@ def methods(files):
 
 def recognized(files):
     tests = {p for p in files if p.startswith(("ios/UITests/", "ios/AppTests/"))}
-    if tests != SUPPORT | {source(n) for n in MODULES if n != "publishedVectors"}:
+    if tests != SUPPORT | PROVA.keys() | {source(n) for n in MODULES if n != "publishedVectors"}:
         return False
     if set(methods(files)) != set(MODULES):
         return False

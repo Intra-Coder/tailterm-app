@@ -4,6 +4,7 @@ cd "$(dirname "$0")"
 # A mark that the doubles no longer carry would find nothing in Release.
 grep -qx 'public enum TailtermAccessDoubles {}' ../Packages/Access/Sources/AccessTesting/FakeFiles.swift
 python3 -B ../../contracts/App/estados.py --check
+python3 -B test_prova.py
 diff -u <(printf '%s\n' regular inlineTest annotated) <(
     awk -f directory-tests.awk <<'KT'
     @Test
@@ -203,6 +204,9 @@ done
 cd "$sandbox/ios/Scripts"
 for script in test-ci.sh test-code.sh; do printf '#!/bin/bash\nexit 0\n' > "$script"; done
 printf '#!/bin/bash\necho "$1" >> "$TAILTERM_WORK_ROOT/terminal"\nif [[ $scenario == terminal-iPhone ]]; then exit 65; fi\n' > terminal.sh
+# Prova's own checks run separately from the Debug server and cache scenarios here.
+printf 'prova() { return 0; }\n' > prova.sh
+printf 'raise SystemExit(0)\n' > prova.py
 cat > transport.sh <<'SH'
 #!/bin/bash
 [[ $2 == test ]] || exit 0

@@ -16,10 +16,17 @@ fi
 selection=$(cat "$output/ui-classes")
 env -u FAMILY -u MAC_SCOPE "$ios/Scripts/test-ci.sh"
 python3 "$ios/Scripts/simulator-owner.py" list
-if [[ ! -e $output/release && ! -e $output/debug && ! -d $output/first && ! -d $output/rest ]]; then exit 0; fi
+families=(iPhone iPad)
+case ${2:-} in
+    iPhone|iPad) families=("$2") ;;
+    "") ;;
+    *) exit 2 ;;
+esac
 generate
 if [[ -e $output/release ]]; then
     "$ios/Scripts/transport.sh" "$work" product
+    python3 -B "$ios/Scripts/prova.py" slice \
+        "$ios/Packages/TransportBridge/build/Transport.xcframework/Info.plist" product arm64
     "${build[@]}" -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build
     "$ios/Scripts/test-code.sh" "$work/DerivedData/Build/Products/Release-iphoneos/Tailterm.app" absent
 
@@ -36,8 +43,16 @@ for marker in [b"TrustMemory", b"InMemoryTrustStorage", b"SimulatorProbe", b"Dis
         sys.exit("Unexpected test storage in Release")
 print("Release contains the device Keychain service and no test storage")
 PYTHON
+    for marker in TailtermProva "Tailterm Prova" tech.intrador.tailterm.prova ProvaUITests; do
+        if grep -rqaF -- "$marker" "${release%/*}"; then
+            echo "Unexpected Prova name in Release: $marker" >&2
+            exit 1
+        fi
+    done
     touch "$output/release-ok"
 fi
+source "$ios/Scripts/prova.sh"
+prova "${families[@]}"
 if [[ -n ${MAC_RESULTS:-} && ! -d $output/first && ! -d $output/rest ]]; then
     [[ -e $output/debug ]] || exit 0
     "$ios/Scripts/transport.sh" "$work" test
@@ -56,13 +71,7 @@ broke() {
 }
 clean() { python3 "$ios/Scripts/simulator-owner.py" clean "$work"; }
 
-families=(iPhone iPad)
 shared_clips=(connect files files-retry session)
-case ${2:-} in
-    iPhone|iPad) families=("$2") ;;
-    "") ;;
-    *) exit 2 ;;
-esac
 for family in "${families[@]}"; do
     if [[ -n ${MAC_RESULTS:-} ]]; then
         [[ -e $output/first/arguments-$family || -e $output/rest/arguments-$family ]] || continue

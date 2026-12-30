@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build ios/Transport for Swift on this Mac, with everything downloaded inside WORK.
 #   transport.sh WORK product   framework for a device, as the app ships it
+#   transport.sh WORK simulator framework for the simulator, with the production transport
 #   transport.sh WORK test      framework for the simulator, with the way to the test server, and
 #                               the server itself in WORK/testserver
 # The result replaces ios/Packages/TransportBridge/build/Transport.xcframework, ignored by Git.
@@ -39,6 +40,7 @@ mkdir -p "$(dirname "$output")"
 rm -rf "$output"
 case $kind in
     product) options=(-target=ios/arm64) ;;
+    simulator) options=(-target="iossimulator/$arch") ;;
     test)
         options=(-target="iossimulator/$arch" -tags=tailtermtest)
         go build -trimpath -o "$work/testserver" ./testserver ;;
@@ -47,4 +49,4 @@ esac
 # Generated modules have no go.sum: Go checks them against sum.golang.org.
 gomobile bind "${options[@]}" -trimpath -iosversion=26.0 -o "$output" .
 header=$(find "$output" -name Transport.objc.h)
-if [[ $kind == product ]]; then diff -u "$ios/../contracts/Transport/Transport.objc.h" "$header"; fi
+if [[ $kind != test ]]; then diff -u "$ios/../contracts/Transport/Transport.objc.h" "$header"; fi
