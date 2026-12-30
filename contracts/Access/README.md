@@ -123,6 +123,9 @@ endereços e segue os eventos. Os tipos gerados se chamam `Transport…`, por is
 | Prazo do login no transporte | `unreachable` | `approvalExpired` |
 | Queda, com texto desconhecido ou sem texto | `dropped` | `dropped` |
 
+Um `Target` sem usuário de login termina em `missingLoginUser` antes de o nome ser resolvido,
+seja qual for a finalidade: nada é discado.
+
 No Android, qualquer texto depois da Aprovação conta como recusa. Aqui não: é uma diferença pedida
 nesta fatia.
 

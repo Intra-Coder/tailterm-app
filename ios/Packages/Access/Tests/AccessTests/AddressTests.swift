@@ -18,6 +18,23 @@ import Testing
         #expect(world.transport.connections.allSatisfy { $0.loginUsers.isEmpty })
     }
 
+    @Test func withoutALoginUserNothingIsLookedUpOrDialled() async {
+        let world = World()
+        for machine in [World.desk, MachineID("100.64.0.9")!] {
+            for purpose in [LoginPurpose.session, .files] {
+                await #expect(throws: AccessError.missingLoginUser) {
+                    _ = try await world.access.connect(Target(machine: machine, loginUser: "", mark: try? world.storage.registrations.mark(of: machine)),
+                                                       purpose: purpose, ui: TestUI())
+                }
+            }
+        }
+        await #expect(throws: AccessError.missingLoginUser) {
+            _ = try await world.access.status(Seed(name: World.seed.name, loginUser: ""), retry: false, ui: TestUI())
+        }
+        #expect(world.resolver.calls == [])
+        #expect(world.transport.connections.isEmpty)
+    }
+
     @Test func anAddressIsNotLookedUp() async {
         let world = World()
         #expect(await world.cause(MachineID("100.64.0.9")!) == nil)

@@ -130,6 +130,7 @@ detalhes de identidade previstos no contrato de Acesso.
 | `outsideTailnet` | Não | Conferir o endereço da Máquina |
 | `vpnOff` | Sim | Abrir Tailscale e voltar |
 | `unreachable` | Sim | Conferir nome, rede e Máquina |
+| `missingLoginUser` | Não | Informar o usuário de login nas opções da Máquina. Nada foi resolvido nem discado |
 | `policyDenied`, `loginRefused`, `unknownLoginUser` | Não | Conferir respectivamente a política, o acesso SSH e o usuário |
 | `approvalDenied` ou `approvalExpired` | Sim | Explicar separadamente a recusa ou a expiração. Novo login só por toque |
 | `forwardingDenied` | Não | A Máquina não permitiu o encaminhamento pelo SSH. Conferir permissão e oferecer mudar a porta, pois a restrição pode ser só dela |

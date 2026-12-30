@@ -393,6 +393,16 @@ final class ListAskerTests: XCTestCase {
         try await until { app.login.replies == [false, false, true] && app.storage.record.load() != nil }
     }
 
+    /// Saving takes the notice and its button away. VoiceOver is sent to the title of the list.
+    @MainActor
+    func testSavingTheSeedsSendsTheFocusToTheTitle() {
+        let window = MachinesWindow()
+        window.configureSeeds()
+        window.seedsSaved()
+        window.land()
+        XCTAssertEqual(window.focus, MachinesWindow.title)
+    }
+
     func testApprovalCanReopenAndClosingItsWindowEndsOnlyThatSearch() async throws {
         let app = App(), first = app.window(), second = app.window()
         app.login.usesApproval = true

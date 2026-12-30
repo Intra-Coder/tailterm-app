@@ -174,6 +174,8 @@ public final class SSHAccess: Access {
 
     private func login(_ target: Target, _ purpose: LoginPurpose, _ opening: TrustAttempt, _ attempt: LoginAttempt)
         async throws(AccessError) -> AuthenticatedLink {
+        // Before the name is looked up: without a user there is no login to make, for any purpose.
+        guard !target.loginUser.isEmpty else { throw .missingLoginUser }
         attempt.progress(.reaching)
         if purpose.approvalWait == nil { attempt.limit(.seconds(30)) }
         // A Seed typed by its short name was tied to its full one by its key. In another tailnet the

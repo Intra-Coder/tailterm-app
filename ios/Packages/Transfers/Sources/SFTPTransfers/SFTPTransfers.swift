@@ -53,7 +53,7 @@ public struct SFTPTransfers: Sendable, CustomReflectable {
         case .dropped: .dropped
         case .sftpUnavailable: .sftpUnavailable
         case .trust, .unanswered, .identityRequired, .loginRefused, .policyDenied,
-             .unknownLoginUser, .channelRefused, .channelEnded, .wrongPurpose: .refused
+             .unknownLoginUser, .missingLoginUser, .channelRefused, .channelEnded, .wrongPurpose: .refused
         }
     }
 

@@ -11,12 +11,17 @@ final class ConnectionTests: XCTestCase {
             .failed(error, machine: "aurora", wasOpen: wasOpen, approving: approving, asking: asking, terminal: true)
         }
         let general = "Não foi possível conectar a aurora"
-        for error in [AccessError.vpnOff, .unreachable, .outsideTailnet, .loginRefused, .policyDenied, .unknownLoginUser, .dropped] {
+        for error in [AccessError.vpnOff, .unreachable, .outsideTailnet, .loginRefused, .policyDenied, .unknownLoginUser, .missingLoginUser, .dropped] {
             XCTAssertEqual(ending(error).title, general)
             XCTAssertNotNil(ending(error).text)
         }
         XCTAssertEqual(ending(.unknownLoginUser).second, .options)
         XCTAssertEqual(ending(.loginRefused).second, .back)
+        // No user was saved for the Machine: Options asks for it, and the network is not blamed.
+        for open in [false, true] {
+            XCTAssertEqual(ending(.missingLoginUser, wasOpen: open), ConnectionEnding(
+                title: general, text: "Informe o usuário de login nas opções da máquina.", second: .options))
+        }
         XCTAssertEqual(ending(.dropped, wasOpen: true).title, "A conexão com aurora caiu")
         XCTAssertEqual(ending(.dropped, wasOpen: true).retry, "Reconectar")
         XCTAssertEqual(ending(.dropped, approving: true).title, "A conexão caiu durante a aprovação")

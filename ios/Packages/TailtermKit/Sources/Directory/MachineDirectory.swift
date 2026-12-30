@@ -3,6 +3,11 @@ import Foundation
 public struct Seed: Sendable {
     public let name: String
     public let loginUser: String
+
+    public init(name: String, loginUser: String) {
+        self.name = name
+        self.loginUser = loginUser
+    }
 }
 
 public struct Machine: Sendable, Equatable {

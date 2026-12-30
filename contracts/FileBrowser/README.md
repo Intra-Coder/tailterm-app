@@ -35,7 +35,7 @@ Este PR não tem tela. A composição usa os valores de `BrowserState`, inclusiv
 | --- | --- |
 | `unreachable`, `outsideTailnet`, `vpnOff` ou falha de transporte antes de concluir o SSH | `.unreachable` |
 | `dropped` depois da entrega ou durante a Aprovação | `.dropped` |
-| `loginRefused`, `policyDenied`, `unknownLoginUser` | `.refused` |
+| `loginRefused`, `policyDenied`, `unknownLoginUser`, `missingLoginUser` | `.refused` |
 | `declined` (HostKeyDeclined) ou `cancelled` (ClosedByOwner) | `.cancelled` |
 | `hostKeyMismatch` ou divergência na verificação de confiança | `.identityMismatch` |
 | `sftpUnavailable`, `channelRefused` ou `channelEnded` ao abrir o SFTP, sem canais. Sem repetição | `.sftpUnavailable` |

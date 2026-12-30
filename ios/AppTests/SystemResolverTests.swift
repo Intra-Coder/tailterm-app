@@ -308,7 +308,7 @@ final class SystemResolverTests: XCTestCase {
         let reach = await MachineServices.reach(composition, trust: trust, resolver: resolver, dialer: dialer)
         let access = try XCTUnwrap(reach.access as? SSHAccess)
         let stores = MachineStores(trust: trust, recent: Memory<[MachineID]>(),
-                                   options: Memory<[MachineID: MachineOptions]>(), seeds: Memory<[String]>())
+                                   options: Memory<[MachineID: MachineOptions]>(), seeds: SettingsMemory())
         let window = Window()
         let list = MachineList(stores: stores, clock: Date.init, window: { window }, query: access.listQuery())
         await list.refresh()
@@ -321,7 +321,11 @@ final class SystemResolverTests: XCTestCase {
         seeds.add()
         seeds.loginUser = "demo"
         try await list.save(seeds)
-        await list.refresh()
+        let saved = try await list.editSeeds()
+        XCTAssertEqual(saved.loginUser, "demo")
+        // The save starts the search, which waits for a window before it asks. A refresh made
+        // meanwhile returns at once: only the search of the save is there to wait for.
+        await list.finishSearching()
         XCTAssertEqual(Set(resolver.names.withLock { $0 }), ["birch"])
         XCTAssertGreaterThan(dialer.calls.withLock { $0 }, 0)
     }
@@ -428,6 +432,17 @@ final class SystemResolverTests: XCTestCase {
         private let value = Mutex<Value?>(nil)
         func load() -> Value? { value.withLock { $0 } }
         func save(_ newValue: Value) { value.withLock { $0 = newValue } }
+    }
+
+    /// Keeps the user with the names, like the store of the product.
+    private final class SettingsMemory: SeedSettingsStore {
+        private let value = Mutex<SeedSettings?>(nil)
+        func loadSettings() -> SeedSettings? { value.withLock { $0 } }
+        func save(_ settings: SeedSettings) { value.withLock { $0 = settings } }
+        func load() -> [String]? { loadSettings()?.names }
+        func save(_ names: [String]) {
+            value.withLock { $0 = SeedSettings(names: names, loginUser: $0?.loginUser) }
+        }
     }
 
     private struct Window: AccessUI {

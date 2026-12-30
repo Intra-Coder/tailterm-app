@@ -64,6 +64,8 @@ public enum AccessError: Error, Equatable {
     /// Remote screen only. The owner confirms the identity outside the visit.
     case identityRequired(IdentityGap)
     case loginRefused, policyDenied, unknownLoginUser
+    /// Nobody said which user to log in as. The name was not looked up and nothing was dialled.
+    case missingLoginUser
     case approvalDenied, approvalExpired
     case dropped, cancelled
     case channelRefused, sftpUnavailable
@@ -119,6 +121,7 @@ extension AccessError: CustomStringConvertible, CustomDebugStringConvertible, Cu
         case .loginRefused: "loginRefused"
         case .policyDenied: "policyDenied"
         case .unknownLoginUser: "unknownLoginUser"
+        case .missingLoginUser: "missingLoginUser"
         case .approvalDenied: "approvalDenied"
         case .approvalExpired: "approvalExpired"
         case .dropped: "dropped"

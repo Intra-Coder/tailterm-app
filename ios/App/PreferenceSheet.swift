@@ -118,6 +118,7 @@ private struct PreferenceEditor: View {
     @FocusState private var field: Bool
     @FocusState private var loginField: Bool
     @State private var invalidLogin: String?
+    @State private var loginAttempt = 0
     @AccessibilityFocusState private var onHomonyms: Bool
     @AccessibilityFocusState private var warned: Bool
     @State private var alerts = Alerts()
@@ -186,6 +187,16 @@ private struct PreferenceEditor: View {
                 }
                 .onChange(of: validationAttempt) {
                     reader.scrollTo("validation", anchor: .bottom)
+                }
+                .task(id: loginAttempt) {
+                    guard loginAttempt > 0 else { return }
+                    // The field is below the list, and its row may not exist yet. It can only
+                    // take the focus once the scroll has made it.
+                    loginField = false
+                    reader.scrollTo("login-field", anchor: .center)
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard !Task.isCancelled else { return }
+                    loginField = true
                 }
                 .task(id: adding.failures) {
                     guard adding.failure != nil else { return }
@@ -573,7 +584,8 @@ private struct PreferenceEditor: View {
 
     @ViewBuilder private func seedsForm(_ draft: Binding<SeedDraft>) -> some View {
         Section {
-            Text(EditingText.seedField).font(.headline)
+            // The field says the same to VoiceOver.
+            Text(EditingText.seedField).font(.headline).accessibilityHidden(true)
             TextField(EditingText.seedExample, text: draft.input)
                 .accessibilityLabel(EditingText.seedField)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -618,13 +630,14 @@ private struct PreferenceEditor: View {
 
     private func seedLogin(_ draft: Binding<SeedDraft>) -> some View {
         Section {
-            Text(EditingText.seedLogin).font(.headline)
+            Text(EditingText.seedLogin).font(.headline).accessibilityHidden(true)
             TextField("Usuário", text: draft.loginUser)
                 .accessibilityLabel(EditingText.seedLogin)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .accessibilityIdentifier("seed-login").focused($loginField)
                 .submitLabel(.done).onSubmit { loginField = false }
                 .onChange(of: draft.wrappedValue.loginUser) { invalidLogin = nil }
+                .id("login-field")
             if let invalidLogin { validation(invalidLogin, id: "seed-login-error") }
         } footer: {
             Text("Também vale para as máquinas sem usuário próprio.")
@@ -686,8 +699,7 @@ private struct PreferenceEditor: View {
 
     private func showInvalidLogin(_ reason: String) {
         invalidLogin = reason
-        loginField = true
-        validationAttempt += 1
+        loginAttempt += 1
         AccessibilityNotification.Announcement(reason).post()
     }
 

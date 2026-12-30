@@ -102,7 +102,9 @@ Máquina também reportada pela Seed continua aparecendo apenas com os dados del
   o usuário. Uma Máquina sem usuário abre Opções com o foco no campo e, ao salvar, segue para
   a Sessão ou os Arquivos pedidos. Com as opções ilegíveis, a conta compartilhada não é usada.
   O arquivo das Seeds continua sendo a lista de nomes até um usuário ou essas contas antigas
-  precisarem ser guardados.
+  precisarem ser guardados. Voltar a uma versão anterior do app depois disso tem custo: ela
+  trata o arquivo como danificado, e confirmar a substituição nela sobrescreve a lista e perde
+  o usuário compartilhado.
 - A tela exibe a faixa `manualReadFailed` mesmo durante a busca, independentemente
   da fase e junto das linhas disponíveis. A próxima publicação após a recuperação
   retira a faixa. Se a Seed respondeu sem linhas, a falha das manuais mantém

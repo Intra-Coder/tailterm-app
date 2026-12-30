@@ -294,7 +294,6 @@ public actor MachineList {
         let saved = try? stores.readSeeds()
         let seeds = saved.map { savedSeeds ?? $0.names }
         let names = seeds ?? []
-        let loginUser = saved?.login.seedUser ?? ""
         let initial = deferred?.initial ?? (owner == nil ? nil : stopped?.next) ?? names.first
         let id = deferred?.id ?? UUID()
         let origin: SearchContext.Origin = owner == nil ? .automatic : .touch
@@ -334,13 +333,16 @@ public actor MachineList {
             context = search
             tracking.state.withLock { $0.wait = nil }
             publish()
-            let lookup = SeedLookup(query: query, context: search, window: selected, progress: tracking)
+            let lookup = SeedLookup(query: query, context: search, window: selected, progress: tracking,
+                                    loginUser: { [weak self] in await self?.seedUser() })
             let directory = MachineDirectory(clock: clock, query: lookup.ask)
-            let result = try? await directory.discover(seeds: Array(names.drop(while: { $0 != initial })), loginUser: loginUser)
+            // The account is not fixed here: it is read as each Seed is asked.
+            let result = try? await directory.discover(seeds: Array(names.drop(while: { $0 != initial })), loginUser: "")
             let vpnOff = await lookup.vpnOff
             let issues = await lookup.seedIssues
             let stop = await lookup.stop
             let failureDetail = await lookup.failure
+            let unreadable = await lookup.unreadable
             if result?.refreshed == true { await beforeCache() }
             // A cancellation during a write retains its generation until the store returns.
             guard progress === tracking else { return }
@@ -396,7 +398,7 @@ public actor MachineList {
                 recoverCacheIfNeeded()
                 let tried = result?.seedsTried ?? []
                 let failure: MachineListState.Failure
-                if seeds == nil { failure = .seedsUnreadable }
+                if seeds == nil || unreadable { failure = .seedsUnreadable }
                 else if seeds?.isEmpty == true { failure = .noSeeds }
                 else if stopped?.reason == .confirmedWithoutList { failure = .trust(.cancelled) }
                 else if vpnOff { failure = .vpnOff(tried) }
@@ -410,6 +412,15 @@ public actor MachineList {
         request = task
         return task
     }
+
+    /// The account for a query that has not gone out. A search may wait for a window, or for the Seed
+    /// before, while another one is saved. nil when it cannot be read, and then nobody is asked.
+    private func seedUser() -> String? { (try? stores.readSeeds())?.login.seedUser }
+
+    #if DEBUG
+    /// Waits for the search under way, without starting one.
+    func finishSearching() async { await request?.value }
+    #endif
 
     /// The window refuses these names. One whose write did not finish may be repeated, by any window.
     public func isListed(_ name: String) -> Bool {
@@ -595,8 +606,13 @@ private actor SeedLookup {
     let window: (any SearchWindow)?
     let progress: SearchProgress
     private(set) var failure: SearchStop?
+    /// The saved account could not be read when a Seed was about to be asked.
+    private(set) var unreadable = false
+    private let loginUser: @Sendable () async -> String?
 
-    init(query: @escaping MachineList.Query, context: SearchContext, window: (any SearchWindow)?, progress: SearchProgress) {
+    init(query: @escaping MachineList.Query, context: SearchContext, window: (any SearchWindow)?, progress: SearchProgress,
+         loginUser: @escaping @Sendable () async -> String?) {
+        self.loginUser = loginUser
         self.query = query
         self.context = context
         self.window = window
@@ -605,6 +621,11 @@ private actor SeedLookup {
 
     func ask(_ seed: Seed) async throws -> String? {
         try Task.checkCancellation()
+        guard let user = await loginUser() else {
+            unreadable = true
+            throw CancellationError()
+        }
+        let seed = Seed(name: seed.name, loginUser: user)
         try progress.state.withLock { state in
             guard !state.cancelled else { throw CancellationError() }
             state.current = seed.name

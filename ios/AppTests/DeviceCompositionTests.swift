@@ -420,11 +420,16 @@ struct DeviceCompositionTests {
         let before = try open()
         let file = Data(#"["acorn","pine"]"#.utf8)
         try before.composition.files.write(file, to: .seeds)
+        try await before.list.addManual("birch")
+        var own = try await before.list.editOptions(for: try #require(MachineID("birch")))
+        own.loginUser = "operator"
+        own.autoTmux = true
+        try await before.list.save(own)
         let updated = try open()
         var draft = try await updated.list.editSeeds()
         #expect(draft.names == ["acorn", "pine"] && draft.loginUser.isEmpty && !draft.isDirty)
-        try await updated.list.addManual("birch")
-        #expect(await updated.list.state.machines.map(\.loginUser) == ["alex"])
+        try await updated.list.addManual("elm")
+        #expect(await updated.list.state.machines.map(\.loginUser) == ["operator", "alex"])
         draft.move(from: 0, to: 1)
         try await updated.list.save(draft)
         #expect(try updated.composition.files.read(.seeds) == Data(#"["pine","acorn"]"#.utf8))
@@ -435,6 +440,10 @@ struct DeviceCompositionTests {
         let again = try open()
         let saved = try await again.list.editSeeds()
         #expect(saved.names == ["pine", "acorn"] && saved.loginUser == "demo")
+        // What was chosen for one Machine wins over the shared user, before and after it.
+        let machines = await again.list.state.machines
+        #expect(machines.map(\.loginUser) == ["operator", "demo"])
+        #expect(machines.map(\.autoTmux) == [true, false])
     }
 
     @Test func keepingIdentitiesDoesNotTurnOnTheLogin() async throws {

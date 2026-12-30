@@ -76,6 +76,8 @@ private func machine(_ name: String, in list: MachineList) async throws -> Machi
     try #require(await list.state.machines.first { $0.name == name })
 }
 
+private struct Window: SearchWindow { let scene = UUID() }
+
 struct SeedSettingsTests {
     @Test(arguments: [nil, SeedSettings(names: [])])
     func noSavedListOrAnEmptyOneAsksNobody(saved: SeedSettings?) async throws {
@@ -96,8 +98,30 @@ struct SeedSettingsTests {
         #expect(device.requests.isEmpty)
         device.asked.reply.withLock { $0 = macAnswer }
         try await save(["acorn", "pine"], user: "tester", in: list)
-        await list.refresh()
-        #expect(device.requests.first == "tester asks acorn")
+        // Only the save asks: nothing else starts a search here.
+        await list.finishSearching()
+        #expect(device.requests == ["tester asks acorn"])
+    }
+
+    /// The search waits for a window on the screen while another user is saved.
+    @Test func aDeferredQueryGoesOutWithTheUserSavedLast() async throws {
+        let device = try await Device(SeedSettings(names: ["acorn"], loginUser: "tester"))
+        let (arrivals, arrival) = AsyncStream<any SearchWindow>.makeStream()
+        let list = MachineList(stores: device.storage, clock: { Date(timeIntervalSince1970: 0) }, window: {
+            var iterator = arrivals.makeAsyncIterator()
+            return await iterator.next()!
+        }, query: { [asked = device.asked] request in
+            asked.requests.withLock { $0.append("\(request.loginUser) asks \(request.name)") }
+            return nil
+        })
+        let states = await list.states()
+        #expect(await list.state.waiting == .deferred)
+        try await save(["acorn"], user: "operator", in: list)
+        #expect(device.requests.isEmpty)
+        arrival.yield(Window())
+        await list.finishSearching()
+        #expect(device.requests == ["operator asks acorn"])
+        _ = states
     }
 
     @Test func nothingSavedGivesNoAccount() async throws {
@@ -128,8 +152,8 @@ struct SeedSettingsTests {
         #expect(await user("cedar", in: list) == "tester")
         try await list.addManual("elm")
         #expect(await user("elm", in: list) == "tester")
-        await list.refresh()
-        #expect(Set(device.requests).isSubset(of: ["tester asks acorn", "tester asks pine"]))
+        await list.finishSearching()
+        #expect(device.requests == ["tester asks acorn", "tester asks pine"])
     }
 
     @Test func aReconnectResolvesTheLatestAccount() async throws {

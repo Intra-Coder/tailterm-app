@@ -14,7 +14,7 @@ extension AccessError {
         case .approvalDenied: .approvalDenied
         case .unreachable, .vpnOff, .outsideTailnet: .unreachable
         case .cancelled, .declined, .unanswered, .trustWithdrawn, .trust(.declined), .trust(.cancelled): .cancelled
-        case .loginRefused, .policyDenied, .unknownLoginUser, .trust, .identityRequired, .wrongPurpose: .refused
+        case .loginRefused, .policyDenied, .unknownLoginUser, .missingLoginUser, .trust, .identityRequired, .wrongPurpose: .refused
         case .identityReplaced, .dropped: .dropped
         }
     }

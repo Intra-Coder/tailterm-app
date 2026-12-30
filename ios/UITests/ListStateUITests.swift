@@ -262,6 +262,18 @@ extension ListStateUITests {
         XCTAssertEqual(configure.label, "Configurar máquinas de consulta", line: line)
     }
 
+    /// At the largest size the rows start below the screen.
+    @MainActor
+    private func expectRow(_ name: String, in app: XCUIApplication, line: UInt = #line) {
+        let row = app.buttons["row-" + name].firstMatch
+        var found = row.waitForExistence(timeout: 8)
+        for _ in 0..<6 where !found {
+            app.collectionViews.firstMatch.swipeUp()
+            found = row.waitForExistence(timeout: 2)
+        }
+        XCTAssertTrue(found, "No row of \(name)", line: line)
+    }
+
     private var looks: [(prefix: String, theme: String, flags: [String])] {
         [("light-", "light", []), ("dark-", "dark", []), ("large-", "light", ["-large-sample"])]
     }
@@ -289,11 +301,23 @@ extension ListStateUITests {
             XCTAssertTrue(name.waitForExistence(timeout: 5))
             XCTAssertEqual(name.label, "Nome na tailnet")
             XCTAssertEqual(name.placeholderValue, "Ex.: servidor")
-            XCTAssertTrue(app.staticTexts["Nome na tailnet"].firstMatch.exists)
+            // The label above the field is for the eyes: VoiceOver reads it from the field alone.
+            XCTAssertFalse(app.staticTexts["Nome na tailnet"].firstMatch.exists)
             keep(look.prefix + "form", of: app)
             // Typed without touching the field.
             app.typeText("farol")
             XCTAssertEqual(name.value as? String, "farol")
+            // Saving without a user takes the person to the field that is missing, however far it is.
+            app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'save'")).firstMatch.tap()
+            let user = app.textFields["seed-login"].firstMatch
+            XCTAssertTrue(user.waitForExistence(timeout: 5), "No field for the user")
+            expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: user)
+            waitForExpectations(timeout: 5)
+            XCTAssertTrue(user.isHittable)
+            XCTAssertLessThanOrEqual(user.frame.maxY, app.keyboards.firstMatch.frame.minY)
+            XCTAssertEqual(user.label, "Usuário de login das máquinas de consulta")
+            XCTAssertFalse(app.staticTexts["Usuário de login das máquinas de consulta"].firstMatch.exists)
+            keep(look.prefix + "missing-user", of: app)
             touch("leave", in: app)
             touch("Descartar", in: app)
             XCTAssertTrue(name.waitForNonExistence(timeout: 5))
@@ -316,6 +340,7 @@ extension ListStateUITests {
             start(app, theme: look.theme, ["-sample-unconfigured"] + look.flags)
             expectNotice(in: app)
             keep(look.prefix + "manual", of: app)
+            expectRow("alfa", in: app)
         }
 
         start(app, ["-reset-sample"])
@@ -329,6 +354,8 @@ extension ListStateUITests {
             start(app, theme: look.theme, look.flags)
             expectNotice(in: app)
             keep(look.prefix + "cached", of: app)
+            expectRow("barco", in: app)
+            start(app, theme: look.theme, look.flags)
             if UIDevice.current.userInterfaceIdiom == .pad {
                 device.orientation = .landscapeLeft
                 expectNotice(in: app)

@@ -73,6 +73,10 @@ struct ConnectionEnding: Equatable {
             var ending = failed("O usuário de login não existe na máquina. Confira o nome ou crie a conta na máquina.")
             ending.second = .options
             return ending
+        case .missingLoginUser:
+            var ending = failed("Informe o usuário de login nas opções da máquina.")
+            ending.second = .options
+            return ending
         case .channelRefused where terminal: return notOpened("A máquina recusou abrir o terminal.")
         case .channelEnded where terminal:
             // The connection was still up, so nothing here may blame the network.

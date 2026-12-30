@@ -126,8 +126,8 @@ final class MachinesWindow {
         sheet = .configure
     }
 
-    /// The notice is gone after that, and there is no button to go back to.
-    func seedsSaved() { if landing == Self.configure { landing = nil } }
+    /// The button may be gone after that. The title of the list is there with rows or without.
+    func seedsSaved() { if landing == Self.configure { landing = Self.title } }
 
     func askLogin(_ machine: Machine, for destination: LoginRequest.Destination) {
         loginRequest = LoginRequest(machine: machine, destination: destination)
@@ -332,7 +332,9 @@ struct MachinesView: View {
                 protection
                 if let added {
                     band {
-                        Text(added.title).font(.headline).accessibilityAddTraits(.isHeader)
+                        titleAnchor(Text(added.title).font(.headline).accessibilityAddTraits(.isHeader),
+                                    window.state?.phase == .ready && window.state?.machines.isEmpty == true
+                                    && window.state?.nameless == 0)
                         Text(added.text)
                         switch added.action {
                         case .retry: retryStorage
@@ -452,7 +454,7 @@ struct MachinesView: View {
     @ViewBuilder
     private func sections(_ groups: MachineBrowser.Groups) -> some View {
         switch groups.phase {
-        case .loading: loading
+        case .loading: titleAnchor(loading, groups.total == 0)
         case .empty:
             outsideSection
             ContentUnavailableView("Nenhuma máquina ainda", systemImage: "desktopcomputer",
@@ -471,7 +473,7 @@ struct MachinesView: View {
             noSeeds(alone: groups.total == 0)
         case .failed(let reason, let cache):
             band {
-                Text(failure(reason)).font(.headline)
+                titleAnchor(Text(failure(reason)).font(.headline), groups.total == 0)
                 if reason == .seedsUnreadable {
                     Text(groups.total > 0 ? "Nada foi apagado. A lista anterior continua aqui." : "Nada foi apagado.")
                 } else if cache && groups.total > 0 { Text("A lista anterior continua aqui.") }
@@ -509,30 +511,47 @@ struct MachinesView: View {
             rows(groups.unavailable)
         }
         if let note = MachineText.nameless(groups.nameless) {
-            Text(note).font(.subheadline).foregroundStyle(palette.color(.onSurfaceVariant))
+            titleAnchor(Text(note).font(.subheadline).foregroundStyle(palette.color(.onSurfaceVariant))
                 .fixedSize(horizontal: false, vertical: true)
                 .listRowBackground(Color("Surface"))
-                .accessibilityIdentifier("nameless")
+                .accessibilityIdentifier("nameless"), groups.total == 0 && groups.phase == .ready)
         }
     }
 
+    /// Without rows there is no title of the list, and what is said in its place takes the focus that
+    /// was meant for it.
+    @ViewBuilder private func titleAnchor<Content: View>(_ content: Content, _ standsIn: Bool) -> some View {
+        if standsIn { content.accessibilityFocused($focused, equals: MachinesWindow.title).id(MachinesWindow.title) }
+        else { content }
+    }
+
     /// Filled while it is the only thing to do, tonal beside the Machines already on this device.
-    private func noSeeds(alone: Bool) -> some View {
-        band {
-            Text(failure(.noSeeds)).font(.headline).accessibilityAddTraits(.isHeader)
-            let button = Button { window.configureSeeds() } label: {
-                Text("Configurar").font(.body.weight(.medium)).frame(minHeight: 32)
-                    .foregroundStyle(palette.color(alone ? .onPrimary : .primary))
+    /// Alone, it is the empty state of the app.
+    @ViewBuilder private func noSeeds(alone: Bool) -> some View {
+        let heading = Text(failure(.noSeeds)).font(.headline).accessibilityAddTraits(.isHeader)
+        let button = Button { window.configureSeeds() } label: {
+            Text("Configurar").font(.body.weight(.medium)).frame(minHeight: 32)
+                .foregroundStyle(palette.color(alone ? .onPrimary : .primary))
+        }
+        let configure = Group {
+            if alone { button.buttonStyle(.borderedProminent) }
+            else { button.buttonStyle(.bordered) }
+        }
+        .accessibilityLabel("Configurar máquinas de consulta")
+        .accessibilityInputLabels(["Configurar"])
+        .accessibilityIdentifier("configure-seeds")
+        .accessibilityFocused($focused, equals: MachinesWindow.configure)
+        .id(MachinesWindow.configure)
+        if alone {
+            ContentUnavailableView {
+                Label { titleAnchor(heading, true) } icon: { Image(systemName: "desktopcomputer") }
+            } actions: { configure }
+            .listRowBackground(Color("Surface"))
+        } else {
+            band {
+                heading
+                configure
             }
-            Group {
-                if alone { button.buttonStyle(.borderedProminent) }
-                else { button.buttonStyle(.bordered) }
-            }
-            .accessibilityLabel("Configurar máquinas de consulta")
-            .accessibilityInputLabels(["Configurar"])
-            .accessibilityIdentifier("configure-seeds")
-            .accessibilityFocused($focused, equals: MachinesWindow.configure)
-            .id(MachinesWindow.configure)
         }
     }
 
