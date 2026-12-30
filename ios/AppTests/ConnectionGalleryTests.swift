@@ -24,13 +24,10 @@ final class ConnectionGalleryTests: XCTestCase {
         ("expired", .failed(.approvalExpired, machine: "aurora")),
         ("approval-dropped", .failed(.dropped, machine: "aurora", approving: true)),
         ("question-dropped", .failed(.dropped, machine: "aurora", asking: .session)),
-        ("question-dropped-elsewhere", .failed(.dropped, machine: "aurora", asking: .elsewhere)),
         ("seed-question-dropped", .failed(.dropped, machine: "aurora", asking: .firstSeed)),
         ("dropped", .failed(.dropped, machine: "aurora", wasOpen: true)),
         ("removed", .failed(.machineRemoved, machine: "aurora", wasOpen: true)),
         ("replaced", .failed(.identityReplaced, machine: "aurora", wasOpen: true)),
-        ("removed-before", .failed(.machineRemoved, machine: "aurora")),
-        ("replaced-before", .failed(.identityReplaced, machine: "aurora")),
         ("closed", .disconnected("aurora")),
         ("missing", .missing(Machine(manual: "aurora"))),
         ("choose-short", .choose(Machine(manual: "aurora"))),
@@ -57,23 +54,10 @@ final class ConnectionGalleryTests: XCTestCase {
             try await draw("\(theme)-page-failed", style, page(ConnectionWindow(example: machine, phase: .connecting, pageFailed: address)))
             try await draw("\(theme)-question", style, IdentityQuestionSheet(
                 question: .init(machine: "aurora", key: key), trust: {}, refuse: {}))
-            // Another key: any fingerprint will do for the eye.
-            let saved = HostKey(algorithm: key.algorithm, fingerprint: "SHA256:" + String(key.fingerprint.dropFirst(7).reversed()))
             for open in [false, true] {
                 try await draw("\(theme)-mismatch-\(open ? "open" : "login")", style, IdentityMismatchSheet(
                     mismatch: .init(machine: machine, key: open ? nil : key, wasOpen: open),
                     example: .init(), close: {}))
-            }
-            // Each orientation, with the two fingerprints.
-            let cases: [(String, RemovalText.SeedStanding, Bool, Bool)] = [
-                ("listed", .notOne, true, false), ("manual", .notOne, false, true),
-                ("seed", .oneOfMany, true, false), ("only-seed", .only, true, false),
-            ]
-            for (name, seed, reported, canRemove) in cases {
-                let facts = IdentityMismatchSheet.Facts(
-                    saved: [saved], reinstalled: RemovalText.reinstalled(seed: seed, reported: reported, canRemove: canRemove))
-                try await draw("\(theme)-mismatch-\(name)", style, IdentityMismatchSheet(
-                    mismatch: .init(machine: machine, key: key, wasOpen: false), example: facts, close: {}))
             }
         }
         for (theme, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
@@ -95,10 +79,40 @@ final class ConnectionGalleryTests: XCTestCase {
             .environment(\.dynamicTypeSize, .accessibility5))
         try await draw("large-choose", .light, page(machine, .ended(.failed(.chooseMachine, machine: "aurora.exemplo.ts.net")))
             .environment(\.dynamicTypeSize, .accessibility5))
+        try await draw("large-elsewhere", .light, page(ConnectionWindow(example: machine, phase: .connecting, elsewhere: true))
+            .environment(\.dynamicTypeSize, .accessibility5))
+    }
+
+    /// The contact sheets of CI have a closed list of names. These are attachments of the test only.
+    func testDropsAndChangedIdentitiesOutsideTheSheets() async throws {
+        let machine = Machine(manual: "aurora")
+        let key = try XCTUnwrap(HostKeyBlob(openSSH: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f")).display
+        // Another key: any fingerprint will do for the eye.
+        let saved = HostKey(algorithm: key.algorithm, fingerprint: "SHA256:" + String(key.fingerprint.dropFirst(7).reversed()))
+        let cases = [
+            (name: "listed", seed: RemovalText.SeedStanding.notOne, reported: true, canRemove: false),
+            (name: "manual", seed: .notOne, reported: false, canRemove: true),
+            (name: "seed", seed: .oneOfMany, reported: true, canRemove: false),
+            (name: "only-seed", seed: .only, reported: true, canRemove: false),
+        ]
+        for (theme, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
+            try await draw("\(theme)-question-dropped-elsewhere", style,
+                           page(machine, .ended(.failed(.dropped, machine: "aurora", asking: .elsewhere))))
+            try await draw("\(theme)-removed-before", style,
+                           page(machine, .ended(.failed(.machineRemoved, machine: "aurora"))))
+            try await draw("\(theme)-replaced-before", style,
+                           page(machine, .ended(.failed(.identityReplaced, machine: "aurora"))))
+            // Each orientation, with the two fingerprints.
+            for each in cases {
+                let facts = IdentityMismatchSheet.Facts(
+                    saved: [saved],
+                    reinstalled: RemovalText.reinstalled(seed: each.seed, reported: each.reported, canRemove: each.canRemove))
+                try await draw("\(theme)-mismatch-\(each.name)", style, IdentityMismatchSheet(
+                    mismatch: .init(machine: machine, key: key, wasOpen: false), example: facts, close: {}))
+            }
+        }
         try await draw("large-approval-dropped", .light,
                        page(machine, .ended(.failed(.dropped, machine: "aurora", approving: true)))
-            .environment(\.dynamicTypeSize, .accessibility5))
-        try await draw("large-elsewhere", .light, page(ConnectionWindow(example: machine, phase: .connecting, elsewhere: true))
             .environment(\.dynamicTypeSize, .accessibility5))
     }
 
