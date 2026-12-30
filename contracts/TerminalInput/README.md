@@ -155,15 +155,6 @@ coordinates. **Real** `realSelectionReflow`, `realSelectionEviction`, `realClear
 - **P3-C, clearing history.** If a single output event clears history (`ESC[3J`) and
   adds enough lines to mask the drop in the live row number, the viewport can stay
   above the end. Use the **Ir para o fim** button (`toEnd()`) to return to live output.
-- **P-175, Responses (D1).** Unlike Android, the delegate drops emulator replies to DA, DSR,
-  CPR and DECRQM, including `ESC[c`, `ESC[5n`, `ESC[6n` and `ESC[?2004$p`.
-  Responses needs typed Shell operations under the original Lease with no public raw input.
-  `ReadOnlyDelegate.send` in [SwiftTermScreen](../../ios/Packages/TerminalInput/Sources/TerminalInput/SwiftTermScreen.swift)
-  is the only place where they arrive, and so the only one to connect. Keep clipboard reads denied.
-  What the owner may notice, from the documentation of the programs and not tried with them: vim does not learn
-  the version of the terminal nor its background, so it may choose colours for the wrong background and an older mouse
-  mode; tmux does not detect features beyond what `xterm-256color` declares, such as truecolor, unless its configuration
-  names them; a program that waits for an answer waits until its own limit.
 - **P-060, Tabs (P2-8).** A new TerminalInput currently loses history. Android retains it.
   Reconnection needs a tab-owned emulator and reading state that can accept a new attempt
   while rejecting late events, questions and input from the old attempt.
@@ -175,12 +166,35 @@ coordinates. **Real** `realSelectionReflow`, `realSelectionEviction`, `realClear
   are not exposed to VoiceOver yet.
   Benchmark copying 10,000 × 120 cells in release on device. The review measured 2.6 seconds
   on the main actor in a Linux debug build.
-- **Gestures.** Add selection autoscroll past visible edges and keep keyboard selection focus
-  visible. `scrollsLocally` says whether the next scroll stays here, and only then does the view coast,
+- **Gestures.** Keep keyboard selection focus visible. `scrollsLocally` says whether the next scroll stays here, and only then does the view coast,
   so deceleration cannot send arrows or wheel events. The first horizontal move still cancels local dragging too.
 - **Mutation coverage.** The offline script checks a named test issue, not each assertion's
   exact reason. Its font mutation covers a fractional step. Other bounds are direct assertions.
   The review script requires an expectation failure for each named regression.
+
+## Terminal surface
+
+`TerminalSurface` takes the current `LiveSession`, the owning `SceneID`, the size
+of the font and the space covered by banners. The Session supplies its Machine
+name, input and actions. The optional `openFiles` callback supplies the Files
+action in the secondary-click menu. The surface neither looks up a Machine nor
+opens a connection. In Debug on a simulator, `-sample-terminal` supplies a
+scripted PTY to the same Session, Shell and emulator.
+
+The surface uses `select(_:around:)` to expand the selection's existing ends
+through words or lines, or to choose the visible rows or the full history.
+Dragging a handle adjusts its end by cells. An edge drag calls
+`extendSelection(to:scrolling:)`, which scrolls only local history and keeps the
+original end anchored. The plain selection text comes from `selectedText()`.
+Copy writes that text to the clipboard. Share passes that text to the system
+share sheet and keeps the selection on dismissal. Physical arrows, Enter and
+Esc are consumed locally while a selection is active.
+
+A typed inquiry is answered before later keyboard turns. The writer holds at
+most eight replies across TerminalInput and Shell, plus the single transport
+write already acquired. Excess inquiries never reserve a turn. A discarded
+turn uses the same Writer rule as other input. Replies neither change the
+reading position nor update the clipboard.
 
 ## Coverage by requirement
 
@@ -199,7 +213,8 @@ Device means iPhone and iPad, including the hardware keyboard and trackpad.
 | P-073 | B1, B2, B5, F4 | `specialKeyBytes`, `physicalAndOneShotModifiers`, `composedTextOnce`, `cancelOnlyTheMarkedText`, `noReplayOnTransfer`, `virtualReturn`, `emptyComposition`, `committedScalars` | Device ABNT/US, dictation, focus and system shortcuts |
 | P-074 | B1 | `classicControls`, `physicalAndOneShotModifiers` | Device Ctrl-Space and Option |
 | P-075 | F3, F4 | `readingAndAnnouncement`, `SpokenTests`, **real** `realOutputIsSpoken` | Device VoiceOver output, cursor and full keyboard journey |
-| P-077 | C1, C4, F4 | `selectionAndScreenCopy`, `copiedRows`, `moveFinishedSelection`, `eachHandleMovesItsOwnEnd`, `handlesCanBeTouched`, **real** `realSelectionReflow`, `realSelectionEviction`, `realClearSelection`, `realSelectionAfterTruncation` | Long selection slice: autoscroll, whole lines and Share. Device Shift-drag |
+| P-077 | C1, C4, F4 | `selectionAndScreenCopy`, `copiedRows`, `moveFinishedSelection`, `eachHandleMovesItsOwnEnd`, `handlesCanBeTouched`, **real** `realSelectionReflow`, `realSelectionEviction`, `realClearSelection`, `realSelectionAfterTruncation` | Mac edge drag, menu and Share. Device Shift-drag |
+| P-175 | D1 | `realTerminalReplies`, `realPrivateModes`, `aReplyStormLeavesRoomForTyping`, `repliesCannotOutliveTheirLease`, `rawEmulatorAnswersNeverEnterTheWriter` | Mac: `testProgramReceivesReplies` with the Debug PTY. Integrated server and two windows on device |
 | P-078 | C1 | `copiedRows`, **real** `realWraps`, `realWideGapReflow` | Mac rendered wide cells and split output |
 | P-079 | C4 | `selectionAndScreenCopy`, `readOnlyAfterRevocation` | Mac empty/active/copied notices and pasteboard |
 | P-080 | B2, B6 | `pastePaths`, `multilineAndLossOfFocus`, `noReplayOnTransfer`, `pasteEndsSelection` | Device permission, first textual item, drop and ⌘V |

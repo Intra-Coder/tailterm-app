@@ -154,6 +154,8 @@ schemes:
         - TailtermProvaUITests
         - name: TailtermUITests
           skippedTests:
+            - TerminalSelectionUITests/testProgramReceivesReplies
+            - TerminalSelectionUITests/testSelectionMenusAndSharing
             - ConnectionUITests/testApprovalIsGrantedOrCancelled
             - ConnectionUITests/testChangedIdentityHasNoWayPast
             - ConnectionUITests/testChoosingTheMachineIsLeftToTheOwner

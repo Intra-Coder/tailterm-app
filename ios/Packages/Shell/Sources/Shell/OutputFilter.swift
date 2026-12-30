@@ -41,12 +41,21 @@ struct OutputFilter {
     private var remaining = 0
     private var insideScalar = false
     private var output: [UInt8] = []
-    private var events: [SessionEvent] = []
+    private var events: [FilteredOutput] = []
+    private var lease: Lease?
+    private var commandLease: Lease?
+    /// A legacy title can use byte 9C as £. Prefer BEL or ESC backslash for titles on the terminal.
+    var titleUsesSevenBitST = false
 
     var retained: Int { held.count + partial.count }
 
     /// Whatever is still incomplete when the Session ends is dropped with the filter.
     mutating func accept(_ bytes: [UInt8]) -> [SessionEvent] {
+        deliveries(bytes, lease: nil).map(\.event)
+    }
+
+    mutating func deliveries(_ bytes: [UInt8], lease: Lease?) -> [FilteredOutput] {
+        self.lease = lease
         for byte in bytes {
             insideScalar = remaining > 0 && Self.isContinuation(byte)
             remaining = insideScalar ? remaining - 1 : Self.length(byte) - 1
@@ -56,11 +65,11 @@ struct OutputFilter {
     }
 
     private mutating func flush() {
-        if !output.isEmpty { events.append(.output(output)) }
+        if !output.isEmpty { events.append(FilteredOutput(.output(output))) }
         output = []
     }
 
-    private mutating func drain() -> [SessionEvent] {
+    private mutating func drain() -> [FilteredOutput] {
         flush()
         defer { events = [] }
         return events
@@ -151,7 +160,13 @@ struct OutputFilter {
             // A program status keeps the control, and so nothing after it is special.
             if isStrict { owed = 0; return }
         }
-        afterControl = true
+        // TAB inside a title is payload after which C1 bytes still belong to the title.
+        if byte != 9 || !isTitle || !titleUsesSevenBitST { afterControl = true }
+    }
+
+    private var isTitle: Bool {
+        guard state == .osc, let separator = held.prefix(10).firstIndex(of: 59), let number = Self.number(held[2..<separator]) else { return false }
+        return (0...2).contains(number)
     }
 
     private mutating func string(_ byte: UInt8) {
@@ -163,7 +178,7 @@ struct OutputFilter {
         } else if owed > 0 && Self.isContinuation(byte) {
             owed -= 1
             hold(byte)
-        } else if byte == 0x9c && state == .osc {
+        } else if byte == 0x9c && state == .osc && !(titleUsesSevenBitST && isTitle) {
             complete([27, 92])
         } else {
             // Any other C1 is payload here, which makes the command invalid.
@@ -224,6 +239,7 @@ struct OutputFilter {
         partial = []
         state = next
         held = bytes
+        commandLease = lease
     }
 
     private mutating func close() {
@@ -234,6 +250,7 @@ struct OutputFilter {
         altered = false
         afterControl = false
         owed = 0
+        commandLease = nil
     }
 
     private mutating func hold(_ byte: UInt8) {
@@ -254,7 +271,7 @@ struct OutputFilter {
             guard let number = Self.number(body[..<end]) else { return }
             if number == 52 && !altered, let text = Self.copy(body[end...].dropFirst()) {
                 flush()
-                events.append(.copy(text))
+                events.append(FilteredOutput(.copy(text)))
             }
             // The emulator refuses a program status with a control inside, so do not mend it.
             guard number != 7501 || !altered else { return }
@@ -266,7 +283,13 @@ struct OutputFilter {
         case .escape, .escapeIntermediate, .csiEntry, .csiParameter, .csiIntermediate: break
         default: return
         }
-        output += held + terminator
+        if state == .csiEntry || state == .csiParameter || state == .csiIntermediate,
+           !altered, let query = TerminalQuery(held) {
+            flush()
+            events.append(FilteredOutput(.output(held), query: .query(query, lease: commandLease)))
+        } else {
+            output += held + terminator
+        }
     }
 
     private static func copy(_ payload: ArraySlice<UInt8>) -> String? {
@@ -298,5 +321,15 @@ struct OutputFilter {
         case 0xf0...0xf4: 4
         default: 1
         }
+    }
+}
+
+struct FilteredOutput {
+    let event: SessionEvent
+    let query: TerminalDelivery?
+
+    init(_ event: SessionEvent, query: TerminalDelivery? = nil) {
+        self.event = event
+        self.query = query
     }
 }

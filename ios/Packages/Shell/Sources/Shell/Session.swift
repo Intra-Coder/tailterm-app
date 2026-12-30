@@ -48,6 +48,12 @@ public enum InputError: Error {
 
 public struct KeyStroke: Sendable {
     let bytes: [UInt8]
+    let reply: TerminalReply?
+
+    init(bytes: [UInt8], reply: TerminalReply? = nil) {
+        self.bytes = bytes
+        self.reply = reply
+    }
     public static let enter = KeyStroke(bytes: [13])
     public static let escape = KeyStroke(bytes: [27])
     public static let tab = KeyStroke(bytes: [9])
@@ -91,12 +97,19 @@ public protocol Session: Sendable {
     /// the Session goes on and its output stays for the next reader. After all
     /// output comes `.ended`, again on every later call, so stop reading there.
     func next() async -> SessionEvent?
+    func nextTerminalDelivery() async -> TerminalDelivery?
     func write(_ key: KeyStroke, lease: Lease) async throws(InputError)
     func resize(_ size: Grid, lease: Lease) async throws(InputError)
     func preparePaste(_ text: String, lease: Lease) async throws(InputError) -> PasteDecision
     func decide(_ request: PasteRequest, allow: Bool, lease: Lease) async throws(InputError) -> SafePaste?
     func paste(_ value: SafePaste, lease: Lease) async throws(InputError)
     func close() async
+}
+
+public extension Session {
+    func nextTerminalDelivery() async -> TerminalDelivery? {
+        await next().map(TerminalDelivery.event)
+    }
 }
 
 enum PTYOutput: Sendable { case stdout([UInt8]), stderr([UInt8]) }

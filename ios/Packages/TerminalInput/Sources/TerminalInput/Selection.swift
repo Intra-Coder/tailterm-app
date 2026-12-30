@@ -87,9 +87,18 @@ extension TerminalInput {
 
     /// The finger, the pointer or a handle moved. The other end stays in its text, whatever the Machine
     /// sent meanwhile. Nothing if that text is gone.
-    public func extendSelection(to cell: Cell) {
-        guard let current = selection else { return }
+    public func extendSelection(to cell: Cell, scrolling rows: Int = 0) {
+        guard let current = selection, current.mode != .all, current.mode != .visible else { return }
+        if rows != 0 { scrollLocally(rows) }
         select(current.mode, anchor: current.anchor, focus: absolute(cell))
+    }
+
+    public func select(_ mode: SelectionMode, around cell: Cell) {
+        if let current = selection, current.mode != .all, current.mode != .visible {
+            select(mode, anchor: current.anchor, focus: current.focus)
+        } else {
+            select(mode, at: cell)
+        }
     }
 
     private func select(_ mode: SelectionMode, anchor: Cell, focus: Cell) {

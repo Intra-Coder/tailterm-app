@@ -59,7 +59,7 @@ actor TerminalSession: Session {
     private var size: Grid?
     private var writing = false
     private var filter = OutputFilter()
-    private var events = Queue<SessionEvent>()
+    private var events = Queue<FilteredOutput>()
     private var reader: Waiter?
     var hasReader: Bool { reader?.fired == false }
     private var unread = 0
@@ -77,9 +77,10 @@ actor TerminalSession: Session {
     private let copies: CopyWatch
     private var copyNumber = 0
 
-    init(id: SessionID = SessionID(), copies: CopyWatch = CopyWatch()) {
+    init(id: SessionID = SessionID(), copies: CopyWatch = CopyWatch(), titleUsesSevenBitST: Bool = false) {
         self.id = id
         self.copies = copies
+        filter.titleUsesSevenBitST = titleUsesSevenBitST
     }
 
     func move(to scene: SceneID) -> Lease {
@@ -201,25 +202,32 @@ actor TerminalSession: Session {
         switch output {
         case .stdout(let bytes), .stderr(let bytes):
             precondition(bytes.count <= 4096)
-            for event in filter.accept(bytes) { emit(event) }
+            for event in filter.deliveries(bytes, lease: current) { emit(event) }
         }
         return true
     }
 
     // Waking a reader never hands it the event. It takes the event from the queue
     // only if it is still the reader, so a cancelled one leaves it for the next.
-    private func emit(_ filtered: SessionEvent) {
-        var event = filtered
-        if case .copy(let text, _) = filtered {
+    private func emit(_ filtered: FilteredOutput) {
+        var event = filtered.event
+        if case .copy(let text, _) = filtered.event {
             copyNumber += 1
             event = .copy(text, CopyOrigin(session: id, lease: current, number: copyNumber, moment: copies.now))
         }
         unread += event.cost
-        events.append(event)
+        events.append(FilteredOutput(event, query: filtered.query))
         reader?.wake()
     }
 
-    func next() async -> SessionEvent? {
+    func next() async -> SessionEvent? { await nextOutput()?.event }
+
+    func nextTerminalDelivery() async -> TerminalDelivery? {
+        guard let output = await nextOutput() else { return nil }
+        return output.query ?? .event(output.event)
+    }
+
+    private func nextOutput() async -> FilteredOutput? {
         guard !Task.isCancelled else { return nil }
         reader?.wake() // The newest reading replaces the one before it.
         reader = nil
@@ -232,10 +240,10 @@ actor TerminalSession: Session {
         return Task.isCancelled ? nil : take()
     }
 
-    private func take() -> SessionEvent? {
-        guard let event = events.pop() else { return ending.map { .ended($0) } }
+    private func take() -> FilteredOutput? {
+        guard let event = events.pop() else { return ending.map { FilteredOutput(.ended($0)) } }
         let wasFull = unread >= Self.limit
-        unread -= event.cost
+        unread -= event.event.cost
         if wasFull && unread < Self.limit { capacity.continuation.yield() }
         return event
     }

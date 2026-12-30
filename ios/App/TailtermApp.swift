@@ -13,6 +13,7 @@ struct TailtermApp: App {
                 SimulatorProbe(id: id, step: step, reopen: env["TAILTERM_REOPEN"] != nil)
             } else if ProcessInfo.processInfo.arguments.contains("-sample-seed-question") {
                 SeedQuestionExample()
+            } else if ProcessInfo.processInfo.arguments.contains("-sample-terminal") { TerminalSample()
             } else {
                 protectedWorkspace
             }

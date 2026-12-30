@@ -48,6 +48,7 @@ public enum Loss: Sendable, Equatable {
 }
 
 enum Write: CustomStringConvertible, CustomReflectable {
+    case reply(TerminalReply)
     case keys([KeyStroke], repeats: Int = 1, follow: Bool = true)
     /// A place for a text: a paste, a dictation, several lines, or a drop. The answer of the owner fills it too.
     case place(ExpectedText, isDrop: Bool)
@@ -86,7 +87,19 @@ enum Write: CustomStringConvertible, CustomReflectable {
     }
 }
 
+struct PendingReply {
+    weak var value: TerminalReply?
+}
+
 extension TerminalInput {
+    /// Count replies still here or waiting in Shell. Admission under load does not reserve a place.
+    func respond(to query: TerminalQuery, from origin: Lease?) {
+        replies.removeAll { $0.value == nil }
+        guard let origin, origin == lease, !ended, replies.count < 8, let reply = screen.reply(to: query) else { return }
+        replies.append(PendingReply(value: reply))
+        enqueue(.reply(reply))
+    }
+
     /// Text dropped here. It goes where it was dropped, before any later key, or it takes them with it.
     /// Whoever drops it calls `arrive` in the end. A Lease or a focus that changes gives the place up.
     public func expectText() -> ExpectedText? {
@@ -167,6 +180,9 @@ extension TerminalInput {
     private func submit(_ turn: Turn, _ lease: Lease, _ period: InputPeriod) async {
         do {
             switch turn.write {
+            case .reply(let answer):
+                try await session.write(answer.key, lease: lease)
+                return
             case .keys(let keys, let repeats, let follow):
                 for _ in 0..<repeats {
                     for key in keys {

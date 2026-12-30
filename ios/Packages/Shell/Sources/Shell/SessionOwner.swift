@@ -25,7 +25,7 @@ public final class SessionOwner: Sendable {
 
     public init(_ pty: any PTY, id: SessionID = SessionID(), copies: CopyWatch = CopyWatch()) {
         self.pty = pty
-        terminal = TerminalSession(id: id, copies: copies)
+        terminal = TerminalSession(id: id, copies: copies, titleUsesSevenBitST: true)
         session = terminal
     }
 
