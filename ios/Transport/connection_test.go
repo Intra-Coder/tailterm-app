@@ -713,30 +713,30 @@ func TestDownload(t *testing.T) {
 
 // The window has several blocks in flight and never more than its size.
 func TestWindow(t *testing.T) {
-	var mu sync.Mutex
-	var reads int
-	p := &peer{request: func(name string, _ net.Conn) bool {
-		if name != "sftp:05" {
-			return false
+	held := make(chan struct{}, window+1)
+	link := &tap{change: func(request, answered []byte) [][]byte {
+		if request[0] == 5 && offset(request) != 0 {
+			held <- struct{}{}
+			return nil
 		}
-		mu.Lock()
-		reads++
-		mu.Unlock()
-		return true
+		return [][]byte{answered}
 	}}
-	c, files := openFiles(t, p)
+	c, files := openFiles(t, &peer{tap: link})
 	name, _ := sample(t, 4<<20)
-	d, err := files.OpenDownload([]byte(name))
+	d, err := files.openDownload([]byte(name), immediateDownloadClock)
 	check(t, err)
-	time.Sleep(300 * time.Millisecond)
-	mu.Lock()
-	if reads < 2 || reads > window {
-		t.Fatal("reads in flight", reads)
-	}
-	mu.Unlock()
+	_, err = d.Next() // the first reply establishes the fast link
+	check(t, err)
 	waiting := make(chan error, 1)
 	go func() { _, err := d.Next(); waiting <- err }()
-	d.Close() // frees the reader although the Machine never answers
+	soon(t, "the window", func() bool {
+		for range window {
+			<-held
+		}
+		return true
+	})
+	equal(t, len(link.packets(5)), window+1) // the probe plus the full window
+	d.Close()                                // frees the reader although the Machine never answers
 	fails(t, soon(t, "Next", func() error { return <-waiting }), CodeClosed)
 	check(t, c.Probe())
 }

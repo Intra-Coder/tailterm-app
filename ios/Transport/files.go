@@ -22,7 +22,7 @@ const (
 	// Every server accepts this much in one request. Above one request, the
 	// library takes a short reply for the end of the file and loses bytes.
 	blockSize = 32 << 10
-	window    = 16 // requests in flight per transfer
+	window    = 16 // maximum requests in flight per transfer
 	maxLinks  = 40
 )
 
@@ -522,7 +522,6 @@ type Download struct {
 	Attributes *Attributes // from the open file
 
 	f      *Files
-	file   *sftp.File
 	open   context.Context // done after Close
 	stop   context.CancelFunc
 	blocks chan chan block // in the order of the file, closed after the last
@@ -537,6 +536,10 @@ type block struct {
 
 // OpenDownload opens a regular file and starts reading ahead.
 func (f *Files) OpenDownload(name []byte) (*Download, error) {
+	return f.openDownload(name, time.Now)
+}
+
+func (f *Files) openDownload(name []byte, now func() time.Time) (*Download, error) {
 	return at(f, name, func(name string) (*Download, error) {
 		if _, err := f.regular(name); err != nil {
 			return nil, err
@@ -550,70 +553,17 @@ func (f *Files) OpenDownload(name []byte) (*Download, error) {
 			file.Close()
 			return nil, err
 		}
-		d := &Download{Attributes: attributes(info), f: f, file: file, blocks: make(chan chan block, window-1)}
+		d := &Download{Attributes: attributes(info), f: f, blocks: make(chan chan block, window-1)}
 		d.open, d.stop = context.WithCancel(context.Background())
-		if !f.c.spawn(d.read) {
+		if !f.c.spawn(func() {
+			defer file.CloseContext(d.open)
+			d.read(file.ReadAtContext, now)
+		}) {
 			file.Close() // the connection just ended, so this is short and only forgets the handle
 			return nil, f.c.stateError()
 		}
 		return d, nil
 	})
-}
-
-// read asks for blocks ahead of the reader. Past the reported size it asks for
-// one at a time, so a small file costs few useless requests. Wherever the end
-// comes, it asks for at least one block after it, which must be empty: see complete.
-// After Close nothing here waits for the Machine, except a request still being
-// written and those that wait for their turn to write: each keeps its block.
-func (d *Download) read() {
-	var reads sync.WaitGroup
-	defer func() {
-		close(d.blocks)
-		if d.open.Err() != nil {
-			d.free() // what came after Close did it
-		}
-		reads.Wait()
-		d.file.CloseContext(d.open)
-	}()
-	var ended atomic.Bool
-	last := false // the end was known before the newest request
-	previous := make(chan struct{})
-	close(previous)
-	for offset := int64(0); ; offset += blockSize {
-		if !d.Attributes.HasSize || offset > d.Attributes.Size {
-			<-previous // ends with the download or the connection at the latest
-		}
-		if last {
-			return
-		}
-		last = ended.Load()
-		result := make(chan block, 1)
-		select {
-		case <-d.open.Done():
-			return
-		case <-d.f.closed:
-			return
-		case <-d.f.c.done:
-			return
-		case d.blocks <- result:
-		}
-		done := make(chan struct{})
-		previous = done
-		reads.Go(func() {
-			defer close(done)
-			defer d.f.c.guard(new(error))
-			data := make([]byte, blockSize)
-			// It asks again after a short reply until the block is full.
-			n, err := d.file.ReadAtContext(d.open, data, offset)
-			if err == nil && n != blockSize {
-				err = failure(CodeFileFailed)
-			}
-			if err != nil {
-				ended.Store(true)
-			}
-			result <- block{data[:n], err}
-		})
-	}
 }
 
 // Next waits for the next bytes of the file.

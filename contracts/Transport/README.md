@@ -105,6 +105,15 @@ pode ter rodado.
 Fechar um terminal ou comando esvazia a fila na hora. O que a Máquina ainda enviar até saber do fechamento é
 descartado ao chegar, com a conexão viva.
 
+Cada download começa com um pedido de até 32 KiB. Com o tamanho conhecido, a janela segue
+a regra do Android. Para cada bloco, multiplica-se o número de leituras em voo no envio
+(incluindo a própria) por 2 s divididos pelo tempo da leitura. Arredonda-se para baixo e
+limita-se o resultado a 1–16. Uma leitura sem tempo decorrido permite 16. A janela é
+recalculada na ordem do arquivo, e, se encolher, os pedidos já enviados seguem em voo
+enquanto a fila baixa até permitir novos pedidos. Uma resposta curta é completada no
+mesmo bloco antes de entregar o próximo, mesmo que este já tenha chegado. Com tamanho
+desconhecido ou depois do tamanho informado, pede-se um bloco por vez.
+
 Só `ended` sem erro confirma um download completo: a Máquina declarou o fim, todos os bytes até ele foram entregues e
 ao menos um bloco pedido depois dele também veio vazio. Esse fim vale ainda que o arquivo tenha encolhido.
 Qualquer outra resposta a uma leitura é erro, sem dados junto e sem
@@ -116,7 +125,7 @@ Fechar um download encerra na hora suas leituras e libera seus blocos, mesmo que
 nunca responda ou a conexão já tenha terminado. Um erro de `next` também fecha o download. O SFTP não cancela um pedido já enviado. Por download fechado, a Máquina ainda pode enviar até 16
 respostas de 32 KiB, descartadas ao chegar, e resta aqui um registro pequeno, sem dados, por pedido sem resposta: no
 máximo 16 leituras e o fechamento do arquivo. O registro sai com a resposta ou com o fim do SFTP. A conexão, os outros
-downloads e as listagens continuam. O próximo download tem sua janela inteira.
+downloads e as listagens continuam. Cada novo download volta a começar com um pedido.
 
 Limite: fechar não interrompe um pedido que ainda está sendo escrito. Se a Máquina para de ler o SFTP e esgota a janela
 do SSH, mas responde à prova de vida, essa leitura e as que esperam a vez de escrever conservam cada uma seu bloco de
@@ -188,7 +197,7 @@ de endereços e o limite de cada download.
 | R06, T10, T11 | `TestHostKeyDecision`, `TestDropDuringQuestion`, `TestSilentLogin`, `TestPreferredHostKey`, `TestTailscaleFake/untrusted`, `/no-fallback`, `/rekey-*` |
 | R07, T12, T13 (parte) | `TestBanners`, `TestTailscaleFake/held-*` |
 | R08, R10 (parte) | `TestRun`, `TestCloseEmptiesQueue`, `TestTerminalOutcome`, `TestDropKeepsOutput`, `TestTailscaleFake/terminal*`, `TestOpenSSH`, `TestSilence` |
-| R14 (parte) | `TestDownload`, `TestDownloadReplies`, `TestEndBeforeData`, `TestEndAfterGrowth`, `TestWindow`, `TestCancelRepeatedly`, `TestCloseFreesBlocks`, `TestOpenDownloadAtTheEnd` |
+| R14 (parte) | `TestDownloadWindowRate`, `TestAdaptiveDownload`, `TestAdaptiveDownloadShortReply`, `TestDownload`, `TestDownloadReplies`, `TestEndBeforeData`, `TestEndAfterGrowth`, `TestWindow`, `TestCancelRepeatedly`, `TestCloseFreesBlocks`, `TestOpenDownloadAtTheEnd` |
 | Respostas do SFTP | `TestReplies` e a tabela acima |
 | R15, T25 a T27 (parte) | `TestStagingPackets`, `TestStagingFaults`, `TestStagingCloseAfterEnd`, `TestCreateStagingTooLate`, `TestResolve`, `TestCompetingSaves`, `TestLockAndVersion`, `TestOpenSSHSave` |
 | R16, T28, T29 (parte) | `TestLostReply`, `TestCommandOutcome`, `TestContradictoryEnds`, `TestEndOutOfPlace`, `TestFiles` |

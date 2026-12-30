@@ -231,7 +231,7 @@ var arrivals = []struct {
 	reversed    bool
 }{{"window", "", false}, {"one-by-one", "omit-size", false}, {"reversed", "", true}}
 
-// reverse holds the first answers to READ and lets them go from last to first.
+// reverse holds a window of answers after the single first block and releases it backwards.
 func reverse(count int, then func(request, reply []byte) [][]byte) func(request, reply []byte) [][]byte {
 	var held [][]byte
 	return func(request, reply []byte) [][]byte {
@@ -239,7 +239,7 @@ func reverse(count int, then func(request, reply []byte) [][]byte) func(request,
 		if then != nil {
 			replies = then(request, reply)
 		}
-		if request[0] != 5 || count == 0 {
+		if request[0] != 5 || offset(request) < blockSize || count == 0 {
 			return replies
 		}
 		held = append(slices.Clone(replies), held...)
@@ -295,11 +295,11 @@ func TestDownloadReplies(t *testing.T) {
 						return [][]byte{answered}
 					}
 					if arrival.reversed {
-						change = reverse(5, change)
+						change = reverse(4, change)
 					}
 					_, files := openFiles(t, &peer{tap: &tap{fault: arrival.fault, change: change}})
 					name, content := sample(t, size)
-					d, err := files.OpenDownload([]byte(name))
+					d, err := files.openDownload([]byte(name), immediateDownloadClock)
 					check(t, err)
 					got, err := drain(t, d, content)
 					if err == nil {
@@ -326,12 +326,12 @@ func TestDownloadReplies(t *testing.T) {
 						announced += 100000
 					}
 					spoiled := &tap{fault: arrival.fault + fault}
-					if arrival.reversed {
-						spoiled.change = reverse(announced/blockSize+1, nil)
+					if arrival.reversed && size >= blockSize {
+						spoiled.change = reverse(announced/blockSize, nil)
 					}
 					_, files := openFiles(t, &peer{tap: spoiled})
 					name, content := sample(t, size)
-					d, err := files.OpenDownload([]byte(name))
+					d, err := files.openDownload([]byte(name), immediateDownloadClock)
 					check(t, err)
 					equal(t, d.Attributes.HasSize, arrival.fault == "")
 					got, err := drain(t, d, content)
@@ -356,7 +356,7 @@ func TestEndBeforeData(t *testing.T) {
 	}{
 		{"first", 4, 0, false, "", CodeFileFailed, false},
 		{"middle", 4, 2, false, "", CodeFileFailed, false},
-		{"first-reversed", 4, 0, true, "", CodeFileFailed, false},
+		{"first-in-window-reversed", 4, 1, true, "", CodeFileFailed, false},
 		{"middle-reversed", 4, 2, true, "", CodeFileFailed, false},
 		// The reader is behind, so nothing after this block was asked for yet.
 		{"newest", 40, window - 2, false, "", CodeFileFailed, true},
@@ -367,9 +367,11 @@ func TestEndBeforeData(t *testing.T) {
 		{"then-end-reversed", 4, 1, true, "status-end", "", false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
+			reachedEnd := make(chan struct{})
 			change := func(request, answered []byte) [][]byte {
 				switch {
 				case request[0] == 5 && offset(request) == test.at*blockSize:
+					close(reachedEnd)
 					return answerNamed("status-end").make(request)
 				case request[0] == 5 && offset(request) > test.at*blockSize && test.after == "bytes-permission":
 					if offset(request)%blockSize != 0 { // the rest of a block that began with bytes
@@ -382,14 +384,14 @@ func TestEndBeforeData(t *testing.T) {
 				return [][]byte{answered}
 			}
 			if test.reversed {
-				change = reverse(test.blocks+1, change)
+				change = reverse(test.blocks, change)
 			}
 			_, files := openFiles(t, &peer{tap: &tap{change: change}})
 			name, content := sample(t, test.blocks*blockSize)
-			d, err := files.OpenDownload([]byte(name))
+			d, err := files.openDownload([]byte(name), immediateDownloadClock)
 			check(t, err)
 			if test.slow {
-				time.Sleep(300 * time.Millisecond)
+				soon(t, "the end in the last queued block", func() bool { <-reachedEnd; return true })
 			}
 			got, err := drain(t, d, content)
 			equal(t, got, int(test.at)*blockSize)
@@ -481,7 +483,7 @@ func TestCancelRepeatedly(t *testing.T) {
 				closed := request[0] == 4 && reading[handle]
 				reading[handle] = request[0] == 5
 				switch {
-				case mode == "answered" || release.Load() && request[0] == 5:
+				case mode == "answered" || request[0] == 5 && (offset(request) == 0 || release.Load()):
 				case request[0] == 5 && mode == "late":
 					held = append(held, answerNamed("data").make(request)...)
 					return nil
@@ -513,7 +515,7 @@ func TestCancelRepeatedly(t *testing.T) {
 			before := heap()
 			var kept []*Download // as a caller that forgets to let them go
 			for cycle := range cycles {
-				d, err := soon2(t, func() (*Download, error) { return files.OpenDownload([]byte(name)) })
+				d, err := soon2(t, func() (*Download, error) { return files.openDownload([]byte(name), immediateDownloadClock) })
 				check(t, err)
 				soon(t, "the window", func() bool { // is full
 					for len(d.blocks) < window-1 {
@@ -576,7 +578,7 @@ func TestCloseFreesBlocks(t *testing.T) {
 		return c, files, <-conns
 	}
 	open := func(t *testing.T, files *Files) *Download {
-		d, err := soon2(t, func() (*Download, error) { return files.OpenDownload([]byte(name)) })
+		d, err := soon2(t, func() (*Download, error) { return files.openDownload([]byte(name), immediateDownloadClock) })
 		check(t, err)
 		return d
 	}
