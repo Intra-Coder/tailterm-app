@@ -368,8 +368,8 @@ struct EditorScreen: View {
 
     @ViewBuilder
     func copyAction(_ state: EditorState) -> some View {
-        if let text = state.memory?.text ?? state.text {
-            action("Copiar todo o texto") { copy(text) }
+        if let contents = session.copyContents(state) {
+            action(contents.title) { copy(contents.text) }
         }
     }
 

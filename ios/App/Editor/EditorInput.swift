@@ -17,6 +17,9 @@ final class EditorInput: NSObject, UITextViewDelegate, NSTextStorageDelegate {
     private var repairAfterComposition = false
     private var proposal = 0
     private var pendingProposal: Int?
+    private var deliveringUndo = false
+    private var deliveringNormalizedPaste = false
+    var expectsUserReplacement: (() -> Bool)?
     var changed: ((EditorState) -> Void)?
     var save: (() -> Void)? {
         didSet { view.save = save }
@@ -27,6 +30,13 @@ final class EditorInput: NSObject, UITextViewDelegate, NSTextStorageDelegate {
         super.init()
         view.delegate = self
         view.textStorage.delegate = self
+        view.insertPastedText = { [weak self] in self?.paste($0) }
+        view.prepareInput = { [weak self] in self?.prepareInput() }
+        let events = NotificationCenter.default
+        events.addObserver(self, selector: #selector(undoOrRedoFinished(_:)),
+                           name: .NSUndoManagerDidUndoChange, object: nil)
+        events.addObserver(self, selector: #selector(undoOrRedoFinished(_:)),
+                           name: .NSUndoManagerDidRedoChange, object: nil)
         view.isEditable = false
         view.autocorrectionType = .no
         view.autocapitalizationType = .none
@@ -45,33 +55,74 @@ final class EditorInput: NSObject, UITextViewDelegate, NSTextStorageDelegate {
     }
 
     func display(_ state: EditorState) {
-        guard view.markedTextRange == nil, pendingProposal == nil, delivery == nil else { return }
         let text = state.text ?? ""
+        if mustInstallUserReplacement(text) {
+            install(text, endingComposition: true)
+            if view.isEditable != state.canEdit { view.isEditable = state.canEdit }
+            return
+        }
+        guard !installingText, view.markedTextRange == nil, pendingProposal == nil, delivery == nil else { return }
         if repairAfterComposition {
             repairAfterComposition = false
             if let repair = EditorInputChange.difference(from: view.text, to: text) {
                 repairView(range: NSRange(repair.range), with: repair.text)
             }
             displayedText = text
-        } else if displayedText.map({ EditorInputChange.sameText($0, text) }) != true {
-            installingText = true
-            let selection = view.selectedRange
-            view.text = text
-            view.undoManager?.removeAllActions()
-            let end = text.utf16.count
-            let start = min(selection.location, end)
-            view.selectedRange = NSRange(location: start, length: min(selection.length, end - start))
-            displayedText = text
-            installingText = false
+        } else if !displays(text) {
+            install(text, endingComposition: false)
         }
         if view.isEditable != state.canEdit { view.isEditable = state.canEdit }
     }
 
+    private func displays(_ text: String) -> Bool {
+        displayedText.map { EditorInputChange.sameText($0, text) } == true
+    }
+
+    private func prepareInput() {
+        guard !installingText, expectsUserReplacement?() == true else { return }
+        let state = editor.assumeIsolated { $0.state }
+        if mustInstallUserReplacement(state.text ?? "") { display(state) }
+    }
+
+    private func mustInstallUserReplacement(_ text: String) -> Bool {
+        !installingText && expectsUserReplacement?() == true && !displays(text)
+    }
+
+    private func install(_ text: String, endingComposition: Bool) {
+        installingText = true
+        defer { installingText = false }
+        if endingComposition {
+            // Callbacks from unmarking belong to the old document and must not reach the actor.
+            view.unmarkText()
+            pendingProposal = nil
+            delivery = nil
+            repairAfterComposition = false
+        }
+        let selection = view.selectedRange
+        view.text = text
+        view.undoManager?.removeAllActions()
+        let end = text.utf16.count
+        let start = min(selection.location, end)
+        view.selectedRange = NSRange(location: start, length: min(selection.length, end - start))
+        displayedText = text
+    }
+
+    func removeDocument() {
+        install("", endingComposition: true)
+        view.isEditable = false
+        view.resignFirstResponder()
+    }
+
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
+        guard !installingText else { return false }
         let current = editor.assumeIsolated { $0.state }
-        guard current.canEdit, let before = current.text else { return false }
-        if view.markedTextRange == nil, !repairAfterComposition,
-           displayedText.map({ EditorInputChange.sameText($0, before) }) != true {
+        let before = current.text ?? ""
+        if mustInstallUserReplacement(before) {
+            display(current)
+            return false
+        }
+        guard current.canEdit, current.text != nil else { return false }
+        if view.markedTextRange == nil, !repairAfterComposition, !displays(before) {
             display(current)
             return false
         }
@@ -102,10 +153,15 @@ final class EditorInput: NSObject, UITextViewDelegate, NSTextStorageDelegate {
 
     func textViewDidChange(_ textView: UITextView) {
         guard !installingText else { return }
+        if !deliveringUndo, view.undoManager?.isUndoing == true || view.undoManager?.isRedoing == true { return }
+        let before = editor.assumeIsolated { $0.state }
+        if mustInstallUserReplacement(before.text ?? "") {
+            display(before)
+            return
+        }
         let delivered = delivery
         delivery = nil
         pendingProposal = nil
-        let before = editor.assumeIsolated { $0.state }
         guard before.canEdit, let text = before.text else {
             displayedText = nil
             display(before)
@@ -113,8 +169,7 @@ final class EditorInput: NSObject, UITextViewDelegate, NSTextStorageDelegate {
         }
 
         let change: EditorInputChange?
-        if case .change(let actual) = delivered,
-           !repairAfterComposition, displayedText.map({ EditorInputChange.sameText($0, text) }) == true {
+        if case .change(let actual) = delivered, !repairAfterComposition, displays(text) {
             change = actual
         } else {
             change = EditorInputChange.difference(from: text, to: textView.text ?? "").map {
@@ -126,9 +181,11 @@ final class EditorInput: NSObject, UITextViewDelegate, NSTextStorageDelegate {
             displayedText = text
             return
         }
-        let insertion = Editor.TextEditor.normalizedInsertion(change.text)
+        let inEditorFormat = deliveringUndo || deliveringNormalizedPaste
+        let insertion = inEditorFormat ? change.text : Editor.TextEditor.normalizedInsertion(change.text)
+        let packageText = change.packageText(alreadyNormalized: inEditorFormat)
         let state = editor.assumeIsolated { editor in
-            editor.replace(change.range.location..<NSMaxRange(change.range), with: insertion)
+            editor.replace(change.range.location..<NSMaxRange(change.range), with: packageText)
             return editor.state
         }
         if !EditorInputChange.sameText(change.text, insertion) {
@@ -138,12 +195,39 @@ final class EditorInput: NSObject, UITextViewDelegate, NSTextStorageDelegate {
                 display(state)
             } else {
                 let range = NSRange(location: change.range.location, length: change.text.utf16.count)
-                repairView(range: range, with: insertion)
+                repairInUndoGroup(range: range, with: insertion)
             }
         }
         displayedText = state.text
         changed?(state)
         view.revealCaret()
+    }
+
+    @objc private func undoOrRedoFinished(_ notification: Notification) {
+        guard let manager = view.undoManager, (notification.object as? UndoManager) === manager else { return }
+        deliveringUndo = true
+        defer { deliveringUndo = false }
+        deliverPendingInput()
+    }
+
+    private func repairInUndoGroup(range: NSRange, with text: String) {
+        let old = view.textStorage.mutableString.substring(with: range)
+        let inverse = NSRange(location: range.location, length: text.utf16.count)
+        // Undo restores UIKit's original range before UIKit reverses its insertion.
+        view.undoManager?.registerUndo(withTarget: self) { target in
+            MainActor.assumeIsolated {
+                target.repairInUndoGroup(range: inverse, with: old)
+                target.delivery = .compound
+            }
+        }
+        repairView(range: range, with: text)
+    }
+
+    private func paste(_ raw: String) {
+        deliveringNormalizedPaste = true
+        defer { deliveringNormalizedPaste = false }
+        view.insertText(Editor.TextEditor.normalizedInsertion(raw))
+        deliverPendingInput()
     }
 
     func deliverPendingInput() {
@@ -163,13 +247,19 @@ final class EditorInput: NSObject, UITextViewDelegate, NSTextStorageDelegate {
     }
 
     #if DEBUG
-    func pasteExampleWithoutProposal() {
-        // Exercise delivery from TextKit with no shouldChange callback.
-        UIPasteboard.general.setItems([["public.utf8-plain-text": "primeira\r\nsegunda\r\n"]], options: [.localOnly: true])
+    func insertExampleWithoutProposal(_ contents: String, at start: Int) {
+        view.selectedRange = NSRange(location: start, length: 0)
+        view.undoManager?.beginUndoGrouping()
+        defer { view.undoManager?.endUndoGrouping() }
         view.delegate = nil
-        view.paste(nil)
+        view.insertText(contents)
         view.delegate = self
-        textViewDidChange(view)
+        deliverPendingInput()
+    }
+
+    func pasteExample(_ contents: String, at start: Int) {
+        view.selectedRange = NSRange(location: start, length: 0)
+        paste(contents)
     }
     #endif
 
@@ -177,6 +267,8 @@ final class EditorInput: NSObject, UITextViewDelegate, NSTextStorageDelegate {
 
 final class EditorTextView: UITextView {
     var save: (() -> Void)?
+    var insertPastedText: ((String) -> Void)?
+    var prepareInput: (() -> Void)?
     private var lastSize: CGSize = .zero
     var restoreFocusOnAttach = false
 
@@ -204,12 +296,36 @@ final class EditorTextView: UITextView {
     @objc private func saveFile() { save?() }
 
     override func paste(_ sender: Any?) {
-        guard let text = UIPasteboard.general.string else {
+        guard let insertPastedText, let text = UIPasteboard.general.string else {
             super.paste(sender)
             return
         }
-        // Normalize before UIKit registers the undo range.
-        insertText(Editor.TextEditor.normalizedInsertion(text))
+        insertPastedText(text)
+    }
+
+    override func insertText(_ text: String) {
+        prepareInput?()
+        withRepairUndoGroup(text) { super.insertText(text) }
+    }
+
+    override func replace(_ range: UITextRange, withText text: String) {
+        withRepairUndoGroup(text) { super.replace(range, withText: text) }
+    }
+
+    override func setMarkedText(_ markedText: String?, selectedRange: NSRange) {
+        prepareInput?()
+        super.setMarkedText(markedText, selectedRange: selectedRange)
+    }
+
+    private func withRepairUndoGroup(_ text: String, _ insert: () -> Void) {
+        guard text.utf8.contains(13), let manager = undoManager, manager.groupingLevel == 0,
+              !manager.isUndoing, !manager.isRedoing else {
+            insert()
+            return
+        }
+        manager.beginUndoGrouping()
+        defer { manager.endUndoGrouping() }
+        insert()
     }
 
     override func layoutSubviews() {

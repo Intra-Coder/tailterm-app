@@ -169,9 +169,11 @@ schemes:
             - ConnectionUITests/testSeedQuestionButtonsAnswerByTouch
             - ConnectionUITests/testSeedQuestionReturnLeavesTheQuestionOpen
             - ConnectionUITests/testTrustLoginAndDisconnect
+            - EditorUITests/testAnExplicitRereadInstallsItsTextAndEndsTheMark
             - EditorUITests/testBackgroundFlushSurvivesProcessTermination
             - EditorUITests/testBeforeSendDropOffersSaveWithoutVerification
             - EditorUITests/testCancelConflictKeepsTheText
+            - EditorUITests/testChoosingACopyReplacesMarkedTextAndKeepsTheChosenDraft
             - EditorUITests/testCloseInterruptsReloadAndStillAsksAboutTheText
             - EditorUITests/testClosingARetryDoesNotWaitForTheMachine
             - EditorUITests/testClosingAnOpeningDoesNotWaitForTheMachine
@@ -181,6 +183,10 @@ schemes:
             - EditorUITests/testConfirmationCountsLostCopiesAtLargestText
             - EditorUITests/testCopiesAreKeptWhenLeavingWithoutTyping
             - EditorUITests/testDeferredChoiceNamesTheCopyOfMyText
+            - EditorUITests/testDeferredChoiceWithoutTypingCopiesTheDisplayedFile
+            - EditorUITests/testDeferringAndResumingTheChoiceSwitchesTheMarkedBuffer
+            - EditorUITests/testDiscardingARecoveredDraftReplacesMarkedText
+            - EditorUITests/testDoubleCRBeforeLFIsIdenticalWithOrWithoutEarlyNormalization
             - EditorUITests/testDraggingTextDownDismissesKeyboardAndKeepsTheWords
             - EditorUITests/testEditingDuringSaveRemainsUnsavedUntilAnotherSend
             - EditorUITests/testIdentityChangeBlocksSavingAndLeavesCopyAvailable
@@ -191,8 +197,10 @@ schemes:
             - EditorUITests/testMovingToAPanelKeepsTheInsertionPointAndUndo
             - EditorUITests/testNarrowPortraitKeepsSaveAndLargestStatusWithLongFileName
             - EditorUITests/testOpeningFinishesAndShowsTheFile
+            - EditorUITests/testOverwriteKeepsMarkedTextWhenItOnlyChangesTheBase
             - EditorUITests/testPastingCRLFWithoutAProposalCanBeUndone
             - EditorUITests/testPermissionAndMissingFileSayWhy
+            - EditorUITests/testReloadReplacesMarkedTextBeforeAnotherKey
             - EditorUITests/testReservationWaitsWithoutCancelAndShowsTheLock
             - EditorUITests/testRotationKeepsTextAndInsertionPoint
             - EditorUITests/testSaveAndCloseSendsTheText

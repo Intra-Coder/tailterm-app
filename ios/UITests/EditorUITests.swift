@@ -484,26 +484,206 @@ final class EditorUITests: XCTestCase {
     func testPastingCRLFWithoutAProposalCanBeUndone() {
         launch("paste")
         expect(text)
-        let before = text.value as? String
+        expectText("ab\nFIM")
         text.tap()
-        tap("Colar texto de exemplo")
+        tap("Inserir CRLF")
         expect(app.staticTexts["Não salvo"])
-        let pasted = text.value as? String
-        XCTAssertTrue(pasted?.contains("primeira\nsegunda\n") == true)
-        XCTAssertFalse(pasted?.contains("\r") == true)
+        expectText("ax\ny\nb\nFIM")
         app.typeKey("z", modifierFlags: .command)
         expect(app.staticTexts["Salvo"])
-        XCTAssertEqual(text.value as? String, before)
+        expectText("ab\nFIM")
+        app.typeKey("z", modifierFlags: [.command, .shift])
+        expect(app.staticTexts["Não salvo"])
+        expectText("ax\ny\nb\nFIM")
+    }
+
+    @MainActor
+    func testDoubleCRBeforeLFIsIdenticalWithOrWithoutEarlyNormalization() {
+        launch("paste")
+        expect(text)
+        text.tap()
+        tap("Inserir CR CR LF")
+        expectText("ax\r\nb\nFIM")
+        app.typeKey("z", modifierFlags: .command)
+        expectText("ab\nFIM")
+        tap("Colar CR CR LF")
+        expectText("ax\r\nb\nFIM")
+        app.typeKey("z", modifierFlags: .command)
+        expectText("ab\nFIM")
+    }
+
+    @MainActor
+    func testReloadReplacesMarkedTextBeforeAnotherKey() {
+        launch("marked-reload")
+        compose()
+        tap("editor.save")
+        expect(app.staticTexts["O arquivo mudou na máquina"])
+        expectComposition(open: true)
+        tap("Recarregar")
+        expectText("Outra versão")
+        expectComposition(open: false)
+        inspectDraft("Nenhuma cópia guardada")
+
+        text.tap()
+        text.typeText(" nova")
+        let updated = text.value as? String ?? ""
+        XCTAssertTrue(updated.contains("Outra versão"))
+        XCTAssertFalse(updated.contains("かな"))
+        inspectDraft(updated)
+        tap("editor.save")
+        expect(app.staticTexts["O arquivo mudou na máquina"])
+        expectText(updated)
+    }
+
+    @MainActor
+    func testChoosingACopyReplacesMarkedTextAndKeepsTheChosenDraft() {
+        launch("marked-copy")
+        compose()
+        tap("editor.use.1")
+        expect(app.staticTexts["Continuar com esta cópia?"])
+        expectComposition(open: true)
+        tap("Usar esta e apagar a outra")
+        expect(app.staticTexts["O arquivo mudou na máquina"])
+        let chosen = text.value as? String ?? ""
+        XCTAssertTrue(["Trecho 1\nSegunda linha", "Trecho 2\nSegunda linha"].contains(chosen))
+        expectComposition(open: false)
+        tap("Cancelar")
+        inspectDraft(chosen)
+
+        text.tap()
+        text.typeText(" nova")
+        let updated = text.value as? String ?? ""
+        XCTAssertTrue(updated.hasPrefix(String(chosen.prefix(8))))
+        XCTAssertFalse(updated.contains("かな"))
+        inspectDraft(updated)
+        tap("editor.save")
+        expect(app.staticTexts["O arquivo mudou na máquina"])
+        expectText(updated)
+    }
+
+    @MainActor
+    func testDiscardingARecoveredDraftReplacesMarkedText() {
+        launch("marked-discard")
+        compose()
+        tap("Descartar rascunho…")
+        expect(app.staticTexts["Descartar o rascunho?"])
+        expectComposition(open: true)
+        tap("Descartar")
+        expectText("Primeira linha\nSegunda linha")
+        expectComposition(open: false)
+        inspectDraft("Nenhuma cópia guardada")
+    }
+
+    @MainActor
+    func testDeferringAndResumingTheChoiceSwitchesTheMarkedBuffer() {
+        launch("marked-copy")
+        compose()
+        let editing = text.value as? String ?? ""
+        XCTAssertTrue(editing.contains("かな"))
+        tap("Decidir depois")
+        expectText("Outra versão")
+        expectComposition(open: false)
+        tap("Escolher…")
+        expectText(editing)
+
+        tap("Usar este texto")
+        tap("Usar este texto e apagar as 2")
+        expectText(editing)
+        inspectDraft(editing)
+    }
+
+    @MainActor
+    func testAnExplicitRereadInstallsItsTextAndEndsTheMark() {
+        launch("marked-refresh")
+        compose()
+        expectText("Primeira linha\nSegunda linha")
+        // A journal refresh with no replacement must leave the same composition open.
+        inspectDraft("Nenhuma cópia guardada")
+        expectComposition(open: true)
+        tap("Reler cópia")
+        expectText("Outra versão")
+        expectComposition(open: false)
+    }
+
+    @MainActor
+    func testOverwriteKeepsMarkedTextWhenItOnlyChangesTheBase() {
+        launch("marked-overwrite")
+        compose()
+        let editing = text.value as? String ?? ""
+        tap("editor.save")
+        expect(app.staticTexts["O arquivo mudou na máquina"])
+        tap("Sobrescrever")
+        expect(app.staticTexts["Salvo"])
+        expectText(editing)
+        expectComposition(open: true)
     }
 
     @MainActor
     func testDeferredChoiceNamesTheCopyOfMyText() {
-        launch("copies")
+        launch("copy-menu")
         type("apenas aqui")
+        let editing = text.value as? String ?? ""
         tap("Decidir depois")
+        expectText("Primeira linha\nSegunda linha")
         tap("editor.menu")
         expect(app.buttons["Copiar o meu texto"])
         XCTAssertFalse(app.buttons["Copiar todo o texto"].exists)
+        tap("Copiar o meu texto")
+        inspectClipboard(editing)
+
+        tap("editor.close")
+        expect(app.staticTexts["Sair sem guardar este texto?"])
+        tap("Copiar o meu texto")
+        inspectClipboard(editing)
+    }
+
+    @MainActor
+    func testDeferredChoiceWithoutTypingCopiesTheDisplayedFile() {
+        launch("copy-menu")
+        tap("Decidir depois")
+        let displayed = "Primeira linha\nSegunda linha"
+        expectText(displayed)
+        tap("editor.menu")
+        XCTAssertFalse(app.buttons["Copiar o meu texto"].exists)
+        tap("Copiar todo o texto")
+        inspectClipboard(displayed)
+    }
+
+    @MainActor
+    private func compose() {
+        expect(text)
+        tap("Compor")
+        expect(app.staticTexts["Composição aberta"])
+    }
+
+    @MainActor
+    private func expectComposition(open: Bool) {
+        tap("Conferir composição")
+        expect(app.staticTexts[open ? "Composição aberta" : "Composição encerrada"])
+    }
+
+    @MainActor
+    private func expectText(_ expected: String, line: UInt = #line) {
+        let matches = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", expected), object: text)
+        XCTAssertEqual(XCTWaiter.wait(for: [matches], timeout: 8), .completed, line: line)
+        XCTAssertEqual(Array((text.value as? String ?? "").utf8), Array(expected.utf8), line: line)
+    }
+
+    @MainActor
+    private func inspectDraft(_ expected: String, line: UInt = #line) {
+        tap("Conferir disco")
+        let draft = app.staticTexts["editor.sample.drafts"]
+        expect(draft, line: line)
+        let matches = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label == %@", expected), object: draft)
+        XCTAssertEqual(XCTWaiter.wait(for: [matches], timeout: 8), .completed, line: line)
+    }
+
+    @MainActor
+    private func inspectClipboard(_ expected: String) {
+        tap("Conferir área de transferência")
+        let copied = app.staticTexts["editor.sample.clipboard"]
+        expect(copied)
+        XCTAssertEqual(copied.label, expected)
     }
 
     @MainActor

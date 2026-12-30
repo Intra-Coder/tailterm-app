@@ -17,6 +17,13 @@ struct EditorInputChange: Sendable {
         self.text = text
     }
 
+    /// Text already in the editor's format must survive the package's one
+    /// normalization pass. An extra CR before LF escapes a literal CR.
+    func packageText(alreadyNormalized: Bool) -> String {
+        guard alreadyNormalized, text.utf8.contains(13) else { return text }
+        return text.replacingOccurrences(of: "\n", with: "\r\n", options: .literal)
+    }
+
     /// The actor and the view normally share the same Swift string storage.
     /// Use byte equality when a freshly read or recovered string has another allocation.
     static func sameText(_ first: String, _ second: String) -> Bool {

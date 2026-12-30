@@ -74,6 +74,7 @@ final class EditorSession {
     @ObservationIgnored private var savingToClose = false
     @ObservationIgnored private var verifyTask: Task<Void, Never>?
     @ObservationIgnored private var verifyID: UUID?
+    @ObservationIgnored private var textReplacements = 0
     @ObservationIgnored private var flushTask: Task<Void, Never>?
 
     init(file: File, visit: EditorVisit, actions: Actions) {
@@ -100,6 +101,10 @@ final class EditorSession {
             self.actionRefused = false
             self.update(state, fromInput: true)
         }
+        input?.expectsUserReplacement = { [weak self] in
+            guard let self else { return false }
+            return self.textReplacements > 0 || self.verifying
+        }
         input?.save = { [weak self] in self?.save() }
         refresh()
     }
@@ -117,7 +122,7 @@ final class EditorSession {
     func observe() async {
         if editor != nil, !started {
             started = true
-            run { await $0.load() }
+            run(replacingText: true) { await $0.load() }
         }
         // The package exposes snapshots. Sample them while the route is visible
         // for state changes from the remote operation and the local journal.
@@ -165,10 +170,7 @@ final class EditorSession {
         finished = true
         state = nil
         confirmation = nil
-        input?.view.isEditable = false
-        input?.view.resignFirstResponder()
-        input?.view.text = ""
-        input?.view.undoManager?.removeAllActions()
+        input?.removeDocument()
         let notice: String?
         switch final?.remainder {
         case .stored?:
@@ -181,12 +183,24 @@ final class EditorSession {
         actions.closed(notice)
     }
 
-    private func run(_ operation: @escaping @Sendable (Editor.TextEditor) async -> Void) {
+    private func run(replacingText: Bool = false, _ operation: @escaping @Sendable (Editor.TextEditor) async -> Void) {
         guard let editor else { return }
+        if replacingText {
+            input?.deliverPendingInput()
+            textReplacements += 1
+        }
         Task { [weak self] in
             await operation(editor)
             self?.refresh()
+            if replacingText { self?.textReplacements -= 1 }
         }
+    }
+
+    func copyContents(_ state: EditorState) -> (title: String, text: String)? {
+        if typed, state.choice == .deferred, let memory = state.memory {
+            return ("Copiar o meu texto", memory.text)
+        }
+        return state.text.map { ("Copiar todo o texto", $0) }
     }
 
     func close() {
@@ -220,6 +234,13 @@ final class EditorSession {
         }
     }
 
+    #if DEBUG
+    func flushForExample() async {
+        flush(background: false)
+        await flushTask?.value
+    }
+    #endif
+
     func save(retry: Bool = false) {
         input?.deliverPendingInput()
         refresh()
@@ -231,7 +252,12 @@ final class EditorSession {
         conflictVisible = true
         guard let editor else { return }
         Task { [weak self] in
-            if retry { await editor.retryDraft() }
+            if retry {
+                self?.textReplacements += 1
+                await editor.retryDraft()
+                self?.refresh()
+                self?.textReplacements -= 1
+            }
             let previous = await editor.state
             await editor.save()
             guard let self, let now = self.snapshot() else { return }
@@ -247,10 +273,10 @@ final class EditorSession {
         }
     }
 
-    func retryRead() { run { await $0.retryRead() } }
+    func retryRead() { run(replacingText: true) { await $0.retryRead() } }
     func retryDraft() {
         noticeCollapsed = false
-        run { await $0.retryDraft() }
+        run(replacingText: true) { await $0.retryDraft() }
     }
     func cancelReading() { run { await $0.cancelReading() } }
     func discardRecovered() { run { await $0.requestDiscardRecovered() } }
@@ -261,7 +287,7 @@ final class EditorSession {
         noticeCollapsed = false
         guard let state else { return }
         if state.canResume {
-            run { await $0.resumeChoice() }
+            run(replacingText: true) { await $0.resumeChoice() }
         } else if state.copies.isEmpty {
             retryDraft()
         }
@@ -269,10 +295,9 @@ final class EditorSession {
     }
 
     func deferChoice() {
-        input?.deliverPendingInput()
         choosing = false
         confirmation = nil
-        run { await $0.deferChoice() }
+        run(replacingText: true) { await $0.deferChoice() }
     }
 
     func ask(_ choice: Editor.TextEditor.Choice, from shown: EditorState, leftovers: Bool = false) {
@@ -300,7 +325,10 @@ final class EditorSession {
         confirmation = nil
         let question = shown.question
         if response == .saveAndClose { savingToClose = true }
+        let replacingText = response == .reload || response == .discardRecovered || response == .choose || response == .abandon
+        if replacingText { textReplacements += 1 }
         Task {
+            defer { if replacingText { textReplacements -= 1 } }
             let previous = snapshot()
             let result: Answer
             switch response {
@@ -347,6 +375,7 @@ final class EditorSession {
 
     func verify(_ reference: PendingRef?) {
         guard !verifying, let editor, state?.canVerify == true else { return }
+        input?.deliverPendingInput()
         conflictVisible = false
         noticeCollapsed = false
         verifying = true
@@ -378,6 +407,7 @@ final class EditorSession {
                 result = .previous
             }
             verification = presentation(result, reference: reference)
+            refresh()
             verifying = false
             verifyID = nil
             verifyTask = nil

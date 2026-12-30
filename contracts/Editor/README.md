@@ -642,8 +642,15 @@ miniatura cobre a janela da cena, inclusive as folhas abertas. Uma interrupção
 gravação do pacote.
 
 Depois de **Decidir depois**, o campo mostra o arquivo da Máquina. Se
-há texto em edição na memória, o primeiro item do menu é **Copiar o meu
-texto** e copia esse texto. Nos demais estados o item é **Copiar todo o texto**.
+a pessoa digitou e ainda há texto em edição na memória, **Copiar o meu
+texto** copia essa edição. **Copiar todo o texto** copia o texto mostrado.
+O menu e o aviso de saída usam a mesma ação.
+
+Quando uma ação da pessoa troca o texto do campo, o Editor encerra a
+composição do teclado e instala o texto escolhido antes de aceitar outra
+tecla. A composição anterior não é gravada como alteração do novo texto.
+Desfazer e refazer operam sobre uma edição do campo. As atualizações que
+apenas conferem a edição ou mudam seu estado preservam a composição.
 
 A sessão conserva uma única instância de `UITextView`, com a seleção e
 o histórico de desfazer. No iOS, o ator do Editor usa o executor principal
