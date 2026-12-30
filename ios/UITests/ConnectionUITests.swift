@@ -73,6 +73,17 @@ final class ConnectionUITests: XCTestCase {
         action.tap()
     }
 
+    /// Trusts at a launch that holds the question, for a test of something else than the delay.
+    /// testOnlyTheTrustButtonTrusts is the one that proves it.
+    @MainActor
+    private func trustHeldIdentity(line: UInt = #line) {
+        TestSignal.post("identity-still", on: events, line: line)
+        let trust = app.buttons["identity-trust"].firstMatch
+        expectation(for: NSPredicate(format: "value == %@", "sample-ready"), evaluatedWith: trust)
+        waitForExpectations(timeout: 5)
+        trust.tap()
+    }
+
     @MainActor
     private func expectSheet(_ title: String, line: UInt = #line) {
         let text = app.staticTexts["sheet-title"].firstMatch
@@ -299,11 +310,10 @@ final class ConnectionUITests: XCTestCase {
     /// The list has the same name in another tailnet by the time of the second try.
     @MainActor
     func testChoosingTheMachineIsLeftToTheOwner() {
-        // The sheet takes the first tap: testOnlyTheTrustButtonTrusts is the one that proves the delay.
-        launch(flags: ["-sample-homonym"], stillness: 0)
+        launch(flags: ["-sample-homonym"], holdIdentity: true)
         tap("row-aurora")
         expectSheet("Confirmar a identidade de aurora")
-        tap("identity-trust")
+        trustHeldIdentity()
         expectTerminal()
         XCTAssertTrue(app.staticTexts["sheet-title"].waitForNonExistence(timeout: 5))
         disconnect()
@@ -351,11 +361,11 @@ final class ConnectionUITests: XCTestCase {
     @MainActor
     func testDisconnectClearsTheSelectedMachineInTheSidebar() throws {
         try XCTSkipUnless(pad)
-        launch(stillness: 0)
+        launch(holdIdentity: true)
         turn(.landscapeLeft)
         tap("row-aurora")
         expectSheet("Confirmar a identidade de aurora")
-        tap("identity-trust")
+        trustHeldIdentity()
         expectTerminal()
         XCTAssertTrue(app.staticTexts["sheet-title"].firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertEqual(Set(current), ["row-aurora"])
@@ -369,10 +379,10 @@ final class ConnectionUITests: XCTestCase {
     @MainActor
     func testNoRowIsTheCurrentOneWhileInDoubt() throws {
         try XCTSkipUnless(pad)
-        launch(flags: ["-sample-homonym", "-sample-homonym-returns"], stillness: 0)
+        launch(flags: ["-sample-homonym", "-sample-homonym-returns"], holdIdentity: true)
         tap("row-aurora")
         expectSheet("Confirmar a identidade de aurora")
-        tap("identity-trust")
+        trustHeldIdentity()
         expectTerminal()
         XCTAssertTrue(app.staticTexts["sheet-title"].waitForNonExistence(timeout: 5))
         disconnect()
