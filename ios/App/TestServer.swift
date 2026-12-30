@@ -20,7 +20,9 @@ enum TestServer {
 
     /// 100.90.20.1 onwards, by name. Never an address of a real tailnet: nothing is sent there.
     static func address(_ machine: String) -> String? {
-        machines.keys.sorted().firstIndex(of: machine).map { "100.90.20.\($0 + 1)" }
+        // A test of the screen types the address of a Machine, and it has to be one of the example ones.
+        if machine == "gaivota", ProcessInfo.processInfo.arguments.contains("-sample-shell-address") { return "100.64.0.1" }
+        return machines.keys.sorted().firstIndex(of: machine).map { "100.90.20.\($0 + 1)" }
     }
 
     static var isOn: Bool { dialer != nil }
