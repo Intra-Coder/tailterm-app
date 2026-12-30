@@ -1,8 +1,8 @@
 import UIKit
 import XCTest
 
-/// From the list to a login on the SSH server that check.sh runs on this Mac. Every name, address
-/// and key is invented, and no connection leaves the loopback.
+/// Identity questions and logins on the SSH server that check.sh runs on this Mac. Every name,
+/// address and key is invented, and no connection leaves the loopback.
 final class ConnectionUITests: XCTestCase {
     @MainActor private lazy var app = XCUIApplication()
     @MainActor private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
@@ -120,6 +120,75 @@ final class ConnectionUITests: XCTestCase {
     private func waitForKeyboardNotice() {
         let notice = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch
         if notice.waitForExistence(timeout: 2) { XCTAssertTrue(notice.waitForNonExistence(timeout: 15)) }
+    }
+
+    @MainActor
+    func testSeedQuestionButtonsAnswerByTouch() {
+        launchSeedExample()
+        let refuse = app.buttons["seed-refuse"]
+        XCTAssertEqual(refuse.label, "Não confiar")
+        XCTAssertTrue(refuse.isHittable)
+        shot("seed-320-AX5-refuse")
+        refuse.tap()
+        expectSeedResult("Identidade recusada")
+
+        tap("Mostrar pergunta")
+        expectSheet("Confirmar a identidade de acorn")
+        let trust = revealSeedTrust()
+        XCTAssertEqual(trust.label, "Confiar e buscar a lista")
+        XCTAssertTrue(refuse.isHittable)
+        shot("seed-320-AX5-trust")
+        trust.tap()
+        expectSeedResult("Identidade aceita")
+    }
+
+    @MainActor
+    func testSeedQuestionReturnLeavesTheQuestionOpen() {
+        launchSeedExample()
+        let trust = revealSeedTrust()
+        app.typeKey(.return, modifierFlags: [])
+        waitForKeyboardNotice()
+        XCTAssertTrue(app.buttons["seed-refuse"].isHittable)
+        XCTAssertFalse(app.staticTexts["seed-result"].exists)
+
+        trust.tap()
+        expectSeedResult("Identidade aceita")
+    }
+
+    @MainActor
+    private func launchSeedExample() {
+        continueAfterFailure = false
+        XCUIDevice.shared.orientation = .portrait
+        app.launchArguments = ["-sample-seed-question"]
+        app.launchEnvironment = [:]
+        app.launch()
+        tap("Mostrar pergunta")
+        expectSheet("Confirmar a identidade de acorn")
+    }
+
+    @MainActor
+    private func revealSeedTrust() -> XCUIElement {
+        let scroll = app.scrollViews.firstMatch
+        XCTAssertTrue(scroll.waitForExistence(timeout: 5))
+        let trust = app.buttons["seed-trust"]
+        let refuse = app.buttons["seed-refuse"]
+        let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+        let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.15))
+        for _ in 0..<12 {
+            if trust.isHittable && trust.frame.maxY <= refuse.frame.minY { return trust }
+            start.press(forDuration: 0, thenDragTo: end)
+        }
+        XCTAssertTrue(trust.exists && trust.isHittable)
+        XCTAssertLessThanOrEqual(trust.frame.maxY, refuse.frame.minY)
+        return trust
+    }
+
+    @MainActor
+    private func expectSeedResult(_ label: String) {
+        XCTAssertTrue(app.buttons["seed-refuse"].waitForNonExistence(timeout: 5))
+        let result = app.staticTexts["seed-result"]
+        XCTAssertTrue(result.waitForExistence(timeout: 5))
+        XCTAssertEqual(result.label, label)
     }
 
     @MainActor

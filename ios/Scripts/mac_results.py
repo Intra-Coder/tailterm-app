@@ -22,6 +22,8 @@ MODULES.update({
     "BridgeTests": "TransportBridge Drafts", "ConnectionTests": "Access",
     "ConnectionScenesTests": APP, "ConnectionWindowTests": APP, "EndedShellTests": APP,
     "QuestionDropTests": APP, "PreferenceTests": APP,
+    "SeedQuestionTests": APP,
+    "SeedQuestionSheetTests": APP,
     "WorkspaceTests": "WorkspaceLayout Machines", "publishedVectors": "Drafts",
 })
 SUPPORT = {"ios/AppTests/MachineFixture.swift", "ios/UITests/RenderedContrast.swift", "ios/UITests/TestSignal.swift"}

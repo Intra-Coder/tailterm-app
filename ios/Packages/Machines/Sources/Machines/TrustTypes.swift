@@ -131,3 +131,12 @@ public struct SeedConsent: Sendable { let id: UUID }
 public struct IdentityConsent: Sendable { let id: UUID }
 public struct ReplacementConsent: Sendable { let id: UUID }
 public struct ResetConsent: Sendable { let id: UUID }
+
+#if DEBUG
+extension SeedPrompt {
+    /// For the local example of the app. Release has no way to make one: only a connection asks.
+    public static func example(machine: MachineID, key: HostKey) -> SeedPrompt {
+        SeedPrompt(machine: machine, key: key, scene: UUID())
+    }
+}
+#endif
