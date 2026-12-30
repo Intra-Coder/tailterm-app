@@ -119,9 +119,6 @@ final class MachineUITests: XCTestCase {
     }
 
     private func mark(_ phase: String) throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("tailterm-" + phase)
-        if phase.hasSuffix("-stop") { Thread.sleep(forTimeInterval: 1) }
-        try Data().write(to: file)
-        if phase.hasSuffix("-start") { Thread.sleep(forTimeInterval: 2) }
+        try ClipRecording.mark(phase)
     }
 }
