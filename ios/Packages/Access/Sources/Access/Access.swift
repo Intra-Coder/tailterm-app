@@ -18,7 +18,7 @@ public protocol Access: Sendable {
 /// When its task is cancelled a question is over: dismiss it, and any answer is ignored.
 /// `approval` and `progress` must not wait for anything. A slow one never delays the login. They are
 /// called in order, on a thread that is neither the main one nor one of the tasks.
-public protocol AccessUI: Sendable {
+public protocol AccessUI: SearchWindow {
     /// A new UUID for each time a window opens, never the scene's persistent identifier.
     var scene: UUID { get }
 

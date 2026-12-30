@@ -97,6 +97,16 @@ final class Settlement: Sendable {
 
     var seedRevision: UUID { state.withLock { $0.seedRevision } }
 
+    var hasSeedStore: Bool { state.withLock { $0.preferences != nil } }
+
+    func containsSeed(_ name: String) -> Bool {
+        state.withLock { state in
+            guard let preferences = state.preferences else { return false }
+            do { return try (preferences.seeds.read() ?? SeedDraft.defaults).contains(name) }
+            catch { return false }
+        }
+    }
+
     /// Only one window at a time. The Seeds can be saved while the trust cannot be read.
     func savingSeeds(_ body: () throws(StorageFailure) -> Void) throws(StorageFailure) {
         try state.withLock { state throws(StorageFailure) in

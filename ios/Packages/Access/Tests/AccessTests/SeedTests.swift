@@ -129,11 +129,11 @@ import Testing
         await #expect(throws: AccessError.dropped) { try await query.value }
         #expect(world.last.released)
 
-        // An Approval counts. The list must not hang on it, and the cause says why.
+        // Approval has its own limit. The list must not hang on it, and the cause says why.
         world.transport.script.trusted = { $0.banner("https://login.tailscale.com/a/1") }
         let held = TestUI(), waiting = Task { try await world.ask("seed", retry: false, held) }
-        await until { !held.approvals.isEmpty && world.clock.waits == [.seconds(30)] }
-        world.clock.advance(.seconds(30))
+        await until { !held.approvals.isEmpty && world.clock.waits == [.seconds(1800)] }
+        world.clock.advance(.seconds(1800))
         await #expect(throws: AccessError.approvalExpired) { try await waiting.value }
     }
 
@@ -168,7 +168,7 @@ import Testing
             return store
         }())
         return MachineList(stores: stores, clock: { Date(timeIntervalSince1970: 0) },
-                           query: world.access.listQuery { (ui, false) })
+                           window: { ui }, query: world.access.listQuery())
     }
 
     @Test func aChangedSeedIsSkippedAndTheWarningStays() async throws {

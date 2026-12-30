@@ -14,6 +14,9 @@ public struct MachineListState: Sendable, Equatable {
         case loading, empty, ready, failed(Failure, hasCache: Bool)
     }
 
+    public internal(set) var search: SearchContext?
+    public internal(set) var waiting: SearchWait?
+    public internal(set) var stopped: SearchStop?
     public let phase: Phase
     public let seedIssues: [SeedIssue]
     public var changedSeeds: [String] {

@@ -23,11 +23,13 @@ final class LoginAttempt: LoginChecks {
         var over = false
         /// The first Seed's question was shown, and no answer to it counted yet.
         var seedOpen = false
+        var approval = false
         var deadline: Task<Void, Never>?
-        var left: Duration = .zero
+        var left: Duration?
         var since: Duration?
     }
 
+    let request: SeedRequest?
     let id = AttemptID()
     let ui: any AccessUI
     private let trust: TrustStore
@@ -44,7 +46,8 @@ final class LoginAttempt: LoginChecks {
 
     init(_ opening: TrustAttempt, rule: Trust, ui: any AccessUI, trust: TrustStore,
          questions: Questions, clock: AccessClock, record: EndRecord,
-         approvalWait: (@Sendable (Bool) -> Void)? = nil) {
+         approvalWait: (@Sendable (Bool) -> Void)? = nil, request: SeedRequest? = nil) {
+        self.request = request
         self.opening = opening
         self.rule = rule
         self.ui = ui
@@ -53,8 +56,23 @@ final class LoginAttempt: LoginChecks {
         self.clock = clock
         self.record = record
         desk.resolve(ApprovalDesk(clock: clock, publish: { [weak self] url in
+            guard let self else { return }
+            if case .seed = rule {
+                guard self.state.withLock({ state in
+                    guard !state.over, !state.approval else { return false }
+                    state.approval = true
+                    return true
+                }) else { return }
+                guard request?.requestApproval() != false else { return self.stop(.cancelled) }
+                self.waitForPerson(.approvalExpired)
+            }
             approvalWait?(true)
-            self?.tell { ui, id in ui.approval(url, attempt: id) }
+            self.tell { ui, id in
+                if let request {
+                    guard case .approval = request.waiting else { return }
+                }
+                ui.approval(url, attempt: id)
+            }
         }, refuse: { [weak self] in self?.stop($0) }))
     }
 
@@ -168,7 +186,7 @@ final class LoginAttempt: LoginChecks {
 
     // MARK: Time on the network
 
-    /// A limit that stops only while a person is asked about a key.
+    /// Time left for the network, excluding the waits for a person.
     func limit(_ duration: Duration) {
         pause()
         state.withLock { $0.left = duration }
@@ -181,7 +199,7 @@ final class LoginAttempt: LoginChecks {
             state.deadline = nil
             guard let since = state.since else { return nil }
             state.since = nil
-            state.left -= clock.now() - since
+            state.left? -= clock.now() - since
             // A limit that ran out counts, even if its alarm is late: that alarm is gone now.
             let cause = record.check()
             // Only its own. The limit of a route stands until the route is done with it.
@@ -191,16 +209,50 @@ final class LoginAttempt: LoginChecks {
         lapsed?()
     }
 
+    private func waitForPerson(_ cause: AccessError) {
+        pause()
+        let end = clock.now() + .seconds(1800)
+        state.withLock { state in
+            guard !state.over, record.cause == nil else { return }
+            record.setLimit(end, now: clock.now) { .access(cause) }
+            state.deadline = Task { [weak self, clock] in
+                let remaining = end - clock.now()
+                if remaining > .zero { try? await clock.sleep(remaining) }
+                if !Task.isCancelled { self?.expire() }
+            }
+        }
+    }
+
+    private func continueNetwork() {
+        state.withLock {
+            $0.deadline?.cancel()
+            _ = record.check()
+            record.clearLimit()
+        }
+        resume()
+    }
+
+    func loggedIn() {
+        guard case .seed = rule, state.withLock({ $0.approval }) else { return }
+        approvals.finish()
+        continueNetwork()
+        if record.cause == nil { request?.answered() }
+    }
+
     private func resume() {
         state.withLock { state in
             guard record.cause == nil, !state.over else { return }
-            let left = state.left, start = clock.now(), presented = state.key != nil
+            guard let left = state.left else { return }
+            let start = clock.now(), presented = state.key != nil
             state.since = start
+            let seed = if case .seed = rule { true } else { false }
             record.setLimit(start + left, now: clock.now) { [approvals] in
-                .access(!presented ? .unreachable : approvals.asked ? .approvalExpired : .dropped)
+                .access(!presented ? .unreachable : !seed && approvals.asked ? .approvalExpired : .dropped)
             }
             state.deadline = Task { [weak self, clock] in
-                guard (try? await clock.sleep(left)) != nil else { return }
+                let remaining = start + left - clock.now()
+                if remaining > .zero { try? await clock.sleep(remaining) }
+                guard !Task.isCancelled else { return }
                 self?.expire()
             }
         }
@@ -249,26 +301,36 @@ final class LoginAttempt: LoginChecks {
             }
         case .seed(let retry):
             let ticket = try await trusted { [trust, opening, ui, id] () async throws(TrustError) in
-                try await trust.verifySeed(opening, key: presented, retry: retry, delivered: { self.state.withLock { $0.seedOpen } }, unless: { over() != nil }) { prompt in
-                    self.pause()
-                    self.state.withLock { $0.seedOpen = true }
-                    // Settled once: true as the window is asked, false when this gives up on it first.
-                    let shown = Promise<Bool>()
+                try await trust.verifySeed(
+                    opening, key: presented, retry: retry, configured: self.request != nil,
+                    delivered: { self.state.withLock { $0.seedOpen } }, unless: { over() != nil }
+                ) { prompt in
+                    // Delivery and withdrawal compete for one decision. Cancellation can return
+                    // before confirmSeed does, but cannot leave a future delivery behind.
+                    let pending = Mutex(true)
                     let answer = await abandonable { () -> Bool in
-                        // Machines let go of its turn, so the login may have ended since it looked.
-                        guard over() == nil, shown.resolve(true) else { return false }
+                        guard over() == nil else { return false }
+                        let shown = pending.withLock { pending in
+                            guard pending, self.request?.deliverQuestion() != false else { return false }
+                            pending = false
+                            self.state.withLock { $0.seedOpen = true }
+                            self.waitForPerson(.unanswered)
+                            return true
+                        }
+                        guard shown else { return false }
                         return await ui.confirmSeed(prompt, attempt: id)
                     } ?? false
-                    self.resume()
-                    // Nobody saw it and nobody will, so the next query asks at once.
-                    if shown.resolve(false) {
-                        self.state.withLock { $0.seedOpen = false }
-                        return false
+                    let shown = pending.withLock { pending in
+                        defer { pending = false }
+                        return !pending
                     }
-                    return answer
+                    guard shown else { return false }
+                    self.continueNetwork()
+                    return answer && self.record.cause == nil
                 }
             }
             state.withLock { state in
+                if state.seedOpen { self.request?.answered(confirmed: true) }
                 state.seedOpen = false
                 state.ticket = ticket
             }

@@ -11,9 +11,31 @@ janelas. Cada janela consome seu próprio `states()`. A primeira assinatura inic
 a consulta e já entrega o cache. A próxima recebe o valor atual sem reiniciar a busca.
 O fluxo guarda o valor mais novo para quem estiver atrasado. A idade é recalculada
 na virada de cada minuto desde a resposta. `refreshIfIdle()` serve para puxar ou tentar
-de novo. `refresh()` substitui a consulta em curso. Um cancelamento isolado da
-consulta permite tentar a Seed seguinte. Cancelar a descoberta inteira impede a
-publicação e a gravação da resposta anterior.
+de novo. A consulta que pode perguntar usa `touch(in:)` para um toque e `refresh()` para a
+busca automática. O app continua com a consulta sintética e o login desligado.
+
+### Origem e espera da consulta
+
+`search` acompanha a busca e seu resultado com identificador, origem, cena, ordem e nome inicial.
+Com o provedor assíncrono `window`, a automática sem dona fica em `waiting == .deferred` antes
+de resolver ou iniciar o relógio. O toque assume essa busca. Depois de iniciada a rede, outro
+toque é recusado sem alterar a dona nem autorizar uma pergunta futura. A entrega da pergunta
+consome a repetição da busca tocada. Cada consulta recebe o mesmo contexto em `SeedRequest`.
+
+`waiting` distingue pergunta e Aprovação com nome e cena. Durante a espera, desbloquear,
+atualizar ou salvar as Seeds preserva a busca. A ordem nova vale para a próxima. Remover a Seed
+interrompe a confirmação ou encerra a Aprovação com aviso de lista mudada. Depois do sim e
+imediatamente antes da gravação, a Seed ainda precisa constar da lista. Salvar outra vez ou
+reordenar não invalida a resposta.
+
+`cancel(_:scene:)` só cancela a geração indicada e, quando informada, exige a cena dona.
+Cancelar a consulta impede avançar. A janela que sai retira a pergunta sem transferi-la.
+`stopped` informa o motivo, a espera em que a busca terminou, a Seed e a próxima pelo nome.
+Um toque usa esse nome na ordem agora salva. Se ele saiu, a lista avisa a mudança sem consultar.
+Aprovação pedida e não concluída bloqueia toda busca automática até um toque, inclusive quando
+o aviso ainda estava na fila ou a conexão caiu. As causas detalhadas ficam em `SearchFailure`.
+`confirmedWithoutList` indica chave gravada e lista ausente. As telas podem continuar usando
+`MachineListState.Failure`.
 
 Cada janela mantém seu `MachineBrowser` e chama `content(for:)` a cada valor. A origem
 também aparece na busca. Só os grupos trazem os avisos da descoberta e as recentes.
@@ -79,7 +101,7 @@ ainda precisa validar foco, anúncio da busca e texto grande.
 | ID | Design | Testes no Linux | Falta no Mac ou no aparelho |
 | --- | --- | --- | --- |
 | P-013 | S1, B2 | `twoWindowsShareOneStartupAndConcurrentEdits`, `latestRequestAlonePublishesAndPersists`, `failedCacheWriteKeepsFreshRowsInMemory`, `recoveredCacheAppearsWhileLoading`, `cacheRecoversDuringFailedDiscovery`, `olderCacheCannotReplaceUnsavedAnswer`, `processOwnerIsSharedAcrossCompositions` | Gesto e atalho para atualizar, início e persistência após encerrar o app |
-| P-014 | S1 | `fixtureAndFallback`, `savingSeedsRefreshesOnlyAddedNamesAndKeepsEmptyPreference`, `queryCancellationSkipsOnlyThatSeed` | Consulta real com Login user, comando sem PTY, saída e limite de 30 s |
+| P-014 | S1 | `fixtureAndFallback`, `savingSeedsRefreshesOnlyAddedNamesAndKeepsEmptyPreference`, `queryCancellationStopsDiscovery` | Consulta real com Login user, comando sem PTY, saída e limite de 30 s |
 | P-015 | S1, F3 | `fixtureAndFallback`, `onlyOfflineAndRowDestinations` e os filtros de `DirectoryTests` | Conferir dados da rota real e leitura da linha |
 | P-016 | A1, S1 | `fixtureAndFallback`, `searchAndGroupsAreLocalToEachWindow` | Ordem visual e estado por forma e texto |
 | P-017 | S1, F1, F3 | `cacheAndAgeSurviveFailure`, `legacyCacheOmitsSource`, `minuteBoundaryPublishesWithoutAnotherAction` | Título, idade ao voltar do fundo, truncamento e anúncio da origem |
@@ -146,7 +168,7 @@ da confiança. O adaptador em memória só existe nos testes.
    `retry: true` só cabe na ação explícita de tentar novamente. A consulta
    exige que a gravação tenha terminado. Depois de reler a confiança e logo antes
    de começar a gravação da primeira Seed, Machines confere a janela, o cancelamento,
-   a revisão da lista de Seeds e se a consulta ainda está no prazo. Se o prazo
+   a presença da Seed perguntada e se a consulta ainda está no prazo. Se o prazo
    venceu, devolve `cancelled` sem guardar a chave nem exigir um pedido explícito
    para perguntar de novo. O chamador conserva a causa do fim da consulta.
    Depois do sim, a primeira releitura confere a confiança para emitir o
@@ -357,9 +379,8 @@ o valor. Quem extrai o UUID bruto também precisa excluí-lo dos logs.
 
 ### Observações da interface no parecer
 
-1. A consulta sintética do PR ainda recebe apenas a Seed. Acesso vai levar
-   a janela em `begin` e passar `retry: true` a `verifySeed` só na ação explícita.
-   O adaptador real ainda não existe e a lista sintética não pode autorizar login.
+1. A consulta recebe o contexto da busca e a Seed. Acesso leva a janela em `begin` e
+   passa `retry: true` a `verifySeed` no toque enquanto a repetição estiver disponível.
 2. `MachineListState.seedIssues` conserva cada nome e seu `TrustError`, inclusive
    a chave apresentada em `mismatch` e a Seed que interrompeu a sequência.
 3. `stale` invalida a operação. Reler antes de agir. Separar vencimento,
@@ -1249,7 +1270,7 @@ Todo ponto do pacote com essa forma, e o que o protege de uma janela atrasada.
 | `removeManualMark` | A folha aberta | Só a adição manual que a folha mostrou, na mesma identidade |
 | `requestReplacement`, `replaceIdentity` | `drafts`, `ask` | Publicação, versão, época e prévia iguais. Grava sem suspender |
 | `Settlement` durante essa gravação | A gravação, em outra thread | `writing`: quem lê não encerra a troca. Opções salvas nesse instante são da máquina antiga e saem com ela |
-| `verifySeed` | Login, pergunta | Época, geração, versão dos pins e `search`. Depois da releitura, a gravação da primeira Seed só começa se a janela estiver ativa, a tarefa não estiver cancelada, a preferência de Seeds tiver a mesma revisão e a consulta ainda estiver no prazo. Um vínculo novo ainda pode retirar o bilhete sem descartar a chave aceita |
+| `verifySeed` | Login, pergunta | Época, geração, versão dos pins e `search`. Depois da releitura, a gravação da primeira Seed só começa se a janela estiver ativa, a tarefa não estiver cancelada, a Seed continuar na lista e a consulta ainda estiver no prazo. Um vínculo novo ainda pode retirar o bilhete sem descartar a chave aceita |
 | `commit` | Consulta | Bilhete gasto uma vez, versão da Seed, ordem da resposta. Vínculo e remoção anulam os bilhetes |
 | `requestSeedConfirmation`, `requestIdentityConfirmation`, `acceptIfUnpinned` | Pergunta | Época, versão e chave conferidas depois da resposta. A remoção cancela a pergunta |
 | `requestReset`, `reset` | Pergunta | Mesma evidência e geração, sem suspender até a troca |

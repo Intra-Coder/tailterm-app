@@ -79,7 +79,7 @@ actor Gate {
     private var continuation: CheckedContinuation<String?, Never>?
     private(set) var requests = 0
 
-    func query(_ seed: Seed) async -> String? { await suspendFirst() }
+    func query(_ seed: SeedRequest) async -> String? { await suspendFirst() }
 
     func suspendFirst() async -> String? {
         requests += 1
