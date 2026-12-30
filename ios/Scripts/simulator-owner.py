@@ -1,6 +1,5 @@
 """Track only the disposable simulator reserved by this check.sh invocation."""
 import json
-import os
 from pathlib import Path
 import re
 import subprocess
@@ -13,7 +12,7 @@ NAME = re.compile(r"Tailterm-[A-Za-z0-9]{8}-(?:iPhone|iPad)")
 
 
 def inventory():
-    data = subprocess.check_output(["xcrun", "simctl", "list", "devices", "-j"], timeout=60 if os.getenv("CI") == "true" else 20)
+    data = subprocess.check_output(["xcrun", "simctl", "list", "devices", "-j"], timeout=60)
     return [device for group in json.loads(data)["devices"].values() for device in group
             if NAME.fullmatch(device["name"])]
 
@@ -50,7 +49,7 @@ def clean(folder):
         if str(uuid.UUID(identifier)) != identifier.lower():
             raise SystemExit(f"Invalid simulator identifier for {name}")
         print(f"Deleting {name} ({identifier})", flush=True)
-        subprocess.run(["xcrun", "simctl", "delete", identifier], check=True, timeout=60 if os.getenv("CI") == "true" else 30)
+        subprocess.run(["xcrun", "simctl", "delete", identifier], check=True, timeout=90)
         if any(device["udid"] == identifier for device in inventory()):
             raise SystemExit(f"Still present: {name} ({identifier})")
         print(f"Confirmed absent: {name} ({identifier})")
@@ -76,7 +75,8 @@ if __name__ == "__main__":
         # The runner gives each job attempt its own root. Never search global temp.
         for work in Path(sys.argv[2]).glob("tailterm.????????"):
             if work.is_dir() and not work.is_symlink():
-                clean(work)
+                for owner in [work, *work.glob("tailterm.????????")]:
+                    clean(owner)
         print("Job simulator cleanup complete")
     else:
         raise SystemExit("Expected list, reserve, clean or clean-job")

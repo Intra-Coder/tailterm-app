@@ -5,6 +5,18 @@ cd "$(dirname "$0")"
 grep -qx 'public enum TailtermAccessDoubles {}' ../Packages/Access/Sources/AccessTesting/FakeFiles.swift
 python3 -B ../../contracts/App/estados.py --check
 python3 -B test_prova.py
+# On a clean Mac an xcodebuild that compiles without accepting the build plugin of SwiftTerm fails.
+python3 -B - <<'PYTEST'
+from pathlib import Path
+import re
+
+for script in Path(".").glob("*.sh"):
+    for line in script.read_text().replace("\\\n", " ").splitlines():
+        if script.name == "test-ci.sh" or line.lstrip().startswith("#"):
+            continue
+        if re.search(r"\bxcodebuild (?!-version)[-\"]", line):
+            assert "-skipPackagePluginValidation" in line or '"${xcode_options[@]}"' in line, f"{script}: {line.strip()}"
+PYTEST
 diff -u <(printf '%s\n' regular inlineTest annotated) <(
     awk -f directory-tests.awk <<'KT'
     @Test
@@ -186,14 +198,43 @@ print("Clip marker wait, timeout and inactive recordings passed")
 PYTEST
 }
 
+test_sheet_drag() {
+    mkdir "$sandbox/drag"
+    cat > "$sandbox/drag/main.swift" <<'SWIFT'
+import Foundation
+
+// The Options of a long name on a small phone, above the keyboard: the row of one switch covers every usual start.
+let viewport = CGRect(x: 0, y: 30, width: 375, height: 421)
+let row = CGRect(x: 16, y: 188, width: 343, height: 280)
+let found = sheetDrag(in: viewport, avoiding: [row], down: true)!
+precondition(found.start.y < 183 && found.start.y - found.end.y >= 40 && found.end.y == 38, "\(found)")
+// With nothing in the way, the long drag.
+let free = sheetDrag(in: viewport, avoiding: [], down: true)!
+precondition(free.start.y > 370 && free.end.y == 38, "\(free)")
+// With no room between the controls, the margin.
+for down in [true, false] {
+    let margin = sheetDrag(in: viewport, avoiding: [viewport.insetBy(dx: 16, dy: 0)], down: down)!
+    precondition(margin.start.x < 16 && margin.start.x == margin.end.x, "\(margin)")
+}
+precondition(sheetDrag(in: CGRect(x: 0, y: 0, width: 375, height: 90), avoiding: [], down: true) == nil)
+print("Sheet drag passed")
+SWIFT
+    "$@" -swift-version 6 ../UITests/SheetDrag.swift "$sandbox/drag/main.swift" -o "$sandbox/drag/check"
+    "$sandbox/drag/check"
+}
+
 # Run the real check and EXIT trap in isolation. No Apple tools, network or signing.
 if [[ $(uname) != Linux ]]; then
     # Linux runs this script without AppKit, see test_sheets.py.
     xcrun swiftc -typecheck contact-sheets.swift
     test_clip_markers xcrun swiftc
+    test_sheet_drag xcrun swiftc
     exit 0
 fi
-if command -v swiftc >/dev/null; then test_clip_markers swiftc; fi
+if command -v swiftc >/dev/null; then
+    test_clip_markers swiftc
+    test_sheet_drag swiftc
+fi
 mkdir -p "$sandbox/bin" "$sandbox/ios/Scripts"
 cp ./*.sh ./*.py "$sandbox/ios/Scripts/"
 cp -R ../{UITests,AppTests,App} "$sandbox/ios/"
@@ -217,11 +258,12 @@ prova_transport() { return 0; }
 prova() {
     echo "$1" >> "$TAILTERM_WORK_ROOT/prova"
     if [[ $scenario == prova-failure && $1 == iPhone ]]; then return 67; fi
+    # A reservation that cleanup refuses, as when the simulator of Prova cannot be deleted.
+    if [[ $scenario == prova-cleanup && $1 == iPhone ]]; then echo stuck > "$2/simulator.name"; fi
 }
 SH
 printf 'raise SystemExit(0)\n' > prova.py
 printf '#!/bin/bash\necho "$1" >> "$TAILTERM_WORK_ROOT/terminal"\nif [[ $scenario == terminal-iPhone ]]; then exit 65; fi\n' > terminal.sh
-printf 'raise SystemExit(0)\n' > archive_login.py
 cat > transport.sh <<'SH'
 #!/bin/bash
 [[ $2 == test ]] || exit 0
@@ -608,7 +650,7 @@ protection="$hosted TailtermUITests/ProtectionUITests"
 phone_videos="iPhone-connect iPhone-files iPhone-files-retry iPhone-session add remove reset unmark" pad_videos="iPad-connect iPad-files iPad-files-retry iPad-session keys navigation seeds taken windows"
 phone_clips=add,connect,files,files-retry,session,reset,unmark,remove
 complete="iPhone all | $phone_clips"$'\n'"iPad all | navigation,keys,seeds,connect,files,files-retry,session,windows,taken"
-for scenario in testStorage-{TrustMemory,DiskTrustFixture,TailtermAccessDoubles,InMemoryTrustStorage,SimulatorProbe,TAILTERM_PROTECTION_TEST,test.tailterm.fixture.} draft draft-workspace draft-machine draft-both draft-connection draft-windows draft-files draft-session draft-files-session draft-protection draft-shared success prova-failure unmarked few-iPhone few-iPad terminal-iPhone fails-iPhone fails-iPad lost-iPhone export-iPhone draft-count-iPhone signal-export failure cancelled killed creating retry; do
+for scenario in testStorage-{TrustMemory,DiskTrustFixture,TailtermAccessDoubles,InMemoryTrustStorage,SimulatorProbe,TAILTERM_PROTECTION_TEST,test.tailterm.fixture.} draft draft-workspace draft-machine draft-both draft-connection draft-windows draft-files draft-session draft-files-session draft-protection draft-shared success prova-failure prova-cleanup unmarked few-iPhone few-iPad terminal-iPhone fails-iPhone fails-iPad lost-iPhone export-iPhone draft-count-iPhone signal-export failure cancelled killed creating retry; do
     UI_DRAFT=false
     if [[ $scenario == draft* ]]; then UI_DRAFT=true; fi
     changed=WorkspaceUITests
@@ -649,7 +691,7 @@ for scenario in testStorage-{TrustMemory,DiskTrustFixture,TailtermAccessDoubles,
     export scenario changed
     rm -rf -- "$TAILTERM_WORK_ROOT"
     mkdir "$TAILTERM_WORK_ROOT"
-    if [[ $scenario == prova-failure ]]; then export GITHUB_STEP_SUMMARY="$sandbox/prova-summary"; fi
+    if [[ $scenario == prova-* ]]; then export GITHUB_STEP_SUMMARY="$sandbox/$scenario-summary"; fi
     status=0
     ./check.sh "$TAILTERM_WORK_ROOT/results" > "$sandbox/log" 2>&1 || status=$?
     case $scenario in
@@ -662,6 +704,14 @@ for scenario in testStorage-{TrustMemory,DiskTrustFixture,TailtermAccessDoubles,
         export-iPhone) expected=17 ;;
         signal-export) expected=143 ;;
         draft*|success) expected=0 ;;
+        prova-cleanup)
+            expected=1
+            grep -q 'Prova falhou · limpeza do simulador · iPhone' "$GITHUB_STEP_SUMMARY"
+            test -f "$TAILTERM_WORK_ROOT/results/debug-ok"
+            grep -q 'preserving' "$sandbox/log"
+            # The job cleanup below would refuse the same reservation.
+            rm "$TAILTERM_WORK_ROOT"/tailterm.*/tailterm.*/simulator.name
+            unset GITHUB_STEP_SUMMARY ;;
         prova-failure)
             expected=67
             grep -q 'Prova falhou · tela e pacote · iPhone' "$GITHUB_STEP_SUMMARY"
@@ -692,7 +742,7 @@ for scenario in testStorage-{TrustMemory,DiskTrustFixture,TailtermAccessDoubles,
     case $scenario in
         *-iPhone) blamed=iPhone ;;
         *-iPad) blamed=iPad ;;
-        draft*|success|prova-failure|cancelled|killed|creating|signal-export) blamed="" sheets="" ;;
+        draft*|success|prova-*|cancelled|killed|creating|signal-export) blamed="" sheets="" ;;
     esac
     diff -u <(if [[ -n $blamed ]]; then echo "::error::Failed on: $blamed"; fi) <(grep '^::error::Failed on' "$sandbox/log" || true)
     diff -u <(if [[ -n $sheets ]]; then echo "$sheets"; fi) <(cat "$TAILTERM_WORK_ROOT/sheets" 2>/dev/null || true)

@@ -177,6 +177,33 @@ final class ListAskerTests: XCTestCase {
         try await until { app.login.replies == [false] }
     }
 
+    func testUnlockedWindowsChooseTheListAndWaitForItOnThePhone() async throws {
+        for pad in [true, false] {
+            let app = App()
+            let list = app.window(active: false)
+            let terminal = app.window(active: false)
+            let states = await app.list.states()
+            defer { _ = states }
+            app.asker.update(list, active: pad, showsList: Page.machines.showsList(in: .fixed))
+            let visible = Page.connection.showsList(in: pad ? .overlay(open: false) : .stack)
+            XCTAssertFalse(visible)
+            app.asker.update(terminal, active: true, showsList: visible)
+            app.asker.used(terminal)
+            if !pad {
+                let state = await app.list.state
+                XCTAssertEqual(state.waiting, .deferred)
+                XCTAssertTrue(app.login.calls.isEmpty)
+                app.asker.update(terminal, active: true, showsList: Page.machines.showsList(in: .stack))
+            }
+            let owner = pad ? list : terminal
+            let question = try await presented(in: owner)
+            XCTAssertEqual(app.login.calls.map(\.context.scene), [owner.scene])
+            XCTAssertNil((pad ? terminal : list).presentation)
+            owner.dismiss(question.id)
+        }
+        XCTAssertTrue(Page.connection.showsList(in: .overlay(open: true)))
+    }
+
     func testDeferredSearchStartsOnceOnActivationEvenAfterThirtySeconds() async throws {
         let app = App()
         let first = app.window(active: false), second = app.window(active: false)
@@ -280,7 +307,12 @@ final class ListAskerTests: XCTestCase {
             _ = await app.asker.touch(in: window, list: app.list)
             try await until { app.login.question != nil }
             XCTAssertTrue(slots.owns(source, in: window))
+            if source != .preferences { slots.appeared(source, in: window) }
             slots.update(source, requested: false, in: window)
+            if source != .preferences {
+                XCTAssertTrue(slots.owns(source, in: window))
+                slots.dismissedConnection(in: window)
+            }
             let question = try await presented(in: window)
             guard case .question = question.content else { return XCTFail("Missing Seed question") }
             let second = app.window()

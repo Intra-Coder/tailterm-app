@@ -37,7 +37,7 @@ class ProvaChecks(unittest.TestCase):
             "TEMP_FILES_DIR": "/Build/Intermediates.noindex/Tailterm.build/Release.build/Tailterm.build",
             "TEMP_FILE_DIR": "/Build/Intermediates.noindex/Tailterm.build/Release.build/Tailterm.build",
         }
-        self.prova = dict(self.release, CONFIGURATION="Prova",
+        self.prova = dict(self.release, CONFIGURATION="Prova", SWIFT_ACTIVE_COMPILATION_CONDITIONS="PROVA",
                           PRODUCT_BUNDLE_IDENTIFIER="tech.intrador.tailterm.prova",
                           SUPPORTED_PLATFORMS="iphonesimulator", TAILTERM_DISPLAY_NAME="Tailterm Prova")
         for key in ("TARGET_BUILD_DIR", "FRAMEWORK_SEARCH_PATHS", "SWIFT_RESPONSE_FILE_PATH_normal_arm64",
@@ -45,13 +45,14 @@ class ProvaChecks(unittest.TestCase):
             self.prova[key] = self.release[key].replace("Release", "Prova")
         self.device = dict(self.release, PLATFORM_NAME="iphoneos")
 
-    def compare(self, *, device=None, package_optimization="-O", **drift):
+    def compare(self, *, device=None, package_optimization="-O", prova_login="-D PROVA", **drift):
         for name, app in [("ReleaseSimulator", self.release), ("ReleaseDevice", self.device | (device or {})),
                           ("Prova", self.prova | drift)]:
             (self.work / f"{name}.json").write_text(json.dumps([{"target": APP, "buildSettings": app}]))
             path = self.work / f"{name}.log"
             machine_optimization = package_optimization if name == "Prova" else "-O"
-            path.write_text(f"""    builtin-SwiftDriver -- swiftc -module-name Tailterm -O -whole-module-optimization
+            login = prova_login if name == "Prova" else ""
+            path.write_text(f"""    builtin-SwiftDriver -- swiftc -module-name Tailterm -O -whole-module-optimization {login}
     builtin-SwiftDriver -- swiftc -module-name Machines {machine_optimization} -D SWIFT_PACKAGE -D RELEASE -Xcc -DCLANG_ONLY -wmo
     builtin-SwiftDriver -- swiftc -module-name TailtermUITests -Onone
 """)
@@ -75,6 +76,60 @@ class ProvaChecks(unittest.TestCase):
         }.items():
             with self.subTest(key=key), self.assertRaises(SystemExit):
                 self.compare(**{key: value})
+
+    def test_device_protection_probe_uses_both_source_guards(self):
+        sources = protection_source()
+        self.assertIn("enum DurableFile", sources["Machines"])
+        self.assertIn("struct DeviceStorage", sources[APP])
+        self.assertIn("requireCompleteProtection()\n            throw Failure.unchanged",
+                      sources["Machines"].split("enum DurableFile", 1)[1])
+        self.assertIn("requireCompleteProtection()\n            throw StorageFailure.load",
+                      sources[APP].split("struct DeviceStorage", 1)[1])
+
+    def test_unlisted_differences_print_one_line_per_setting_with_both_values(self):
+        changed = self.prova["FRAMEWORK_SEARCH_PATHS"].replace("/Frameworks", "/OtherFrameworks")
+        with self.assertRaises(SystemExit) as result:
+            self.compare(FRAMEWORK_SEARCH_PATHS=changed, OTHER_SWIFT_FLAGS="-D SAMPLE")
+        self.assertEqual(str(result.exception).splitlines()[1:], [
+            "FRAMEWORK_SEARCH_PATHS: Release=" + json.dumps(self.release["FRAMEWORK_SEARCH_PATHS"])
+            + " Prova=" + json.dumps(changed),
+            'OTHER_SWIFT_FLAGS: Release=null Prova="-D SAMPLE"',
+        ])
+
+    def test_unoptimized_machines_package_is_rejected(self):
+        with self.assertRaisesRegex(SystemExit, 'Machines: ReleaseDevice=.*"-O".*Prova=.*"-Onone"'):
+            self.compare(package_optimization="-Onone")
+
+    def test_device_only_release_overrides_are_rejected(self):
+        for key, value in [
+            ("SWIFT_OPTIMIZATION_LEVEL", "-Onone"),
+            ("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "DEVICE_ONLY"),
+        ]:
+            with self.subTest(key=key), self.assertRaises(SystemExit):
+                self.compare(device={key: value})
+
+    def test_login_condition_only_in_prova(self):
+        for conditions in ("", "DEBUG PROVA", "PROVA EXTRA"):
+            with self.assertRaises(SystemExit):
+                self.compare(SWIFT_ACTIVE_COMPILATION_CONDITIONS=conditions)
+        with self.assertRaises(SystemExit):
+            self.compare(prova_login="")
+        with self.assertRaises(SystemExit):
+            self.compare(prova_login="-D PROVA -D OTHER")
+        self.device["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] = "PROVA"
+        with self.assertRaises(SystemExit):
+            self.compare()
+
+    def test_archive_rejects_bypassing_the_switch(self):
+        import shutil
+        if not shutil.which("swift"):
+            self.skipTest("The script-only container has no Swift compiler")
+        from archive_login import check
+        source = (IOS / "App/MachineServices.swift").read_text()
+        check(source, [])
+        for old, new in [("let enabled = false", "let enabled = true"), ("if enabled && product", "if product")]:
+            with self.assertRaisesRegex(SystemExit, "SSH login enabled in archived Release"):
+                check(source.replace(old, new), [])
 
     def test_network_refuses_a_local_mac(self):
         import prova_network
@@ -176,10 +231,10 @@ class ProvaChecks(unittest.TestCase):
         import runpy
         from unittest.mock import patch
         inventory = runpy.run_path(str(Path(__file__).with_name("simulator-owner.py")))["inventory"]
-        for ci, timeout in [("true", 60), ("false", 20)]:
+        for ci in ["true", "false"]:
             with patch.dict("os.environ", CI=ci), patch("subprocess.check_output", return_value=b'{"devices":{}}') as read:
                 self.assertEqual(inventory(), [])
-                self.assertEqual(read.call_args.kwargs["timeout"], timeout)
+                self.assertEqual(read.call_args.kwargs["timeout"], 60)
 
     def test_network_restores_hosts_and_alias_on_failure(self):
         import prova_network as network
@@ -197,37 +252,6 @@ class ProvaChecks(unittest.TestCase):
                 call("/usr/bin/tee", str(hosts), data=b""),
                 call("/sbin/ifconfig", "lo0", "-alias", network.ADDRESS),
             ])
-
-    def test_device_protection_probe_uses_both_source_guards(self):
-        sources = protection_source()
-        self.assertIn("enum DurableFile", sources["Machines"])
-        self.assertIn("struct DeviceStorage", sources[APP])
-        self.assertIn("requireCompleteProtection()\n            throw Failure.unchanged",
-                      sources["Machines"].split("enum DurableFile", 1)[1])
-        self.assertIn("requireCompleteProtection()\n            throw StorageFailure.load",
-                      sources[APP].split("struct DeviceStorage", 1)[1])
-
-    def test_unlisted_differences_print_one_line_per_setting_with_both_values(self):
-        changed = self.prova["FRAMEWORK_SEARCH_PATHS"].replace("/Frameworks", "/OtherFrameworks")
-        with self.assertRaises(SystemExit) as result:
-            self.compare(FRAMEWORK_SEARCH_PATHS=changed, OTHER_SWIFT_FLAGS="-D SAMPLE")
-        self.assertEqual(str(result.exception).splitlines()[1:], [
-            "FRAMEWORK_SEARCH_PATHS: Release=" + json.dumps(self.release["FRAMEWORK_SEARCH_PATHS"])
-            + " Prova=" + json.dumps(changed),
-            'OTHER_SWIFT_FLAGS: Release=null Prova="-D SAMPLE"',
-        ])
-
-    def test_unoptimized_machines_package_is_rejected(self):
-        with self.assertRaisesRegex(SystemExit, 'Machines: ReleaseDevice=.*"-O".*Prova=.*"-Onone"'):
-            self.compare(package_optimization="-Onone")
-
-    def test_device_only_release_overrides_are_rejected(self):
-        for key, value in [
-            ("SWIFT_OPTIMIZATION_LEVEL", "-Onone"),
-            ("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "DEVICE_ONLY"),
-        ]:
-            with self.subTest(key=key), self.assertRaises(SystemExit):
-                self.compare(device={key: value})
 
     def test_protection_probe_marks_the_complete_class_checks(self):
         for module, source in protection_source().items():

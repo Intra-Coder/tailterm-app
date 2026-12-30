@@ -60,6 +60,7 @@ targets:
           # Only here do the test server and the test storage exist. Neither a device nor Release has it.
           "SWIFT_ACTIVE_COMPILATION_CONDITIONS[sdk=iphonesimulator*]": $(inherited) TAILTERMTEST
         Prova:
+          SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) PROVA
           PRODUCT_BUNDLE_IDENTIFIER: tech.intrador.tailterm.prova
           TAILTERM_DISPLAY_NAME: Tailterm Prova
           SUPPORTED_PLATFORMS: iphonesimulator
@@ -154,6 +155,9 @@ schemes:
         - TailtermProvaUITests
         - name: TailtermUITests
           skippedTests:
+            - ConnectionUITests/testSessionAndSearchApprovalsSurviveBackgroundAndCancelIndependently
+            - ConnectionUITests/testSettingsDismissalPresentsTheQueuedQuestion
+            - ConnectionUITests/testRefuseThenPullToAskAgain
             - ConnectionUITests/testApprovalIsGrantedOrCancelled
             - ConnectionUITests/testChangedIdentityHasNoWayPast
             - ConnectionUITests/testChoosingTheMachineIsLeftToTheOwner
@@ -215,6 +219,7 @@ schemes:
             - SessionTabsUITests/testNewTabsAndAccessibleNamesInBothThemes
             - SessionTabsUITests/testSlowPasteStaysWithItsTerminal
             - SessionTabsUITests/testTmuxTabClosesWithoutAWarning
+            - SessionUITests/testAddressNoticeIsReachedAtTheLargestText
             - SessionUITests/testCommandHistoryTurnAndEnds
             - SessionUITests/testKeysCopyPasteAndReturn
             - SessionUITests/testReconnectAgainAndAgain

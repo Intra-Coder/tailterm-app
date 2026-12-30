@@ -9,6 +9,10 @@ com o mesmo identificador. Confiança, Seeds, Opções, Recentes e cache permane
 Sem consulta, salvar Seeds e desbloquear o aparelho só atualizam dados locais.
 A lista e as conexões usam o mesmo `SSHAccess` e `TrustStore`, com `SystemResolver`,
 `TransportDialer` e redes desconhecidas. Cada janela reserva a apresentação no `ListAsker`.
+Uma busca automática espera uma janela ativa com a lista visível. Puxar a lista,
+usar ⌘R ou tocar em Tentar de novo inicia a tentativa nessa janela, seguindo a ordem
+das Seeds. Ajustes, Opções, Sessão e Arquivos liberam a fila ao fechar a folha.
+A lista permite responder na outra janela ou reabrir a página de Aprovação.
 O simulador de testes exige `-product-network` para usar a rede de produto. Os exemplos
 não a usam. `-login-off` exercita o caminho desligado em Debug.
 
@@ -107,14 +111,27 @@ Preserve esse identificador nas renovações.
 ## Tailterm Prova
 
 O esquema `TailtermProva` instala no simulador o app otimizado com as condições
-de compilação de Release. O nome visível é Tailterm Prova e o identificador
+de compilação de Release acrescidas de `PROVA` para habilitar o login. O nome visível é Tailterm Prova e o identificador
 termina em `.prova`, com contêiner próprio. Os alvos de interface
 `TailtermProvaUITests` e `TailtermUITests` executam na configuração Prova.
 Os exemplos de Debug ficam fora da seleção padrão do esquema Prova.
 Os testes de função em `ios/UITests` podem ser selecionados com
 `-only-testing:TailtermUITests/Classe/testAlgo_P030`.
 O esquema `Tailterm` arquiva Release. A consulta e o login
-continuam desligados.
+continuam desligados em Release.
+
+Na parte 1 de cada simulador, o CI exige um Mac descartável hospedado pelo GitHub
+e reserva até nove minutos para verificar a rede antes do build. O simulador resolve
+a primeira Seed padrão pelo `/etc/hosts` com `getaddrinfo` e abre uma conexão TCP
+em 100.64.0.1:22. Se a verificação falhar, o build para.
+
+Durante a Prova, um auxiliar reserva a porta e entrega o descritor ao processo
+comum, que encaminha os bytes ao servidor de teste do próprio runner. O servidor
+roda sem privilégios. O app usa o transporte, o resolvedor e a confiança de produto.
+A saída restaura os nomes e remove o apelido local. `testSearchAndTerminal_P013`
+confirma a chave, verifica a resposta, abre acorn e lê a saída do comando no terminal.
+C1, C28, C29 e C36 seguem abertos. Este ensaio não prova Chaves, bloqueio,
+assinatura nem Tailscale reais.
 
 Nos simuladores, `DurableFile.protect` e `DeviceStorage.probe` dispensam apenas
 a confirmação da classe de proteção informada pelo sistema de arquivos.
@@ -125,7 +142,7 @@ Debug, Release e Prova. Os ganchos de teste continuam restritos a Debug.
 `testManualMachineSurvivesRelaunch` parte de um simulador descartável,
 adiciona uma Máquina pela tela sem argumentos de exemplo e confere a lista
 depois de encerrar e reabrir o processo, no iPhone e no iPad simulados.
-O CI seleciona somente esse teste no passo da Prova. O job do iPhone
+O CI executa cada teste da Prova em um simulador limpo. O job do iPhone
 compara os ajustes efetivos da Release e da Prova no simulador com
 [`prova-settings.tsv`](../../ios/Scripts/prova-settings.tsv), confere os
 esquemas e verifica as condições de compilação e a otimização do app e dos
@@ -138,7 +155,7 @@ de dublês, com controle positivo em Debug. Uma falha da Prova aparece no
 resumo e reprova o job depois da execução de Debug. A parte 1 de cada
 aparelho executa a Prova mesmo quando Release e toda a suíte Debug são
 reaproveitadas. O planejamento reserva tempo da parte 1 para a Prova, e
-`macos` exige a aprovação Prova da parte 1 do iPhone e do iPad. A prova de tela cobre a gravação local observável após reabrir o app.
+`macos` exige a aprovação Prova da parte 1 do iPhone e do iPad. A prova de tela cobre a gravação local após reabrir o app, a consulta e a saída do terminal.
 Ela não comprova proteção efetiva de arquivos, Chaves no aparelho, assinatura
 de distribuição nem Tailscale real.
 
@@ -583,7 +600,7 @@ temporary directory. The Mac records this interval on the disposable simulator,
 then compresses it with `avconvert`. No physical device or desktop is recorded.
 
 A full run logs 14 JPEG sheets (180 KiB each at most), individual PNGs
-(320 KiB each at most) and sixteen MP4 recordings (3.9 MB each at most) in
+(320 KiB each at most) and seventeen MP4 recordings (3.9 MB each at most) in
 collapsed groups. The recordings cover the sidebar, adding a Machine,
 saving Seeds, moving a key, connecting and using a Session on each device, two windows at the same question,
 leaving the manual list, removing a Machine, and a removal in the window beside an edit.
