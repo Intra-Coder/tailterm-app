@@ -37,6 +37,11 @@ final class PreferenceFailureUITests: XCTestCase {
         XCTAssertTrue(field.waitForExistence(timeout: 5))
         field.tap()
         field.typeText("farol")
+        let user = app.textFields["seed-login"]
+        app.scrollSheet(to: user)
+        user.tap()
+        user.typeText("alex")
+        app.scrollSheet(to: field, down: false)
         for choice in ["Continuar editando", "Abrir lista atual"] {
             app.buttons["save"].tap()
             app.buttons["Substituir"].tap()

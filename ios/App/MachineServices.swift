@@ -144,7 +144,10 @@ struct MachineServices: Sendable {
 
     private enum Unavailable: Error { case transport }
 
-    func defaultUser(_ machine: Machine? = nil) -> String {
+    /// The account that a Machine without its own is shown to use. nil when there is none.
+    func defaultUser(_ login: LoginDefaults?, for machine: Machine? = nil) -> String? {
+        if let shared = login?.sharedUser { return shared }
+        guard login?.legacy == true else { return nil }
         if fictional { return "demo" }
         return machine?.defaultLoginUser ?? "alex"
     }
@@ -156,7 +159,7 @@ struct MachineServices: Sendable {
     }
 
     func user(_ machine: Machine) -> String {
-        machine.loginUser == machine.defaultLoginUser ? defaultUser(machine) : machine.loginUser
+        fictional && machine.loginUser == machine.defaultLoginUser ? "demo" : machine.loginUser
     }
 }
 

@@ -95,7 +95,7 @@ swift test --package-path ios/Packages/TailtermKit
 
 ### iPhone e iPad
 
-O app requer iOS ou iPadOS 26. Debug e Release usam a lista local e permitem adicionar Máquinas e editar preferências. A consulta à tailnet ainda está indisponível. Só em Debug, os argumentos de lançamento `-sample-machines` e `-sample-workspace` ativam exemplos sem rede.
+O app requer iOS ou iPadOS 26. Debug e Release usam a lista local e permitem adicionar Máquinas e editar preferências. A consulta à tailnet ainda está indisponível. O app não traz máquina de consulta: toque em Configurar para informar as da sua tailnet e o usuário de login. Só em Debug, os argumentos de lançamento `-sample-machines` e `-sample-workspace` ativam exemplos sem rede.
 
 No Mac com Xcode 26 ou superior selecionado e o runtime de simulador iOS 26+ instalado, rode `ios/Scripts/check.sh` na raiz. O comando baixa e confere o XcodeGen, gera o projeto temporário, compila para aparelho sem assinar e testa em simuladores de iPhone e iPad. A primeira linha indica onde ficam o log e as capturas. Veja [escopo e verificação](contracts/App/README.md).
 

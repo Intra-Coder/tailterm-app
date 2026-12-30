@@ -195,6 +195,9 @@ schemes:
             - ListStateUITests/testLargestTextAndDarkForms
             - ListStateUITests/testListStatesAndRecovery
             - ListStateUITests/testResizeWhileSearching
+            - ListStateUITests/testAMachineWithoutUserAsksForItAndGoesOn
+            - ListStateUITests/testTheNoticeStaysBesideMachines
+            - ListStateUITests/testWithoutSeedsTheListAsksToBeSetUp
             - MachineUITests/testMachinePreferencesSurviveRelaunch
             - ManualNoticeUITests/testAddingIsOfferedOnlyWhenItWorks
             - PreferenceFailureUITests/testANameOfDigitsNeedsTheRest

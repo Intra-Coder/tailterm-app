@@ -49,8 +49,13 @@ struct Stores: Sendable {
     let manual = Memory<[String]>()
     let recent = Memory<[MachineID]>()
     let options = Memory<[MachineID: MachineOptions]>()
+    /// Already saved, as in a device set up before there was a shared user. `Stores(seeds: nil)` saved nothing.
     let seeds = Memory<[String]>()
     let now = Memory<Date>()
+
+    init(seeds names: [String]? = defaultSeeds) {
+        if let names { try! seeds.save(names) }
+    }
 
     /// Seeds by their full names, which another Seed can publish without a link.
     static func full() -> Stores {

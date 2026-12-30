@@ -25,10 +25,12 @@ extension MachineList {
         let identity = ConnectionIdentity(last)
         if last.isAddress && list.machines.contains(where: last.conflicts) { return .choose }
         if let row = list.machines.first(where: identity.matches) {
-            return .open(Machine(row, keeping: last, options: options))
+            return .open(Machine(row, keeping: last, options: options, login: row.login))
         }
         if list.machines.contains(where: last.conflicts) { return .choose }
-        guard complete else { return .open(Machine(last, keeping: last, options: options)) }
+        // Outside the list, only a shared user replaces the account that it already had.
+        let login = list.login.sharedUser == nil ? last.login : list.login
+        guard complete else { return .open(Machine(last, keeping: last, options: options, login: login)) }
         return list.machines.contains(where: last.resembles) ? .choose : .removed
     }
 }
@@ -50,7 +52,7 @@ public struct ConnectionIdentity {
     public mutating func follow(_ rows: [Machine]) {
         guard let row = rows.first(where: matches), row.mark != nil, row.mark == opened.mark else { return }
         guard let id = row.id else { return }
-        machine = Machine(row, keeping: machine, options: row.knowsOptions ? [id: row.options] : nil)
+        machine = Machine(row, keeping: machine, options: row.knowsOptions ? [id: row.options] : nil, login: row.login)
     }
 }
 
@@ -75,7 +77,9 @@ private extension Machine {
     private var shortName: String? { isAddress ? nil : (id?.label ?? name).lowercased() }
 
     /// The row as shown, without losing what only the previous one knew. `options` is nil when unreadable.
-    init(_ row: Machine, keeping last: Machine, options saved: [MachineID: MachineOptions]?) {
+    /// The account is the one saved now, also for a Machine that the list no longer has.
+    init(_ row: Machine, keeping last: Machine, options saved: [MachineID: MachineOptions]?, login current: LoginDefaults) {
+        login = current
         id = row.id
         problem = row.problem
         name = row.name

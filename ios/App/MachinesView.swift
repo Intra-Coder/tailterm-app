@@ -2,14 +2,24 @@ import Machines
 import SwiftUI
 import WorkspaceLayout
 
+/// What was asked of a Machine that has no Login user. It goes on once one is saved in Options.
+struct LoginRequest: Equatable {
+    enum Destination { case session, files }
+    let machine: Machine
+    let destination: Destination
+    var saved = false
+}
+
 enum PreferencePage: Identifiable {
-    case add, options(Machine), settings, seeds
+    /// `configure` goes straight to the Seeds, from the notice of the list.
+    case add, options(Machine), settings, seeds, configure
     var id: String {
         switch self {
         case .add: "add"
         case .options: "options"
         case .settings: "settings"
         case .seeds: "seeds"
+        case .configure: "configure"
         }
     }
 }
@@ -69,7 +79,7 @@ final class MachinesWindow {
     /// Said after the sheet has gone, when nothing talks over it.
     private var farewell: String?
     /// With a space, like the others here that are not rows: no name of a Machine has one.
-    static let title = "list title", source = "list source"
+    static let title = "list title", source = "list source", configure = "configure seeds"
     fileprivate(set) var focus: String?
     private var choosing = false
 
@@ -105,8 +115,41 @@ final class MachinesWindow {
         sheet = nil
     }
 
+    /// Set when Options asked for a Login user, until that sheet is gone.
+    private(set) var loginRequest: LoginRequest?
+    /// The request to carry out, now that there is a user for it.
+    var proceed: LoginRequest?
+
+    /// Leaving without saving gives the focus back to Configurar.
+    func configureSeeds() {
+        landing = Self.configure
+        sheet = .configure
+    }
+
+    /// The notice is gone after that, and there is no button to go back to.
+    func seedsSaved() { if landing == Self.configure { landing = nil } }
+
+    func askLogin(_ machine: Machine, for destination: LoginRequest.Destination) {
+        loginRequest = LoginRequest(machine: machine, destination: destination)
+        sheet = .options(machine)
+    }
+
+    /// Whether Options is open to get the user of this Machine.
+    func asksLogin(of machine: Machine) -> Bool { loginRequest?.machine.id == machine.id }
+
+    func loginSaved(of machine: Machine) { if asksLogin(of: machine) { loginRequest?.saved = true } }
+
+    /// The row to go on with: still the same Machine, and now with a user.
+    func row(for request: LoginRequest, in rows: [Machine]) -> Machine? {
+        rows.first {
+            $0.id == request.machine.id && $0.mark != nil && $0.mark == request.machine.mark && !$0.loginUser.isEmpty
+        }
+    }
+
     /// The sheet is gone. Before that, VoiceOver would take the focus back.
     func land() {
+        if let loginRequest, loginRequest.saved { proceed = loginRequest }
+        loginRequest = nil
         if landing == nil, let leaving, state?.machines.contains(where: { $0.id == leaving.id }) != true {
             landing = leaving.next ?? Self.title
         }
@@ -232,6 +275,27 @@ struct MachinesView: View {
         } message: { Text($0.message) }
         .onAppear { window.reset.question.enter() }
         .onDisappear { window.reset.question.leave() }
+        .onChange(of: window.proceed) { carryOut() }
+    }
+
+    /// A Session or Files of a Machine without a Login user asks for it first.
+    private func enter(_ machine: Machine, _ destination: LoginRequest.Destination) {
+        // An open Session already has its account.
+        let open = destination == .session && SessionRow(machine).live != nil
+        if !open && machine.mark != nil && machine.loginUser.isEmpty { return window.askLogin(machine, for: destination) }
+        switch destination {
+        case .session: connect(machine)
+        case .files: files(machine)
+        }
+    }
+
+    private func carryOut() {
+        guard let request = window.proceed, let list else { return }
+        window.proceed = nil
+        Task {
+            guard let row = await window.row(for: request, in: list.state.machines) else { return }
+            enter(row, request.destination)
+        }
     }
 
     private var announcement: String? {
@@ -403,14 +467,15 @@ struct MachinesView: View {
                     action("Atualizar") { refresh() }
                 }
             }
+        case .failed(.noSeeds, _):
+            noSeeds(alone: groups.total == 0)
         case .failed(let reason, let cache):
             band {
                 Text(failure(reason)).font(.headline)
                 if reason == .seedsUnreadable {
                     Text(groups.total > 0 ? "Nada foi apagado. A lista anterior continua aqui." : "Nada foi apagado.")
                 } else if cache && groups.total > 0 { Text("A lista anterior continua aqui.") }
-                if reason == .noSeeds { action("Configurar") { window.sheet = .seeds } }
-                if reason != .noSeeds && (window.canRefresh || reason == .seedsUnreadable) { retry }
+                if window.canRefresh || reason == .seedsUnreadable { retry }
                 if reason == .seedsUnreadable && window.seedDamage {
                     action("Máquinas de consulta…") { window.sheet = .seeds }
                 }
@@ -448,6 +513,26 @@ struct MachinesView: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .listRowBackground(Color("Surface"))
                 .accessibilityIdentifier("nameless")
+        }
+    }
+
+    /// Filled while it is the only thing to do, tonal beside the Machines already on this device.
+    private func noSeeds(alone: Bool) -> some View {
+        band {
+            Text(failure(.noSeeds)).font(.headline).accessibilityAddTraits(.isHeader)
+            let button = Button { window.configureSeeds() } label: {
+                Text("Configurar").font(.body.weight(.medium)).frame(minHeight: 32)
+                    .foregroundStyle(palette.color(alone ? .onPrimary : .primary))
+            }
+            Group {
+                if alone { button.buttonStyle(.borderedProminent) }
+                else { button.buttonStyle(.bordered) }
+            }
+            .accessibilityLabel("Configurar máquinas de consulta")
+            .accessibilityInputLabels(["Configurar"])
+            .accessibilityIdentifier("configure-seeds")
+            .accessibilityFocused($focused, equals: MachinesWindow.configure)
+            .id(MachinesWindow.configure)
         }
     }
 
@@ -583,7 +668,8 @@ struct MachinesView: View {
             let connects = window.services?.connects == true
             let demo = window.services?.workspaceExample == true && machine.name == "oficina"
             // The default one is not the saved one.
-            let user = machine.knowsOptions ? window.services?.user(machine) ?? machine.loginUser : nil
+            let known = machine.knowsOptions ? window.services?.user(machine) ?? machine.loginUser : nil
+            let user = known?.isEmpty == true ? nil : known
             let manual = machine.status == .unknown
             let status = manual ? "adicionada manualmente" : machine.status == .online ? "online" : "offline"
             let row = SessionRow(machine)
@@ -595,7 +681,7 @@ struct MachinesView: View {
             layout {
                 Button {
                     if demo { open(.session(1)) }
-                    else if connects { connect(machine) }
+                    else if connects { enter(machine, .session) }
                     else { window.sheet = .options(machine) }
                 } label: {
                     HStack(alignment: .top) {
@@ -637,7 +723,7 @@ struct MachinesView: View {
                 .accessibilityFocused($focused, equals: takesFocus ? machine.rowID : machine.recentID)
                 .accessibilityActions {
                     if machine.mark != nil, window.services?.access != nil {
-                        Button("Arquivos") { files(machine) }
+                        Button("Arquivos") { enter(machine, .files) }
                     }
                 }
                 .accessibilityAction(named: "Opções") { window.sheet = .options(machine) }
@@ -680,7 +766,7 @@ struct MachinesView: View {
 
     @ViewBuilder private func options(_ machine: Machine) -> some View {
         if machine.mark != nil, window.services?.access != nil {
-            Button("Arquivos", systemImage: "folder") { files(machine) }.accessibilityIdentifier("browse-files")
+            Button("Arquivos", systemImage: "folder") { enter(machine, .files) }.accessibilityIdentifier("browse-files")
         }
         Button("Opções", systemImage: "slider.horizontal.3") { window.sheet = .options(machine) }
     }

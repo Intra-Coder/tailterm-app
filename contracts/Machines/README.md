@@ -88,9 +88,21 @@ Máquina também reportada pela Seed continua aparecendo apenas com os dados del
 
 ### Leitura, cache e avisos
 
-- Sem preferência de Seeds, valem as três padrão. Só a lista lida vazia produz
-  `noSeeds`. A falha `seedsUnreadable` mantém a lista disponível e não consulta
-  nenhuma Seed, nem as padrão. Tentar de novo relê a preferência.
+- No iOS não há Seed de fábrica. A preferência ausente e a lista salva vazia produzem
+  `noSeeds`: nenhuma conexão sai do aparelho, e as Máquinas do cache e do cadastro manual
+  continuam na lista. A tela mostra “Nenhuma máquina de consulta configurada.” e o botão
+  “Configurar” (VoiceOver “Configurar máquinas de consulta”), preenchido sem nenhuma linha
+  e tonal com linhas. Configurar abre a folha com o foco no nome. Uma lista já salva mantém
+  nomes e ordem. A falha `seedsUnreadable` mantém a lista disponível, é outro aviso e não
+  consulta nenhuma Seed. Tentar de novo relê a preferência.
+- No iOS, o usuário de login salvo com as Seeds é o padrão de toda Máquina sem conta própria,
+  inclusive as manuais e as do cache. A conta própria vence. Uma lista salva sem usuário
+  conserva as contas de cada sistema até a pessoa salvar um. Esvaziar a lista não apaga o
+  usuário nem essas contas, e um campo vazio não apaga o usuário salvo. Uma Seed nova exige
+  o usuário. Uma Máquina sem usuário abre Opções com o foco no campo e, ao salvar, segue para
+  a Sessão ou os Arquivos pedidos. Com as opções ilegíveis, a conta compartilhada não é usada.
+  O arquivo das Seeds continua sendo a lista de nomes até um usuário ou essas contas antigas
+  precisarem ser guardados.
 - A tela exibe a faixa `manualReadFailed` mesmo durante a busca, independentemente
   da fase e junto das linhas disponíveis. A próxima publicação após a recuperação
   retira a faixa. Se a Seed respondeu sem linhas, a falha das manuais mantém

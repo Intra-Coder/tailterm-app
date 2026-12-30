@@ -86,6 +86,9 @@ final class MachineUITests: XCTestCase {
         shot("seed-error")
         app.textFields["seed-name"].typeText(XCUIKeyboardKey.delete.rawValue)
         shot("seeds")
+        // A new Seed needs the user that it is asked as.
+        app.scrollSheet(to: app.textFields["seed-login"])
+        enter("seed-login", "alex")
         if pad { try mark("seeds-start") }
         tap("save")
         if pad { try mark("seeds-stop") }

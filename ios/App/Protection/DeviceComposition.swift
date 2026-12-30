@@ -60,8 +60,10 @@ struct DeviceComposition: Sendable {
         let device = DeviceStorage(root: root.appendingPathComponent("protected"),
                                    service: "tech.intrador.tailterm.example." + name, unlocked: { true })
         let files = PreferenceFiles(root: root, device: device)
-        if !args.contains("-sample-query"), (try? files.read(.seeds)) == nil {
-            try? files.write(Data(#"["atlas"]"#.utf8), to: .seeds)
+        // `-sample-unconfigured` is a device where nobody chose a Seed yet.
+        if !args.contains("-sample-unconfigured"), (try? files.read(.seeds)) == nil {
+            let seeds = args.contains("-sample-query") ? #"["acorn","pine","elm"]"# : #"["atlas"]"#
+            try? files.write(Data(seeds.utf8), to: .seeds)
         }
         // Digits alone were accepted by an earlier version.
         if args.contains("-sample-digits") { try? files.write(Data(#"["atlas","2024"]"#.utf8), to: .seeds) }

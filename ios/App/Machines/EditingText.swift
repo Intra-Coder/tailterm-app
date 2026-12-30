@@ -4,6 +4,8 @@ import Machines
 /// What the sheets that edit say about a name, and about a change that another window made first.
 enum EditingText {
     static let seedField = "Nome na tailnet"
+    static let seedExample = "Ex.: servidor"
+    static let seedLogin = "Usuário de login das máquinas de consulta"
     static let invalidSeed = "Use o nome da máquina na tailnet, como homelab ou homelab.exemplo.ts.net."
     static let invalidAddress = "Digite um nome da tailnet (como homelab ou homelab.exemplo.ts.net) ou um endereço 100.x da tailnet."
     /// Under a saved Seed that no search can ask.

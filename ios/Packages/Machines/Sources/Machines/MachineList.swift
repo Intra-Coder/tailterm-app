@@ -86,12 +86,15 @@ public actor MachineList {
             (Result { try stores.options.read() ?? [:] }, (try? registrations.marks(known)) ?? [:])
         }) ?? (.failure(StorageFailure.load), [:])
         func complete(_ row: inout Machine) {
+            row.login = login
             guard let id = row.id else { return }
             row.mark = marks[id]
             guard let choices = try? options.get() else { return row.knowsOptions = false }
             row.options = choices[id] ?? MachineOptions()
         }
         let recent = (try? stores.recent.load()) ?? []
+        // A list that cannot be read gives no account: the saved user may be another one.
+        let login = (try? stores.readSeeds())?.login ?? LoginDefaults()
         var rows = reported
         // The same full name is one row, even when the answer repeated it and it cannot connect.
         // A short name or an address stays apart: nothing proves that it is the same Machine.
@@ -111,7 +114,8 @@ public actor MachineList {
             phase: empty ? .empty : phase, seedIssues: seedIssues,
             source: cache?.source, age: cache?.source?.age(at: clock()),
             machines: rows, added: added, recent: Array(visible), nameless: cache?.nameless ?? 0, manualCondition: condition,
-            unfinished: manual.map { unfinished.intersection($0.map(\.name)) } ?? unfinished
+            unfinished: manual.map { unfinished.intersection($0.map(\.name)) } ?? unfinished,
+            login: login
         )
     }
 
@@ -286,8 +290,11 @@ public actor MachineList {
         }
         request?.cancel()
         recoverCacheIfNeeded()
-        let seeds = savedSeeds ?? (try? editSeeds().names)
+        // What cannot be read asks nobody, even in a search that already has its names.
+        let saved = try? stores.readSeeds()
+        let seeds = saved.map { savedSeeds ?? $0.names }
         let names = seeds ?? []
+        let loginUser = saved?.login.seedUser ?? ""
         let initial = deferred?.initial ?? (owner == nil ? nil : stopped?.next) ?? names.first
         let id = deferred?.id ?? UUID()
         let origin: SearchContext.Origin = owner == nil ? .automatic : .touch
@@ -329,7 +336,7 @@ public actor MachineList {
             publish()
             let lookup = SeedLookup(query: query, context: search, window: selected, progress: tracking)
             let directory = MachineDirectory(clock: clock, query: lookup.ask)
-            let result = try? await directory.discover(seeds: Array(names.drop(while: { $0 != initial })))
+            let result = try? await directory.discover(seeds: Array(names.drop(while: { $0 != initial })), loginUser: loginUser)
             let vpnOff = await lookup.vpnOff
             let issues = await lookup.seedIssues
             let stop = await lookup.stop
@@ -511,7 +518,7 @@ public actor MachineList {
     }
 
     public func editSeeds() throws(StorageFailure) -> SeedDraft {
-        SeedDraft(names: try stores.seeds.read() ?? SeedDraft.defaults)
+        SeedDraft(try stores.readSeeds())
     }
 
     public func save(_ draft: SeedDraft) async throws(StorageFailure) {
@@ -519,12 +526,24 @@ public actor MachineList {
     }
 
     func saveSeeds(_ draft: SeedDraft) throws(StorageFailure) {
-        try stores.trust.settlement.savingSeeds { [seeds = stores.seeds] () throws(StorageFailure) in
+        try stores.trust.settlement.savingSeeds { [stores] () throws(StorageFailure) in
             // What cannot be read may be what another window saved. A list whose replacement was
             // confirmed reads as empty.
-            let saved = try seeds.read() ?? SeedDraft.defaults
-            guard saved == draft.original || saved == draft.names else { throw .stale }
-            try seeds.write(draft.names)
+            let saved = try stores.readSeeds()
+            guard saved == draft.original || saved == draft.settings else { throw .stale }
+            try stores.writeSeeds(draft.settings)
+        }
+        // The account of the rows may have changed, whatever happens to the searches.
+        defer { publish() }
+        if draft.names.isEmpty {
+            // Nobody is left to ask: that takes the place of whatever the last search said.
+            if let progress, let context { cancel(context, progress: progress) }
+            // A key being written keeps its search until the store returns.
+            guard progress == nil else { return }
+            needsTouch = false
+            stopped = nil
+            _ = beginRefresh(savedSeeds: [])
+            return
         }
         if let progress, let context {
             let last = progress.value

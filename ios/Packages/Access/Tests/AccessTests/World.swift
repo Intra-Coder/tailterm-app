@@ -81,7 +81,7 @@ final class World: Sendable {
 
     @discardableResult
     func ask(_ name: String = "seed", retry: Bool = false, _ ui: TestUI = TestUI()) async throws(AccessError) -> TrustSnapshot {
-        try await access.status(Seed(name: full(name)), retry: retry, ui: ui)
+        try await access.status(Seed(name: full(name), loginUser: "alex"), retry: retry, ui: ui)
     }
 
     // MARK: What the owner does elsewhere

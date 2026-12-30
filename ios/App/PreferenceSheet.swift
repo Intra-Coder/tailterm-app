@@ -66,6 +66,8 @@ struct PreferenceSheet: View {
                     .navigationDestination(for: Setting.self) { _ in
                         PreferenceEditor(kind: .seeds, services: services, window: window, close: { path = [] })
                     }
+            case .configure:
+                PreferenceEditor(kind: .seeds, services: services, window: window, close: { dismiss() }, root: true)
             }
         }
         .onAppear { if case .seeds = destination { path = [.seeds] } }
@@ -107,11 +109,15 @@ private struct PreferenceEditor: View {
     let window: MachinesWindow
     let close: () -> Void
     var openSeeds: () -> Void = {}
+    /// The Seeds as the whole sheet: there is no page of Ajustes to go back to.
+    var root = false
     @Environment(\.dismiss) private var back
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.horizontalSizeClass) private var width
     @FocusState private var field: Bool
+    @FocusState private var loginField: Bool
+    @State private var invalidLogin: String?
     @AccessibilityFocusState private var onHomonyms: Bool
     @AccessibilityFocusState private var warned: Bool
     @State private var alerts = Alerts()
@@ -268,7 +274,7 @@ private struct PreferenceEditor: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(kind.nested && (dirty || saving))
         .toolbar {
-            if !kind.nested || dirty || saving {
+            if !kind.nested || root || dirty || saving {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(kind.nested ? "Voltar" : "Cancelar") { leave() }
                         .keyboardShortcut(.cancelAction).disabled(saving)
@@ -370,6 +376,7 @@ private struct PreferenceEditor: View {
         ready = false
         feedback = .init()
         invalid = nil
+        invalidLogin = nil
         if !recover {
             damage = nil
             adding.entry = ""
@@ -425,7 +432,9 @@ private struct PreferenceEditor: View {
                 .id("initial-field")
             if let invalid { validation(invalid, id: "invalid-address") }
         } footer: {
-            Text("Para uma máquina que nenhuma máquina de consulta lista. Entra como \(services.defaultUser()), sem senha nem chave.")
+            let user = services.defaultUser(window.state?.login)
+            Text(user.map { "Para uma máquina que nenhuma máquina de consulta lista. Entra como \($0), sem senha nem chave." }
+                    ?? "Adicione uma máquina pelo nome ou endereço. Para entrar, informe o usuário nas opções da máquina.")
                 .font(.subheadline).foregroundStyle(palette.color(.onSurfaceVariant))
         }
     }
@@ -468,12 +477,14 @@ private struct PreferenceEditor: View {
                 .accessibilityLabel("Usuário de login")
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .accessibilityIdentifier("login-user").focused($field)
-                .submitLabel(.done).onSubmit { field = false }
+                .submitLabel(.done).onSubmit { if window.asksLogin(of: machine) { submit() } else { field = false } }
                 .onChange(of: draft.wrappedValue.loginUser) { invalid = nil }
                 .id("initial-field")
             if let invalid { validation(invalid, id: "invalid-user") }
         } footer: {
-            Text("Deixe em branco para usar o padrão: \(services.defaultUser(machine))")
+            let shown = services.defaultUser(window.state?.login, for: machine) ?? ""
+            Text(requiredUser(machine) == nil ? "Deixe em branco para usar o padrão: \(shown)"
+                    : "Informe o usuário de login para conectar a esta máquina.")
                 .foregroundStyle(palette.color(.onSurfaceVariant))
         }
         if type.isAccessibilitySize { addressSection(machine) }
@@ -495,6 +506,12 @@ private struct PreferenceEditor: View {
                 Task { await removal.open() }
             }
         }
+    }
+
+    /// Why Options cannot be saved without a user. nil when the field may stay empty.
+    private func requiredUser(_ machine: Machine) -> String? {
+        window.asksLogin(of: machine) || services.defaultUser(window.state?.login, for: machine) == nil
+            ? "Informe o usuário de login." : nil
     }
 
     // MARK: Tirar da lista manual and Remover
@@ -556,8 +573,8 @@ private struct PreferenceEditor: View {
 
     @ViewBuilder private func seedsForm(_ draft: Binding<SeedDraft>) -> some View {
         Section {
-            if type.isAccessibilitySize { Text(EditingText.seedField).font(.headline) }
-            TextField(type.isAccessibilitySize ? "Nome" : EditingText.seedField, text: draft.input)
+            Text(EditingText.seedField).font(.headline)
+            TextField(EditingText.seedExample, text: draft.input)
                 .accessibilityLabel(EditingText.seedField)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .accessibilityIdentifier("seed-name").focused($field)
@@ -596,6 +613,23 @@ private struct PreferenceEditor: View {
                 if let index = from.first { seeds?.move(from: index, to: to > index ? to - 1 : to) }
             }
         }
+        seedLogin(draft)
+    }
+
+    private func seedLogin(_ draft: Binding<SeedDraft>) -> some View {
+        Section {
+            Text(EditingText.seedLogin).font(.headline)
+            TextField("Usuário", text: draft.loginUser)
+                .accessibilityLabel(EditingText.seedLogin)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .accessibilityIdentifier("seed-login").focused($loginField)
+                .submitLabel(.done).onSubmit { loginField = false }
+                .onChange(of: draft.wrappedValue.loginUser) { invalidLogin = nil }
+            if let invalidLogin { validation(invalidLogin, id: "seed-login-error") }
+        } footer: {
+            Text("Também vale para as máquinas sem usuário próprio.")
+                .foregroundStyle(palette.color(.onSurfaceVariant))
+        }
     }
 
     private var seedReason: String? { seeds.flatMap(EditingText.refusal) }
@@ -629,13 +663,32 @@ private struct PreferenceEditor: View {
             showInvalid(reason)
             return
         }
-        if let user = options?.loginUser, user.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) {
-            showInvalid("Use um nome de usuário sem caracteres de controle.")
+        if let user = options?.loginUser ?? seeds?.loginUser,
+           user.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) {
+            let reason = "Use um nome de usuário sem caracteres de controle."
+            if seeds == nil { showInvalid(reason) } else { showInvalidLogin(reason) }
+            return
+        }
+        if case .options(let machine) = kind, let reason = requiredUser(machine),
+           options?.loginUser.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
+            showInvalid(reason)
             return
         }
         if let seedReason { showInvalid(seedReason); return }
+        switch seeds?.missing {
+        case .name?: showInvalid("Informe o nome de uma máquina de consulta."); return
+        case .loginUser?: showInvalidLogin("Informe o usuário de login."); return
+        case nil: break
+        }
         if damage != nil || keys.damaged { replace = true }
         else { save() }
+    }
+
+    private func showInvalidLogin(_ reason: String) {
+        invalidLogin = reason
+        loginField = true
+        validationAttempt += 1
+        AccessibilityNotification.Announcement(reason).post()
     }
 
     private func save() {
@@ -676,10 +729,12 @@ private struct PreferenceEditor: View {
                     guard let options else { return }
                     if let damage { try await damage.save(options, in: services.list) }
                     else { try await services.list.save(options) }
+                    if let machine = kind.machine { window.loginSaved(of: machine) }
                 case .seeds:
                     guard var draft = seeds, draft.prepareToSave() else { return }
                     if let damage { try await damage.save(draft, in: services.list) }
                     else { try await services.list.save(draft) }
+                    window.seedsSaved()
                 case .keys:
                     guard let encoded = keys.editor.beginSave() else { return }
                     try await services.keys.save(encoded, physical: keys.physical, replacing: keys)

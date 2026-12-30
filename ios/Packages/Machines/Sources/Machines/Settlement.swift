@@ -102,7 +102,7 @@ final class Settlement: Sendable {
     func containsSeed(_ name: String) -> Bool {
         state.withLock { state in
             guard let preferences = state.preferences else { return false }
-            do { return try (preferences.seeds.read() ?? SeedDraft.defaults).contains(name) }
+            do { return try preferences.seeds.read()?.contains(name) == true }
             catch { return false }
         }
     }

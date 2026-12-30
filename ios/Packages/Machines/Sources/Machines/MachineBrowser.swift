@@ -37,6 +37,8 @@ public struct MachineListState: Sendable, Equatable {
     public let manualCondition: RecordCondition
     /// Added names that the disk did not confirm yet. Whoever closes a sheet with one of them loses nothing.
     public let unfinished: Set<String>
+    /// The account of the Machines that have none of their own.
+    public internal(set) var login = LoginDefaults(legacy: true)
     public var manualReadFailed: Bool { manualCondition != .intact }
     public var searchable: Bool { machines.count > 8 }
 

@@ -35,17 +35,75 @@ public struct OptionsDraft: Sendable {
     public mutating func discard() { self = OptionsDraft(machine: machine, mark: mark, original: original) }
 }
 
+/// The account of a Machine that has none of its own.
+public struct LoginDefaults: Equatable, Sendable {
+    public let sharedUser: String?
+    /// A list saved before there was a shared user keeps the accounts that each system had.
+    public let legacy: Bool
+
+    public init(sharedUser: String? = nil, legacy: Bool = false) {
+        self.sharedUser = sharedUser
+        self.legacy = legacy
+    }
+
+    /// Empty when there is none, and then somebody has to say which.
+    func user(else systemUser: String) -> String { sharedUser ?? (legacy ? systemUser : "") }
+    /// The Seeds run Linux.
+    var seedUser: String { user(else: Directory.Machine.OS.linux.loginUser) }
+}
+
+/// What is saved about the Seeds: their order, and the account that outlives changes to it.
+public struct SeedSettings: Equatable, Sendable {
+    public let names: [String]
+    public let loginUser: String?
+    /// Only an emptied list needs it: a list with names and no user already says so.
+    public let retainsLegacyLogin: Bool
+
+    public init(names: [String], loginUser: String? = nil, retainsLegacyLogin: Bool = false) {
+        self.names = names
+        self.loginUser = loginUser
+        self.retainsLegacyLogin = retainsLegacyLogin && names.isEmpty && loginUser == nil
+    }
+
+    public var login: LoginDefaults {
+        LoginDefaults(sharedUser: loginUser, legacy: loginUser == nil && (retainsLegacyLogin || !names.isEmpty))
+    }
+
+    /// An empty user keeps the one that was there. Emptying the list takes no account away.
+    func saving(_ names: [String], user typed: String) -> SeedSettings {
+        let user = typed.trimmed.isEmpty ? loginUser : typed.trimmed
+        return SeedSettings(names: names, loginUser: user, retainsLegacyLogin: user == nil && login.legacy)
+    }
+}
+
 public struct SeedDraft: Sendable {
     public enum Validation: Sendable { case empty, invalid, numeric, duplicate, valid }
-    static let defaults = ["acorn", "pine", "elm"]
+    /// What has to be typed before the draft can be saved.
+    public enum Missing: Sendable { case name, loginUser }
 
     public private(set) var names: [String]
     public var input = ""
-    let original: [String]
+    public var loginUser: String
+    let original: SeedSettings
 
-    init(names: [String]) {
-        self.original = names
-        self.names = names
+    init(_ saved: SeedSettings) {
+        original = saved
+        names = saved.names
+        loginUser = saved.loginUser ?? ""
+    }
+
+    init(names: [String]) { self.init(SeedSettings(names: names)) }
+
+    /// What saving this draft writes.
+    var settings: SeedSettings { original.saving(names, user: loginUser) }
+
+    /// A new Seed needs a user to be asked as, and a user without any Seed would be asked of nobody.
+    public var missing: Missing? {
+        let next = validation == .valid ? names + [candidate] : names
+        let typed = loginUser.trimmed, saved = original.loginUser ?? ""
+        if next.isEmpty { return typed.isEmpty || typed == saved ? nil : .name }
+        let adds = next.contains { !original.names.contains($0) }
+        return typed.isEmpty && (adds || !saved.isEmpty) ? .loginUser : nil
     }
 
     /// The same normalization as everywhere. What it refuses stays as typed, and is invalid.
@@ -58,7 +116,9 @@ public struct SeedDraft: Sendable {
     static func reads(_ name: String) -> Bool { name.isDNSLabel || accepts(name) }
     /// Whether a search can ask this saved name.
     public static func canAsk(_ name: String) -> Bool { accepts(name) }
-    public var isDirty: Bool { names != original || !input.trimmed.isEmpty }
+    public var isDirty: Bool {
+        names != original.names || !input.trimmed.isEmpty || loginUser != original.loginUser ?? ""
+    }
     public var validation: Validation {
         let name = candidate
         if name.isEmpty { return .empty }
@@ -83,13 +143,9 @@ public struct SeedDraft: Sendable {
         names.insert(name, at: to)
     }
 
-    public mutating func restoreDefaults() {
-        names = Self.defaults
-        input = ""
-    }
-
     public mutating func discard() {
-        names = original
+        names = original.names
+        loginUser = original.loginUser ?? ""
         input = ""
     }
 }

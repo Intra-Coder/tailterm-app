@@ -413,6 +413,30 @@ struct DeviceCompositionTests {
         #expect(await last.list.state.recent.map(\.id) == [row.id])
     }
 
+    /// A list saved by an earlier version is the same after the update, and so is its file until
+    /// the person saves a user.
+    @Test func anUpdateKeepsTheSavedListAndItsAccounts() async throws {
+        defer { clean() }
+        let before = try open()
+        let file = Data(#"["acorn","pine"]"#.utf8)
+        try before.composition.files.write(file, to: .seeds)
+        let updated = try open()
+        var draft = try await updated.list.editSeeds()
+        #expect(draft.names == ["acorn", "pine"] && draft.loginUser.isEmpty && !draft.isDirty)
+        try await updated.list.addManual("birch")
+        #expect(await updated.list.state.machines.map(\.loginUser) == ["alex"])
+        draft.move(from: 0, to: 1)
+        try await updated.list.save(draft)
+        #expect(try updated.composition.files.read(.seeds) == Data(#"["pine","acorn"]"#.utf8))
+
+        var shared = try await updated.list.editSeeds()
+        shared.loginUser = "demo"
+        try await updated.list.save(shared)
+        let again = try open()
+        let saved = try await again.list.editSeeds()
+        #expect(saved.names == ["pine", "acorn"] && saved.loginUser == "demo")
+    }
+
     @Test func keepingIdentitiesDoesNotTurnOnTheLogin() async throws {
         defer { clean() }
         let product = try open(arguments: ["-login-off"])

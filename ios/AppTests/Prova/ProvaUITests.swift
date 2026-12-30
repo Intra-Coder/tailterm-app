@@ -9,6 +9,27 @@ final class ProvaUITests: XCTestCase {
         XCTAssertTrue(decline.waitForNonExistence(timeout: 8))
     }
 
+    /// A new install asks nothing until the person writes down the Seeds.
+    @MainActor
+    private func configureSeeds(_ names: [String], in app: XCUIApplication) {
+        let configure = app.buttons["configure-seeds"].firstMatch
+        XCTAssertTrue(configure.waitForExistence(timeout: 20))
+        XCTAssertFalse(app.buttons["seed-trust"].exists)
+        configure.tap()
+        XCTAssertTrue(app.textFields["seed-name"].firstMatch.waitForExistence(timeout: 8))
+        // The sheet opens with the focus on the name.
+        for name in names { app.typeText(name + "\n") }
+        let user = app.textFields["seed-login"].firstMatch
+        for _ in 0..<4 where !user.exists || !user.isHittable {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(
+                forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)),
+                withVelocity: .slow, thenHoldForDuration: 0.2)
+        }
+        user.tap()
+        user.typeText("alex\n")
+        app.buttons["save"].firstMatch.tap()
+    }
+
     @MainActor
     func testManualMachineSurvivesRelaunch() {
         continueAfterFailure = false
@@ -17,6 +38,7 @@ final class ProvaUITests: XCTestCase {
         }
         let app = XCUIApplication()
         app.launch()
+        configureSeeds(["acorn", "pine"], in: app)
         refuseSearch(app)
 
         // The product has no sample flags. Pulling must still request a fresh decision.
@@ -59,6 +81,7 @@ final class ProvaUITests: XCTestCase {
         }
         let app = XCUIApplication()
         app.launch()
+        configureSeeds(["acorn"], in: app)
         let title = app.staticTexts["sheet-title"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 20))
         XCTAssertEqual(title.label, "Confirmar a identidade de acorn")

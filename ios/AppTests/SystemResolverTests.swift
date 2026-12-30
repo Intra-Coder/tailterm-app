@@ -5,6 +5,7 @@ import Darwin
 import Foundation
 @testable import Machines
 import Synchronization
+import TransportBridge
 import XCTest
 @testable import Tailterm
 
@@ -297,6 +298,34 @@ final class SystemResolverTests: XCTestCase {
         }
     }
 
+    /// A new install names no Seed. The product network, with the test server behind it, is not
+    /// touched until the person saves one.
+    func testANewInstallNeverResolvesOrDialsUntilASeedIsSaved() async throws {
+        let resolver = CountingResolver()
+        let dialer = CountingDialer()
+        let composition = DeviceComposition(arguments: ["-product-network"], support: .temporaryDirectory)
+        let (trust, _) = Self.memoryTrust()
+        let reach = await MachineServices.reach(composition, trust: trust, resolver: resolver, dialer: dialer)
+        let access = try XCTUnwrap(reach.access as? SSHAccess)
+        let stores = MachineStores(trust: trust, recent: Memory<[MachineID]>(),
+                                   options: Memory<[MachineID: MachineOptions]>(), seeds: Memory<[String]>())
+        let window = Window()
+        let list = MachineList(stores: stores, clock: Date.init, window: { window }, query: access.listQuery())
+        await list.refresh()
+        guard case .failed(.noSeeds, _) = await list.state.phase else { return XCTFail("No notice") }
+        XCTAssertEqual(resolver.names.withLock { $0 }, [])
+        XCTAssertEqual(dialer.calls.withLock { $0 }, 0)
+
+        var seeds = try await list.editSeeds()
+        seeds.input = "birch"
+        seeds.add()
+        seeds.loginUser = "demo"
+        try await list.save(seeds)
+        await list.refresh()
+        XCTAssertEqual(Set(resolver.names.withLock { $0 }), ["birch"])
+        XCTAssertGreaterThan(dialer.calls.withLock { $0 }, 0)
+    }
+
     func testProductCompositionHasNoLoginOrSeedQuery() async {
         let composition = DeviceComposition(arguments: ["-login-off"], support: URL(fileURLWithPath: "/", isDirectory: true))
         let (trust, _) = Self.memoryTrust()
@@ -305,7 +334,7 @@ final class SystemResolverTests: XCTestCase {
         XCTAssertNil(reach.access)
         do {
             let context = SearchContext(id: UUID(), origin: .automatic, scene: nil, seeds: ["brisa"], initial: nil)
-            _ = try await reach.query(SeedRequest(seed: Seed(name: "brisa"), context: context, window: nil,
+            _ = try await reach.query(SeedRequest(seed: Seed(name: "brisa", loginUser: "alex"), context: context, window: nil,
                                                   progress: SearchProgress {}))
             XCTFail("The product Seed query should be unavailable")
         } catch {
@@ -407,6 +436,24 @@ final class SystemResolverTests: XCTestCase {
         func confirmSeed(_ prompt: SeedPrompt, attempt: AttemptID) async -> Bool { false }
         func approval(_ url: ApprovalURL, attempt: AttemptID) {}
         func progress(_ stage: AccessStage, attempt: AttemptID) {}
+    }
+
+    private final class CountingResolver: AddressResolver {
+        let names = Mutex<[String]>([])
+        func addresses(for name: String) async throws -> [IPAddress] {
+            names.withLock { $0.append(name) }
+            return [IPAddress(literal: "100.64.0.1")!]
+        }
+    }
+
+    /// The only way to the test server, so no connection reaches it without being counted.
+    private final class CountingDialer: SSHDialer {
+        let calls = Mutex(0)
+        private let server = TestDialer(ports: TestServer.ports["shell"].map { ["100.64.0.1": $0] } ?? [:])
+        func connection(to literal: String, forwardPort: UInt16) throws(SSHCode) -> any SSHConnection {
+            calls.withLock { $0 += 1 }
+            return try server.connection(to: literal, forwardPort: forwardPort)
+        }
     }
 
     private final class RefusingDialer: SSHDialer {

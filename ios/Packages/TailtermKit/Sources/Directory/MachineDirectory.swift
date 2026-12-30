@@ -2,14 +2,14 @@ import Foundation
 
 public struct Seed: Sendable {
     public let name: String
-    public var loginUser: String { Machine.OS.linux.loginUser }
+    public let loginUser: String
 }
 
 public struct Machine: Sendable, Equatable {
     public enum OS: String, Sendable {
         case linux, macOS
 
-        var loginUser: String { self == .macOS ? "macuser" : "alex" }
+        public var loginUser: String { self == .macOS ? "macuser" : "alex" }
     }
 
     /// Reported, but not connectable and tied to nothing that was saved.
@@ -61,14 +61,15 @@ public actor MachineDirectory {
         self.query = query
     }
 
-    public func discover(seeds: [String] = ["acorn", "pine", "elm"]) async throws -> Discovery {
+    /// Without Seeds there is nobody to ask. The caller says which account the queries log in as.
+    public func discover(seeds: [String] = [], loginUser: String = Machine.OS.linux.loginUser) async throws -> Discovery {
         var tried: [String] = []
         for name in seeds {
             try Task.checkCancellation()
             tried.append(name)
             let answer: String?
             do {
-                answer = try await query(Seed(name: name))
+                answer = try await query(Seed(name: name, loginUser: loginUser))
             } catch let cancellation as CancellationError {
                 throw cancellation
             } catch {
