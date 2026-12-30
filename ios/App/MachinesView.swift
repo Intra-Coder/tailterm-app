@@ -135,6 +135,7 @@ struct MachinesView: View {
     let connect: (Machine) -> Void
     let files: (Machine) -> Void
     let goBack: (LiveSession) -> Void
+    var sessionActions: SessionListActions?
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var size
     /// The Session whose row VoiceOver is on. When its Machine is back in the list, it goes to that row.
@@ -171,6 +172,13 @@ struct MachinesView: View {
         .navigationTitle("Máquinas")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
+            if let sessionActions, sessionActions.count > 0 {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Sessões (\(sessionActions.count))", action: sessionActions.resume)
+                        .frame(minHeight: 44)
+                        .accessibilityIdentifier("resume-sessions")
+                }
+            }
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button("Adicionar máquina", systemImage: "plus") { window.sheet = .add }
                     .accessibilityIdentifier("add-machine")
@@ -558,7 +566,7 @@ struct MachinesView: View {
             let status = manual ? "adicionada manualmente" : machine.status == .online ? "online" : "offline"
             let row = SessionRow(machine)
             let live = row.live
-            let session = live.map { $0.hasEnded ? "Sessão encerrada" : "Sessão aberta" }
+            let session = sessionActions?.mark(machine) ?? live.map { $0.hasEnded ? "Sessão encerrada" : "Sessão aberta" }
             let action = row.action(connects: connects, demo: demo)
             let sampleID = text.isRepeated ? machine.rowID : machine.name
             let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
@@ -652,6 +660,17 @@ struct MachinesView: View {
         if machine.mark != nil, window.services?.access != nil {
             Button("Arquivos", systemImage: "folder") { files(machine) }.accessibilityIdentifier("browse-files")
         }
+        if machine.mark != nil, let sessionActions {
+            Button("Nova sessão", systemImage: "plus") { sessionActions.new(machine) }
+        }
         Button("Opções", systemImage: "slider.horizontal.3") { window.sheet = .options(machine) }
     }
+}
+
+@MainActor
+struct SessionListActions {
+    let count: Int
+    let mark: (Machine) -> String?
+    let new: (Machine) -> Void
+    let resume: () -> Void
 }

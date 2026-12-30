@@ -164,7 +164,7 @@ coordinates. **Real** `realSelectionReflow`, `realSelectionEviction`, `realClear
   the version of the terminal nor its background, so it may choose colours for the wrong background and an older mouse
   mode; tmux does not detect features beyond what `xterm-256color` declares, such as truecolor, unless its configuration
   names them; a program that waits for an answer waits until its own limit.
-- **P-060, Tabs (P2-8).** A new TerminalInput currently loses history. Android retains it.
+- **P-060, Abas.** A aba mantém a instância de TerminalInput entre tentativas. A conexão anterior termina e a próxima fornece uma nova permissão de entrada. Ver [Sessões em abas](../WorkspaceLayout/Sessions.md).
   Reconnection needs a tab-owned emulator and reading state that can accept a new attempt
   while rejecting late events, questions and input from the old attempt.
 - **Write loss and focus.** `changed` tells the view about output, `pending`, `latched`, `back`, the

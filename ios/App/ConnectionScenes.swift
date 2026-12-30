@@ -26,6 +26,16 @@ final class ConnectionScenes {
         Self.show(UIApplication.shared.connectedScenes.first { ObjectIdentifier($0) == entry.scene } as? UIWindowScene) {}
     }
 
+    private var sessions: [ObjectIdentifier: @MainActor () -> Void] = [:]
+
+    func keep(_ scene: UIWindowScene, tabs: SessionTabs) -> SessionTabWindow {
+        let id = scene.session.persistentIdentifier
+        let window = tabs.window(id)
+        window.scene = scene
+        sessions[ObjectIdentifier(scene)] = { [weak tabs] in tabs?.closeWindow(id) }
+        return window
+    }
+
     private var entries: [UUID: Entry] = [:]
 
     init() {
@@ -47,6 +57,7 @@ final class ConnectionScenes {
 
     /// The window was closed. SwiftUI may keep its state for longer than the question may wait.
     func closed(_ id: ObjectIdentifier) {
+        sessions.removeValue(forKey: id)?()
         for (key, entry) in searches where entry.scene == id {
             searches[key] = nil
             entry.close()

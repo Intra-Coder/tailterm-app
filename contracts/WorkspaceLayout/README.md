@@ -81,13 +81,14 @@ do tema claro. No tema escuro os ícones são sempre claros.
 
   | Motivo | Quando usar | Quem aparece |
   |---|---|---|
-  | `.closed` | O dono fechou a aba. | A vizinha: a seguinte ou, na falta dela, a anterior. |
+  | `.closed` | O dono fechou a aba. | Como no Android, a primeira livre depois da aba ou, se não houver, a última livre antes dela. |
   | `.approvalCancelled` | O dono cancelou a Aprovação da primeira conexão da aba. | Máquinas, nunca outra Sessão. |
-  | `.vanished` | A aba sumiu por qualquer outro caminho. | A última restante. |
+  | `.exited` | O terminal remoto saiu com código zero. | Máquinas. |
+  | `.vanished` | A aba sumiu por outro caminho, como Desconectar. | A última livre. |
 
 - Cancelar a Aprovação de uma reconexão não retira a aba: não chamar
-  `tabRemoved`. A aba e a saída que já estava na tela continuam, com
-  Reconectar, como no Android.
+  `tabRemoved`. Voltar a Máquinas conserva a aba e sua saída, com
+  Reconectar disponível na próxima visita.
 - No centro serve qualquer aba. Como origem de Arquivos, só outra da mesma
   Máquina, pela mesma regra. Sem substituta, o centro ou a origem passa a
   Máquinas, e Arquivos mantém a visita. Isso também vale sob Tela remota.

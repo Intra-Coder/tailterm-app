@@ -207,6 +207,13 @@ schemes:
             - RemovalUITests/testTheTitleComesBackAfterTheLastRow
             - RemovalUITests/testWhatWasTypedOutlivesTheRow
             - RemovalUITests/testWithoutAnEditOptionsClosesByItself
+            - SessionTabsUITests/testApprovalCancellationAndSuccessfulExitReturnToMachines
+            - SessionTabsUITests/testCloseGivesWayToTheNextTab
+            - SessionTabsUITests/testFailedLoginRetainsTabAndResumesFromRecent
+            - SessionTabsUITests/testHiddenDropAndDisconnectAllPreserveTheFailure
+            - SessionTabsUITests/testNewTabsAndAccessibleNamesInBothThemes
+            - SessionTabsUITests/testSlowPasteStaysWithItsTerminal
+            - SessionTabsUITests/testTmuxTabClosesWithoutAWarning
             - SessionUITests/testCommandHistoryTurnAndEnds
             - SessionUITests/testKeysCopyPasteAndReturn
             - SessionUITests/testReconnectAgainAndAgain

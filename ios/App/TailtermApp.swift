@@ -11,6 +11,7 @@ struct TailtermApp: App {
             if let id = UUID(uuidString: env["TAILTERM_PROTECTION_TEST"] ?? ""),
                let step = DeviceCheckpoint(rawValue: env["TAILTERM_CHECKPOINT"] ?? "") {
                 SimulatorProbe(id: id, step: step, reopen: env["TAILTERM_REOPEN"] != nil)
+            } else if ProcessInfo.processInfo.arguments.contains("-sample-session-tabs") { SessionTabsExample()
             } else if ProcessInfo.processInfo.arguments.contains("-sample-seed-question") {
                 SeedQuestionExample()
             } else {

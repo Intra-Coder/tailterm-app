@@ -66,8 +66,10 @@ final class LiveSession: Identifiable {
     @ObservationIgnored private var losing: Task<Void, Never>?
     @ObservationIgnored private var noticing: Task<Void, Never>?
 
-    private let owner: SessionOwner
-    private let terminal: any LoginTerminal
+    private var owner: SessionOwner
+    private var terminal: any LoginTerminal
+    private let relay: SessionAttempt?
+    private let onEnd: ((EndReason) -> Void)?
     private let checkLimit: Duration, comingLimit: Duration
     @ObservationIgnored private var lease: Lease?
     /// Changes of window. Only the last one gives this Session its Lease: one before it is already revoked.
@@ -89,22 +91,52 @@ final class LiveSession: Identifiable {
     private var location: ConnectionIdentity
 
     init(_ machine: Machine, _ terminal: any LoginTerminal, checkLimit: Duration = .seconds(10), comingLimit: Duration = .seconds(10),
-         reading: (any Session)? = nil) {
+         reading: (any Session)? = nil, onEnd: ((EndReason) -> Void)? = nil) {
         self.machine = machine
         location = ConnectionIdentity(machine)
         self.terminal = terminal
         self.checkLimit = checkLimit
         self.comingLimit = comingLimit
         copies = CopyRequests(watch)
-        owner = SessionOwner(terminal, copies: watch)
+        let owner = SessionOwner(terminal, copies: watch)
+        self.owner = owner
         // A test reads something else, to put the emulator behind no filter.
-        input = TerminalInput(session: reading ?? owner.session)
+        let relay = onEnd.map { _ in SessionAttempt(owner.session) }
+        self.relay = relay
+        self.onEnd = onEnd
+        input = TerminalInput(session: reading ?? (relay as (any Session)?) ?? owner.session)
+        relay?.ended = { [weak self] in self?.finish($0) }
         input.changed = { [weak self] in self?.refresh() }
         input.lost = { [weak self] in self?.lost($0) }
         input.received = { [weak self] in self?.output.output() }
         owner.start { [input] in input.bracketedPaste }
         read()
     }
+
+    /// The old attempt has ended before this is called. Keep the emulator and give the
+    /// new transport a fresh lease, even if the same scene is still looking at it.
+    func reconnect(_ terminal: any LoginTerminal, machine: Machine) {
+        guard let relay, hasEnded, !isClosed else { return }
+        let window = holder
+        if let window { release(window) }
+        reading?.cancel()
+        check?.cancel()
+        check = nil
+        steps = nil
+        gaveUp = false
+        away = false
+        location = ConnectionIdentity(machine)
+        self.terminal = terminal
+        owner = SessionOwner(terminal, copies: watch)
+        relay.replace(with: owner.session)
+        forgetCopy()
+        state = .open
+        owner.start { [input] in input.bracketedPaste }
+        read()
+        if let window { take(window) }
+    }
+
+    var terminalGrid: Shell.Grid { grid }
 
     var hasEnded: Bool { if case .ended = state { true } else { isClosed } }
 
@@ -153,8 +185,13 @@ final class LiveSession: Identifiable {
         }
         if isClosed || cause == .machineRemoved || terminal.cause == .machineRemoved { forgetCopy() }
         // Nothing to come back to. A window that shows it still has it.
-        if isClosed { Sessions.shared.remove(self) }
+        if relay != nil {
+            input.setLease(nil)
+            lease = nil
+        }
+        if isClosed, onEnd == nil { Sessions.shared.remove(self) }
         canvas?.settleFocus()
+        onEnd?(reason)
     }
 
     func disconnect() {
@@ -181,7 +218,7 @@ final class LiveSession: Identifiable {
         bring()
         then { [weak self, owner] in
             let lease = await owner.move(to: window)
-            guard let self, self.moves == move else { return }
+            guard let self, self.moves == move, !self.hasEnded else { return }
             self.lease = lease
             self.stopBringing()
             if self.state == .open, !self.away { self.grant() }
@@ -195,6 +232,8 @@ final class LiveSession: Identifiable {
         holder = nil
         moves += 1
         scene = nil
+        canvas?.stopRepeating()
+        canvas?.settleFocus()
         stopBringing()
         drop()
         then { [owner] in await owner.detach(window) }
@@ -503,9 +542,9 @@ final class LiveSession: Identifiable {
     func forgetCopy() { _ = copies.takeWaiting() }
 
     /// The selection, or else the screen.
-    func copyVisible() {
-        let selecting = input.selection != nil
-        guard let text = (input.selectedText() ?? input.copyScreen()).text else {
+    func copyVisible(selection: Bool = true) {
+        let selecting = selection && input.selection != nil
+        guard let text = (selecting ? input.selectedText() ?? input.copyScreen() : input.copyScreen()).text else {
             return tell("A \(selecting ? "seleção" : "tela") está vazia. Nada foi copiado.", for: .seconds(5))
         }
         Self.write(text)

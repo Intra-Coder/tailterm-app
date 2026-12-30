@@ -19,6 +19,8 @@ struct SessionScreen: View {
     let options: (() -> Void)?
     var disconnect: (() -> Void)? = nil
     var address: AddressNotice?
+    /// The tabs screen owns chrome and login state when it hosts the terminal.
+    var tabStatus: SessionTab.Status?
     private var refusal: ConnectionEnding? { address?.ending ?? window.refusal }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var row = KeyPreferences.Selection()
@@ -46,15 +48,15 @@ struct SessionScreen: View {
         .toolbarBackground(Color(SessionScheme.bar), for: .navigationBar)
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
-        .toolbarVisibility(isTight ? .hidden : .visible, for: .navigationBar)
-        .toolbar { if live.holder == window.id { ToolbarItem(placement: .topBarTrailing) { actions.tint(Color(SessionScheme.accent)) } } }
+        .toolbarVisibility(isTight || tabStatus != nil ? .hidden : .visible, for: .navigationBar)
+        .toolbar { if tabStatus == nil, live.holder == window.id { ToolbarItem(placement: .topBarTrailing) { actions.tint(Color(SessionScheme.accent)) } } }
         .task(id: covered) { if !covered, let keys, let saved = try? await keys.load() { row = saved } }
         .onChange(of: covered, initial: true) {
             moved = .now
             cover()
         }
         .onChange(of: question) { cover() }
-        .onChange(of: live.isClosed, initial: true) { _, closed in if closed { window.closed() } }
+        .onChange(of: live.isClosed, initial: true) { _, closed in if tabStatus == nil, closed { window.closed() } }
         .onChange(of: live.holder) { _, holder in
             // The window that had it is gone. If it was this one, on its way out, it stays free.
             if holder == nil, window.session === live { live.take(window.id) }
@@ -105,9 +107,9 @@ struct SessionScreen: View {
                         .frame(maxHeight: space.size.height * 0.6)
                 } else if let refusal {
                     EndingPanel(ending: .refused(refusal), limit: space.size.height * 0.6, list: machines, address: address)
-                } else if case .ended(let ending) = live.state {
+                } else if tabStatus != .connecting, case .ended(let ending) = live.state {
                     EndingPanel(ending: ending, limit: space.size.height * 0.6, retry: retry, close: closeTab, details: { window.showIdentity() })
-                } else if showsKeys {
+                } else if tabStatus != .connecting, showsKeys {
                     ExtraKeysRow(live: live, window: window.id, layout: row.editor.draft, hide: isTight ? { hideKeyboard() } : nil)
                 }
             }
@@ -301,6 +303,8 @@ private struct EndingPanel: View {
     /// Reconectar found no Machine for sure, and the list is where to go on.
     var list: (() -> Void)?
     var address: AddressNotice?
+    /// The tabs screen owns chrome and login state when it hosts the terminal.
+    var tabStatus: SessionTab.Status?
     @Environment(\.dynamicTypeSize) private var size
     var details: () -> Void = {}
     @State private var height = CGFloat(0)

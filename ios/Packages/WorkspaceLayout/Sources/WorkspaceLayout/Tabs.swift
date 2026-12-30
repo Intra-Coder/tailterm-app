@@ -16,6 +16,8 @@ public enum TabRemoval: Sendable {
     /// The owner cancelled the Approval of the tab's first connection, so there is nothing to show.
     /// Cancelling it on a reconnect keeps the tab and is not a removal.
     case approvalCancelled
+    /// The remote shell exited successfully, returning its window to Machines.
+    case exited
     /// The tab went away without the owner closing it.
     case vanished
 }
@@ -29,7 +31,7 @@ extension [OpenTab] {
             tab.session != id && !shownElsewhere.contains(tab.session)
         }
         switch removal {
-        case .approvalCancelled: return nil
+        case .approvalCancelled, .exited: return nil
         case .vanished: return last(where: free)?.session
         case .closed:
             guard let index = firstIndex(where: { $0.session == id }) else { return nil }

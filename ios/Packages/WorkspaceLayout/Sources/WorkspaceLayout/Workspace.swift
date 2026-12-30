@@ -79,7 +79,7 @@ public struct Workspace: Sendable {
     }
 
     /// The Session this window shows, or goes back to from Files or the Remote screen.
-    var session: UInt64? {
+    public var session: UInt64? {
         switch center {
         case .session(let id), .files(_, .session(let id)): id
         default: nil

@@ -188,3 +188,9 @@ func cancelledApprovalReturnsToMachines(cancelled: UInt64) {
         #expect(open[0].focus == after)
     }
 }
+
+@Test func successfulExitReturnsOnlyItsWindowToMachines() {
+    var open = windows(.session(1), .session(2))
+    Workspace.tabRemoved(1, .exited, tabs: [a, b, c], windows: &open)
+    #expect(centers(open) == [.machines, .session(2)])
+}
