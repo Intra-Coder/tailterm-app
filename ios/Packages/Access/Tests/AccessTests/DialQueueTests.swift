@@ -19,8 +19,7 @@ import Testing
     let login = Submission.$queued.withValue({ if $0 === queue { submitted.resolve(()) } }) {
         Task { () -> AccessError? in
             do throws(AccessError) {
-                let link = try await access.connect(Target(machine: World.desk, loginUser: "visitor"),
-                                                    purpose: .remoteScreen(port: LoopbackPort(5900)!), ui: TestUI())
+                let link = try await access.connect(world.row(), purpose: .remoteScreen(port: LoopbackPort(5900)!), ui: TestUI())
                 await link.close()
                 return nil
             } catch { return error }
