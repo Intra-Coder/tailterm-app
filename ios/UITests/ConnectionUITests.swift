@@ -39,9 +39,9 @@ final class ConnectionUITests: XCTestCase {
 
     /// The page says this in its title.
     @MainActor
-    private func expect(_ title: String, line: UInt = #line) {
+    private func expect(_ title: String, within seconds: TimeInterval = 12, line: UInt = #line) {
         let text = app.staticTexts.matching(identifier: "connection-title").matching(NSPredicate(format: "label == %@", title)).firstMatch
-        XCTAssertTrue(text.exists || text.waitForExistence(timeout: 12), "Missing: \(title). On screen: \(app.staticTexts.allElementsBoundByIndex.map(\.label))", line: line)
+        XCTAssertTrue(text.exists || text.waitForExistence(timeout: seconds), "Missing: \(title). On screen: \(app.staticTexts.allElementsBoundByIndex.map(\.label))", line: line)
     }
 
     @MainActor private var terminal: XCUIElement { app.descendants(matching: .any)["session-terminal"].firstMatch }
@@ -404,7 +404,9 @@ final class ConnectionUITests: XCTestCase {
         trustAndRead("duna", "A política da tailnet negou o login. Revise as regras de SSH para esta máquina e este usuário.")
         if pad { showList() }
         tap("row-fiorde")
-        expect("Não foi possível conectar a fiorde")
+        // Nothing listens there. Where the system does not refuse at once, the login gives up only at the
+        // 30 s of the contract.
+        expect("Não foi possível conectar a fiorde", within: 40)
         XCTAssertEqual(app.staticTexts["connection-text"].label,
                        "Verifique se ela está ligada, conectada ao Tailscale e com o SSH ativo.")
         shot("fiorde")
