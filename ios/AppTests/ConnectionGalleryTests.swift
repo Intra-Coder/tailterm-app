@@ -202,11 +202,14 @@ final class ConnectionGalleryTests: XCTestCase {
                 children = (0..<count).compactMap { object.accessibilityElement(at: $0) as? NSObject }
             }
             children += (object as? UIView)?.subviews ?? []
-            return children.lazy.compactMap { element(id, in: $0) }.first
+            for child in children {
+                if let found = element(id, in: child) { return found }
+            }
+            return nil
         }
         func scrolls(_ view: UIView) -> [CGRect] {
             (view is UIScrollView ? [UIAccessibility.convertToScreenCoordinates(view.bounds, in: view)] : [])
-                + view.subviews.flatMap(scrolls)
+                + view.subviews.flatMap { scrolls($0) }
         }
         let ids = ["ending-title", "session-address", "session-list"]
         func frames() -> [CGRect] { ids.compactMap { element($0, in: screen)?.accessibilityFrame } }
