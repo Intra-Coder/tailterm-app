@@ -49,7 +49,7 @@ class MachineListSourceTest {
                 this.keys.remember(machine, keys)
             }
         }
-        val directory = MachineDirectory(seedQuery = SeedQuery { status }, cache = cache, hostKeys = slowKeys, clock = { now })
+        val directory = MachineDirectory(seedStore = savedSeeds("acorn"), seedQuery = SeedQuery { status }, cache = cache, hostKeys = slowKeys, clock = { now })
 
         directory.discover()
 
@@ -59,8 +59,8 @@ class MachineListSourceTest {
 
     @Test
     fun theSourceOutlivesARestartWhenNoSeedAnswers() = runBlocking {
-        val answered = MachineDirectory(seedQuery = SeedQuery { status }, cache = cache, clock = { 1_000L }).discover()
-        val restarted = MachineDirectory(seedQuery = SeedQuery { null }, cache = cache, clock = { 9_000L })
+        val answered = MachineDirectory(seedStore = savedSeeds("acorn"), seedQuery = SeedQuery { status }, cache = cache, clock = { 1_000L }).discover()
+        val restarted = MachineDirectory(seedStore = savedSeeds("acorn"), seedQuery = SeedQuery { null }, cache = cache, clock = { 9_000L })
 
         restarted.cachedMachines()
         assertEquals(MachineList((answered as Discovery.Found).machines, ListSource("acorn", 1_000L)), restarted.listed.value)
@@ -72,7 +72,7 @@ class MachineListSourceTest {
     fun aFailedOrVpnOffDiscoveryKeepsTheLastAnswer() = runBlocking {
         var answer: () -> String? = { status }
         var now = 1_000L
-        val directory = MachineDirectory(seedQuery = SeedQuery { answer() }, cache = cache, clock = { now })
+        val directory = MachineDirectory(seedStore = savedSeeds("acorn"), seedQuery = SeedQuery { answer() }, cache = cache, clock = { now })
         val answered = (directory.discover() as Discovery.Found).machines
 
         now = 5_000L
@@ -90,8 +90,8 @@ class MachineListSourceTest {
         val rows = listOf(Machine("100.64.0.8", name = "old"), Machine("100.64.0.9", name = "older", online = false))
         cache.save(MachineList(rows))
 
-        val vpnOff = MachineDirectory(seedQuery = SeedQuery { throw SeedVpnOff() }, cache = cache).discover()
-        val failed = MachineDirectory(seedQuery = SeedQuery { null }, cache = cache)
+        val vpnOff = MachineDirectory(seedStore = savedSeeds("acorn"), seedQuery = SeedQuery { throw SeedVpnOff() }, cache = cache).discover()
+        val failed = MachineDirectory(seedStore = savedSeeds("acorn"), seedQuery = SeedQuery { null }, cache = cache)
 
         assertEquals(rows, (vpnOff as Discovery.VpnOff).machines)
         assertEquals(rows, (failed.discover() as Discovery.Failed).machines)
@@ -101,7 +101,7 @@ class MachineListSourceTest {
 
     @Test
     fun aListNoSeedEverAnsweredHasNoSource() = runBlocking {
-        val directory = MachineDirectory(seedQuery = SeedQuery { null }, cache = cache)
+        val directory = MachineDirectory(seedStore = savedSeeds("acorn"), seedQuery = SeedQuery { null }, cache = cache)
 
         directory.discover()
 
@@ -113,7 +113,7 @@ class MachineListSourceTest {
         cache.save(MachineList(listOf(Machine("100.64.0.8", name = "stale")), ListSource("pine", 1L)))
         val gate = CompletableDeferred<Unit>()
         cache.gate = gate
-        val directory = MachineDirectory(seedQuery = SeedQuery { status }, cache = cache, clock = { 2_000L })
+        val directory = MachineDirectory(seedStore = savedSeeds("acorn"), seedQuery = SeedQuery { status }, cache = cache, clock = { 2_000L })
 
         val startup = launch { directory.cachedMachines() }
         cache.reading.await()
@@ -130,7 +130,7 @@ class MachineListSourceTest {
     @Test
     fun aMachineAddedWhileADiscoveryPublishesStaysListed() = runBlocking {
         val manual = GatedManualMachines()
-        val directory = MachineDirectory(seedQuery = SeedQuery { status }, cache = cache, manualMachines = manual, clock = { 3_000L })
+        val directory = MachineDirectory(seedStore = savedSeeds("acorn"), seedQuery = SeedQuery { status }, cache = cache, manualMachines = manual, clock = { 3_000L })
 
         val gate = CompletableDeferred<Unit>()
         manual.gate = gate
@@ -152,7 +152,7 @@ class MachineListSourceTest {
     @Test
     fun aMachineRemovedWhileADiscoveryPublishesStaysRemoved() = runBlocking {
         val manual = GatedManualMachines()
-        val directory = MachineDirectory(seedQuery = SeedQuery { status }, cache = cache, manualMachines = manual, clock = { 3_000L })
+        val directory = MachineDirectory(seedStore = savedSeeds("acorn"), seedQuery = SeedQuery { status }, cache = cache, manualMachines = manual, clock = { 3_000L })
         val added = checkNotNull(directory.addManual("homelab"))
 
         val gate = CompletableDeferred<Unit>()
@@ -167,6 +167,20 @@ class MachineListSourceTest {
 
         assertFalse(found.machines.any { it.name == "homelab" })
         assertFalse(directory.listed.value.machines.any { it.name == "homelab" })
+    }
+
+    @Test
+    fun noSeedsKeepsTheCachedSourceManualMachinesAndRecents() = runBlocking {
+        val cached = Machine("100.64.0.8", name = "cedar")
+        val source = ListSource("acorn", 1_000L)
+        cache.save(MachineList(listOf(cached), source))
+        val directory = MachineDirectory(seedQuery = SeedQuery { error("Queried a Seed") }, cache = cache)
+        val manual = checkNotNull(directory.addManual("homelab"))
+        directory.opened(manual)
+
+        val expected = listOf(cached, manual)
+        assertEquals(Discovery.NoSeeds(expected), directory.discover { error("Started a query") })
+        assertEquals(MachineList(expected, source, listOf(manual)), directory.listed.value)
     }
 
     /** A cache whose next load, once [gate] is set, returns what it held when the load began, after the gate opens. */

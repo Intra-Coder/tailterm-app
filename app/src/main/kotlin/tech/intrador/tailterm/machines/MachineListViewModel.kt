@@ -27,12 +27,20 @@ import tech.intrador.tailterm.TailtermApplication
 sealed interface MachineListState {
     val list: MachineList
     val machines: List<Machine> get() = list.machines
+    val legacyLoginUsers: Boolean get() = false
+
+    /** Loading local data before deciding whether there is anything to query. */
+    data class Reading(override val list: MachineList) : MachineListState
 
     /** Asking the Seeds. */
-    data class Discovering(override val list: MachineList = MachineList.EMPTY) : MachineListState
+    data class Discovering(override val list: MachineList, override val legacyLoginUsers: Boolean) : MachineListState
 
     /** The Seeds were asked; [discovery] says which answered or why none did. */
-    data class Discovered(val discovery: Discovery, override val list: MachineList) : MachineListState
+    data class Discovered(
+        val discovery: Discovery,
+        override val list: MachineList,
+        override val legacyLoginUsers: Boolean,
+    ) : MachineListState
 }
 
 /** Where a save of the options sheet stands; each outcome is its own, even of the same options. */
@@ -64,12 +72,17 @@ class MachineListViewModel(
     internal val seedStore = app.seedStore
     private val directory = app.directory
 
-    /** The last discovery's outcome; null while one is under way. */
     private val outcome = MutableStateFlow<Discovery?>(null)
+    private val querying = MutableStateFlow(false)
+    private val legacyLogin = MutableStateFlow(false)
 
-    val state: StateFlow<MachineListState> = combine(outcome, directory.listed) { discovery, list ->
-        if (discovery == null) MachineListState.Discovering(list) else MachineListState.Discovered(discovery, list)
-    }.stateIn(viewModelScope, SharingStarted.Eagerly, MachineListState.Discovering(directory.listed.value))
+    val state: StateFlow<MachineListState> = combine(outcome, querying, directory.listed, legacyLogin) { discovery, busy, list, legacy ->
+        when {
+            busy -> MachineListState.Discovering(list, legacy)
+            discovery != null -> MachineListState.Discovered(discovery, list, legacy)
+            else -> MachineListState.Reading(list)
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, MachineListState.Reading(directory.listed.value))
 
     private val _optionsSave = MutableStateFlow<OptionsSave?>(null)
 
@@ -174,10 +187,16 @@ class MachineListViewModel(
 
     private fun startDiscovery(loadCache: Boolean) {
         if (discovering?.isActive == true) return
-        outcome.value = null
+        querying.value = false
         discovering = viewModelScope.launch {
             if (loadCache) directory.cachedMachines()
-            outcome.value = directory.discover()
+            legacyLogin.value = try {
+                seedStore.settings().usesLegacyLogin
+            } catch (_: IOException) {
+                false
+            }
+            outcome.value = directory.discover { querying.value = true }
+            querying.value = false
         }
     }
 }

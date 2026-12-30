@@ -47,9 +47,12 @@ Máquina também reportada pela Seed continua aparecendo apenas com os dados del
 
 ### Leitura, cache e avisos
 
-- Sem preferência de Seeds, valem as três padrão. Só a lista lida vazia produz
-  `noSeeds`. A falha `seedsUnreadable` mantém a lista disponível e não consulta
-  nenhuma Seed, nem as padrão. Tentar de novo relê a preferência.
+- No Android e no iOS, a preferência de Seeds ausente tem o mesmo efeito que uma
+  lista salva vazia. A tela mostra “Nenhuma máquina de consulta configurada.” e
+  “Configurar”, conserva as Máquinas do cache e do cadastro manual, e não inicia
+  consulta nem verificação de chave de Seed. Uma lista salva mantém seus nomes e
+  sua ordem. Uma falha de leitura mantém a lista de Máquinas disponível, mostra
+  o erro de armazenamento e oferece uma nova leitura, sem consultar Seeds.
 - A tela exibe a faixa `manualReadFailed` mesmo durante a busca, independentemente
   da fase e junto das linhas disponíveis. A próxima publicação após a recuperação
   retira a faixa. Se a Seed respondeu sem linhas, a falha das manuais mantém

@@ -19,7 +19,7 @@ the last valid answer in memory.
 | `loginUserIsMacuserOnMacOsAndAlexOnLinux` | Default Login user for each OS | `testDiscoveryThroughSeeds` |
 | `eachPeerMachineCarriesItsHostKeys` | Three keys per listed peer | `testDiscoveryThroughSeeds` counts only. Key algorithms and manual Machine flags await host key handling and manual entry. |
 | `machineShowsNameOsTailnetAddressAndOnlineState` | Offline Mac with IPv4 first | `testDiscoveryThroughSeeds` |
-| `seedsAreQueriedInDefaultOrderAsTheirLoginUser` | Three Seeds queried in order as alex | `fallsBackInDefaultOrder` |
+| `seedsAreQueriedInSavedOrderAsTheirLoginUser` | Three saved Seeds queried in order as their configured Login user | `fallsBackInDefaultOrder` |
 | `fallsBackToTheNextSeedWhenOneFailsOrAnswersGarbage` | Unavailable, invalid text, then valid status from the third Seed | `fallsBackInDefaultOrder` |
 | `fallsBackInTheEditedOrder` | Reordered Seeds stop at the second | `editedSeedsAndFailedRefresh` |
 | `neverQueriesARemovedSeed` | Next call omits a previous Seed entirely | `editedSeedsAndFailedRefresh` |

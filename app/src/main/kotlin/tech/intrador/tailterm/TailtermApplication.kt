@@ -85,6 +85,7 @@ class TailtermApplication : Application() {
         MachineDirectory(
             seedQuery = connector.seedQuery,
             seedStore = seedStore,
+            allowLegacyLoginUsers = { seedStore.settings().usesLegacyLogin },
             cache = MachineCacheStore(this),
             machineOptions = PreferencesMachineOptionsStore(this),
             hostKeys = hostKeys,

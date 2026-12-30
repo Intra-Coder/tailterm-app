@@ -27,7 +27,11 @@ import tech.intrador.tailterm.R
 /** The add-Machine form in a bottom sheet, which slides away once the Machine is on the list. */
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
-internal fun AddMachineSheet(onAdd: suspend (String) -> Boolean, onClose: () -> Unit) {
+internal fun AddMachineSheet(
+    onAdd: suspend (String) -> Boolean,
+    onClose: () -> Unit,
+    legacyLoginUsers: Boolean,
+) {
     val sheetState = rememberMachineSheetState()
     val scope = rememberCoroutineScope()
     // Saved, because a recreation cancels the slide: the new sheet has nothing left to show.
@@ -45,7 +49,7 @@ internal fun AddMachineSheet(onAdd: suspend (String) -> Boolean, onClose: () -> 
         state = sheetState,
         onDismiss = onClose,
     ) {
-        AddMachineForm(onAdd = onAdd, onCancel = close, onAdded = close)
+        AddMachineForm(onAdd = onAdd, onCancel = close, onAdded = close, legacyLoginUsers = legacyLoginUsers)
     }
 }
 
@@ -54,7 +58,12 @@ internal fun AddMachineSheet(onAdd: suspend (String) -> Boolean, onClose: () -> 
  * entry is neither; the form then says so and keeps the text. [onAdded] follows a successful add.
  */
 @Composable
-private fun AddMachineForm(onAdd: suspend (String) -> Boolean, onCancel: () -> Unit, onAdded: () -> Unit) {
+private fun AddMachineForm(
+    onAdd: suspend (String) -> Boolean,
+    onCancel: () -> Unit,
+    onAdded: () -> Unit,
+    legacyLoginUsers: Boolean,
+) {
     var entry by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf<Int?>(null) }
     // Not saved: a recreated screen cancels the add, and adding again is harmless.
@@ -89,7 +98,11 @@ private fun AddMachineForm(onAdd: suspend (String) -> Boolean, onCancel: () -> U
         },
         label = { Text(stringResource(R.string.add_machine_label)) },
         supportingText = {
-            Text(error?.let { stringResource(it) } ?: stringResource(R.string.add_machine_hint, Machine.DEFAULT_LOGIN_USER))
+            Text(when {
+                error != null -> stringResource(checkNotNull(error))
+                legacyLoginUsers -> stringResource(R.string.add_machine_hint, Machine.DEFAULT_LOGIN_USER)
+                else -> stringResource(R.string.add_machine_hint_no_login)
+            })
         },
         isError = error != null,
         singleLine = true,

@@ -31,6 +31,9 @@ class HostKeyChangedException(val seed: String) : Exception("host key of $seed c
 
 /** The outcome of asking the Seeds for the Machine list. */
 sealed interface Discovery {
+    data class NoSeeds(val machines: List<Machine>) : Discovery
+    data class SeedsUnreadable(val machines: List<Machine>) : Discovery
+
     /**
      * The Seed named [seed] answered with [machines]: online Machines first, then offline ones,
      * each group sorted by name. [seedsWithChangedKey] lists the Seeds asked before it that were
@@ -80,7 +83,7 @@ sealed interface Discovery {
  * brings back what a removal forgot.
  */
 class MachineDirectory private constructor(
-    private val loadSeeds: suspend () -> List<String>,
+    private val loadSeeds: suspend () -> List<Machine>,
     private val seedQuery: SeedQuery,
     private val machineOptions: MachineOptionsStore? = null,
     private val cache: MachineCache? = null,
@@ -90,9 +93,11 @@ class MachineDirectory private constructor(
     private val drafts: EditorDraftStore = InMemoryEditorDraftStore(),
     private val records: MachineRecords = MachineRecords(manualMachines),
     private val clock: () -> Long = System::currentTimeMillis,
+    private val allowLegacyLoginUsers: suspend () -> Boolean = { true },
+    private val loadSeedNames: suspend () -> List<String> = { loadSeeds().map(Machine::name) },
 ) {
     constructor(
-        seeds: List<String> = DEFAULT_SEEDS,
+        seeds: List<String> = emptyList(),
         seedQuery: SeedQuery,
         cache: MachineCache? = null,
         machineOptions: MachineOptionsStore? = null,
@@ -102,7 +107,8 @@ class MachineDirectory private constructor(
         drafts: EditorDraftStore = InMemoryEditorDraftStore(),
         records: MachineRecords = MachineRecords(manualMachines),
         clock: () -> Long = System::currentTimeMillis,
-    ) : this({ seeds }, seedQuery, machineOptions, cache, hostKeys, manualMachines, recentMachines, drafts, records, clock)
+        seedLoginUser: String = "",
+    ) : this({ seeds.map { seedMachine(it).copy(loginUser = seedLoginUser) } }, seedQuery, machineOptions, cache, hostKeys, manualMachines, recentMachines, drafts, records, clock)
 
     constructor(
         seedStore: SeedStore,
@@ -115,7 +121,11 @@ class MachineDirectory private constructor(
         drafts: EditorDraftStore = InMemoryEditorDraftStore(),
         records: MachineRecords = MachineRecords(manualMachines),
         clock: () -> Long = System::currentTimeMillis,
-    ) : this(seedStore::load, seedQuery, machineOptions, cache, hostKeys, manualMachines, recentMachines, drafts, records, clock)
+        allowLegacyLoginUsers: suspend () -> Boolean = { true },
+    ) : this(
+        seedStore::targets, seedQuery, machineOptions, cache, hostKeys, manualMachines,
+        recentMachines, drafts, records, clock, allowLegacyLoginUsers, seedStore::load,
+    )
 
     /**
      * Serialises every change to the list with its publication — cache reads, Seed answers, adds,
@@ -201,13 +211,13 @@ class MachineDirectory private constructor(
         val names = manualMachines.load()
         if (!machine.manual || machine.name !in names || reported().machines.any { it.isKnownAs(machine.name) }) return@withLock false
         // Read before anything changes, so a Seed list that cannot be read leaves the Machine whole.
-        val seeds = loadSeeds()
+        val seedNames = loadSeedNames()
         withContext(NonCancellable) {
             records.removing(machine.name) {
                 // The name goes last: a failure on the way leaves the Machine listed, to be removed again.
                 drafts.removeAll(machine.name)
                 // A Seed's key, remembered on first contact under the same name, stays pinned.
-                if (machine.name !in seeds) hostKeys.remember(machine.name, emptyList())
+                if (machine.name !in seedNames) hostKeys.remember(machine.name, emptyList())
                 machineOptions?.save(machine.name, MachineOptions())
                 manualMachines.save(names - machine.name)
             }
@@ -254,9 +264,14 @@ class MachineDirectory private constructor(
         fallback
     }
 
-    suspend fun discover(): Discovery {
-        // An unreadable Seed list asks nobody: the cached list stands, as after a failed discovery.
-        val seeds = readable(emptyList()) { loadSeeds() }
+    suspend fun discover(onQuerying: () -> Unit = {}): Discovery {
+        val seeds = try {
+            loadSeeds()
+        } catch (_: IOException) {
+            return Discovery.SeedsUnreadable(machines())
+        }
+        if (seeds.isEmpty()) return Discovery.NoSeeds(machines())
+        onQuerying()
         var vpnOff = false
         val changedKey = mutableListOf<String>()
         for (seed in seeds) {
@@ -266,23 +281,24 @@ class MachineDirectory private constructor(
                 vpnOff = true
                 null
             } catch (_: HostKeyChangedException) {
-                changedKey += seed
+                changedKey += seed.name
                 null
             }
             val machines = answer?.let(TailscaleStatus::machines) ?: continue
             // The answer's time, taken before remembering its keys or saving it can take any.
-            val answered = MachineList(arrange(machines), ListSource(seed, clock()))
+            val answered = MachineList(arrange(machines), ListSource(seed.name, clock()))
             rememberPublishedKeys(machines)
             val listed = lock.withLock {
                 cache?.save(answered)
                 reported = answered
                 publish().machines
             }
-            return Discovery.Found(seed, listed, changedKey.toList())
+            return Discovery.Found(seed.name, listed, changedKey.toList())
         }
         val cached = cachedMachines()
-        return if (vpnOff) Discovery.VpnOff(seeds, cached, changedKey.toList())
-        else Discovery.Failed(seeds, cached, changedKey.toList())
+        val seedsTried = seeds.map(Machine::name)
+        return if (vpnOff) Discovery.VpnOff(seedsTried, cached, changedKey.toList())
+        else Discovery.Failed(seedsTried, cached, changedKey.toList())
     }
 
     suspend fun optionsFor(machine: Machine): MachineOptions =
@@ -302,12 +318,16 @@ class MachineDirectory private constructor(
     }
 
     private suspend fun withOptions(machines: List<Machine>): List<Machine> {
-        val stored = machineOptions?.let { readable(null) { it.read() } } ?: return machines
+        if (machines.isEmpty()) return machines
+        val legacy = readable(false) { allowLegacyLoginUsers() }
+        val stored = machineOptions?.let { readable(null) { it.read() } }
+        if (legacy && stored == null) return machines
         return machines.map { machine ->
-            val options = stored[machine.name]
+            val options = stored?.get(machine.name)
+            val defaultLogin = if (legacy) Machine.defaultLoginUser(machine.os) else ""
             machine.copy(
-                loginUser = options?.loginUserOverride ?: Machine.defaultLoginUser(machine.os),
-                autoTmux = options?.autoTmux ?: false,
+                loginUser = options?.loginUserOverride ?: defaultLogin,
+                autoTmux = options?.autoTmux ?: if (stored == null) machine.autoTmux else false,
             )
         }
     }
@@ -320,9 +340,9 @@ class MachineDirectory private constructor(
         return if (added.isEmpty()) machines else arrange(machines + added)
     }
 
-    private suspend fun ask(seed: String): String? =
+    private suspend fun ask(seed: Machine): String? =
         try {
-            seedQuery.statusJson(seedMachine(seed))
+            seedQuery.statusJson(seed)
         } catch (e: CancellationException) {
             throw e
         } catch (e: SeedVpnOff) {
@@ -347,17 +367,14 @@ class MachineDirectory private constructor(
     }
 
     companion object {
-        /** Seeds in the order the app asks them unless the owner changes it. */
-        val DEFAULT_SEEDS: List<String> = listOf("acorn", "pine", "elm")
-
         /** How many recent Machines the directory keeps: the launcher offers them all, the list shows fewer. */
         const val RECENT_LIMIT: Int = 4
 
         /** What a [SeedQuery] runs on the Seed. */
         const val STATUS_COMMAND: String = "tailscale status --json"
 
-        /** The Machine a Session to [seed] targets; Seeds are Linux, so the Login user is the default. */
-        fun seedMachine(seed: String): Machine = Machine(seed)
+        /** The Seed's address for route checks; the saved settings supply the Login user for a query. */
+        fun seedMachine(seed: String): Machine = Machine(seed, loginUser = "")
 
         /** A manual Machine named [name]: Login user `alex`, nothing else known until a Seed reports it. */
         private fun manualMachine(name: String): Machine = Machine(address = name, manual = true)

@@ -71,6 +71,7 @@ fun MachineOptionsSheet(
     save: (MachineOptions) -> Unit,
     onRemove: () -> Unit,
     onClose: () -> Unit,
+    requireLogin: Boolean,
 ) {
     // [loaded] is what the store holds; the draft differs from it while the owner has edits. Both
     // survive a configuration change, and a restored draft is not overwritten by a fresh load.
@@ -80,6 +81,7 @@ fun MachineOptionsSheet(
     val saving = lastSave == OptionsSave.Running
     // The sheet is sliding back up after a swipe that an edit stopped from closing it.
     var restoring by remember { mutableStateOf(false) }
+    var loginError by rememberSaveable { mutableStateOf(false) }
     var loadFailed by remember { mutableStateOf(false) }
     var confirmingDiscard by rememberSaveable { mutableStateOf(false) }
     var confirmingRemoval by rememberSaveable { mutableStateOf(false) }
@@ -165,12 +167,19 @@ fun MachineOptionsSheet(
         if (options != null) {
             OutlinedTextField(
                 value = options.loginUserOverride.orEmpty(),
-                onValueChange = { edit(options.copy(loginUserOverride = it)) },
+                onValueChange = {
+                    loginError = false
+                    edit(options.copy(loginUserOverride = it))
+                },
                 label = { Text(stringResource(R.string.machine_options_login)) },
                 supportingText = {
-                    Text(stringResource(R.string.machine_options_login_default, Machine.defaultLoginUser(machine.os)))
+                    Text(
+                        if (requireLogin) stringResource(R.string.machine_options_login_required)
+                        else stringResource(R.string.machine_options_login_default, Machine.defaultLoginUser(machine.os)),
+                    )
                 },
                 enabled = !saving,
+                isError = loginError,
                 singleLine = true,
                 shape = MaterialTheme.shapes.medium,
                 keyboardOptions = KeyboardOptions(
@@ -211,7 +220,11 @@ fun MachineOptionsSheet(
             cancelEnabled = !saving,
             confirm = stringResource(R.string.settings_save),
             confirmEnabled = options != null && !saving,
-            onConfirm = { if (options != null) save(options) },
+            onConfirm = {
+                if (options != null) {
+                    if (requireLogin && options.loginUserOverride.isNullOrBlank()) loginError = true else save(options)
+                }
+            },
         )
     }
     // After the sheet, so their windows open over its own.

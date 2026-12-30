@@ -11,8 +11,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -20,6 +23,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TextFieldLabelPosition
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -30,6 +34,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -42,12 +49,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import tech.intrador.tailterm.R
-import tech.intrador.tailterm.SeedStore
 import tech.intrador.tailterm.settings.ReorderHandle
 import tech.intrador.tailterm.settings.SettingsScreen
 import tech.intrador.tailterm.settings.moveActions
 import tech.intrador.tailterm.settings.rememberReorderableListState
 import tech.intrador.tailterm.settings.reorderableItem
+import tech.intrador.tailterm.storage.AndroidSeedStore
 import tech.intrador.tailterm.theme.spacing
 import java.io.IOException
 import java.util.Locale
@@ -59,20 +66,33 @@ private const val SEED_KEY_PREFIX = "seed/"
 private fun seedKey(name: String): String = SEED_KEY_PREFIX + name
 
 @Composable
-internal fun SeedSettingsScreen(store: SeedStore, onBack: () -> Unit, onSaved: () -> Unit) {
+@OptIn(ExperimentalMaterial3Api::class)
+internal fun SeedSettingsScreen(
+    store: AndroidSeedStore,
+    focusOnOpen: Boolean,
+    onBack: () -> Unit,
+    onSaved: () -> Unit,
+) {
     // [stored] is the list as loaded; [seeds] the owner's draft of it.
     var stored by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
     var seeds by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
-    var input by rememberSaveable { mutableStateOf("") }
+    val nameInput = rememberTextFieldState()
+    val input = nameInput.text.toString()
+    var storedUser by rememberSaveable { mutableStateOf("") }
+    var loginUser by rememberSaveable { mutableStateOf("") }
+    var focusedOnOpen by rememberSaveable { mutableStateOf(false) }
+    var loginError by rememberSaveable { mutableStateOf(false) }
     var saving by remember { mutableStateOf(false) }
     var storageError by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     LaunchedEffect(store) {
         if (seeds == null) {
             try {
-                val loaded = ArrayList(store.load())
-                stored = loaded
-                seeds = ArrayList(loaded)
+                val loaded = store.settings()
+                stored = ArrayList(loaded.names)
+                seeds = ArrayList(loaded.names)
+                storedUser = loaded.loginUser.orEmpty()
+                loginUser = storedUser
             } catch (_: IOException) {
                 storageError = true
             }
@@ -98,24 +118,51 @@ internal fun SeedSettingsScreen(store: SeedStore, onBack: () -> Unit, onSaved: (
         )
     }
 
+    val name = input.trim().lowercase(Locale.ROOT)
+    val valid = current != null && magicDnsLabel.matches(name) && name !in current
+    val nameFocus = remember { FocusRequester() }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val addIndex = if (current.isNullOrEmpty()) 1 else current.size + 1
+    val focusEmpty = focusOnOpen && stored?.isEmpty() == true && !focusedOnOpen
+    LaunchedEffect(focusEmpty) {
+        if (focusEmpty && listState.layoutInfo.visibleItemsInfo.none { it.key == "add" }) {
+            listState.scrollToItem(addIndex)
+        }
+    }
+
     SettingsScreen(
         title = stringResource(R.string.seeds_settings),
         // A name typed but not yet added counts as an edit too: leaving would lose it.
-        dirty = current != null && (current != stored || input.isNotBlank()),
+        dirty = current != null && (current != stored || input.isNotBlank() || loginUser != storedUser),
         saving = saving,
         saveEnabled = current != null,
         onSave = {
             if (current != null) {
-                saving = true
-                storageError = false
-                scope.launch {
-                    try {
-                        store.save(current)
-                        onSaved()
-                    } catch (_: IOException) {
-                        storageError = true
-                    } finally {
-                        saving = false
+                val pending = name.takeIf { input.isNotBlank() }
+                val next = if (pending == null) current else current + pending
+                val user = loginUser.trim()
+                val addsSeeds = next.any { it !in stored.orEmpty() }
+                when {
+                    pending != null && !valid -> {
+                        scope.launch { listState.scrollToItem(addIndex) }
+                    }
+                    next.isNotEmpty() && user.isEmpty() && (addsSeeds || storedUser.isNotEmpty()) -> {
+                        loginError = true
+                        scope.launch { listState.scrollToItem(addIndex + 1) }
+                    }
+                    else -> {
+                        saving = true
+                        storageError = false
+                        scope.launch {
+                            try {
+                                store.save(next, user)
+                                onSaved()
+                            } catch (_: IOException) {
+                                storageError = true
+                            } finally {
+                                saving = false
+                            }
+                        }
                     }
                 }
             }
@@ -140,14 +187,6 @@ internal fun SeedSettingsScreen(store: SeedStore, onBack: () -> Unit, onSaved: (
                 )
             }
             if (current != null) {
-                if (current.isEmpty()) {
-                    item(key = "empty") {
-                        Text(
-                            stringResource(R.string.seeds_empty),
-                            modifier = Modifier.padding(horizontal = MaterialTheme.spacing.lg, vertical = MaterialTheme.spacing.sm),
-                        )
-                    }
-                }
                 itemsIndexed(current, key = { _, seed -> seedKey(seed) }) { index, seed ->
                     val key = seedKey(seed)
                     val dragging = reorder.draggingKey == key
@@ -168,12 +207,17 @@ internal fun SeedSettingsScreen(store: SeedStore, onBack: () -> Unit, onSaved: (
                     )
                 }
                 item(key = "add") {
-                    val name = input.trim().lowercase(Locale.ROOT)
-                    val valid = magicDnsLabel.matches(name) && name !in current
                     val add = {
                         if (valid) {
                             seeds = ArrayList(current + name)
-                            input = ""
+                            nameInput.clearText()
+                        }
+                    }
+                    LaunchedEffect(focusEmpty) {
+                        if (focusEmpty) {
+                            focusedOnOpen = true
+                            nameFocus.requestFocus()
+                            keyboard?.show()
                         }
                     }
                     Column(
@@ -184,24 +228,52 @@ internal fun SeedSettingsScreen(store: SeedStore, onBack: () -> Unit, onSaved: (
                         ),
                     ) {
                         OutlinedTextField(
-                            value = input,
-                            onValueChange = { input = it },
+                            state = nameInput,
+                            labelPosition = TextFieldLabelPosition.Attached(alwaysMinimize = true),
                             label = { Text(stringResource(R.string.seeds_name)) },
-                            supportingText = { Text(stringResource(R.string.seeds_name_supporting)) },
-                            singleLine = true,
+                            placeholder = { Text(stringResource(R.string.seeds_name_example)) },
+                            supportingText = {
+                                Text(stringResource(when {
+                                    name in current -> R.string.seeds_name_duplicate
+                                    !valid && input.isNotBlank() -> R.string.seeds_name_invalid
+                                    else -> R.string.seeds_name_supporting
+                                }))
+                            },
+                            lineLimits = TextFieldLineLimits.SingleLine,
                             enabled = !saving,
-                            isError = input.isNotBlank() && !valid,
+                            isError = !valid && input.isNotBlank(),
                             keyboardOptions = KeyboardOptions(
                                 capitalization = KeyboardCapitalization.None,
                                 autoCorrectEnabled = false,
                                 keyboardType = KeyboardType.Uri,
                                 imeAction = ImeAction.Done,
                             ),
-                            keyboardActions = KeyboardActions(onDone = { add() }),
-                            modifier = Modifier.fillMaxWidth(),
+                            onKeyboardAction = { add() },
+                            modifier = Modifier.fillMaxWidth().focusRequester(nameFocus),
                         )
                         TextButton(enabled = !saving && valid, onClick = add) { Text(stringResource(R.string.seeds_add)) }
                     }
+                }
+                item(key = "login") {
+                    OutlinedTextField(
+                        value = loginUser,
+                        onValueChange = {
+                            loginUser = it
+                            loginError = false
+                        },
+                        label = { Text(stringResource(R.string.seeds_login)) },
+                        supportingText = {
+                            Text(stringResource(if (loginError) R.string.seeds_login_required else R.string.seeds_login_supporting))
+                        },
+                        isError = loginError,
+                        singleLine = true,
+                        enabled = !saving,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.None,
+                            autoCorrectEnabled = false,
+                        ),
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = MaterialTheme.spacing.lg),
+                    )
                 }
             }
             if (storageError) {

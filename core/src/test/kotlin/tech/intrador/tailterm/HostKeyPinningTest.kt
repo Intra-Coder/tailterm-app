@@ -44,6 +44,7 @@ class HostKeyPinningTest {
         val byName = seeds.toMap()
         MachineDirectory(
             seeds = seeds.map { it.first },
+            seedLoginUser = "alex",
             seedQuery = SeedQuery { seed ->
                 val server = byName.getValue(seed.name)
                 connector(server).seedQuery.statusJson(seed.copy(address = server.host))
