@@ -29,7 +29,8 @@ MODULES.update({
     # Shell and TerminalInput stay out of APP: their manifests name SwiftTerm, so any change there runs every class.
     "InputPromiseTests": APP, "ListGalleryTests": APP, "SessionGalleryTests": APP, "SessionLoginTests": APP,
     "SessionRowTests": APP, "SessionTableTests": APP, "SessionTests": APP, "SessionWindowsTests": APP,
-    "WorkspaceTests": "WorkspaceLayout Machines", "publishedVectors": "Drafts",
+    "WorkspaceTests": "WorkspaceLayout Machines Access TransportBridge FileBrowser FileListing Drafts KeySettings",
+    "publishedVectors": "Drafts",
 })
 SUPPORT = {"ios/AppTests/MachineFixture.swift", "ios/AppTests/ScriptedTerminal.swift", "ios/UITests/RenderedContrast.swift", "ios/UITests/TestSignal.swift"}
 GALLERIES = {"ConnectionGalleryTests", "FilesGalleryTests", "ListGalleryTests", "SessionGalleryTests"}

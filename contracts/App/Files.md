@@ -33,7 +33,8 @@ ou, sem pedido, volta à pasta aberta. Se a reabertura não encontrar SFTP, vale
 o texto de Máquina sem SFTP. É a regra do Android, em que a perda durante o uso
 é `Disconnected` e só a abertura produz `SftpUnavailable`.
 
-A identidade divergente mantém o aviso obrigatório e bloqueia a visita.
+A identidade divergente abre o aviso obrigatório e bloqueia a visita. Se já
+havia uma pasta aberta, fechar o aviso conserva a pasta, com as ações bloqueadas.
 Remover a Máquina também impede reconectar. Quando a lista não permite saber
 qual é a Máquina, a pasta fica à vista abaixo do aviso de
 [escolha](README.md#reabrir-a-mesma-máquina): rola, mas nenhuma linha abre. A barra de caminho
@@ -51,6 +52,9 @@ a tentativa. Se já havia pasta, a lista fica e só o próximo Voltar refaz o
 histórico. É a regra do iOS para que o gesto não mude de sentido com a fase.
 A posição por pasta é guardada como índice e deslocamento. Ao sair, a janela
 abandona a visita e suas posições, inclusive com o login ainda pendente.
+Voltar à lista, escolher outra Máquina e Desconectar encerram também a visita
+que ficou escondida atrás da Sessão. Sair durante a confirmação de identidade
+ou a Aprovação cancela o login e dispensa a folha sem responder à pergunta.
 
 Antes da primeira lista, FileListing recebe nil. Não há mensagem de pasta
 vazia enquanto a visita espera Aprovação ou a resposta do servidor. Após a
