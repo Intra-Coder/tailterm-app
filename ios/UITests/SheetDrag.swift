@@ -1,3 +1,6 @@
+#if canImport(CoreGraphics)
+import CoreGraphics
+#endif
 import Foundation
 
 /// Where a drag that scrolls the front form starts and ends: in the viewport and away from the controls in it.
