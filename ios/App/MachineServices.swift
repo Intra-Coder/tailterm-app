@@ -93,10 +93,10 @@ struct MachineServices: Sendable {
         }
     }
 
-    /// Another window takes the Machine out while the sheet of Remover is open here.
-    func simulateMachineTakenOut() async {
-        guard sample else { return }
-        await RemovalSample.takeOut(ProcessInfo.processInfo.arguments, list: list)
+    /// The other window removes the Machine when the conflict alert asks to read Options again.
+    func simulateRemovalBeforeReadingOptions() async {
+        guard sample, ProcessInfo.processInfo.arguments.contains("-sample-removed-later") else { return }
+        await RemovalSample.removeFromOptions(list)
     }
 
     /// The same for the added Machines, after the owner agreed to replace the list.
