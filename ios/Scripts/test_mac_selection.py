@@ -251,13 +251,19 @@ targets:
         simulator, directory = jobs["simulator"], jobs["directory"]
         self.assertEqual(simulator["strategy"]["matrix"], "${{ fromJSON(needs.directory.outputs.matrix) }}")
         self.assertFalse(simulator["strategy"]["fail-fast"])
-        self.assertEqual(simulator["timeout-minutes"], 90)
+        self.assertEqual(simulator["timeout-minutes"], 96)
         build = next(s for s in simulator["steps"] if s.get("name") == "Build unsigned and run simulator tests")
         self.assertEqual((build["timeout-minutes"], build["env"]["MAC_CLASSES"]), (70, "${{ matrix.classes }}"))
-        self.assertEqual(set(simulator["outputs"]), {f"{f}_{p}" for f in ("iPhone", "iPad") for p in (1, 2, 3)})
+        import mac_results
+        self.assertEqual(mac_results.CAP, dict.fromkeys(("iPhone", "iPad"), history.PARTS))
+        parts = range(1, history.PARTS + 1)
+        self.assertEqual(set(simulator["outputs"]), {f"{f}_{p}" for f in ("iPhone", "iPad") for p in parts})
+        for name, value in simulator["outputs"].items():
+            self.assertEqual(value, "${{ steps.finish.outputs.%s }}" % name)
+        self.assertEqual(simulator["env"]["MAC_PLAN"], "${{ matrix.plan }}")
         cache = "actions/cache/"
         restores = [s["with"]["key"] for s in simulator["steps"] if s.get("uses", "").startswith(cache + "restore")]
-        self.assertEqual([key.rsplit("-", 2)[1] for key in restores], ["1", "2", "3"])
+        self.assertEqual([key.rsplit("-", 2)[1] for key in restores], [str(p) for p in parts])
         save = next(s for s in simulator["steps"] if s.get("uses", "").startswith(cache + "save"))
         self.assertTrue(save["with"]["key"].endswith("-${{ matrix.part }}-end"))
         upload = next(s for s in simulator["steps"] if s.get("id") == "upload")
@@ -265,7 +271,17 @@ targets:
         # Linux reads the receipts under the same keys.
         planned = {s["with"]["key"].split("-${{")[0] + s["with"]["key"][-6:] for s in directory["steps"]
                    if s.get("uses", "").startswith(cache + "restore")}
-        self.assertEqual(planned, {f"ios-results-v1-{f}{p}-end" for f in ("iPhone", "iPad") for p in ("-1", "-2", "-3")})
+        self.assertEqual(planned, {f"ios-results-v1-{f}{p}-end" for f in ("iPhone", "iPad") for p in (f"-{n}" for n in parts)})
+        for job, variable in ((simulator, "$FAMILY"), (directory, None)):
+            restored = [s for s in job["steps"] if s.get("uses", "").startswith(cache + "restore")]
+            for step in restored:
+                part = step["with"]["key"].rsplit("-", 2)[1]
+                self.assertIn(f".outputs.previous{part} }}}}-{part}-end", step["with"]["key"])
+                self.assertIn(f".outputs.previous{part} != 'none'", step["if"])
+                keep = job["steps"][job["steps"].index(step) + 1]
+                self.assertEqual(keep["if"], f"steps.{step['id']}.outputs.cache-hit == 'true'")
+                family = variable or step["id"].split("_")[1]
+                self.assertIn(f".mac-results-{family}-{part}.json", keep["run"])
         self.assertIn("steps.split.outputs.matrix", directory["outputs"]["matrix"])
         macos = jobs["macos"]
         self.assertIn("|| 'macos' }}", macos["name"])

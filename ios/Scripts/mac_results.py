@@ -342,6 +342,8 @@ TIMES = {
         "RemovalUITests": 900, "HomonymUITests": 795, "PreferenceFailureUITests": 317, "ConnectionUITests": 315,
         "ListStateUITests": 306, "MachineUITests": 190, "ProtectionUITests": 164, "ManualNoticeUITests": 129,
         "ProtectionInterruption": 76, "BridgeTests": 35, "ConnectionGalleryTests": 90,
+        # The figure of the iPhone, not yet measured on the iPad.
+        "FilesGalleryTests": 13, "SessionGalleryTests": 24, "SessionTableTests": 14,
         # Not yet measured on the iPad.
         "WorkspaceUITests": 300, "WorkspaceWindowUITests": 300,
         # Estimated from the number of tests, not yet measured.
@@ -349,13 +351,24 @@ TIMES = {
         "FilesWindowsTests": 20, "ReopeningTests": 15,
     },
 }
-# The other hosted classes take about a second each. A UI class without a number counts as a middling one.
-UNMEASURED_UI, UNMEASURED = 5 * 60, 5
+# The other hosted classes of today take about a second each.
+for name in """ConnectionScenesTests ConnectionTests ConnectionWindowTests DeviceCompositionTests
+DeviceStorageTests EndedShellTests FilesAccessTests FilesBridgeTests FilesCompositionTests
+FilesLoginTests FilesNoticeTests InputPromiseTests ListAskerTests ListGalleryTests PreferenceTests
+QuestionDropTests RecoveryScreenTests SeedQuestionSheetTests SeedQuestionTests SessionLoginTests
+SessionWindowsTests SlowDeviceTests SystemResolverTests WorkspaceTests publishedVectors""".split():
+    for times in TIMES.values():
+        times.setdefault(name, 5)
+# A class without a number is new: it counts as a long one, and the summary names it.
+UNMEASURED_UI, UNMEASURED = 10 * 60, 90
 # From the start of the build step to the first test, and the share of it that only Release takes.
 # Measured on the iPhone: 20 to 25 minutes. The iPad was not measured yet.
 SETUP, RELEASE = {"iPhone": 23 * 60, "iPad": 13 * 60}, {"iPhone": 60, "iPad": 3 * 60}
-# A job should end by TARGET. Another Mac that saves less than GAIN beyond that is not asked for.
-TARGET, GAIN, JOBS = 45 * 60, 5 * 60, 3
+# A job should end by TARGET. CAP limits the Macs of each device: `ios.yml` declares that many outputs and
+# receipts, and `mac_selection.py` looks for as many. When nothing fits TARGET, another Mac that saves less
+# than GAIN is not asked for.
+TARGET, GAIN = 45 * 60, 5 * 60
+CAP = {"iPhone": 6, "iPad": 6}
 
 
 # What only the first job of a device does and proves, such as a build that is the same in every job.
@@ -401,17 +414,39 @@ def share(family, pending, modules, jobs):
 def split(family, pending, modules=None):
     """Give every class, pending or not, to exactly one job. The first job proves ONCE.
 
-    As few jobs as keep each within TARGET, up to JOBS. A Mac plans with its own keys. A class that
+    As few jobs as keep each within TARGET, up to the CAP of the family. A Mac plans with its own keys. A class that
     the runner did not expect to be pending still runs, in the job that holds it.
     """
     modules = set(MODULES if modules is None else modules)
     choices = []
-    for jobs in range(1, JOBS + 1):
+    for jobs in range(1, CAP[family] + 1):
         parts = share(family, pending, modules, jobs)
         if jobs == 1 or all(part & pending - ONCE for part in parts[1:]):
             choices.append((max(estimate(family, part & pending) for part in parts), parts))
-    enough = max(TARGET, min(longest for longest, _ in choices) + GAIN)
+    best = min(longest for longest, _ in choices)
+    enough = TARGET if best <= TARGET else best + GAIN
     return next(parts for longest, parts in choices if longest <= enough)
+
+
+def unmeasured(family, pending):
+    return sorted(n for n in pending - ONCE if n not in TIMES[family])
+
+
+def summary(files, planned):
+    """What the division expects, for the summary of the job that made it."""
+    lines = ["### iOS · divisão entre os Macs"]
+    for entry in planned["include"]:
+        family, names = entry["family"], set(entry["classes"].split(","))
+        if not recognized(files):
+            lines.append(f"- {family} {entry['part']}: suíte sem filtro, sem estimativa")
+            continue
+        pending = set(entry["pending"].split(",")) - {""}
+        minutes = round(estimate(family, pending) / 60)
+        note = " — acima do alvo" if estimate(family, pending) > TARGET else ""
+        lines.append(f"- {family} {entry['part']}: {len(names - ONCE)} classes, {minutes} min previstos{note}")
+        if new := unmeasured(family, pending):
+            lines.append(f"  - não medida: {', '.join(new)}")
+    return "\n".join(lines)
 
 
 def too_long(family, pending):
@@ -445,25 +480,41 @@ def matrix(files, records, full):
             for name in too_long(family, pending):
                 print(f"::warning::{family}: {name} alone is expected to pass {TARGET // 60} minutes")
             parts = split(family, pending)
+            if any(estimate(family, part & pending) > TARGET for part in parts):
+                print(f"::warning::{family}: {len(parts)} Macs do not keep every part within {TARGET // 60} minutes")
         else:
             # The unfiltered scheme cannot be divided.
-            parts = [{*ONCE, *MODULES}]
-        entries += [{"family": family, "part": part, "classes": ",".join(sorted(names))}
+            pending, parts = {*ONCE, *MODULES}, [{*ONCE, *MODULES}]
+        entries += [{"family": family, "part": part, "classes": ",".join(sorted(names)),
+                     "pending": ",".join(sorted(names & pending))}
                     for part, names in enumerate(parts, 1)]
-    return {"include": entries}
+    identifier = plan_id(entries)
+    return {"include": [dict(entry, plan=identifier) for entry in entries]}
+
+
+def plan_id(entries):
+    """Names one division, so that a proof of another one is refused."""
+    return digest([[e["family"], e["part"], e["classes"]] for e in entries])[:16]
 
 
 def verify(files, planned, proofs, sha):
     """Problems that keep `macos` red. Every planned job must prove its classes, each class in one job."""
     problems = []
     supported = recognized(files)
+    entries = planned.get("include", [])
+    identifier = plan_id(entries)
+    labels = {f"{entry['family']}_{entry['part']}" for entry in entries}
+    if extra := sorted(label for label, proof in proofs.items() if proof and label not in labels):
+        problems.append("proof of a part that was not planned: " + ", ".join(extra))
     for family in RECORDINGS:
-        jobs = [entry for entry in planned.get("include", []) if entry.get("family") == family]
+        jobs = [entry for entry in entries if entry.get("family") == family]
         if not jobs:
             problems.append(f"{family}: no job was planned")
             continue
         if sum(entry["part"] == 1 for entry in jobs) != 1:
             problems.append(f"{family}: expected exactly one part 1")
+        if [entry["part"] for entry in jobs] != list(range(1, len(jobs) + 1)) or len(jobs) > CAP[family]:
+            problems.append(f"{family}: parts must be 1 to {CAP[family]}, each one once")
         seen = []
         for entry in jobs:
             label = f"{family}_{entry['part']}"
@@ -477,6 +528,8 @@ def verify(files, planned, proofs, sha):
                 continue
             if proof.get("sha") != sha:
                 problems.append(f"{label}: proof of another commit")
+            if proof.get("plan") != identifier or entry.get("plan") != identifier:
+                problems.append(f"{label}: proof of another division")
             if assigned != set(entry["classes"].split(",")):
                 problems.append(f"{label}: the job did not run the planned classes")
             if assigned & ONCE != expected_once:
@@ -634,7 +687,7 @@ def finish(output, cache, ref):
     mine = set(plan.get("assigned", plan["keys"]))
     if family and os.environ.get("MAC_PART"):
         proven = mine & (fresh_passes | exempt)
-        proof = {"sha": os.environ.get("GITHUB_SHA"), "assigned": sorted(n.split("/")[-1] for n in mine), "unfiltered": not plan["supported"],
+        proof = {"sha": os.environ.get("GITHUB_SHA"), "plan": os.environ.get("MAC_PLAN"), "assigned": sorted(n.split("/")[-1] for n in mine), "unfiltered": not plan["supported"],
                  "proven": sorted(n.split("/")[-1] for n in proven)}
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:
             print(f"{family}_{os.environ['MAC_PART']}=" + json.dumps(proof, separators=(",", ":")), file=out)
@@ -678,6 +731,8 @@ if __name__ == "__main__":
             print(f"{entry['family']} {entry['part']}: {', '.join(sorted(names))}", flush=True)
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:
             print("matrix=" + json.dumps(planned, separators=(",", ":")), file=out)
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
+            print(summary(inputs(), planned), file=out)
         sys.exit(0)
     if sys.argv[1] == "verify":
         problems = verify(inputs(), json.loads(os.environ.get("MATRIX") or "{}"),

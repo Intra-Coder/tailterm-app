@@ -384,7 +384,7 @@ Test Suite 'EndedShellTests' passed at 12."""
         planned = mac.matrix(self.files, {}, False)
         for family in mac.RECORDINGS:
             parts = self.entries(planned, family)
-            self.assertTrue(1 < len(parts) <= mac.JOBS)
+            self.assertTrue(1 < len(parts) <= mac.CAP[family])
             self.assertEqual(set().union(*parts), self.FAMILY_KEYS)
             self.assertEqual(sum(map(len, parts)), len(self.FAMILY_KEYS))
             self.assertLessEqual(mac.ONCE, parts[0])
@@ -405,9 +405,90 @@ Test Suite 'EndedShellTests' passed at 12."""
             for part in parts[1:]:
                 self.assertLess(debug_seconds(parts[0]), debug_seconds(part))
 
-    def test_every_ui_class_has_a_time_on_both_devices(self):
+    def test_every_class_of_today_has_a_time_on_both_devices(self):
         for family in mac.RECORDINGS:
-            self.assertEqual(mac.UI - set(mac.TIMES[family]), set())
+            self.assertEqual(mac.unmeasured(family, {*mac.ONCE, *mac.MODULES}), [])
+
+    def test_a_class_without_a_time_is_counted_high_and_named_in_the_summary(self):
+        with patch.dict(mac.MODULES, {"NewUITests": mac.APP, "NewTests": mac.APP}):
+            for family in mac.RECORDINGS:
+                self.assertEqual(mac.unmeasured(family, {*mac.ONCE, *mac.MODULES}), ["NewTests", "NewUITests"])
+                measured = sorted(mac.TIMES[family][n] for n in mac.UI if n in mac.TIMES[family])
+                self.assertGreaterEqual(mac.seconds(family, "NewUITests"), measured[len(measured) // 2])
+                self.assertGreaterEqual(mac.seconds(family, "NewTests"), 60)
+            with patch.object(mac, "recognized", return_value=True), patch("builtins.print"):
+                text = mac.summary(self.files, mac.matrix(self.files, {}, True))
+        # Each family names both, in the part that holds each one.
+        named = [n for line in text.splitlines() if "não medida: " in line
+                 for n in line.split(": ", 1)[1].split(", ")]
+        self.assertEqual(sorted(named), sorted(["NewTests", "NewUITests"] * len(mac.RECORDINGS)))
+
+    def divide(self, modules):
+        """The matrix, the verdict of a green run of it and the warnings, for a suite of these classes."""
+        with patch.dict(mac.MODULES, dict.fromkeys(modules, mac.APP), clear=True), \
+                patch.object(mac, "recognized", return_value=True), patch("builtins.print") as printed:
+            planned = mac.matrix(self.files, {}, True)
+            problems = mac.verify(self.files, planned, self.proofs(planned), "head")
+            parts = {family: self.entries(planned, family) for family in mac.RECORDINGS}
+            estimates = {family: [mac.estimate(family, p) for p in parts[family]] for family in mac.RECORDINGS}
+            fewer = {family: max(mac.estimate(family, p) for p in mac.share(
+                family, {*mac.ONCE, *modules}, set(modules), len(parts[family]) - 1))
+                for family in mac.RECORDINGS if len(parts[family]) > 1}
+        self.assertEqual(problems, [])
+        for family in mac.RECORDINGS:
+            self.assertEqual(set().union(*parts[family]), {*mac.ONCE, *modules})
+            self.assertEqual(sum(map(len, parts[family])), len(mac.ONCE) + len(modules))
+        warnings = "\n".join(str(c.args[0]) for c in printed.call_args_list)
+        return planned, parts, estimates, fewer, warnings
+
+    def proofs(self, planned):
+        return {f"{e['family']}_{e['part']}": json.dumps(
+            {"sha": "head", "plan": e["plan"], "assigned": e["classes"].split(","),
+             "proven": e["classes"].split(","), "unfiltered": False}) for e in planned["include"]}
+
+    def test_the_number_of_macs_grows_with_the_suite(self):
+        counts = []
+        for size in (1, 47, 80):
+            _, parts, estimates, fewer, warnings = self.divide([f"New{n}Tests" for n in range(size)])
+            counts.append(len(parts["iPhone"]))
+            for family in mac.RECORDINGS:
+                self.assertLessEqual(max(estimates[family]), mac.TARGET, (size, family))
+                if family in fewer:
+                    self.assertGreater(fewer[family], mac.TARGET, (size, family))
+            self.assertEqual(warnings, "", size)
+        self.assertEqual(counts[0], 1)
+        self.assertTrue(1 < counts[1] < counts[2] <= mac.CAP["iPhone"], counts)
+
+    def test_the_cap_holds_and_warns_when_no_division_fits(self):
+        _, parts, _, _, warnings = self.divide([f"New{n}UITests" for n in range(80)])
+        for family in mac.RECORDINGS:
+            self.assertEqual(len(parts[family]), mac.CAP[family])
+            self.assertIn(f"{family}: {mac.CAP[family]} Macs do not keep every part within 45 minutes", warnings)
+
+    def test_a_class_above_the_target_takes_a_part_of_its_own(self):
+        with patch.dict(mac.TIMES["iPhone"], {"HugeTests": 3000, "SmallTests": 900}):
+            planned, parts, _, _, warnings = self.divide(["HugeTests", "SmallTests"])
+        self.assertIn("iPhone: HugeTests alone is expected to pass 45 minutes", warnings)
+        self.assertEqual([p - mac.ONCE for p in parts["iPhone"] if "HugeTests" in p], [{"HugeTests"}])
+
+    def test_a_missing_or_foreign_part_fails_macos(self):
+        modules = [f"New{n}Tests" for n in range(80)]
+        planned, parts, _, _, _ = self.divide(modules)
+        last = f"iPhone_{len(parts['iPhone'])}"
+        with patch.dict(mac.MODULES, dict.fromkeys(modules, mac.APP), clear=True), \
+                patch.object(mac, "recognized", return_value=True):
+            good = self.proofs(planned)
+            self.assertEqual(mac.verify(self.files, planned, good, "head"), [])
+            missing = {k: v for k, v in good.items() if k != last}
+            for absent in (missing, dict(good, **{last: ""})):
+                self.assertIn(f"{last}: no proof from this job", mac.verify(self.files, planned, absent, "head"))
+            other = dict(json.loads(good[last]), plan="0" * 16)
+            self.assertIn(f"{last}: proof of another division",
+                          mac.verify(self.files, planned, dict(good, **{last: json.dumps(other)}), "head"))
+            self.assertIn("proof of a part that was not planned: iPhone_9",
+                          mac.verify(self.files, planned, dict(good, iPhone_9=good[last]), "head"))
+            short = {"include": [e for e in planned["include"] if f"{e['family']}_{e['part']}" != last]}
+            self.assertTrue(mac.verify(self.files, short, missing, "head"))
 
     def test_new_class_joins_the_lighter_job(self):
         modules = [*mac.MODULES, "NewUITests"]
@@ -427,9 +508,9 @@ Test Suite 'EndedShellTests' passed at 12."""
         self.assertEqual(jobs("RemovalUITests", "HomonymUITests", "PreferenceFailureUITests"), 2)
         for part in mac.split("iPhone", {"RemovalUITests"}):
             self.assertEqual(part, self.FAMILY_KEYS)
-        # Classes that the plan has no time for still ask for more Macs, never more than JOBS.
-        new = [f"New{n}UITests" for n in range(20)]
-        self.assertEqual(len(mac.split("iPhone", set(new), new)), mac.JOBS)
+        # Classes that the plan has no time for still ask for more Macs, never more than CAP.
+        new = [f"New{n}UITests" for n in range(40)]
+        self.assertEqual(len(mac.split("iPhone", set(new), new)), mac.CAP["iPhone"])
         # One class above the target is a warning. More Macs would not shorten it.
         with patch.dict(mac.TIMES["iPhone"], {"RemovalUITests": 3000}):
             self.assertEqual(jobs("RemovalUITests", "WorkspaceUITests"), 1)
@@ -469,7 +550,8 @@ Test Suite 'EndedShellTests' passed at 12."""
         github.unlink(missing_ok=True)
         with patch.dict(os.environ, GITHUB_RUN_ID="456", GITHUB_STEP_SUMMARY=str(folder / "summary"),
                         GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="sample/repo",
-                        GITHUB_OUTPUT=str(github), GITHUB_SHA="head", FAMILY=family, MAC_PART=str(part)):
+                        GITHUB_OUTPUT=str(github), GITHUB_SHA="head", FAMILY=family, MAC_PART=str(part),
+                        MAC_PLAN=entry.get("plan", "")):
             try:
                 mac.finish(output, cache, "ref")
                 green = True
@@ -562,7 +644,7 @@ Test Suite 'EndedShellTests' passed at 12."""
             family = entry["family"]
             self.assertEqual((output / "rest" / ("arguments-" + family)).read_text(), "")
             proofs[family + "_1"] = json.dumps({
-                "sha": "head", "assigned": entry["classes"].split(","),
+                "sha": "head", "plan": entry["plan"], "assigned": entry["classes"].split(","),
                 "proven": sorted(mac.ONCE), "unfiltered": True,
             })
         self.assertEqual(mac.verify(files, planned, proofs, "head"), [])
@@ -577,7 +659,7 @@ Test Suite 'EndedShellTests' passed at 12."""
             for e in value["include"]:
                 names = e["classes"].split(",")
                 result[f"{e['family']}_{e['part']}"] = json.dumps(
-                    {"sha": "head", "assigned": names, "proven": names, "unfiltered": False})
+                    {"sha": "head", "plan": e["plan"], "assigned": names, "proven": names, "unfiltered": False})
             return result
 
         good = proofs(planned)
@@ -622,7 +704,7 @@ Test Suite 'EndedShellTests' passed at 12."""
             names = entry["classes"].split(",")
             self.assertEqual("Prova" in names, entry["part"] == 1)
             proofs[f"{entry['family']}_{entry['part']}"] = json.dumps(
-                {"sha": "head", "assigned": names, "proven": names, "unfiltered": False})
+                {"sha": "head", "plan": entry["plan"], "assigned": names, "proven": names, "unfiltered": False})
         self.assertEqual(mac.verify(self.files, planned, proofs, "head"), [])
         for family in mac.RECORDINGS:
             label = f"{family}_1"
@@ -654,7 +736,7 @@ Test Suite 'EndedShellTests' passed at 12."""
         for entry in planned["include"]:
             self.assertEqual(entry["part"], 1)
             proofs[entry["family"] + "_1"] = json.dumps({
-                "sha": "head", "assigned": entry["classes"].split(","),
+                "sha": "head", "plan": entry["plan"], "assigned": entry["classes"].split(","),
                 "proven": sorted(mac.ONCE), "unfiltered": True,
             })
         self.assertEqual(mac.verify(files, planned, proofs, "head"), [])
