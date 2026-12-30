@@ -193,6 +193,8 @@ class ProvaChecks(unittest.TestCase):
                 compiling.set()
             else:
                 events.append(command[2])
+                if command[2] == "spawn":
+                    self.assertEqual(options["timeout"], 180)
                 if command[2] == "create":
                     options["stdout"].write("simulator")
                 if command[2] == "bootstatus":
