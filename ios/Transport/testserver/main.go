@@ -49,13 +49,15 @@ func (g *gate) wait(answer chan bool, gone <-chan struct{}) bool {
 	}
 }
 
-func (g *gate) decide(granted bool) {
+func (g *gate) decide(granted bool) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	matched := len(g.waiting) != 0
 	for answer := range g.waiting {
 		answer <- granted
 		delete(g.waiting, answer)
 	}
+	return matched
 }
 
 type behaviour struct {
@@ -110,10 +112,10 @@ func main() {
 			login: refuse("tailscale: tailnet policy does not permit you to SSH to this node\n")}),
 		"approval":      approval(approvals, page),
 		"list-approval": approval(searches, "https://login.tailscale.com/a/1234abcd"),
-		"list-grant":    signal(func() { searches.decide(true) }),
-		"list-deny":     signal(func() { searches.decide(false) }),
-		"grant":         signal(func() { approvals.decide(true) }),
-		"deny":          signal(func() { approvals.decide(false) }),
+		"list-grant":    signal(searches, true),
+		"list-deny":     signal(searches, false),
+		"grant":         signal(approvals, true),
+		"deny":          signal(approvals, false),
 		"down":          down(),
 	}
 	statusPorts(ports, home, other)
@@ -152,9 +154,16 @@ func accept(each func(net.Conn)) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
-// signal acts on every connection it receives, with no protocol.
-func signal(act func()) int {
-	return accept(func(conn net.Conn) { act(); conn.Close() })
+// Acknowledge only after applying the decision. A repeated answer finds no waiting login.
+func signal(g *gate, granted bool) int {
+	return accept(func(conn net.Conn) {
+		defer conn.Close()
+		var matched byte
+		if g.decide(granted) {
+			matched = 1
+		}
+		conn.Write([]byte{matched})
+	})
 }
 
 func listen(b *behaviour) int {

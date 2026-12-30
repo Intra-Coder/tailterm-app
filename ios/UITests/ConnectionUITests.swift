@@ -552,12 +552,19 @@ final class ConnectionUITests: XCTestCase {
         tap("search-approval-open")
         XCTAssertTrue(search.waitForExistence(timeout: 12), "The page did not come back (wide was \(wide))")
         attachApproval("resize-again")
-        try TestSignal.send("list-grant")
+        try await TestSignal.answer("list-grant", matched: true)
         XCTAssertTrue(search.waitForNonExistence(timeout: 10))
         XCTAssertTrue(app.buttons["row-birch"].waitForExistence(timeout: 12), "No list")
         tap("row-birch")
         XCTAssertTrue(session.waitForExistence(timeout: 12), "The next question did not appear")
         attachApproval("resize-next")
+        try await TestSignal.answer("list-grant", matched: false)
+        XCTAssertTrue(session.isHittable)
+        XCTAssertFalse(terminal.exists)
+        try await TestSignal.answer("grant", matched: true)
+        XCTAssertTrue(session.waitForNonExistence(timeout: 10))
+        expectTerminal()
+        disconnect()
     }
 
     @MainActor

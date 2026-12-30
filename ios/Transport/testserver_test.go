@@ -40,11 +40,17 @@ func TestTestServer(t *testing.T) {
 		check(t, c.Answer(event.Question, true))
 		return c, string(event.Data)
 	}
-	signal := func(name string) {
+	answered := func(name string) bool {
 		conn, err := net.Dial("tcp4", fmt.Sprintf("127.0.0.1:%d", ports[name]))
 		check(t, err)
-		conn.Close()
+		defer conn.Close()
+		check(t, conn.SetReadDeadline(time.Now().Add(5*time.Second)))
+		var reply [1]byte
+		_, err = conn.Read(reply[:])
+		check(t, err)
+		return reply[0] == 1
 	}
+	signal := func(name string) { answered(name) }
 	t.Run("open", func(t *testing.T) {
 		c, _ := begin(t, "open")
 		equal(t, next(t, c).Kind, EventLoggedIn)
@@ -131,6 +137,20 @@ func TestTestServer(t *testing.T) {
 			equal(t, event.Kind, kind)
 		})
 	}
+	t.Run("repeated list approval", func(t *testing.T) {
+		search, _ := begin(t, "list-approval")
+		equal(t, strings.Contains(string(next(t, search).Data), "/a/1234abcd"), true)
+		equal(t, answered("list-grant"), true)
+		equal(t, next(t, search).Kind, EventBanner)
+		equal(t, next(t, search).Kind, EventLoggedIn)
+		search.Close()
+		session, _ := begin(t, "approval")
+		equal(t, strings.Contains(string(next(t, session).Data), "/a/exemplo"), true)
+		equal(t, answered("list-grant"), false)
+		equal(t, answered("grant"), true)
+		equal(t, next(t, session).Kind, EventBanner)
+		equal(t, next(t, session).Kind, EventLoggedIn)
+	})
 	t.Run("independent approvals", func(t *testing.T) {
 		for _, denied := range []string{"", "list-"} {
 			session, _ := begin(t, "approval")
