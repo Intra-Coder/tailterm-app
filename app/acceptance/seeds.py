@@ -17,8 +17,8 @@ NOTICE = "Nenhuma máquina de consulta configurada."
 CONFIGURE = "Configurar máquinas de consulta"
 SAVE = "Salvar"
 SEARCHING = "Buscando a lista de máquinas…"
-SHARED_LOGIN = "Este usuário também vale para máquinas sem conta própria."
-LOGIN_REQUIRED = "Informe o usuário de login que também vale para máquinas sem conta própria."
+SHARED_LOGIN = "Também vale para as máquinas sem usuário próprio."
+LOGIN_REQUIRED = "Informe o usuário de login."
 OLD_EXPLANATION = "Configure uma para ver aqui as máquinas da sua tailnet."
 RECONNECT = "Reconectar"
 MACHINES = "Máquinas"
@@ -215,6 +215,10 @@ def verify_login_request(output):
     require_focused_field(0)
     screenshot(output, "opcoes-usuario-obrigatorio")
     shell("input", "keyevent", "KEYCODE_BACK")
+    press(SAVE)
+    nodes = require(MACHINE_OPTIONS)
+    assert editables(nodes) and not has(nodes, CLOSE_FILES) and not has(nodes, RECONNECT)
+    screenshot(output, "opcoes-usuario-em-branco")
     press("Cancelar")
     nodes = assert_unconfigured()
     assert not has(nodes, "Sessões (") and not has(nodes, CLOSE_FILES)
@@ -246,8 +250,7 @@ def verify_login_request(output):
     require(MACHINE_OPTIONS)
     require_focused_field(0)
     shell("input", "text", "tester")
-    shell("input", "keyevent", "KEYCODE_BACK")
-    press(SAVE)
+    shell("input", "keyevent", "KEYCODE_ENTER")
     require(CLOSE_FILES)
 
 

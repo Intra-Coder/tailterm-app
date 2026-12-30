@@ -162,7 +162,7 @@ class MachineDirectory private constructor(
         val listed = machines.firstOrNull { it.name == machine.name }
             ?: machines.firstOrNull { machine.manual && it.isKnownAs(machine.name) }
         if (listed != null) return listed
-        val options = readable(MachineOptions()) { optionsFor(machine) }
+        val options = readable(null) { optionsFor(machine) } ?: return machine.copy(loginUser = "")
         val sharedUser = readLoginDefaults().sharedUser
         return machine.copy(loginUser = options.loginUserOverride ?: sharedUser ?: machine.loginUser)
     }
@@ -330,10 +330,12 @@ class MachineDirectory private constructor(
         val defaults = readLoginDefaults()
         val stored = machineOptions?.let { readable(null) { it.read() } }
         if (defaults.legacy && stored == null) return machines
+        val optionsReadable = machineOptions == null || stored != null
         return machines.map { machine ->
             val options = stored?.get(machine.name)
+            val defaultLoginUser = if (optionsReadable) defaults.forOs(machine.os) else null
             machine.copy(
-                loginUser = options?.loginUserOverride ?: defaults.forOs(machine.os).orEmpty(),
+                loginUser = options?.loginUserOverride ?: defaultLoginUser.orEmpty(),
                 autoTmux = options?.autoTmux ?: if (stored == null) machine.autoTmux else false,
             )
         }

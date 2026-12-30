@@ -61,6 +61,45 @@ class MachineDirectoryStorageTest {
     }
 
     @Test
+    fun unreadableOptionsRequireAnAccountForListedMachinesAndOldSessions() = runBlocking {
+        var readsFail = false
+        val options = object : MachineOptionsStore by unreadableOptions {
+            override suspend fun read(): Map<String, MachineOptions> =
+                if (readsFail) unreadableOptions.read() else emptyMap()
+        }
+        val manualMachines = InMemoryManualMachineStore()
+        val directory = MachineDirectory(
+            seedStore = savedSeeds(),
+            seedQuery = SeedQuery { error("Unexpected Seed query") },
+            machineOptions = options,
+            manualMachines = manualMachines,
+            loginDefaults = { MachineLoginDefaults(sharedUser = "tester") },
+        )
+        val listed = checkNotNull(directory.addManual("homelab"))
+        val oldSession = checkNotNull(directory.addManual("spruce"))
+        manualMachines.save(listOf(listed.name))
+
+        assertEquals("tester", directory.current(listed).loginUser)
+        assertEquals("tester", directory.current(oldSession).loginUser)
+
+        readsFail = true
+
+        assertEquals(
+            mapOf("list" to "", "listed Machine" to "", "old Session" to ""),
+            mapOf(
+                "list" to directory.machines().single().loginUser,
+                "listed Machine" to directory.current(listed).loginUser,
+                "old Session" to directory.current(oldSession).loginUser,
+            ),
+        )
+
+        readsFail = false
+
+        assertEquals("tester", directory.current(listed).loginUser)
+        assertEquals("tester", directory.current(oldSession).loginUser)
+    }
+
+    @Test
     fun anUnreadableSeedListReportsItsOwnFailureAndAsksNobody() = runBlocking {
         var readsFail = true
         val saved = savedSeeds("acorn", loginUser = "tester")

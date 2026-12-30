@@ -15,8 +15,8 @@
     <string name="seeds_name_invalid">Digite o nome curto no MagicDNS, sem o domínio da tailnet.</string>
     <string name="seeds_name_duplicate">Esta máquina de consulta já está na lista.</string>
     <string name="seeds_login">Usuário de login das máquinas de consulta</string>
-    <string name="seeds_login_supporting">Este usuário também vale para máquinas sem conta própria.</string>
-    <string name="seeds_login_required">Informe o usuário de login que também vale para máquinas sem conta própria.</string>
+    <string name="seeds_login_supporting">Também vale para as máquinas sem usuário próprio.</string>
+    <string name="seeds_login_required">Informe o usuário de login.</string>
     <string name="seeds_configure">Configurar</string>
     <string name="seeds_remove_action">Remover %1$s</string>
     <string name="seeds_empty">Nenhuma máquina de consulta configurada.</string>

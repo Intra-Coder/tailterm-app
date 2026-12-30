@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
@@ -42,6 +43,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import java.io.IOException
 import kotlinx.coroutines.flow.StateFlow
@@ -105,6 +107,18 @@ fun MachineOptionsSheet(
         } catch (_: IOException) {
             loadFailed = true
         }
+    }
+
+    val loginRequired = focusLogin || defaultLoginUser == null
+    fun submit() {
+        val options = draft ?: return
+        val saveState = saves.value
+        if (saveState == OptionsSave.Running || saveState is OptionsSave.Done) return
+        if (loginRequired && options.loginUserOverride.isNullOrBlank()) {
+            loginError = true
+            return
+        }
+        save(options)
     }
 
     fun dirty(): Boolean {
@@ -196,7 +210,7 @@ fun MachineOptionsSheet(
                 label = { Text(stringResource(R.string.machine_options_login)) },
                 supportingText = {
                     Text(
-                        if (defaultLoginUser == null) stringResource(R.string.machine_options_login_required)
+                        if (loginRequired) stringResource(R.string.machine_options_login_required)
                         else stringResource(R.string.machine_options_login_default, defaultLoginUser),
                     )
                 },
@@ -207,7 +221,9 @@ fun MachineOptionsSheet(
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None,
                     autoCorrectEnabled = false,
+                    imeAction = if (focusLogin) ImeAction.Done else ImeAction.Default,
                 ),
+                keyboardActions = if (focusLogin) KeyboardActions(onDone = { submit() }) else KeyboardActions.Default,
                 modifier = Modifier.fillMaxWidth().focusRequester(loginFocus),
             )
             TmuxItem(options.autoTmux, enabled = !saving, onChange = { edit(options.copy(autoTmux = it)) })
@@ -242,11 +258,7 @@ fun MachineOptionsSheet(
             cancelEnabled = !saving,
             confirm = stringResource(R.string.settings_save),
             confirmEnabled = options != null && !saving,
-            onConfirm = {
-                if (options != null) {
-                    if (defaultLoginUser == null && options.loginUserOverride.isNullOrBlank()) loginError = true else save(options)
-                }
-            },
+            onConfirm = ::submit,
         )
     }
     // After the sheet, so their windows open over its own.

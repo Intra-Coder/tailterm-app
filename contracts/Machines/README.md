@@ -47,19 +47,22 @@ Máquina também reportada pela Seed continua aparecendo apenas com os dados del
 
 ### Leitura, cache e avisos
 
-- No Android e no iOS, a preferência de Seeds ausente tem o mesmo efeito que uma
+- No Android, a preferência de Seeds ausente tem o mesmo efeito que uma
   lista salva vazia. A tela mostra “Nenhuma máquina de consulta configurada.” e
   “Configurar”, conserva as Máquinas do cache e do cadastro manual, e não inicia
   consulta nem verificação de chave de Seed. Uma lista salva mantém seus nomes e
   sua ordem. Uma falha de leitura mantém a lista de Máquinas disponível, mostra
   o erro de armazenamento e oferece uma nova leitura, sem consultar Seeds.
-- No Android e no iOS, o usuário de login informado em Máquinas de consulta
+- No Android, o usuário de login informado em Máquinas de consulta
   também é o padrão de todas as Máquinas sem conta própria, inclusive as manuais
   e as guardadas. Uma conta própria tem prioridade. Listas antigas sem usuário
   conservam as contas anteriores até a pessoa informar um usuário compartilhado.
   Esvaziar a lista conserva esse usuário ou o padrão já vigente para as outras
   Máquinas. A mudança vale na próxima Sessão ou reconexão e preserva Sessões que
-  continuam abertas. Se faltar uma conta, a interface pede o usuário.
+  continuam abertas. Se faltar uma conta, a interface pede o usuário. Uma falha
+  na leitura das opções da Máquina impede usar a conta compartilhada.
+  O iOS ainda usa um usuário fixo. Quando adotar o comportamento de lista vazia
+  descrito acima, também seguirá a regra do usuário compartilhado.
 - A tela exibe a faixa `manualReadFailed` mesmo durante a busca, independentemente
   da fase e junto das linhas disponíveis. A próxima publicação após a recuperação
   retira a faixa. Se a Seed respondeu sem linhas, a falha das manuais mantém
