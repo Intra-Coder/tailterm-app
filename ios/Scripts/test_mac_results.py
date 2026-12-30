@@ -1,6 +1,7 @@
 """Exercise the actual Mac inputs, plus damaged receipts and interrupted Xcode output."""
 import json
 import os
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -123,6 +124,57 @@ Test Case '-[TailtermUITests.{suite} {method}]' skipped (0.055 seconds).
 Test Suite '{suite}' passed at 12."""
                 self.assertEqual(mac.outcomes(log, {suite: [method]}, "iPhone"), (set(), {suite}))
                 self.assertEqual(mac.outcomes(log, {suite: [method]}, "iPad"), (set(), set()))
+
+    def skips_in_the_code(self):
+        """(family, class, method) of every test that skips itself on a device. Another kind of skip fails here."""
+        found = set()
+        # The condition as written, and the device that does not meet it.
+        devices = {"XCTSkipUnless(pad)": "iPhone", "XCTSkipIf(pad)": "iPad",
+                   "XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)": "iPhone",
+                   "XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad)": "iPad"}
+        for path, data in self.files.items():
+            if not path.startswith(("ios/UITests/", "ios/AppTests/")):
+                continue
+            text = data.decode()
+            self.assertNotRegex(text, r"\.(disabled|enabled)\(if\b|@Test\([^\n]*\.disabled", path)
+            method = None
+            for line in text.splitlines():
+                if declared := re.search(r"\bfunc (\w+)\(", line):
+                    method = declared[1]
+                if "XCTSkip" not in line:
+                    continue
+                condition = line.strip().removeprefix("try ")
+                self.assertIn(condition, devices, path)
+                self.assertTrue(method and method.startswith("test"), f"{path}: a skip outside a test")
+                found.add((devices[condition], Path(path).stem, method))
+        return found
+
+    def test_the_declared_skips_are_those_of_the_code(self):
+        self.assertEqual(mac.NOT_APPLICABLE, self.skips_in_the_code())
+
+    def test_a_green_run_of_each_device_proves_every_class(self):
+        expected = mac.methods(self.files)
+        skips = self.skips_in_the_code()
+        for family in mac.RECORDINGS:
+            log = []
+            for name, methods in expected.items():
+                text = self.files[mac.source(name)].decode()
+                if re.search(rf"\bclass {name}\s*:\s*XCTestCase", text):
+                    log.append(f"Test Suite '{name}' started at 12.")
+                    for method in methods:
+                        state = "skipped" if (family, name, method) in skips else "passed"
+                        log.append(f"Test Case '-[{mac.target_for(name)}.{name} {method}]' {state} (0.1 seconds).")
+                    log.append(f"Test Suite '{name}' passed at 12.")
+                else:
+                    suite = re.search(rf"\bstruct {name}\b", text)
+                    log += [f"◇ Suite {name} started."] if suite else []
+                    for method in methods:
+                        log += [] if suite else [f"◇ Test {method}() started."]
+                        log.append(f"✔ Test {method}() passed after 0.1 seconds.")
+                    log += [f"✔ Suite {name} passed after 0.1 seconds."] if suite else []
+            passed, partial = mac.outcomes("\n".join(log), expected, family)
+            self.assertEqual(set(expected) - passed - partial, set(), family)
+            self.assertEqual(partial, {name for device, name, _ in skips if device == family}, family)
 
     def test_declared_skip(self):
         log = """Test Suite 'FilesUITests' started at 12.
