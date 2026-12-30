@@ -42,6 +42,12 @@ O ator revalida o conjunto inteiro antes de escrever. Referência trocada, nova,
 
 A operação grava no próprio registro escolhido, preservando a base e o formato dele. A nova revisão supera todas as vistas. Se não há sucessora representável, retorna `.invalid`. Primeiro ocorre a substituição atômica da escolhida. Só depois são removidas as outras, sob a mesma exclusão. Falha antes da substituição preserva todos os bytes. Falha de remoção ou morte do processo pode deixar a escolhida e outras cópias legíveis. Reler e repetir a decisão sobre as remanescentes. Se só restar uma, `load` já funciona. Em sucesso usar a nova abertura e atualizar o inventário. A geração antiga não vale para o próximo autosave.
 
+`choose` recebe os mesmos parâmetros e diz até onde uma falha chegou. `reconcile` continua lançando o erro. **Um erro lançado por `choose` prova que nada foi gravado nem apagado.** Os demais resultados são `done`, `leftovers` com todas as cópias relidas, `unread` quando só a leitura final falhou e `unknown` quando não se consegue saber. Depois de uma falha do disco, o ator relê os registros e compara com os arquivos, porque uma chave perdida no intervalo pode ocultar um deles. `ChosenCopy` identifica o registro que a escolha grava, que pode não existir em `unknown`. Uma cópia escolhida que ficou oculta por falta da chave de índice dá `unread`, não `done`. O mesmo vale se a releitura encontrar outra cópia no lugar da escolhida. Testes: `choiceTellsHowFarItWent`, `hiddenChoiceIsNotFinished`, `anotherCopyIsNotTheChosenOne`.
+
+`PendingInventory.own` separa, entre as cópias ilegíveis, as do próprio caminho pedido. As demais só apontam para ele por outro caminho. Teste: `unreadableCopyNamesItsOwnPath`.
+
+`holds(origin)` diz se um registro ainda guarda texto, mesmo quando falta a chave dele. Uma chave perdida em definitivo ou um registro danificado contam como não. Se o inventário não puder ser lido, lança o erro, que nunca significa ausência. Teste: `recordIsHeldWhileOnlyItsKeyIsMissing`.
+
 | Situação na escolha | Resultado local |
 |---|---|
 | Reserva sem marca, em qualquer cópia | A mesma prova local de `finishNotSent` valida a reserva exata. A escolha consome a reserva sem enviar nada e impede uma marca tardia. Se sobrar uma cópia após falha, repetir com os dados atuais. |

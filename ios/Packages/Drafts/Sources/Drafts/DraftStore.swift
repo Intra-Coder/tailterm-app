@@ -228,10 +228,26 @@ public actor DraftStore {
         }
     }
 
+    /// Whether this record still keeps a text, even hidden by a missing key.
+    /// Throws when nobody can tell.
+    public func holds(_ origin: DraftOrigin) throws(DraftError) -> Bool {
+        try scan().entries.contains { entry in
+            guard entry.id == origin.record else { return false }
+            guard let failure = entry.failure else { return entry.payload?.edit != nil }
+            return failure.reason != .lost && failure.reason != .damaged
+        }
+    }
+
     /// Called only after Editor confirms the exact set shown. A continuation
     /// belongs to the selected copy and can change only its text.
     public func reconcile(_ scope: DraftScope, path: Data, seen: [DraftCopyRef],
                           keeping selected: DraftCopyRef, continuation: String? = nil) throws(DraftError) -> DraftOpen {
+        try choose(scope, path: path, seen: seen, keeping: selected, continuation: continuation).complete()
+    }
+
+    /// Like reconcile, but tells how far a failed choice went.
+    public func choose(_ scope: DraftScope, path: Data, seen: [DraftCopyRef],
+                       keeping selected: DraftCopyRef, continuation: String? = nil) throws(DraftError) -> DraftChoice {
         try resolve(scope, path: path, seen: seen, selected: selected, continuation: continuation, memory: nil)
     }
 
@@ -239,11 +255,16 @@ public actor DraftStore {
     /// source record to overwrite, so publish a fresh record before any unlink.
     public func reconcile(_ scope: DraftScope, path: Data, seen: [DraftCopyRef],
                           using memory: Edit) throws(DraftError) -> DraftOpen {
+        try choose(scope, path: path, seen: seen, using: memory).complete()
+    }
+
+    public func choose(_ scope: DraftScope, path: Data, seen: [DraftCopyRef],
+                       using memory: Edit) throws(DraftError) -> DraftChoice {
         try resolve(scope, path: path, seen: seen, selected: nil, continuation: nil, memory: memory)
     }
 
     private func resolve(_ scope: DraftScope, path: Data, seen: [DraftCopyRef], selected: DraftCopyRef?,
-                         continuation: String?, memory: Edit?) throws(DraftError) -> DraftOpen {
+                         continuation: String?, memory: Edit?) throws(DraftError) -> DraftChoice {
         let identity = Identity(scope, path)
         let snapshot = try scan()
         let copies = try snapshot.readable(identity)
@@ -263,10 +284,50 @@ public actor DraftStore {
         let resolved = Payload(edit: edit, pending: pending)
         // The atomic replacement is the first destructive step. A crash or
         // unlink failure may leave extra readable copies for a fresh choice.
-        _ = try commit(resolved, at: identity, replacing: winner, in: snapshot)
-        openings[identity] = nil
-        for copy in copies where copy.id != winner?.id { try delete(copy.id) }
-        return try load(scope, path: path)
+        let id = winner?.id ?? UUID()
+        let chosen = ChosenCopy(origin: DraftOrigin(record: id), edit: edit, pending: pending.map {
+            PendingRef(scope: scope, original: path, record: id, attempt: $0)
+        })
+        do {
+            _ = try commit(resolved, at: identity, replacing: winner, in: snapshot, creating: id)
+            openings[identity] = nil
+            for copy in copies where copy.id != winner?.id { try delete(copy.id) }
+        } catch {
+            // Sealing fails before the disk is touched, with its own reason.
+            guard error == .storage else { throw error }
+            // The write may have landed with only its confirmation missing. A key
+            // lost meanwhile may hide a record, so compare with the files too.
+            guard let found = try? scan().readable(identity), let files = try? disk.snapshot(),
+                  (copies.map(\.id) + [id]).allSatisfy({ item in
+                      files[item] == nil || found.contains { $0.id == item }
+                  }) else {
+                openings[identity] = nil
+                return .unknown(chosen, error)
+            }
+            guard found.contains(where: { $0.id == id && $0.reference != winner?.reference }) else {
+                guard Set(found.map(\.reference)) == Set(seen) else {
+                    openings[identity] = nil
+                    return .unknown(chosen, error)
+                }
+                throw error
+            }
+            openings[identity] = nil
+            if found.count > 1 {
+                return .leftovers(chosen, found.compactMap {
+                    $0.payload?.draft(for: scope, path: path, reference: $0.reference)
+                }, error)
+            }
+        }
+        do {
+            let opening = try load(scope, path: path)
+            // Without its index key the record is hidden, not gone. Another copy
+            // may have come into reach instead, and nobody chose that one.
+            guard let draft = opening.draft, opening.origin == chosen.origin, draft.edit == edit else {
+                openings[identity] = nil
+                return .unread(chosen, .unavailableNow)
+            }
+            return .done(opening)
+        } catch { return .unread(chosen, error) }
     }
 
     /// Whether there is a record, without taking it from the window that opened it.

@@ -169,6 +169,8 @@ public struct UnreadableRef: Sendable, Equatable, PrivateValue {
 public struct PendingInventory: Sendable, PrivateValue {
     public internal(set) var pending: [PendingRef] = []
     public internal(set) var unreadable: [UnreadableRef] = []
+    /// The part of unreadable that belongs to the requested path itself, not to an alias.
+    public internal(set) var own: [UnreadableRef] = []
     public internal(set) var unattributed: [UnreadableRef] = []
 }
 

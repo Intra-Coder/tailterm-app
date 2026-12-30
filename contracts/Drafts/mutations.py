@@ -60,12 +60,12 @@ choice_cases = [
     ("D1-deadlock", "DraftStore", "guard !copies.isEmpty, seen.count", "if copies.count > 1 { throw .reconciliationRequired }; guard !copies.isEmpty, seen.count", "chooseAndResume"),
     ("D1-wrong-choice", "DraftStore", "let winner = copies.first(where: { $0.reference == selected })", "let winner = copies.first(where: { $0.reference != selected })", "chooseAndResume"),
     ("D2-order", "DraftStore",
-     """        _ = try commit(resolved, at: identity, replacing: winner, in: snapshot)
-        openings[identity] = nil
-        for copy in copies where copy.id != winner?.id { try delete(copy.id) }""",
-     """        for copy in copies where copy.id != winner?.id { try delete(copy.id) }
-        _ = try commit(resolved, at: identity, replacing: winner, in: snapshot)
-        openings[identity] = nil""", "choiceFailuresAreRetryable"),
+     """            _ = try commit(resolved, at: identity, replacing: winner, in: snapshot, creating: id)
+            openings[identity] = nil
+            for copy in copies where copy.id != winner?.id { try delete(copy.id) }""",
+     """            for copy in copies where copy.id != winner?.id { try delete(copy.id) }
+            _ = try commit(resolved, at: identity, replacing: winner, in: snapshot, creating: id)
+            openings[identity] = nil""", "choiceFailuresAreRetryable"),
     ("D2-revision", "DraftStore", "revision: revision + 1", "revision: revision", "chooseAndResume"),
     ("D2-record", "DraftStore", "replacing: winner, in: snapshot", "replacing: nil, in: snapshot", "chooseAndResume"),
     ("D3-fingerprint", "DraftStore", r"Set(seen) == Set(copies.map(\.reference))", r"Set(seen.map(\.record)) == Set(copies.map(\.id))", "staleChoices"),
@@ -164,6 +164,16 @@ editor = [
     ("discard-origin", "DraftStore", "old.id == origin.record, ", "", "staleWritersAndDiscard"),
     ("announced-save", "DraftStore", "in: snapshot,\n                                creating: reserved)", "in: snapshot)", "firstWriteUsesAnnouncedRecord"),
     ("announced", "DraftStore", "replacing: old, in: snapshot, creating: reserved))", "replacing: old, in: snapshot))", "firstWriteUsesAnnouncedRecord"),
+    ("result-proof", "DraftStore", "(copies.map(\\.id) + [id]).allSatisfy", "copies.map(\\.id).allSatisfy", "choiceTellsHowFarItWent"),
+    ("result-left", "DraftStore", "if found.count > 1 {", "if false {", "choiceTellsHowFarItWent"),
+    ("result-landed", "DraftStore", "guard found.contains(where: { $0.id == id && $0.reference != winner?.reference }) else {", "guard false else {", "choiceTellsHowFarItWent"),
+    ("result-unread", "DraftStore", "catch { return .unread(chosen, error) }", "catch { throw error }", "choiceTellsHowFarItWent"),
+    ("locked", "DraftStore", "destination: destination) }\n        catch DraftError.unavailableNow { throw .unavailableNow }", "destination: destination) }", "inventoryTellsLockFromDiskFailure"),
+    ("result-hidden", "DraftStore", "guard let draft = opening.draft, opening.origin == chosen.origin, draft.edit == edit else {", "guard true else {", "hiddenChoiceIsNotFinished"),
+    ("result-other", "DraftStore", "guard let draft = opening.draft, opening.origin == chosen.origin, draft.edit == edit else {", "guard opening.draft != nil else {", "anotherCopyIsNotTheChosenOne"),
+    ("holds-hidden", "DraftStore", "return failure.reason != .lost && failure.reason != .damaged", "return false", "recordIsHeldWhileOnlyItsKeyIsMissing"),
+    ("holds-gone", "DraftStore", "return failure.reason != .lost && failure.reason != .damaged", "return true", "recordIsHeldWhileOnlyItsKeyIsMissing"),
+    ("own-unreadable", "Inventory", "Identity(scope, destination), aliases: false)", "Identity(scope, destination), aliases: true)", "unreadableCopyNamesItsOwnPath"),
 ]
 
 if "--editor" in sys.argv:

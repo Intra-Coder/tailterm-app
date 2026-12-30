@@ -1,7 +1,7 @@
 import Drafts
 
 extension TextEditor {
-    public enum Choice: Sendable { case memory, stored(DraftCopyRef) }
+    public enum Choice: Sendable, Equatable { case memory, stored(DraftCopyRef) }
 
     /// Copies in dispute belong to nobody until the person chooses.
     func present(_ copies: [Draft]) {
@@ -25,6 +25,7 @@ extension TextEditor {
 
     func accept(_ opening: DraftOpen) {
         held = Possession(shown: opening)
+        exchanged = stored
         unconfirmed = nil
         view.copies = []
         view.choice = nil
@@ -32,20 +33,31 @@ extension TextEditor {
     }
 
     public func deferChoice() {
-        guard !view.closed, !view.copies.isEmpty, !refreshing else { return }
+        guard state.canDefer else { return }
+        interrupt()
         view.choice = .deferred
     }
 
     public func resumeChoice() {
-        guard !view.closed, view.choice == .deferred else { return }
+        guard state.canResume else { return }
         present(view.copies)
     }
 
     /// Inspection only reads state.copies and state.memory. This call confirms
     /// replacement, including deletion of the other displayed records.
-    public func choose(_ choice: Choice) async {
-        guard !view.closed, !refreshing, !view.copies.isEmpty, view.choice != .deferred,
-              view.choice != .verifyPublication, let current = edit else { return }
+    /// The question holds what the person saw: the copies, the text in the
+    /// editor and what would be lost. Any other set or text answers changed.
+    @discardableResult
+    public func choose(_ question: Question) async -> Answer {
+        guard case .choice(let choice) = question.kind else { return .unavailable }
+        guard question.covers(state.question(choosing: choice)) else { return refuse(question) }
+        if refreshing {
+            await stopReading()
+            // Keys and copies may have arrived during that wait.
+            guard question.covers(state.question(choosing: choice)) else { return refuse(question) }
+        }
+        guard let current = edit else { return refuse(question) }
+        turn += 1
         refreshing = true
         if case .stored = choice { view.confirmingStoredCopy = true }
         defer {
@@ -56,69 +68,140 @@ extension TextEditor {
         await enqueueLocal { editor in
             await editor.confirm(choice, shown: shown, current: current)
         }.value
+        return view.choice == .changed ? .changed : .accepted
+    }
+
+    /// Nothing was touched. The next confirmation shows what there is now.
+    private func refuse(_ question: Question) -> Answer {
+        if question.editor == id, state.canChoose {
+            view.choice = .changed
+            if view.choiceOutcome == nil { view.choiceOutcome = .nothingStored }
+        }
+        return .changed
+    }
+
+    /// The displayed copy that the text in the editor continues, if any.
+    func continued(in shown: [Draft]) -> Draft? {
+        guard let origin, let lineage, let edit, edit.base == origin.base, edit.crlf == origin.crlf,
+              edit.finalNewline == origin.finalNewline else { return nil }
+        return shown.first { Written(origin: lineage, edit: origin).matches($0) }
     }
 
     private func confirm(_ choice: Choice, shown: [Draft], current: Edit) async {
-        guard current == edit else { view.choice = .changed; return }
+        let earlier = chosen, before = view.choiceOutcome
+        chosen = nil
+        guard current == edit else {
+            view.choice = .changed
+            view.choiceOutcome = .nothingStored
+            return
+        }
+        let seen = shown.map(\.reference)
         do throws(DraftError) {
-            let opening: DraftOpen
-            switch choice {
+            let result: DraftChoice = switch choice {
             case .stored(let selected):
-                opening = try await reconcile(shown, selected: selected)
+                try await visit.drafts.choose(visit.scope, path: path, seen: seen, keeping: selected)
             case .memory:
-                if let origin, let source = shown.first(where: {
-                    $0.reference.origin == lineage && origin.withBase($0.edit.base) == $0.edit
-                }), current.base == origin.base, current.crlf == origin.crlf,
-                    current.finalNewline == origin.finalNewline {
-                    opening = try await reconcile(shown, selected: source.reference, continuation: current.text)
-                } else if let saved = shown.first(where: { $0.matchesIndependent(current) }) {
-                    // A previous choice may have committed before unlink failed.
-                    opening = try await reconcile(shown, selected: saved.reference)
+                if let source = continued(in: shown) {
+                    try await visit.drafts.choose(visit.scope, path: path, seen: seen,
+                                                  keeping: source.reference, continuation: current.text)
                 } else {
-                    opening = try await visit.drafts.reconcile(visit.scope, path: path,
-                        seen: shown.map(\.reference), using: current)
+                    try await visit.drafts.choose(visit.scope, path: path, seen: seen, using: current)
                 }
             }
-            guard let resolved = opening.draft else { throw DraftError.stale }
-            let chosen = resolved.edit
-            // A confirmed choice replaces the old binding, never the obligation to compare.
-            verification = view.abandonedVerification ? nil : resolved.pending
-            uncertainEdit = nil
-            lineage = resolved.reference.origin
-            accept(opening)
-            origin = chosen
-            view.reloadError = nil
-            if edit == current {
-                edit = chosen
-                if case .stored = choice { view.recovered = true }
-            } else if case .memory = choice, let latest = edit, let newer = latest.after(chosen) {
-                edit = newer.withBase(chosen.base, format: chosen)
-            }
-            updateStatus()
-            checkConflict()
-            try await inspect()
-            await persist()
+            await finish(result, choice: choice, current: current)
         } catch {
+            // Drafts throws only before the first write.
             view.draftError = error
             do {
                 try await inspect()
                 let copies = try await visit.drafts.copies(visit.scope, path: path)
+                let hidden = await hiddenLeftovers(earlier, beside: copies)
                 present(copies)
+                // What an earlier attempt stored stays stored.
+                if let earlier, earlier.copy.edit.text.utf8.elementsEqual(current.text.utf8) {
+                    chosen = earlier
+                    if restoreOutcome(hidden: hidden) { return }
+                }
                 if view.choice != .verifyPublication {
                     view.choice = error == .stale ? .changed : .failed
                 }
             } catch {
                 view.draftError = error
                 view.choice = .failed
+                // Nothing could be read, so nothing disproves the earlier result.
+                if let earlier, let before, earlier.copy.edit.text.utf8.elementsEqual(current.text.utf8) {
+                    chosen = earlier
+                    view.choiceOutcome = before
+                    return
+                }
             }
+            view.choiceOutcome = .nothingStored
+        }
+    }
+
+    private func finish(_ result: DraftChoice, choice: Choice, current: Edit) async {
+        view.reloadError = nil
+        var failure: DraftError?
+        if case .done = result { view.erasedEarlier = false } else { view.erasedEarlier = true }
+        switch result {
+        case .done(let opening):
+            guard let draft = opening.draft else { return assertionFailure("A finished choice has a copy") }
+            bind(ChosenCopy(origin: opening.origin, edit: draft.edit, pending: draft.pending), choice, current)
+            accept(opening)
+            view.choiceOutcome = nil
+        case .leftovers(let copy, let copies, let error):
+            // The decision is on the disk. Repeating it must start from there.
+            bind(copy, choice, current)
+            present(copies)
+            chosen = Chosen(copy: copy, others: Set(copies.map(\.reference)))
+            view.choiceOutcome = .stored(remaining: copies.count - 1)
+            if view.choice != .verifyPublication { view.choice = .failed }
+            failure = error
+        case .unread(let copy, let error):
+            bind(copy, choice, current)
+            present([])
+            view.choice = nil
+            chosen = Chosen(copy: copy, others: [])
+            view.choiceOutcome = .storedUnchecked
+            failure = error
+        case .unknown(let copy, let error):
+            if case .memory = choice {
+                tried = copy
+                exchanged = copy.edit
+            }
+            present([])
+            view.choice = nil
+            view.choiceOutcome = .unknown
+            failure = error
+        }
+        view.draftError = failure
+        updateStatus()
+        checkConflict()
+        do { try await inspect() }
+        catch { view.draftError = error; if !disputed { view.choiceOutcome = .storedUnchecked } }
+        if failure == nil { await persist() }
+    }
+
+    private func bind(_ copy: ChosenCopy, _ choice: Choice, _ current: Edit) {
+        let chosen = copy.edit
+        // A confirmed choice replaces the old binding, never the obligation to compare.
+        verification = view.abandonedVerification ? nil : copy.pending
+        uncertainEdit = nil
+        lineage = copy.origin
+        origin = chosen
+        exchanged = chosen
+        if edit == current {
+            edit = chosen
+            if case .stored = choice { view.recovered = true }
+        } else if case .memory = choice, let latest = edit, let newer = latest.after(chosen) {
+            edit = newer.withBase(chosen.base, format: chosen)
         }
     }
 }
 
-private extension Draft {
-    func matchesIndependent(_ memory: Edit) -> Bool {
-        pending?.continuesPublication != true && edit.revision > memory.revision &&
-        edit.base == memory.base && edit.crlf == memory.crlf && edit.finalNewline == memory.finalNewline &&
-        edit.text.utf8.elementsEqual(memory.text.utf8)
-    }
+/// A stored choice and the copies that were still beside it.
+struct Chosen {
+    let copy: ChosenCopy
+    let others: Set<DraftCopyRef>
+    var written: Written { Written(origin: copy.origin, edit: copy.edit) }
 }

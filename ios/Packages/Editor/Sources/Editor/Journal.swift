@@ -6,14 +6,22 @@ extension TextEditor {
     func inspect() async throws(DraftError) {
         var pending: [PendingRef] = []
         var unreadable: [UnreadableRef] = []
+        var own = false
         for name in Set([path, destination]) {
             let inventory = try await visit.drafts.pending(visit.scope, destination: name)
             pending += inventory.pending.filter { !pending.contains($0) }
+            if name == path { own = !inventory.own.isEmpty }
             unreadable += inventory.unreadable.filter { !unreadable.contains($0) }
             if !inventory.unattributed.isEmpty && visit.firstWarning() { view.warnUnknown = true }
         }
+        // A settled send may have changed the file since the last reading.
+        if view.pending.contains(where: { old in !pending.contains { $0.id == old.id } }) {
+            remotePrecedesEdit = true
+            landings += 1
+        }
         view.pending = pending
         view.unreadable = unreadable
+        view.ownUnreadable = own
     }
 
     /// Read what is stored without taking over a copy of unknown origin. That
@@ -33,7 +41,10 @@ extension TextEditor {
             if error == .reconciliationRequired {
                 do {
                     let copies = try await visit.drafts.copies(visit.scope, path: path)
+                    let hidden = await hiddenLeftovers(chosen, beside: copies)
+                    landed(copies)
                     present(copies)
+                    restoreOutcome(hidden: hidden)
                     if canCombine(copies), let first = copies.first {
                         let opening = try await reconcile(copies, selected: first.reference)
                         view.draftError = nil
@@ -41,16 +52,59 @@ extension TextEditor {
                     }
                 } catch { view.draftError = error }
             }
+            // What was stored stays stored. Only its other copies are unknown now.
+            if view.copies.isEmpty, chosen != nil { view.choiceOutcome = .storedUnchecked }
             return nil
         }
     }
 
+    /// Leftovers of the choice that a missing key hides. One that cannot be
+    /// checked still counts.
+    func hiddenLeftovers(_ chosen: Chosen?, beside copies: [Draft]) async -> Int {
+        var hidden = 0
+        for other in chosen?.others ?? [] where !copies.contains(where: { $0.reference.origin == other.origin }) {
+            if (try? await visit.drafts.holds(other.origin)) != false { hidden += 1 }
+        }
+        return hidden
+    }
+
+    /// The choice is still incomplete only if no copy appeared since.
+    @discardableResult
+    func restoreOutcome(hidden: Int) -> Bool {
+        guard let chosen, view.copies.contains(where: { chosen.written.matches($0) }),
+              view.copies.allSatisfy({ chosen.written.matches($0) || chosen.others.contains($0.reference) }) else {
+            self.chosen = nil
+            view.choiceOutcome = nil
+            return false
+        }
+        view.choiceOutcome = .stored(remaining: view.copies.count - 1 + hidden)
+        view.choice = .failed
+        return true
+    }
+
+    /// A choice with an unknown result is on the disk after all. Continue from it.
+    func landed(_ copies: [Draft]) {
+        defer { tried = nil }
+        guard let tried else { return }
+        let written = Written(origin: tried.origin, edit: tried.edit)
+        guard let copy = copies.first(where: { written.matches($0) }) else { return }
+        origin = tried.edit
+        lineage = tried.origin
+        exchanged = tried.edit
+        verification = view.abandonedVerification ? nil : copy.pending
+        uncertainEdit = nil
+    }
+
     private func recognize(_ opening: DraftOpen) -> DraftOpen {
+        landed(opening.draft.map { [$0] } ?? [])
+        chosen = nil
+        view.choiceOutcome = nil
         let known = origin.flatMap { edit in lineage.map { Written(origin: $0, edit: edit) } }
         view.copies = []
         view.choice = nil
         held = Possession(opening, written: [known, unconfirmed])
-        if held == nil, let draft = opening.draft { present([draft]) }
+        if let stored { exchanged = stored }
+        if held == nil, let draft = opening.draft { present([draft]) } else { view.erasedEarlier = false }
         return opening
     }
 
@@ -103,16 +157,41 @@ extension TextEditor {
         return stored.text.utf8.elementsEqual(edit.text.utf8)
     }
 
+    /// The text on screen may be a copy on the device, even one hidden by a
+    /// missing key. The editor never moves the screen away from it by itself, so
+    /// any other text there was put by the person.
+    var mayBeStored: Bool {
+        guard let edit else { return false }
+        return [stored, exchanged, unconfirmed?.edit].contains { $0.map { same($0, edit) } == true }
+    }
+
+    /// An empty last line can be the final newline of the same file.
+    private func same(_ one: Edit, _ other: Edit) -> Bool {
+        one.text.utf8.elementsEqual(other.text.utf8) || one.fileBytes == other.fileBytes
+    }
+
+    /// Without a copy, closing would lose something. After a send without an
+    /// answer even undone text is a later edit, because the Machine may no
+    /// longer have it and the inventory may not show the attempt. The same goes
+    /// for text that equals an answer older than itself or than a settled send,
+    /// and while another opening still waits for its own.
+    var needsCopy: Bool {
+        guard edit != nil else { return false }
+        let view = view
+        return view.dirty || view.status == .saving
+            || (hasLocalInput && (remotePrecedesEdit || !view.pending.isEmpty || view.needsDraftRetry || view.saveError == .unknown || claim.besideASend))
+    }
+
     /// Pass current only right after reading the Machine. An older reading may
     /// match a draft whose text the Machine no longer has.
     func persist(current: Bool = false) async {
+        await noticeConsumed()
         guard !view.closed, view.copies.isEmpty,
               let held, let edit else { return }
-        // After a send without an answer an attempt may exist that the inventory
-        // did not show. Undone text is then still a later edit.
-        if !view.dirty && view.status != .saving &&
-            (!hasLocalInput || (view.pending.isEmpty && !view.needsDraftRetry && view.saveError != .unknown)) {
-            if current || !holdsText { await forget() }
+        if !needsCopy {
+            // Redundant only against a reading made just now. A different copy
+            // was replaced by the person, as mayBeStored guarantees.
+            if current || stored.map({ !same($0, edit) }) == true { await forget() }
             return
         }
         guard stored != edit else { return }
@@ -127,6 +206,7 @@ extension TextEditor {
             origin = written
             unconfirmed = nil
             self.held?.wrote(written)
+            exchanged = written
             view.draftError = nil
         } catch {
             // Only a disk failure can leave the bytes behind without telling us.
@@ -135,13 +215,88 @@ extension TextEditor {
         }
     }
 
+    /// A send on its way, without an answer or refused. Settling it changes the device.
+    var sendOpen: Bool {
+        view.status == .saving || view.saveError != nil || !view.pending.isEmpty || view.needsDraftRetry
+    }
+
+    /// Settling a send removes the record it published. Only Drafts knows, so
+    /// while a send is open what this edition remembers proves nothing.
+    private func noticeConsumed() async {
+        guard !view.closed else { return }
+        do {
+            if !view.copies.isEmpty {
+                // The check of an older send can also take a copy in dispute.
+                guard view.copies.contains(where: { $0.pending?.publishing == true }) else { return }
+                for copy in view.copies {
+                    if try await visit.drafts.holds(copy.reference.origin) { continue }
+                    await loadDraft()
+                    return
+                }
+            } else if sendOpen, let held, let stored = held.edit {
+                let ours = Written(origin: held.origin, edit: stored)
+                let copies = try? await visit.drafts.copies(visit.scope, path: path)
+                if copies?.contains(where: ours.matches) != true {
+                    let replaced = copies?.contains { $0.reference.origin == held.origin } == true
+                    let kept = try await visit.drafts.holds(held.origin)
+                    if replaced || !kept {
+                        let attempt = verification
+                            ?? (uncertainEdit == nil ? view.pending.first { $0.original == path && $0.publishing } : nil)
+                        if await loadDraft()?.draft == nil { adoptConsumed(attempt) }
+                        return
+                    }
+                    // Hidden by a missing key. A write without an answer may have changed it.
+                    if unconfirmed != nil { throw DraftError.unavailableNow }
+                }
+                // Its own send needs a comparison, so the reference must stay. A send
+                // through another path only holds Save until it ends. A failed look
+                // says nothing about the copy just found.
+                if !view.pending.isEmpty, !view.pending.contains(where: { $0.original == path }) { try? await inspect() }
+            } else if sendOpen, held == nil {
+                // An earlier look failed. Find the copy again, or what became of it.
+                let attempt = verification
+                if let opening = await loadDraft(), opening.draft == nil { adoptConsumed(attempt) }
+                return
+            } else if sendOpen {
+                // No copy of its own, but maybe a send through another path.
+                try await inspect()
+            } else { return }
+            if unseen {
+                unseen = false
+                view.draftError = nil
+            }
+        } catch {
+            unseen = true
+            view.draftError = error as? DraftError ?? .storage
+        }
+    }
+
+    /// The record of the sent revision is gone. Its text is the base of what follows.
+    func adoptConsumed(_ attempt: PendingRef?) {
+        guard generation != nil, view.pending.isEmpty, let sent = origin else { return }
+        if let attempt {
+            // Only a published, unedited single record is consumed by finishSave.
+            // A rejection keeps the record. Use the exact sent revision for size,
+            // never a later buffer. This provisional base cannot unblock a save.
+            guard attempt.continuesPublication, sent.revision == attempt.revision, sent.base == attempt.base else { return }
+            adopt(Version(size: UInt64(sent.fileBytes.count), seconds: nil, sha256: attempt.sentHash))
+        } else if uncertainEdit == sent, let version = sent.contentVersion {
+            // The key hid the reference. The submitted snapshot, unlike the
+            // latest buffer, still identifies the consumed revision exactly.
+            adopt(version)
+        }
+    }
+
     func forget() async {
         guard let held, let stored = held.edit, view.pending.isEmpty, view.copies.isEmpty else { return }
         do {
             try await visit.drafts.discard(held.origin, revision: stored.revision, generation: held.generation)
             origin = nil
+            exchanged = nil
             unconfirmed = nil
             await loadDraft()
+            // Nothing recovered is left on screen or on the device.
+            if !view.dirty, self.stored == nil, generation != nil { view.recovered = false }
         } catch {
             // The record may be gone with only the confirmation missing.
             // Never call the text durable without looking again.
