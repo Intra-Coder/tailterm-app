@@ -1,15 +1,18 @@
 """Run on Linux with real Git trees, independent of the current PR and package list."""
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 import yaml
 
+import mac_selection as history
 from mac_selection import decide, selection
-from ui_selection import RECORDINGS
+from ui_selection import CLASS, RECORDINGS
 
 
 class MacWorkflow(unittest.TestCase):
@@ -21,6 +24,49 @@ class MacWorkflow(unittest.TestCase):
         self.assertEqual(build["timeout-minutes"], 70)
         before = sum(step["timeout-minutes"] for step in steps[:steps.index(build)])
         self.assertGreaterEqual(job["timeout-minutes"] - before - build["timeout-minutes"], 7)
+
+
+def prova_examples(sources):
+    """XCTest methods in the top-level classes and extensions of the UI bundle."""
+    classes = {name for source in sources for name in CLASS.findall(source)}
+    bodies = re.compile(r"^(?:[\w@()]+ +)*(?:class|extension) +(\w+)\b[^\n]*\{[ \t]*\n(.*?)^}", re.M | re.S)
+    methods = re.compile(r"^[ \t]+(?:@\w+ +)*func +(test\w+)\s*\(", re.M)
+    return {f"{name}/{method}" for source in sources for name, body in bodies.findall(source)
+            if name in classes for method in methods.findall(body) if not re.search(r"_P\d{3}$", method)}
+
+
+class ProvaSelection(unittest.TestCase):
+    def test_project_skips_exactly_the_examples_in_the_ui_bundle(self):
+        ios = Path(__file__).resolve().parents[1]
+        project = yaml.safe_load((ios / "project.yml").read_text())
+        paths = []
+        for source in project["targets"]["TailtermUITests"]["sources"]:
+            path = ios / (source if isinstance(source, str) else source["path"])
+            paths.extend(sorted(path.rglob("*.swift")) if path.is_dir() else [path])
+        targets = project["schemes"]["TailtermProva"]["test"]["targets"]
+        target = next(item for item in targets if isinstance(item, dict) and item["name"] == "TailtermUITests")
+        self.assertCountEqual(target["skippedTests"], prova_examples([path.read_text() for path in paths]))
+
+    def test_example_inventory_includes_extensions_and_new_classes_but_not_numbered_tests(self):
+        sources = ["""class MachinesUITests: XCTestCase {
+    func testExample() {}
+    @MainActor func testSave_P030() {}
+}
+""", """extension MachinesUITests {
+    func testAnotherExample() {}
+    func testReopen_P031() {}
+}
+final class WorkspaceExampleTests: XCTestCase {
+    func testWorkspaceExample() {}
+}
+"""]
+        expected = ["MachinesUITests/testExample", "MachinesUITests/testAnotherExample",
+                    "WorkspaceExampleTests/testWorkspaceExample"]
+        self.assertCountEqual(expected, prova_examples(sources))
+        for stale in (expected[:-1], [*expected, "MachinesUITests/testRemoved"],
+                      [*expected, "MachinesUITests/testSave_P030"], [*expected, expected[0]]):
+            with self.subTest(stale=stale), self.assertRaises(AssertionError):
+                self.assertCountEqual(stale, prova_examples(sources))
 
 
 class MacSelection(unittest.TestCase):
@@ -173,6 +219,58 @@ targets:
                 self.git("reset", "--hard", base)
                 self.write(path)
                 self.assertEqual(decide(self.root, base, self.commit(), False)[0], expected)
+
+    def test_history_of_divided_jobs(self):
+        env = dict(GITHUB_RUN_ID="300", GITHUB_RUN_ATTEMPT="1", GITHUB_HEAD_REF="feature", FAMILY="iPhone")
+        def job(part, conclusion="success", runner=7, at="10"):
+            return dict(name=f"simulator (iPhone, {part})", conclusion=conclusion, runner_id=runner,
+                        steps=[{}] if runner else [], started_at=at, completed_at=at + "1")
+        cancelled = lambda part: job(part, "cancelled", 0, "0")
+        other = dict(job(1), name="simulator (iPad, 1)")
+
+        def previous(attempts):
+            runs = [{"id": 200, "run_attempt": len(attempts)}]
+            with patch.object(history, "runs", return_value=runs), patch.object(
+                    history, "jobs", side_effect=lambda env, run, attempt: attempts[attempt - 1]):
+                return history.previous(env)
+
+        self.assertEqual(previous([[job(1), job(2, "failure"), other]]), "200-1,200-1,none")
+        self.assertEqual(previous([[job(1), other]]), "200-1,none,none")
+        self.assertEqual(previous([[job(1), cancelled(2)]]), "200-1,none,none")
+        # A rerun of the failed job lists the other one again. Its receipt stays in the attempt that ran it.
+        first = [job(1), job(2, "failure", 8)]
+        self.assertEqual(previous([first, [job(1), job(2, runner=9, at="20")]]), "200-1,200-2,none")
+        # Cancelled in the queue twice: only the copy of the first job is left in between.
+        self.assertEqual(previous([[job(1), cancelled(2)], [job(1), cancelled(2)]]), "200-1,none,none")
+
+    def test_workflow_keeps_the_jobs_of_a_device_apart(self):
+        import yaml
+        jobs = yaml.safe_load((Path(__file__).resolve().parents[2] / ".github/workflows/ios.yml").read_text())["jobs"]
+        simulator, directory = jobs["simulator"], jobs["directory"]
+        self.assertEqual(simulator["strategy"]["matrix"], "${{ fromJSON(needs.directory.outputs.matrix) }}")
+        self.assertFalse(simulator["strategy"]["fail-fast"])
+        self.assertEqual(simulator["timeout-minutes"], 90)
+        build = next(s for s in simulator["steps"] if s.get("name") == "Build unsigned and run simulator tests")
+        self.assertEqual((build["timeout-minutes"], build["env"]["MAC_CLASSES"]), (70, "${{ matrix.classes }}"))
+        self.assertEqual(set(simulator["outputs"]), {f"{f}_{p}" for f in ("iPhone", "iPad") for p in (1, 2, 3)})
+        cache = "actions/cache/"
+        restores = [s["with"]["key"] for s in simulator["steps"] if s.get("uses", "").startswith(cache + "restore")]
+        self.assertEqual([key.rsplit("-", 2)[1] for key in restores], ["1", "2", "3"])
+        save = next(s for s in simulator["steps"] if s.get("uses", "").startswith(cache + "save"))
+        self.assertTrue(save["with"]["key"].endswith("-${{ matrix.part }}-end"))
+        upload = next(s for s in simulator["steps"] if s.get("id") == "upload")
+        self.assertIn("${{ matrix.part }}", upload["with"]["name"])
+        # Linux reads the receipts under the same keys.
+        planned = {s["with"]["key"].split("-${{")[0] + s["with"]["key"][-6:] for s in directory["steps"]
+                   if s.get("uses", "").startswith(cache + "restore")}
+        self.assertEqual(planned, {f"ios-results-v1-{f}{p}-end" for f in ("iPhone", "iPad") for p in ("-1", "-2", "-3")})
+        self.assertIn("steps.split.outputs.matrix", directory["outputs"]["matrix"])
+        macos = jobs["macos"]
+        self.assertIn("|| 'macos' }}", macos["name"])
+        self.assertIn("always()", macos["if"])
+        self.assertIn('needs.simulator.result }}" = success', macos["steps"][0]["run"])
+        self.assertTrue(macos["steps"][-1]["run"].endswith("mac_results.py verify"))
+        self.assertNotIn("if", macos["steps"][-1])
 
     def test_main_concurrency(self):
         # A shared group can evict a pending push even with cancellation disabled.

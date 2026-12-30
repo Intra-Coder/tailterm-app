@@ -48,13 +48,10 @@ final class WorkspaceUITests: XCTestCase {
                         let recording = theme == "light"
                         if recording {
                             try mark("start")
-                            Thread.sleep(forTimeInterval: 2)
                         }
                         checkSidebar(app, name: name, recording: recording)
                         if recording {
-                            Thread.sleep(forTimeInterval: 1)
                             try mark("stop")
-                            Thread.sleep(forTimeInterval: 1)
                         }
                     }
                     app.buttons["close-files"].tap()
@@ -72,9 +69,8 @@ final class WorkspaceUITests: XCTestCase {
         }
     }
 
-    private func mark(_ phase: String) throws {
-        let marker = FileManager.default.temporaryDirectory.appendingPathComponent("tailterm-navigation-" + phase)
-        try Data().write(to: marker)
+    private func mark(_ phase: String, clip: String = "navigation") throws {
+        try ClipRecording.mark(clip + "-" + phase)
     }
 
     @MainActor
