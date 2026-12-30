@@ -76,7 +76,7 @@ struct SessionTabsScreen: View {
             }
             .onChange(of: tab.id) { _, id in
                 closing = nil
-                focusedTab = id
+                if tabs.tab(id)?.live?.keepsKeyboardClosed != true { focusedTab = id }
             }
         }
     }

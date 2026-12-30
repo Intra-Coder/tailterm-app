@@ -247,11 +247,16 @@ final class LiveSession: Identifiable {
         visible ? settle() : conceal()
     }
 
-    /// A sheet of the app or the alert of a question is over the page, and over what the page says.
-    var isCovered = false {
-        didSet {
-            guard isCovered != oldValue else { return }
-            isCovered ? conceal() : settle()
+    /// Replacing a closed tab returns accessibility focus without asking
+    /// UIKit to present the keyboard. A tap can still focus the terminal.
+    var keepsKeyboardClosed = false
+    private var covered = false
+    var isCovered: Bool {
+        get { covered || (keepsKeyboardClosed && !showsKeyboard) }
+        set {
+            guard newValue != covered else { return }
+            covered = newValue
+            covered ? conceal() : settle()
             canvas?.settleFocus()
         }
     }
@@ -402,7 +407,7 @@ final class LiveSession: Identifiable {
 
     /// What was lost is told when this window can do something about it and somebody sees it.
     private func settle() {
-        guard inSight, !isCovered, input.canWrite, let owed else { return }
+        guard inSight, !covered, input.canWrite, let owed else { return }
         self.owed = nil
         let all = loss?.andMore ?? owed
         loss = all

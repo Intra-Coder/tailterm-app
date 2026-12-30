@@ -21,6 +21,7 @@ struct SessionScreen: View {
     var address: AddressNotice?
     /// The tabs screen owns chrome and login state when it hosts the terminal.
     var tabStatus: SessionTab.Status?
+    @AccessibilityFocusState private var terminalFocused: Bool
     private var refusal: ConnectionEnding? { address?.ending ?? window.refusal }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var row = KeyPreferences.Selection()
@@ -99,6 +100,8 @@ struct SessionScreen: View {
                 }
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { banners = $0 }
                 TerminalSurface(live: live, window: window.id, letter: letter, covered: banners)
+                    .accessibilityFocused($terminalFocused)
+                    .onAppear { if live.keepsKeyboardClosed { terminalFocused = true } }
                     .overlay(alignment: .bottomTrailing) { end }
                     .overlay(alignment: .top) { notice }
                 if window.connectingAddress {
@@ -305,6 +308,7 @@ private struct EndingPanel: View {
     var address: AddressNotice?
     /// The tabs screen owns chrome and login state when it hosts the terminal.
     var tabStatus: SessionTab.Status?
+    @AccessibilityFocusState private var terminalFocused: Bool
     @Environment(\.dynamicTypeSize) private var size
     var details: () -> Void = {}
     @State private var height = CGFloat(0)

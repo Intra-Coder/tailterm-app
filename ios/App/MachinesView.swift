@@ -566,7 +566,7 @@ struct MachinesView: View {
             let status = manual ? "adicionada manualmente" : machine.status == .online ? "online" : "offline"
             let row = SessionRow(machine)
             let live = row.live
-            let session = sessionActions?.mark(machine) ?? live.map { $0.hasEnded ? "Sessão encerrada" : "Sessão aberta" }
+            let session = sessionActions.map { $0.mark(machine) } ?? live.map { $0.hasEnded ? "Sessão encerrada" : "Sessão aberta" }
             let action = row.action(connects: connects, demo: demo)
             let sampleID = text.isRepeated ? machine.rowID : machine.name
             let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())

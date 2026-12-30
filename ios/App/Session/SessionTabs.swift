@@ -188,6 +188,7 @@ final class SessionTabs {
             ConnectionScenes.show(other.scene) {}
             return
         }
+        tab.live?.keepsKeyboardClosed = false
         if window.visibleSession == tab.id { touch(tab) }
         show(.session(tab.id), in: window)
         window.closeSidebar()
@@ -364,6 +365,9 @@ final class SessionTabs {
             if lostSession, window.session == nil {
                 if window.route == .machines { window.focusMachine = tab.machineKey }
                 if case .files = window.route, focus == .terminal { window.focusFiles = true }
+            }
+            if lostSession, before[index]?.id != window.visibleSession {
+                visible(in: window)?.live?.keepsKeyboardClosed = true
             }
             refresh(window, leaving: before[index])
         }
