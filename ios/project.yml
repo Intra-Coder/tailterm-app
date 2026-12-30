@@ -185,6 +185,7 @@ schemes:
             - ConnectionUITests/testReleaseSaysThatLoginIsNotAvailable
             - ConnectionUITests/testSeedQuestionButtonsAnswerByTouch
             - ConnectionUITests/testSeedQuestionReturnLeavesTheQuestionOpen
+            - ConnectionUITests/testTrustInAThirdOfTheWindow
             - ConnectionUITests/testTrustLoginAndDisconnect
             - EditorUITests/testBackgroundFlushSurvivesProcessTermination
             - EditorUITests/testBeforeSendDropOffersSaveWithoutVerification
@@ -219,6 +220,7 @@ schemes:
             - FilesIntegrationUITests/testEditorKeepsTextAcrossPlacementAndAsksBeforeBack
             - FilesIntegrationUITests/testOpeningFromRowsLinksAndPath
             - FilesUITests/testApprovalResumesAndCancellationLeaves
+            - FilesUITests/testChoosingFromTheSidebarKeepsTheSession
             - FilesUITests/testChoosingTheMachineIsLeftToTheOwner
             - FilesUITests/testFilesWidths
             - FilesUITests/testJumpHiddenLinksFailuresAndReconnect
