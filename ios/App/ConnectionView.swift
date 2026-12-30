@@ -95,7 +95,7 @@ struct ConnectionView: View {
         case .unavailable: "Entrar em \(name) ainda não está disponível"
         case .connecting where window.elsewhere != nil: "Responda na outra janela"
         case .connecting where window.pageFailed: "Não foi possível abrir a página"
-        case .connecting where window.approval != nil: "\(name) pede sua aprovação"
+        case .connecting where window.approval != nil: ApprovalPage.title(name)
         case .connecting: "Conectando a \(name)…"
         case .open, .filesOpen: name
         case .ended(let ending): (address?.ending ?? ending).title

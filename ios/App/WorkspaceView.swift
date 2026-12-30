@@ -282,6 +282,12 @@ struct WorkspaceView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { searchActions }
     }
 
+    private func approvalTitle(_ name: String) -> some View {
+        Text(verbatim: ApprovalPage.title(name))
+            .font(.headline).multilineTextAlignment(.center)
+            .accessibilityIdentifier("search-approval-title")
+    }
+
     @ViewBuilder private var searchActions: some View {
         if let questions, let state = machinesWindow.state, let search = state.search {
             let palette: WorkspacePalette = scheme == .dark ? .dark : .light
@@ -289,6 +295,7 @@ struct WorkspaceView: View {
             case .asking(_, let id), .approval(_, let id):
                 if id != questions.scene {
                     VStack {
+                        if case .approval(let name, _) = state.waiting { approvalTitle(name) }
                         if failedSearch == search.id {
                             Text(ConnectionView.showFailed).foregroundStyle(palette.color(.onSurface))
                         }
@@ -304,9 +311,10 @@ struct WorkspaceView: View {
                         .foregroundStyle(palette.color(.onPrimary))
                     }
                     .padding().background(palette.color(.surface))
-                } else if case .approval = state.waiting, questions.presentation == nil,
+                } else if case .approval(let name, _) = state.waiting, questions.presentation == nil,
                           let list = machinesWindow.services?.list {
                     VStack {
+                        approvalTitle(name)
                         WideButton(title: "Abrir página de aprovação") { questions.reopenApproval() }
                             .buttonStyle(.borderedProminent)
                             .foregroundStyle(palette.color(.onPrimary))

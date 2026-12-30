@@ -6,6 +6,8 @@ import SwiftUI
 
 /// The Tailscale page, inside the app, so that iOS keeps the waiting login alive.
 struct ApprovalPage: View {
+    static func title(_ name: String) -> String { "\(name) pede sua aprovação" }
+
     let url: URL
     let close: (_ failed: Bool) -> Void
 

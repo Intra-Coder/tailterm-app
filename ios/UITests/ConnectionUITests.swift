@@ -532,6 +532,7 @@ final class ConnectionUITests: XCTestCase {
             close.firstMatch.tap()
             XCTAssertTrue(reopen.waitForExistence(timeout: 8))
             expect("birch pede sua aprovação")
+            XCTAssertEqual(app.staticTexts["search-approval-title"].firstMatch.label, "acorn pede sua aprovação")
             XCTAssertEqual(reopen.label, "Abrir página de aprovação")
             XCTAssertLessThanOrEqual(reopen.frame.maxX, app.collectionViews.firstMatch.frame.maxX)
             for action in ["connection-cancel", "search-approval-cancel", "search-approval-open"] {
