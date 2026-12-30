@@ -16,25 +16,31 @@ func androidFixture() throws -> String {
 }
 
 final class Memory<Value: Sendable>: MachineStore {
-    private let value = Mutex<Value?>(nil)
+    private let contents = Mutex((value: Optional<Value>.none, invalidated: false))
+    let failInvalidation = Mutex(false)
     let failReads = Mutex(false)
     let failWrites = Mutex(false)
 
     func load() throws -> Value? {
         if failReads.withLock({ $0 }) { throw StorageFailure.load }
-        return value.withLock { $0 }
+        return contents.withLock { $0.invalidated ? nil : $0.value }
     }
 
     func save(_ newValue: Value) throws {
         if failWrites.withLock({ $0 }) { throw StorageFailure.save }
-        value.withLock { $0 = newValue }
+        contents.withLock { $0 = (newValue, false) }
     }
 }
 
 extension Memory: MachineCacheStorage where Value == MachineCache {
     func remove() throws {
         if failWrites.withLock({ $0 }) { throw StorageFailure.save }
-        value.withLock { $0 = nil }
+        contents.withLock { $0 = (nil, false) }
+    }
+
+    func invalidate() throws {
+        if failInvalidation.withLock({ $0 }) { throw StorageFailure.save }
+        contents.withLock { $0.invalidated = true }
     }
 }
 

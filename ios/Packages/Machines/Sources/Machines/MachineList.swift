@@ -16,7 +16,7 @@ public actor MachineList {
     private let query: Query
     /// Read from the disk in the first turn of the actor. Whoever creates the list does not wait for it.
     private lazy var cacheRevision = stores.cache.revision
-    private lazy var rows = stores.cache.read(cacheRevision)
+    private lazy var rows = loadCache()
     private var cache: MachineCache? {
         get { cacheRevision == stores.cache.revision ? rows : nil }
         set { rows = newValue }
@@ -102,7 +102,7 @@ public actor MachineList {
             phase: empty ? .empty : phase, seedIssues: seedIssues,
             source: cache?.source, age: cache?.source?.age(at: clock()),
             machines: rows, added: added, recent: Array(visible), nameless: cache?.nameless ?? 0, manualCondition: condition,
-            unfinished: condition == .unavailableNow ? unfinished : unfinished.intersection((manual ?? []).map(\.name))
+            unfinished: manual.map { unfinished.intersection($0.map(\.name)) } ?? unfinished
         )
     }
 
@@ -177,11 +177,22 @@ public actor MachineList {
         await beginRefresh().value
     }
 
+    private func loadCache() -> MachineCache? {
+        guard let answer = stores.cache.read(cacheRevision) else { return nil }
+        // A removal can have marked the name before the old archive could be replaced or invalidated.
+        guard !answer.machines.isEmpty, let ledger = try? stores.registrations.read(),
+              !ledger.removed.isEmpty else { return answer }
+        let machines = answer.machines.filter { row in
+            row.id.map { !ledger.removed.contains($0.name) } ?? true
+        }
+        return MachineCache(machines: machines, source: answer.source, nameless: answer.nameless)
+    }
+
     private func recoverCacheIfNeeded() {
         // A previous write may have failed. Never replace a live answer with an older one.
         if cache == nil {
             cacheRevision = stores.cache.revision
-            rows = stores.cache.read(cacheRevision)
+            rows = loadCache()
         }
     }
 
@@ -287,7 +298,8 @@ public actor MachineList {
     }
 
     /// The confirmation belongs to this one normalized name and this original.
-    public func addManual(_ entry: String, confirm: @Sendable (String) async -> Bool) async throws {
+    public func addManual(_ entry: String, requireReplacement: Bool = false,
+                          confirm: @Sendable (String) async -> Bool) async throws {
         let name = try ManualAddress(entry).name
         guard let id = MachineID(name) else { throw ManualAddress.Failure.invalidLabel }
         do { _ = try stores.manual.load() }
@@ -298,6 +310,8 @@ public actor MachineList {
             try await stores.trust.replaceManual(evidence, name: name, id: id)
             return
         }
+        // The confirmation to replace a damaged list cannot authorize an ordinary addition.
+        guard !requireReplacement else { throw TrustError.stale }
         try addManual(name)
     }
 
