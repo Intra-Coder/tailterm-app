@@ -132,7 +132,9 @@ struct EditorToolbar: View {
         let state = session.state
         return Menu {
             if let text = state?.memory?.text ?? state?.text {
-                Button("Copiar todo o texto") { copy(text) }
+                Button(state?.choice == .deferred && state?.memory != nil ? "Copiar o meu texto" : "Copiar todo o texto") {
+                    copy(text)
+                }
             }
             if state?.canPreview == true {
                 Button(state?.previewing == true ? "Editar" : "Visualizar") { session.togglePreview() }

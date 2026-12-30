@@ -637,9 +637,13 @@ quando houver. A composição encaminha também o gesto de voltar a
 compartilhado de `DeviceStorage`. A pasta do diário recebe proteção completa
 e exclusão do backup. O diário cifrado usa as chaves da instalação.
 Inatividade e segundo plano chamam `inactive()`. O app solicita tempo de
-execução para concluir a gravação no segundo plano e cobre o texto na
-miniatura. Uma interrupção abrupta continua sujeita ao intervalo de
+execução para concluir a gravação no segundo plano. A proteção da
+miniatura cobre a janela da cena, inclusive as folhas abertas. Uma interrupção abrupta continua sujeita ao intervalo de
 gravação do pacote.
+
+Depois de **Decidir depois**, o campo mostra o arquivo da Máquina. Se
+há texto em edição na memória, o primeiro item do menu é **Copiar o meu
+texto** e copia esse texto. Nos demais estados o item é **Copiar todo o texto**.
 
 A sessão conserva uma única instância de `UITextView`, com a seleção e
 o histórico de desfazer. No iOS, o ator do Editor usa o executor principal

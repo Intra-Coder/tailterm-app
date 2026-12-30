@@ -113,9 +113,7 @@ struct EditorScreen: View {
         .onChange(of: phase) { _, phase in
             if phase != .active { session.flush(background: phase == .background) }
         }
-        .overlay {
-            if phase != .active { Color(uiColor: .systemBackground).ignoresSafeArea().accessibilityHidden(true) }
-        }
+        .background { EditorWindowCover() }
         .sheet(isPresented: Binding(get: { presentedSheet != nil }, set: { if !$0 { presentedSheet = nil } })) {
             switch presentedSheet {
             case .notice:

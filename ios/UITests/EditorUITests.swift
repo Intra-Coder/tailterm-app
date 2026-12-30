@@ -419,6 +419,94 @@ final class EditorUITests: XCTestCase {
     }
 
     @MainActor
+    func testLeavingWhileSaveAndCloseWaitsForTheMachine() {
+        launch("saving")
+        type("rascunho")
+        tap("editor.close")
+        tap("Salvar e fechar")
+        expect(app.staticTexts["Salvando…"])
+
+        tap("editor.close")
+        expect(app.staticTexts["Ainda salvando nota.txt"])
+        tap("Sair")
+        expect(app.staticTexts["editor.sample.closed"])
+    }
+
+    @MainActor
+    func testLeavingWhileOverwriteWaitsForTheMachine() {
+        launch("overwrite")
+        type("rascunho")
+        tap("editor.save")
+        expect(app.staticTexts["O arquivo mudou na máquina"])
+        tap("Sobrescrever")
+        expect(app.staticTexts["Salvando…"])
+
+        tap("editor.close")
+        expect(app.staticTexts["Ainda salvando nota.txt"])
+        tap("Sair")
+        expect(app.staticTexts["editor.sample.closed"])
+    }
+
+    @MainActor
+    func testLeavingAnUnconfirmedSaveAndCloseOnlyReportsTheCopy() {
+        launch("closing-notice")
+        type("rascunho")
+        tap("editor.save")
+        expect(app.staticTexts["Salvando…"])
+        tap("editor.close")
+        tap("Salvar e fechar")
+        expect(app.staticTexts["editor.sample.closing"])
+
+        tap("editor.close")
+        tap("Sair")
+        expect(app.staticTexts["editor.sample.closed"])
+        expect(app.staticTexts["Uma cópia de nota.txt ficou neste aparelho."])
+        XCTAssertFalse(label(containing: "nota.txt foi salvo").exists)
+    }
+
+    @MainActor
+    func testSuccessfulSaveClearsThePreviousVerificationResult() {
+        launch("unknown")
+        type("rascunho")
+        tap("editor.save")
+        expect(app.staticTexts["Não sabemos se nota.txt foi salvo"])
+        tap("editor.verify")
+        let outcome = app.staticTexts["nota.txt ainda está como antes"]
+        expect(outcome)
+
+        tap("editor.save")
+        expect(app.staticTexts["Salvo"])
+        XCTAssertTrue(outcome.waitForNonExistence(timeout: 8))
+        XCTAssertTrue((text.value as? String)?.contains("rascunho") == true)
+    }
+
+    @MainActor
+    func testPastingCRLFWithoutAProposalCanBeUndone() {
+        launch("paste")
+        expect(text)
+        let before = text.value as? String
+        text.tap()
+        tap("Colar texto de exemplo")
+        expect(app.staticTexts["Não salvo"])
+        let pasted = text.value as? String
+        XCTAssertTrue(pasted?.contains("primeira\nsegunda\n") == true)
+        XCTAssertFalse(pasted?.contains("\r") == true)
+        app.typeKey("z", modifierFlags: .command)
+        expect(app.staticTexts["Salvo"])
+        XCTAssertEqual(text.value as? String, before)
+    }
+
+    @MainActor
+    func testDeferredChoiceNamesTheCopyOfMyText() {
+        launch("copies")
+        type("apenas aqui")
+        tap("Decidir depois")
+        tap("editor.menu")
+        expect(app.buttons["Copiar o meu texto"])
+        XCTAssertFalse(app.buttons["Copiar todo o texto"].exists)
+    }
+
+    @MainActor
     private var text: XCUIElement { app.textViews["editor.text"] }
 
     @MainActor

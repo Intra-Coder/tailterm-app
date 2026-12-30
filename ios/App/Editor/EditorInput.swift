@@ -3,10 +3,20 @@ import SwiftUI
 import UIKit
 
 @MainActor
-final class EditorInput: NSObject, UITextViewDelegate {
+final class EditorInput: NSObject, UITextViewDelegate, NSTextStorageDelegate {
     let view = EditorTextView()
     private let editor: Editor.TextEditor
-    private var replacement: (NSRange, String)?
+    private enum Delivery {
+        case change(EditorInputChange)
+        case compound
+    }
+
+    private var delivery: Delivery?
+    private var displayedText: String?
+    private var installingText = false
+    private var repairAfterComposition = false
+    private var proposal = 0
+    private var pendingProposal: Int?
     var changed: ((EditorState) -> Void)?
     var save: (() -> Void)? {
         didSet { view.save = save }
@@ -16,6 +26,7 @@ final class EditorInput: NSObject, UITextViewDelegate {
         self.editor = editor
         super.init()
         view.delegate = self
+        view.textStorage.delegate = self
         view.isEditable = false
         view.autocorrectionType = .no
         view.autocapitalizationType = .none
@@ -34,14 +45,24 @@ final class EditorInput: NSObject, UITextViewDelegate {
     }
 
     func display(_ state: EditorState) {
+        guard view.markedTextRange == nil, pendingProposal == nil, delivery == nil else { return }
         let text = state.text ?? ""
-        if !view.text.utf8.elementsEqual(text.utf8) {
+        if repairAfterComposition {
+            repairAfterComposition = false
+            if let repair = EditorInputChange.difference(from: view.text, to: text) {
+                repairView(range: NSRange(repair.range), with: repair.text)
+            }
+            displayedText = text
+        } else if displayedText.map({ EditorInputChange.sameText($0, text) }) != true {
+            installingText = true
             let selection = view.selectedRange
             view.text = text
             view.undoManager?.removeAllActions()
             let end = text.utf16.count
             let start = min(selection.location, end)
             view.selectedRange = NSRange(location: start, length: min(selection.length, end - start))
+            displayedText = text
+            installingText = false
         }
         if view.isEditable != state.canEdit { view.isEditable = state.canEdit }
     }
@@ -49,74 +70,109 @@ final class EditorInput: NSObject, UITextViewDelegate {
     func textView(_ textView: UITextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
         let current = editor.assumeIsolated { $0.state }
         guard current.canEdit, let before = current.text else { return false }
-        guard textView.text.utf8.elementsEqual(before.utf8) else {
+        if view.markedTextRange == nil, !repairAfterComposition,
+           displayedText.map({ EditorInputChange.sameText($0, before) }) != true {
             display(current)
             return false
         }
-        replacement = (range, text)
+        proposal &+= 1
+        pendingProposal = proposal
+        let thisProposal = proposal
+        Task { [weak self] in
+            // A proposal can be accepted by the delegate and abandoned by UIKit.
+            // A delivered storage edit still waits for textViewDidChange.
+            if self?.pendingProposal == thisProposal, self?.delivery == nil { self?.pendingProposal = nil }
+        }
         return true
     }
 
-    func textViewDidChange(_ textView: UITextView) {
-        let proposed = textView.text ?? ""
-        let suggested = replacement
-        replacement = nil
-        let state = editor.assumeIsolated { editor in
-            guard let before = editor.state.text else { return editor.state }
-            if let (range, insertion) = suggested,
-               range.location <= before.utf16.count, NSMaxRange(range) <= before.utf16.count,
-               (before as NSString).replacingCharacters(in: range, with: insertion).utf8.elementsEqual(proposed.utf8) {
-                editor.replace(range.location..<NSMaxRange(range), with: insertion)
-            } else if let difference = Self.difference(from: before, to: proposed) {
-                editor.replace(difference.range, with: difference.text)
+    nonisolated func textStorage(_ textStorage: NSTextStorage, didProcessEditing mask: NSTextStorage.EditActions,
+                                 range editedRange: NSRange, changeInLength delta: Int) {
+        // This delegate is attached only to the text view's main-thread storage.
+        guard mask.contains(.editedCharacters), MainActor.assumeIsolated({ !installingText }) else { return }
+        let change = EditorInputChange(editedRange: editedRange, delta: delta, storage: textStorage.mutableString)
+        MainActor.assumeIsolated {
+            if delivery == nil, let change {
+                delivery = .change(change)
+            } else {
+                delivery = .compound
             }
+        }
+    }
+
+    func textViewDidChange(_ textView: UITextView) {
+        guard !installingText else { return }
+        let delivered = delivery
+        delivery = nil
+        pendingProposal = nil
+        let before = editor.assumeIsolated { $0.state }
+        guard before.canEdit, let text = before.text else {
+            displayedText = nil
+            display(before)
+            return
+        }
+
+        let change: EditorInputChange?
+        if case .change(let actual) = delivered,
+           !repairAfterComposition, displayedText.map({ EditorInputChange.sameText($0, text) }) == true {
+            change = actual
+        } else {
+            change = EditorInputChange.difference(from: text, to: textView.text ?? "").map {
+                EditorInputChange(range: NSRange($0.range), text: $0.text)
+            }
+        }
+
+        guard let change else {
+            displayedText = text
+            return
+        }
+        let insertion = Editor.TextEditor.normalizedInsertion(change.text)
+        let state = editor.assumeIsolated { editor in
+            editor.replace(change.range.location..<NSMaxRange(change.range), with: insertion)
             return editor.state
         }
-        if let text = state.text, !text.utf8.elementsEqual(proposed.utf8) {
-            // The package may normalize line endings in the inserted run.
-            // Keep the text system's undo history for that same input.
-            let caret = textView.selectedRange
-            if let difference = Self.difference(from: proposed, to: text) {
-                textView.textStorage.replaceCharacters(
-                    in: NSRange(difference.range), with: difference.text
-                )
-                let shift = difference.text.utf16.count - difference.range.count
-                let location = caret.location >= difference.range.upperBound ? caret.location + shift : caret.location
-                let start = min(max(0, location), text.utf16.count)
-                textView.selectedRange = NSRange(location: start, length: min(caret.length, text.utf16.count - start))
+        if !EditorInputChange.sameText(change.text, insertion) {
+            if view.markedTextRange != nil {
+                repairAfterComposition = true
+            } else if repairAfterComposition {
+                display(state)
+            } else {
+                let range = NSRange(location: change.range.location, length: change.text.utf16.count)
+                repairView(range: range, with: insertion)
             }
         }
+        displayedText = state.text
         changed?(state)
         view.revealCaret()
     }
 
-    // Undo, dictation and marked input can arrive without a matching delegate
-    // proposal. Find the changed run on scalar boundaries, not Character boundaries.
-    private nonisolated static func difference(from old: String, to new: String) -> (range: Range<Int>, text: String)? {
-        let left = old.unicodeScalars
-        let right = new.unicodeScalars
-        var a = left.startIndex
-        var b = right.startIndex
-        var start = 0
-        while a < left.endIndex, b < right.endIndex, left[a] == right[b] {
-            start += left[a].value > 0xFFFF ? 2 : 1
-            left.formIndex(after: &a)
-            right.formIndex(after: &b)
-        }
-        if a == left.endIndex, b == right.endIndex { return nil }
-        var x = left.endIndex
-        var y = right.endIndex
-        var end = old.utf16.count
-        while x > a, y > b {
-            let previous = left.index(before: x)
-            let other = right.index(before: y)
-            guard left[previous] == right[other] else { break }
-            x = previous
-            y = other
-            end -= left[x].value > 0xFFFF ? 2 : 1
-        }
-        return (start..<end, String(right[b..<y]))
+    func deliverPendingInput() {
+        if delivery != nil { textViewDidChange(view) }
     }
+
+    private func repairView(range: NSRange, with text: String) {
+        installingText = true
+        defer { installingText = false }
+        let caret = view.selectedRange
+        view.textStorage.replaceCharacters(in: range, with: text)
+        let shift = text.utf16.count - range.length
+        let location = caret.location >= NSMaxRange(range) ? caret.location + shift : caret.location
+        let end = view.textStorage.length
+        let start = min(max(0, location), end)
+        view.selectedRange = NSRange(location: start, length: min(caret.length, end - start))
+    }
+
+    #if DEBUG
+    func pasteExampleWithoutProposal() {
+        // Exercise delivery from TextKit with no shouldChange callback.
+        UIPasteboard.general.setItems([["public.utf8-plain-text": "primeira\r\nsegunda\r\n"]], options: [.localOnly: true])
+        view.delegate = nil
+        view.paste(nil)
+        view.delegate = self
+        textViewDidChange(view)
+    }
+    #endif
+
 }
 
 final class EditorTextView: UITextView {
@@ -146,6 +202,15 @@ final class EditorTextView: UITextView {
     }
 
     @objc private func saveFile() { save?() }
+
+    override func paste(_ sender: Any?) {
+        guard let text = UIPasteboard.general.string else {
+            super.paste(sender)
+            return
+        }
+        // Normalize before UIKit registers the undo range.
+        insertText(Editor.TextEditor.normalizedInsertion(text))
+    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
