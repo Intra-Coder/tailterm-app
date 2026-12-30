@@ -446,7 +446,11 @@ def share(family, pending, modules, jobs):
     for names in (modules & pending, modules - pending):
         for name in sorted(names, key=lambda n: (n not in measured, -seconds(family, n), n)):
             if name in pending:
-                lighter = min(range(jobs), key=lambda i: (cost[i], len(parts[i]), i))
+                # A new class goes to the first minimum even if that part has more short tests.
+                if name not in measured:
+                    lighter = cost.index(min(cost))
+                else:
+                    lighter = min(range(jobs), key=lambda i: (cost[i], len(parts[i]), i))
                 cost[lighter] += seconds(family, name)
             else:
                 lighter = min(range(jobs), key=lambda i: (len(parts[i]), i))
