@@ -12,7 +12,7 @@ Fatia Linux de alto risco. Não há tela neste pacote e nenhum ID recebe declara
 6. Antes da marca de publicação, Salvar conclui localmente o não envio e pode devolver `dropped` sem travar o arquivo. Após a marca, devolve `unknown` e conserva a referência, mesmo quando também sinaliza divergência. O Editor consulta o inventário dos dois caminhos e oferece `inventory()` da Máquina a Arquivos com o editor fechado. A composição apresenta a faixa de origem desconhecida só uma vez por visita e mantém a lista em Ajustes. Em perda definitiva, Ajustes usa `requestDiscard` e `discardUnreadable` de Drafts com confirmação e inventário revalidado. A perda temporária não oferece descarte.
 7. Chamar `retryDraft` após recuperar a chave, descartar ou verificar. O Editor drena a fila local, relê Drafts e guarda o texto antes de consultar a Máquina. O relógio, `inactive` e `endVisit` continuam trabalhando durante a leitura remota. O retorno de uma visita encerrada é ignorado. `readError` relata a leitura da Máquina e `draftError` relata a cópia local. A verificação pode mudar só a base de uma cópia já gravada. Quando a tentativa conhecida desaparece, o Editor também compara o hash enviado com a nova leitura. Um terceiro conteúdo mantém a base e abre conflito por tamanho ou SHA, sem usar os segundos como prova de mudança. A confirmação de abandono pertence a Salvar e fica fora dessa inferência.
 
-### Inspeção e confirmação de cópias (item 7)
+### Inspeção e confirmação de cópias
 
 - Ler `state.copies` em qualquer ordem para comparar ou copiar o texto integral. `state.memory` expõe a edição em curso, inclusive base, formato e revisão. O rótulo de uma cópia não pode indicar qual é mais recente pela revisão. Durante o exame, a edição pode prosseguir sem garantia de gravação até começar a confirmação de uma cópia guardada. `deferChoice()` mostra a Máquina só para leitura e `resumeChoice()` volta à edição. Cancelar a confirmação não chama `choose`.
 - **A escolha apaga em definitivo as outras cópias deste arquivo neste aparelho.** Se uma cópia guardada for a escolhida, o texto em edição que não está em nenhuma cópia também se perde. A tela avisa os dois antes de confirmar, com os [textos da confirmação](#textos-da-confirmação).
@@ -46,7 +46,7 @@ A recriação usa uma distinção de `DraftStore.finishSave`. A recusa deixa a e
 
 Do início ao retorno da confirmação de uma cópia guardada, `confirmingStoredCopy` indica somente leitura. A composição bloqueia a entrada e `replace` recusa a tecla sem enfileirá-la. Confirmar a memória mantém a edição disponível. A falha libera a entrada e mantém o texto para nova escolha.
 
-A faixa de 11.5 usa “Verificando o salvamento…” durante a conferência. Após erro, mostra “Ainda não foi possível confirmar”, a causa, “Verificar de novo” e “Continuar editando”. Sem tentativa em `pending`, repetir somente `retryDraft()`. Depois de digitar, mostrar “Último salvamento não confirmado · Verificar” com o motivo “Verifique o último salvamento antes”. Na conferência com o editor aberto, arquivo ausente, permissão negada, UTF-8 inválido e excesso de tamanho mantêm o bloqueio e a possibilidade de copiar o texto. Só afirmar que o texto está guardado se `durable` for verdadeiro. A pergunta de sair segue `loss.editorText`, conforme [Fechar](#fechar).
+A faixa da conferência usa “Verificando o salvamento…” enquanto ela dura. Após erro, mostra “Ainda não foi possível confirmar”, a causa, “Verificar de novo” e “Continuar editando”. Sem tentativa em `pending`, repetir somente `retryDraft()`. Depois de digitar, mostrar “Último salvamento não confirmado · Verificar” com o motivo “Verifique o último salvamento antes”. Na conferência com o editor aberto, arquivo ausente, permissão negada, UTF-8 inválido e excesso de tamanho mantêm o bloqueio e a possibilidade de copiar o texto. Só afirmar que o texto está guardado se `durable` for verdadeiro. A pergunta de sair segue `loss.editorText`, conforme [Fechar](#fechar).
 
 ### Perguntas e respostas
 
@@ -88,7 +88,7 @@ Sobrescrever e Salvar e fechar também não bloqueiam a entrada. Uma tecla que c
 
 A pergunta de conflito não mostra o conteúdo da Máquina. Sobrescrever vale para o que estiver lá quando Salvar pedir a própria confirmação.
 
-`answerToAnOldQuestion` confere cada linha com cada coluna: texto novo, texto refeito igual, cópias, versão da Máquina, envio, repetição e `dismiss()`. `answerToTheOpenQuestion` confere o efeito de cada resposta. `answerToLeaveDoesNotCoverLaterText`, `confirmationDoesNotCoverLaterText` e `keystrokeDuringTheWaitKeepsItsText` repetem as perdas do parecer.
+`answerToAnOldQuestion` confere cada linha com cada coluna: texto novo, texto refeito igual, cópias, versão da Máquina, envio, repetição e `dismiss()`. `answerToTheOpenQuestion` confere o efeito de cada resposta. `answerToLeaveDoesNotCoverLaterText`, `confirmationDoesNotCoverLaterText` e `keystrokeDuringTheWaitKeepsItsText` cobrem a perda de texto digitado depois que a pergunta abriu, inclusive durante a espera da resposta.
 
 ### Posse da cópia
 
@@ -143,48 +143,48 @@ Se o envio terminou sem resposta, o texto desfeito conta como edição posterior
 
 `everyShortSequenceKeepsUnseenText` percorre todas as sequências de três passos com a chave e de quatro sem ela, e as de três com o rascunho oculto igual à leitura da abertura, entre digitar, mudar a Máquina, perder e recuperar a chave, recarregar, descartar e sair, falhar o disco e reabrir. `longSequencesKeepUnseenText` acrescenta sequências sorteadas com semente fixa, a partir de uma abertura sem a chave e de um conflito com o rascunho ainda oculto, exclusão recusada, gravação e exclusão sem confirmação, desfazer, prazo de 1 s, conferência, saída sem escolha e as duas escolhas. A cada passo, nenhum texto pode sumir do disco sem ter estado no editor nesta visita e sido substituído ou descartado pela pessoa, ou sem ter sido exibido e resolvido pela escolha, que conserva a cópia escolhida. A única outra saída é o texto ser igual ao que a Máquina tem naquele momento. No fim, tudo o que ficou precisa aparecer ao reabrir. Esses testes não enviam à Máquina. Os envios continuam em `shortPublicationSequences`.
 
-### Segunda rodada do Editor
+### Conciliação, saída e cópias
 
-A tabela resume os pareceres finais sobre o Editor.
+Cada regra e o teste que a confere.
 
-| Ponto | Situação | Teste |
-|---|---|---|
-| 86.1, recarregar durante conferência | Corrigido | `reloadCannotRaceVerification` |
-| 86.2, 85.1 e 97.1, base da escolha com uma ou mais cópias | Corrigido | `independentChoiceWithOneCopy`, `independentOverSinglePublication`, `choosingUnrelatedCopyKeepsConflict`, `continueAfterBaseChanges` |
-| 86.3, texto igual sem tentativa e atualização de segundos | Corrigido | `equalWithoutAttemptAdoptsFormat`, `notSentKeepsBase`, `sizeOrHashConflict` |
-| 86.4, ordem do descarte, disputa e diário após resultado incerto | Proteções existentes, testes novos | `failedDiscardKeepsVerification`, `disputedMemoryKeepsFormat`, `unknownJournalFollowsRebasedParent` |
-| 86.5, saída com falha ou escolha | Corrigido | `leaveAfterFailedCleanFlush`, `leaveDisputedMemory`, `disputedExitPreservesAttempt`, `confirmedDiscardLeavesWithFailingDisk`, `confirmedDiscardLeavesUnremovableCopy`, `confirmedDiscardLeavesAfterMismatch`, `leavingRefusesInput` |
-| 86.6, arquivo ausente | Corrigido | `missingFileOffersCopyOnly` |
-| 86.7, conflito com o próprio envio | Corrigido | `pendingOwnUploadOnlyOffersVerification`, `reloadEndsVerification` |
-| 86.8, abandono após sucesso | Corrigido | `savedAbandonDoesNotCreateDraft` |
-| 86.9, última linha vazia | Corrigido | `publishedTerminalLineIsClean` |
-| 86.10, descarte após queda | Corrigido | `failedDiscardKeepsVerification` |
-| 86.11, distinguir abandono após queda | Corrigido | `abandonSurvivesFailedRead`, `abandonmentDropsRetainedHash` |
-| 86.12, faixa e saída | Contrato atualizado, tela futura | `reopenedRetryGate`, `journalDuringRead`, `mismatchOnSuccessfulResponse` |
-| 97.2, remoção com cabeçalho válido e corpo ilegível | Corrigido | `oldUnreadableRemainder`, `selectiveRemoval` |
-| 97.3, distinguir texto posterior pelos bytes enviados | Corrigido | `recoveryComparesSentBytes` |
-| 97.4, origem após repetir, conclusão anterior, cadastro, autenticação e pasta | Proteções existentes, testes novos | `repeatedTransferKeepsOrigin`, `previousChoiceCoversAllShadows`, `registrationReturnsDuringDiscard`, `tamperedReceiptIsIsolated`, `rejectLinkedFolder` |
-| 97.5, base da cópia anterior legível | Corrigido | `publishedShadowKeepsItsOwnBase` |
-| 97.6, comprovante adulterado | Corrigido | `tamperedReceiptIsIsolated` |
-| 97.7, base fixada pela abertura | Proteção existente, contrato atualizado | `queuedAutosaveKeepsPublishedBase`, `journalKeepsSettledBase` |
-| 97.8, ordem na lista | Corrigido | `stableChoiceOrder` |
-| 97.9, repetição após falha ao excluir | Corrigido no Editor | `retryMemoryAfterFailedUnlink` |
-| Memória de origem independente após reinício | Corrigido | `unknownThenTwoCopies`, `restoreWhileEditing` |
-| Verificar antes de recuperar a chave | Corrigido | `verificationBeforeKeyRetry`, `unknownJournalFollowsRebasedParent` |
-| Prazo consumido durante a carga local de retryRead | Corrigido | `inactiveDuringRetryRead`, `typingDuringRetryRead` |
-| Digitar durante escolha de cópia guardada | Já resolvido em R10 a R12 | `storedChoiceRejectsConcurrentInput`, `storedChoiceStaysReadOnlyThroughInventory`, `memoryChoiceKeepsConcurrentInput` |
-| Interrupção entre etapas local e remota | Já resolvido com tentativa conhecida, ampliado para chave indisponível | `recreatedBaseAcrossRestart`, `verificationBeforeKeyRetry` |
-| R1 a R18, formato e conflitos reais | Preservados conforme tabela de releitura | `shortPublicationSequences`, `reconciledFormat`, `divergentFormatStaysLocal` |
-| Recarregar depois de falha do disco | Corrigido | `reloadWithoutStoredCopy`, `reloadRemovesUnconfirmedWrite`, `refusedReloadSaysWhy` |
-| Desfazer durante envio sem resposta | Corrigido | `undoDuringUncertainSaveIsKept`, `undoSurvivesUnreadInventory`, `undoSurvivesFailedConclusion`, `reopenedUndoWaitsForComparison` |
-| Desfazer sem a chave e digitar depois que ela volta | Corrigido | `undoWithoutKeyKeepsRevision` |
-| Recusa e terceiro conteúdo do mesmo tamanho | Proteção existente, teste novo | `refusalWithSameLengthThirdParty` |
-| Cópia nunca mostrada quando a chave volta | Corrigido | `reloadOffersUnseenCopy`, `typingKeepsUnseenCopy`, `leavingKeepsUnseenCopy`, `choiceAfterReloadDecidesUnseenCopy`, `everyShortSequenceKeepsUnseenText`, `longSequencesKeepUnseenText` |
-| Motivo antigo em `reloadError` | Corrigido | `discardClearsReloadError`, `choiceClearsReloadError` |
-| Rascunho igual a uma leitura antiga da Máquina | Corrigido | `oldReadingDoesNotEraseDraft`, `oldReadingAfterRefusedCleanup`, `everyShortSequenceKeepsUnseenText` |
-| Exclusão que chegou ao disco sem confirmação | Corrigido | `unconfirmedDeletionIsNotDurable` |
-| Descartar e sair após gravação sem confirmação | Corrigido | `leavingRemovesUnconfirmedWrite`, `leavingWithNothingStoredHasNoError` |
-| Sair durante uma disputa não remove registro | Proteção existente, teste novo | `leavingDisputeKeepsEveryRecord` |
+| Regra | Teste |
+|---|---|
+| Recarregar durante uma conferência não corre contra ela, e o texto digitado fica | `reloadCannotRaceVerification` |
+| A escolha, com uma ou mais cópias, mantém a base certa: a do texto escolhido ou, na continuação, a que mudou desde então | `independentChoiceWithOneCopy`, `independentOverSinglePublication`, `choosingUnrelatedCopyKeepsConflict`, `continueAfterBaseChanges` |
+| Texto igual ao da Máquina sem tentativa adota o formato dela. Mudança só de segundos atualiza a base, e de tamanho ou hash abre conflito | `equalWithoutAttemptAdoptsFormat`, `notSentKeepsBase`, `sizeOrHashConflict` |
+| Descarte que falha mantém a verificação. Em disputa, a memória conserva o formato. Após resultado incerto, o diário herda a base que mudou | `failedDiscardKeepsVerification`, `disputedMemoryKeepsFormat`, `unknownJournalFollowsRebasedParent` |
+| Sair funciona com gravação ou exclusão falhando, identidade divergente ou escolha pendente, recusa teclas durante a saída e conserva a tentativa | `leaveAfterFailedCleanFlush`, `leaveDisputedMemory`, `disputedExitPreservesAttempt`, `confirmedDiscardLeavesWithFailingDisk`, `confirmedDiscardLeavesUnremovableCopy`, `confirmedDiscardLeavesAfterMismatch`, `leavingRefusesInput` |
+| Arquivo ausente oferece só copiar o rascunho | `missingFileOffersCopyOnly` |
+| O próprio envio pendente na Máquina não abre conflito, só oferece verificar. Recarregar encerra a verificação | `pendingOwnUploadOnlyOffersVerification`, `reloadEndsVerification` |
+| Abandonar a verificação depois de um sucesso não cria rascunho | `savedAbandonDoesNotCreateDraft` |
+| Publicada a última linha vazia, o texto fica limpo | `publishedTerminalLineIsClean` |
+| Depois de uma queda, um descarte que falha mantém a verificação e o texto | `failedDiscardKeepsVerification` |
+| O abandono sobrevive à leitura que cai e deixa de comparar com o hash enviado | `abandonSurvivesFailedRead`, `abandonmentDropsRetainedHash` |
+| Sustenta a faixa de conferência e a saída: reabrir com tentativa impede envio, o diário grava durante a leitura e a divergência de identidade num sucesso não vira Salvo. A tela ainda não existe | `reopenedRetryGate`, `journalDuringRead`, `mismatchOnSuccessfulResponse` |
+| A remoção da Máquina apaga o que é dela e conserva, contando à parte, o que não consegue atribuir | `oldUnreadableRemainder`, `selectiveRemoval` |
+| O texto posterior se distingue do enviado pelos bytes enviados | `recoveryComparesSentBytes` |
+| Repetir a transferência conserva a origem. A conclusão anterior cobre todas as sombras. Cadastro que volta durante o descarte, comprovante adulterado e pasta por link não apagam nem alteram o que não devem | `repeatedTransferKeepsOrigin`, `previousChoiceCoversAllShadows`, `registrationReturnsDuringDiscard`, `tamperedReceiptIsIsolated`, `rejectLinkedFolder` |
+| A cópia anterior legível conserva a própria base | `publishedShadowKeepsItsOwnBase` |
+| Um comprovante adulterado fica isolado e pode ser descartado | `tamperedReceiptIsIsolated` |
+| A gravação enfileirada e o diário mantêm a base publicada | `queuedAutosaveKeepsPublishedBase`, `journalKeepsSettledBase` |
+| A ordem das cópias na lista é estável | `stableChoiceOrder` |
+| Repetir a escolha do texto depois de uma exclusão que falhou não duplica nem perde nada | `retryMemoryAfterFailedUnlink` |
+| Depois de reiniciar, a edição de origem independente fica em disputa com a cópia guardada, sem sobrescrevê-la | `unknownThenTwoCopies`, `restoreWhileEditing` |
+| Verificar antes de a chave voltar mantém o bloqueio e a base correta | `verificationBeforeKeyRetry`, `unknownJournalFollowsRebasedParent` |
+| O texto digitado durante a carga local de `retryRead` é guardado, mesmo com o prazo de gravação já consumido | `inactiveDuringRetryRead`, `typingDuringRetryRead` |
+| A confirmação de cópia guardada recusa digitação. A do texto em edição a conserva | `storedChoiceRejectsConcurrentInput`, `storedChoiceStaysReadOnlyThroughInventory`, `memoryChoiceKeepsConcurrentInput` |
+| Interrompida entre a etapa local e a remota, a verificação conserva a base, inclusive sem a chave | `recreatedBaseAcrossRestart`, `verificationBeforeKeyRetry` |
+| Sequências de publicação mantêm os formatos e os conflitos reais | `shortPublicationSequences`, `reconciledFormat`, `divergentFormatStaysLocal` |
+| Recarregar funciona sem cópia guardada ou com gravação sem confirmação, e quando é recusado diz por quê | `reloadWithoutStoredCopy`, `reloadRemovesUnconfirmedWrite`, `refusedReloadSaysWhy` |
+| O texto desfeito durante um envio sem resposta fica guardado | `undoDuringUncertainSaveIsKept`, `undoSurvivesUnreadInventory`, `undoSurvivesFailedConclusion`, `reopenedUndoWaitsForComparison` |
+| Desfazer sem a chave e digitar depois que ela volta continua gravando | `undoWithoutKeyKeepsRevision` |
+| Depois de uma recusa, um terceiro conteúdo do mesmo tamanho abre conflito | `refusalWithSameLengthThirdParty` |
+| Uma cópia nunca mostrada não é apagada nem substituída quando a chave volta | `reloadOffersUnseenCopy`, `typingKeepsUnseenCopy`, `leavingKeepsUnseenCopy`, `choiceAfterReloadDecidesUnseenCopy`, `everyShortSequenceKeepsUnseenText`, `longSequencesKeepUnseenText` |
+| Descartar o recuperado ou escolher uma cópia limpa `reloadError` | `discardClearsReloadError`, `choiceClearsReloadError` |
+| Um rascunho igual a uma leitura antiga da Máquina não é apagado | `oldReadingDoesNotEraseDraft`, `oldReadingAfterRefusedCleanup`, `everyShortSequenceKeepsUnseenText` |
+| Depois de uma exclusão sem confirmação, `durable` só vale se a cópia ainda estiver no disco | `unconfirmedDeletionIsNotDurable` |
+| Descartar e sair remove a gravação sem confirmação e não acusa erro quando nada havia | `leavingRemovesUnconfirmedWrite`, `leavingWithNothingStoredHasNoError` |
+| Sair durante uma disputa não remove registro | `leavingDisputeKeepsEveryRecord` |
 
 
 #### Estados para a tela e integração com Salvar
@@ -195,9 +195,9 @@ A tabela resume os pareceres finais sobre o Editor.
 - Se a memória em disputa não está durável, mostrar “O texto em edição ainda não pode ser guardado” e “Copie-o ou continue com uma das cópias guardadas. Se o app fechar, este texto se perde.” Ações “Copiar todo o texto”, “Escolher uma cópia” e “Continuar editando”. `canChoose` informa se é possível confirmar uma cópia ou o texto atual. Com duas publicações distintas, verificar antes de escolher. `prompt == .leave` pede confirmação para descartar o texto só em memória. `dismiss()` conserva a edição.
 - Antes de ligar o app, a composição de Proteção deve entregar um único `DraftStore` por instalação no processo, inclusive em duas janelas concorrentes. Registro ilegível ou ausente com arquivos exige saída confirmada que preserve a pasta original, sem reutilizar gerações. São os itens 3 e 4 de Proteção 3. Este pacote recebe o ator por injeção e não cria o registro.
 
-### Terceira rodada do Editor
+### Conflito, escolha e saída
 
-Desenho: seção 15.1. Esta rodada entrega o que o módulo precisa informar antes da tela. Não há tela aqui.
+Desenho: seção 15.1. O módulo informa o que a tela precisa saber. Não há tela aqui.
 
 #### Ações diante do conflito
 
@@ -414,7 +414,7 @@ Voltar ao texto da Máquina **antes** de uma leitura é desistir da edição. N�
 
 O verificador não presume o que o Editor faz. Ele anota toda pergunta exibida, e só o Editor a encerra. A resposta pode chegar depois de digitar, depois de outra pergunta ou duas vezes. Um aceite só vale se o Editor responder `accepted`, uma vez, e só para o que a pergunta disse. Salvar e fechar e Sobrescrever não dispensam texto nenhum, mesmo que a pergunta dissesse que sair o perderia. Ele confere também o número da pergunta, o que o Editor afirma que ficou ou que não apagou, e se cada ação oferecida fez o que o nome diz. Salvar e fechar precisa enviar, e não só fechar.
 
-Em cada pergunta de sair ele confere que uma linha só da tabela de [Fechar](#fechar) vale, e que ela não fala de um envio que não existe. `closingAfterSave` não pode ficar verdadeiro sem envio em curso.
+Em cada pergunta de sair ele confere que uma linha só da tabela de [Fechar](#fechar) vale, e que ela não fala de um envio que não existe. Entre um passo e outro da sequência, ele não aceita `closingAfterSave` verdadeiro sem envio em curso. Dentro de um Salvar e fechar, entre um envio e o seguinte, o valor continua verdadeiro (`wordsTypedAtTheEndGoInAnotherSend`).
 
 Um texto digitado enquanto uma leitura está em curso é devido, mesmo igual à última resposta.
 
@@ -428,163 +428,165 @@ As sequências completas repetem todas as combinações de poucos passos. As sor
 
 #### Contato com a fatia Identidade
 
-Esta rodada não altera a identidade da Máquina nem os índices de Drafts. Os pontos em comum são `DraftStore.resolve`, que usa `Identity(scope, path)` e os dados de `Inventory.readable`, e as chaves de índice que os testes trocam para criar várias cópias. Se um arquivo passar a ter mais de um índice, `copies` e `choose` precisam continuar a ver o mesmo conjunto.
+O Editor não altera a identidade da Máquina nem os índices de Drafts. Os pontos em comum são `DraftStore.resolve`, que usa `Identity(scope, path)` e os dados de `Inventory.readable`, e as chaves de índice que os testes trocam para criar várias cópias. Se um arquivo passar a ter mais de um índice, `copies` e `choose` precisam continuar a ver o mesmo conjunto.
+
+#### Regras de conflito, escolha, saída e envio
+
+| Regra | Teste |
+|---|---|
+| Cada ação do conflito diz por que não vale, inclusive o outro caminho. Sem cópia possível, só Recarregar vale | `conflictSaysWhyNeitherActionWorks`, `conflictNamesTheOtherPath`, `onlyReloadWorksWithoutACopy` |
+| Desfazer a edição encerra a pergunta de conflito, e toda ação oferecida responde | `undoingAnswersTheConflict` e a conferência de resposta nas sequências de `LossTests` |
+| A escolha distingue os quatro resultados | `choiceTellsFourResultsApart`, `failedReadingAfterLeftoversKeepsTheDecision`, `choiceTellsHowFarItWent` em Drafts |
+| Apagar as sobras usa referências relidas, uma cópia nova não entra na decisão antiga e digitar volta a perguntar | `deletingLeftoversUsesFreshReferences`, `newCopyIsNeverPartOfAnOldDecision`, `typingAfterLeftoversAsksAgain` |
+| Fechar interrompe a primeira leitura e a verificação | `closingInterruptsTheFirstReading`, `closingInterruptsVerification` |
+| Fechar interrompe Recarregar, mas espera a troca local já iniciada | `closingInterruptsReload`, `closingWaitsForTheLocalExchange` |
+| Cópias em disputa sem texto novo fecham sem pergunta, e sair conserva a tentativa | `untouchedCopiesCloseWithoutQuestion`, `disputedExitPreservesAttempt` |
+| Texto fora das cópias pergunta antes de sair, e a escolha já guardada permanece | `textBesideCopiesAsksBeforeLeaving`, `leavingKeepsAStoredChoice`, `disputedSequencesKeepUnseenText` |
+| A conta do que a escolha apaga confere com o que sai do aparelho | `lossCountsWhatIsErased`, `deletingLeftoversUsesFreshReferences`, `answerToTheOpenQuestion` |
+| Repetir a escolha nunca gera conflito com o próprio envio | `repeatedChoiceNeverConflictsWithItsOwnUpload`, `unknownChoiceKeepsItsOrigin` |
+| Um conflito real continua depois de repetir a escolha | `realConflictSurvivesRepeatedChoice` |
+| Uma chave que vai e volta nunca apaga o rascunho | `returningKeyNeverErasesDraft`, `intermittentKeyKeepsUnseenText` |
+| Quando a Máquina volta a ter o texto recuperado, o aviso de recuperado some junto com a cópia | `nothingRecoveredAfterMachineReturns` |
+| Aparelho bloqueado não é falha de disco | `lockedDeviceIsNotADiskFailure`, `inventoryTellsLockFromDiskFailure` em Drafts |
+| Depois de sair, `remainder` diz o que ficou | `leavingSaysWhatStayed` |
+| Uma cópia nunca mostrada, com texto idêntico, não pede escolha | `identicalUnseenCopyNeedsNoChoice` |
+| Envio desfeito não tem o que sobrescrever. Recarregar não é oferecido sobre cópia ilegível deste arquivo, e a de outro caminho não o prende. Toda ação oferecida responde | `undoneSendHasNothingToOverwrite`, `reloadIsNotOfferedOverAnUnreadableCopy`, `unreadableCopyOfAnotherPathDoesNotHoldReload`, `everyOfferedActionAnswers` |
+| Redigitar e desfazer não perde texto | `retypingKeepsUnseenText` |
+| Uma confirmação antiga não apaga cópia que ninguém viu | `oldConfirmationCannotEraseAnUnseenCopy`, `sequencesAboutChoicesKeepUnseenText` |
+| Texto desfeito que não pode ser guardado faz sair perguntar | `undoneTextAsksWhenItCannotBeKept`, `sequencesAboutSendsKeepUnseenText` |
+| Escolha guardada que a chave escondeu fica sem conferir, não concluída | `hiddenChoiceIsStoredUnchecked`, `hiddenChoiceIsNotFinished` em Drafts |
+| Uma conferência lenta não prende a escolha | `slowCheckDoesNotHoldTheChoice` |
+| Sair diz o que acontece com a cópia, inclusive quando as cópias já se foram | `leavingSaysWhatHappensToTheCopy`, `leavingAfterTheCopiesAreGoneSaysSo` |
+| A cópia continuada pelo texto explica o número de cópias apagadas | `continuedCopyExplainsTheNumber` |
+| O editor fechado sai da memória antes de a leitura responder | `closedEditorLeavesMemoryBeforeTheAnswer` |
+| Uma leitura pedida antes de uma edição não a apaga | `readingAskedBeforeAnEditDoesNotEraseIt` |
+| Uma repetição que falha depois de apagar uma cópia mantém a escolha guardada | `failedRepetitionKeepsTheStoredChoice` |
+| A resposta a uma pergunta não cobre texto digitado depois, mesmo atrasada ou repetida | `answerToLeaveDoesNotCoverLaterText`, `confirmationDoesNotCoverLaterText`, `lateAnswersKeepUnseenText`, `sequencesAboutQuestionsKeepUnseenText` |
+| Uma tecla durante a espera da resposta mantém o texto | `keystrokeDuringTheWaitKeepsItsText` |
+| Em disputa, o texto desfeito depois de um envio sem resposta conta como perda | `disputeCountsUndoneTextAfterAnUnknownSend` |
+| Uma resposta antiga da Máquina com o mesmo texto guarda uma cópia | `oldAnswerWithTheSameTextKeepsACopy` |
+| Outra cópia no lugar da escolhida não conta como escolha concluída | `anotherCopyIsNotTheChosenOne` em Drafts |
+| Uma leitura do aparelho que falha conserva o resultado anterior da escolha | `failedReadingKeepsTheEarlierResult` |
+| Sair durante o envio de um texto guardado conserva o texto, mesmo que o envio consuma a cópia | `leavingAStoredSendKeepsTheText` |
+| O verificador acusa resposta que vale mais de uma vez ou além do que a pergunta mostrou, perdas raras e afirmações falsas sobre as cópias | `Witness.swift`, com as mutações de `mutations.py --round5` |
+| A sequência mínima de redigitação não perde texto | `shortestLossByRetyping` |
+| Uma escolha que não perde nada dispensa alerta | `choiceWithoutLossNeedsNoAlert` |
+| Se o envio consome a cópia, o Editor grava o texto de novo | `leavingDuringASendKeepsRetypedText`, `unconfirmedSettlementStoresTheTextAgain`, `mismatchAfterASendKeepsTheText` |
+| Sair não promete uma cópia que o Editor não consegue ver | `leavingNeverPromisesACopyItCannotSee` |
+| Recarregar recusado conserva a leitura feita da Máquina | `refusedReloadRemembersTheMachine` |
+| O texto digitado e desfeito durante uma leitura não é substituído pela resposta | `undoneDuringAReadingIsNotReplaced`, `undoneDuringAnEqualReadingKeepsACopy`, `lateAnswersKeepRetypedText`, `sequencesAboutAnswersKeepUnseenText` |
+| O texto redigitado durante um envio fica guardado, e Salvar e fechar pergunta se não conseguir guardar | `retypedDuringSaveAndCloseKeepsACopy`, `retypedDuringSaveAndCloseAsksWhenItCannotBeKept`, `retypedDuringASaveKeepsACopy`, `wordsTypedWhileTheSaveSettlesKeepACopy`, `lateAnswersKeepRetypedText` |
+| Uma pergunta só vale para o editor e a abertura que a fizeram | `questionBelongsToTheEditorThatAsked`, `questionBelongsToTheOpeningThatAsked`, `choiceBelongsToTheEditorThatAsked` |
+| Salvar volta quando termina o envio de outra abertura. O próprio envio ainda exige a comparação | `saveReturnsWhenTheOtherSendEnds`, `nextWriteNoticesTheOtherSend`, `ownSendStillWaitsForTheComparison` |
+| Salvar e fechar envia, e não só fecha | `Witness.swift`, com as mutações `never-sent` e `never-sent-generated` |
+| Salvar volta a funcionar depois que a chave de índice muda | `saveWorksAgainAfterTheIndexChanges` |
+| Uma sobra que a chave esconde com o alerta aberto não deixa nada a apagar | `hiddenLeftoverLeavesNothingToErase` |
+| Aparelho sem conferir não é aparelho vazio | `uncheckedDeviceIsNotAnEmptyOne` |
+| A resposta `changed` diz o que mudou | `changedAnswerSaysWhatChanged` |
+| Com o aparelho bloqueado quando a resposta se perde, o texto desfeito conta como edição posterior até a conferência terminar | `undoneTextWaitsForALockedCheck`, negativo `E2-undo` |
+| Depois de um Salvar confirmado, o editor segue a Máquina, mesmo que apareça um envio antigo de outro caminho | `savedTextIsNoLongerLocalInput`, negativo `saved` |
+| Uma resposta da Máquina que chega junto com o fim da visita não muda nada | `answerAtTheEndOfTheVisitChangesNothing`, negativo `E7-late` |
+| Textos idênticos sem pendência viram um só exemplar, sem pergunta | `identicalCopies`, negativo `E12-references` |
+| Sair não conta a cópia que o envio vai apagar, inclusive a de um envio anterior ou em disputa | `leavingDoesNotCountTheCopyTheSendWillTake`, `leavingDoesNotCountTheCopyOfAnEarlierSend`, `disputeDoesNotCountTheCopyTheCheckWillTake` |
+| O texto desfeito espera um envio que este editor não chegou a ver | `undoneTextWaitsForASendItCouldNotSee` |
+| O texto desfeito sobrevive ao envio de outra abertura, escondido ou já concluído, e a leituras mais antigas que ele. Texto intocado segue a Máquina, e o próprio envio não conta como novidade | `undoneTextOutlivesAHiddenSendStillOnItsWay`, `newsOfASendOutlivesAnOlderReading`, `newsFromTheDeviceOutlivesAnOlderReading`, `newsDuringALockOutlivesAnOlderReading`, `undoneTextThatCannotBeKeptWaitsForAnotherSend`, `copyOutlivesAFirstReadingOlderThanTheSend`, `untouchedTextFollowsAReadingOlderThanTheNews`, `droppingTheRecoveredTextKeepsTheNews`, `newsBeforeTheFirstWordOutlivesAnOlderReading`, `newsDuringItsOwnSendOutlivesTheAnswer`, `ownSendIsNotNews` |
+| `keepsCopies` não conta a cópia que está sendo enviada nem a que ninguém consegue ver | `keepsCopiesIsNotTheCopyBeingSent`, `keepsCopiesDoesNotCountTheSentOneInADispute`, `laterCopyNobodyCanSeeIsNotPromised` |
+| Escolha adiada conta como mudança | `postponedChoiceIsAChange` |
+| Salvar e fechar com texto redigitado termina, guardando a cópia e fechando ou perguntando | `retypedDuringSaveAndCloseKeepsACopy`, `retypedDuringSaveAndCloseAsksWhenItCannotBeKept` |
+| Salvar e fechar que não enviou diz por quê | `refusedSaveAndCloseSaysWhy` |
+| Depois do envio, pedir para fechar mais uma vez fecha ou pergunta pelo texto novo | `closingOnceMoreAfterSaveAndClose` |
+| O pedido de fechar com um Salvar em curso dura até o segundo envio, acaba se a identidade mudar e envia o que foi digitado no fim | `requestToCloseOutlivesTheFirstOfTwoSends`, `requestToCloseEndsWithTheIdentity`, `wordsTypedAtTheEndGoInAnotherSend` |
+| Cada pergunta de sair tem uma linha só na tabela de Fechar | `everyQuestionToLeaveHasOneRow`, `closingOnceMoreAfterSaveAndClose` e as sequências |
+| A quebra de linha no fim também espera o envio de outra abertura | `finalLineBreakWaitsForAnotherSend` |
+| Sair não promete uma cópia ilegível que o envio pode apagar | `unreadableCopyBeingSentIsNotPromised` |
+| O aviso de um envio concluído sem leitura em curso protege o texto desfeito | `newsWithoutAReadingKeepsUndoneText` |
+| O texto desfeito sobrevive a um envio concluído por outra parte e a uma gravação sem confirmação sobre uma cópia posterior | `undoneTextOutlivesASendSomeoneElseSettled`, `unansweredWriteMayHaveReplacedALaterCopy` |
+| A cópia volta a contar depois do bloqueio, o envio consumido dá a base, a ação que não pôde enviar pergunta de novo, mudanças de identidade e de cópias são ditas e uma leitura sem resposta conserva o texto desfeito | `copyCountsAgainAfterALockedCheck`, `consumedCopyFoundAfterALockGivesItsBase`, `anActionThatCouldNotSendAsksAgain`, `changedIdentityIsAChange`, `changedCopiesComeBeforeTheIdentity`, `undoneDuringAReadingThatBringsNothingKeepsACopy` |
+
+`mutations.py` agrupa parte dos negativos em `--round3`, `--round4`, `--round5` e `--round6`.
+
+### Limite com a cópia ilegível descartada
+
+- Se o envio nunca foi publicado e a cópia ilegível foi descartada após perder a chave, a ausência do registro pode ser interpretada como publicação. A base provisória causa conflito falso contra o original, sem perda do texto. O Editor não distingue essas causas de remoção.
+
+### Provas da conferência após reabertura
+
+O teste de sequências percorre 116 caminhos. São 80 combinações de cinco desfechos (publicação, recusa, verificação, abandono e coincidência de texto), reabertura, edição posterior, queda na releitura e mudança de terceiro. Outros oito caminhos combinam descarte ou recarga, reinício e nova mudança. Quatro verificam o abandono sem digitação enquanto a Máquina muda, com e sem pendência por outro caminho e queda da primeira leitura. Os 24 restantes variam o instante da gravação de 1 s (antes da conclusão, antes da releitura, durante a leitura ou depois da queda), reinício e publicação com ou sem restauração por terceiro ou recusa. Conferem o texto enviado e a versão, o conflito diante de mudança, a base da primeira edição após conciliação limpa e a ausência de cópias após sucesso ou descarte. O reinício em Linux cria outro Editor, outra visita e outro ator de Drafts sobre os mesmos registros em memória. A interrupção real do processo continua para aparelho. `memoryChoiceKeepsConcurrentInput` testa a tecla durante a confirmação da memória, que permanece editável. `storedChoiceRejectsConcurrentInput` e `storedChoiceStaysReadOnlyThroughInventory` cobrem separadamente a recusa de entrada durante a confirmação da cópia guardada.
 
 | Critério | Teste |
 |---|---|
-| ED1 | `conflictSaysWhyNeitherActionWorks`, `conflictNamesTheOtherPath`, `onlyReloadWorksWithoutACopy` |
-| ED2 | `undoingAnswersTheConflict` e a conferência de resposta nas sequências de `LossTests` |
-| ED3 | `choiceTellsFourResultsApart`, `failedReadingAfterLeftoversKeepsTheDecision`, `choiceTellsHowFarItWent` em Drafts |
-| ED4 | `deletingLeftoversUsesFreshReferences`, `newCopyIsNeverPartOfAnOldDecision`, `typingAfterLeftoversAsksAgain` |
-| ED5 | `closingInterruptsTheFirstReading`, `closingInterruptsVerification` |
-| ED6 | `closingInterruptsReload`, `closingWaitsForTheLocalExchange` |
-| ED7 | `untouchedCopiesCloseWithoutQuestion`, `disputedExitPreservesAttempt` |
-| ED8 | `textBesideCopiesAsksBeforeLeaving`, `leavingKeepsAStoredChoice`, `disputedSequencesKeepUnseenText` |
-| ED9, só a conta | `lossCountsWhatIsErased`, `deletingLeftoversUsesFreshReferences`, `answerToTheOpenQuestion` |
-| ED10 | `repeatedChoiceNeverConflictsWithItsOwnUpload`, `unknownChoiceKeepsItsOrigin` |
-| ED11 | `realConflictSurvivesRepeatedChoice` |
-| Parecer do PR, chave que vai e volta | `returningKeyNeverErasesDraft`, `intermittentKeyKeepsUnseenText` |
-| Parecer do PR, aviso de recuperado sem cópia | `nothingRecoveredAfterMachineReturns` |
-| Parecer do PR, aparelho bloqueado | `lockedDeviceIsNotADiskFailure`, `inventoryTellsLockFromDiskFailure` em Drafts |
-| Nota 6, cópia que ficou | `leavingSaysWhatStayed` |
-| Nota 7, textos idênticos | `identicalUnseenCopyNeedsNoChoice` |
-| Parecer do PR, P1 e item 2 | `undoneSendHasNothingToOverwrite`, `reloadIsNotOfferedOverAnUnreadableCopy`, `unreadableCopyOfAnotherPathDoesNotHoldReload`, `everyOfferedActionAnswers` |
-| Parecer do PR, perda 1 | `retypingKeepsUnseenText` |
-| Parecer do PR, perda 2 | `oldConfirmationCannotEraseAnUnseenCopy`, `sequencesAboutChoicesKeepUnseenText` |
-| Parecer do PR, perda 3 | `undoneTextAsksWhenItCannotBeKept`, `sequencesAboutSendsKeepUnseenText` |
-| Parecer do PR, nota 5 | `hiddenChoiceIsStoredUnchecked`, `hiddenChoiceIsNotFinished` em Drafts |
-| Parecer do PR, nota 6 | `slowCheckDoesNotHoldTheChoice` |
-| Parecer do PR, notas 7 e 9 | `leavingSaysWhatHappensToTheCopy`, `leavingAfterTheCopiesAreGoneSaysSo` |
-| Parecer do PR, nota 8 | `continuedCopyExplainsTheNumber` |
-| Parecer do PR, nota 10 | `closedEditorLeavesMemoryBeforeTheAnswer` |
-| Parecer do PR, nota 11 | `readingAskedBeforeAnEditDoesNotEraseIt` |
-| Repetição que falha depois de apagar uma cópia | `failedRepetitionKeepsTheStoredChoice` |
-| Segundo parecer do PR, os dois P1 | `answerToLeaveDoesNotCoverLaterText`, `confirmationDoesNotCoverLaterText`, `lateAnswersKeepUnseenText`, `sequencesAboutQuestionsKeepUnseenText` |
-| Segundo parecer, tecla durante a espera | `keystrokeDuringTheWaitKeepsItsText` |
-| Segundo parecer, nota 1 | `disputeCountsUndoneTextAfterAnUnknownSend` |
-| Segundo parecer, nota 2 | `oldAnswerWithTheSameTextKeepsACopy` |
-| Segundo parecer, nota 3 | `anotherCopyIsNotTheChosenOne` em Drafts |
-| Segundo parecer, nota 4 | `failedReadingKeepsTheEarlierResult` |
-| Segundo parecer, notas 5 e 6 | `leavingAStoredSendKeepsTheText` |
-| Segundo parecer, notas 7 e 8 | `Witness.swift`, com as mutações de `mutations.py --round5` |
-| Segundo parecer, sequência mínima | `shortestLossByRetyping` |
-| ED12 | `choiceWithoutLossNeedsNoAlert` |
-| Verificação independente, cópia consumida por um envio | `leavingDuringASendKeepsRetypedText`, `unconfirmedSettlementStoresTheTextAgain`, `mismatchAfterASendKeepsTheText` |
-| Verificação independente, cópia prometida sem conferir | `leavingNeverPromisesACopyItCannotSee` |
-| Verificação independente, leitura esquecida por Recarregar | `refusedReloadRemembersTheMachine` |
-| Terceiro parecer do PR, nota 1 | `undoneDuringAReadingIsNotReplaced`, `undoneDuringAnEqualReadingKeepsACopy`, `lateAnswersKeepRetypedText`, `sequencesAboutAnswersKeepUnseenText` |
-| Terceiro parecer, nota 2 | `retypedDuringSaveAndCloseKeepsACopy`, `retypedDuringSaveAndCloseAsksWhenItCannotBeKept`, `retypedDuringASaveKeepsACopy`, `wordsTypedWhileTheSaveSettlesKeepACopy`, `lateAnswersKeepRetypedText` |
-| Terceiro parecer, nota 3 | `questionBelongsToTheEditorThatAsked`, `questionBelongsToTheOpeningThatAsked`, `choiceBelongsToTheEditorThatAsked` |
-| Terceiro parecer, nota 4 | `saveReturnsWhenTheOtherSendEnds`, `nextWriteNoticesTheOtherSend`, `ownSendStillWaitsForTheComparison` |
-| Terceiro parecer, nota 5 | `Witness.swift`, com as mutações `never-sent` e `never-sent-generated` |
-| Terceiro parecer, nota 6 | `saveWorksAgainAfterTheIndexChanges` |
-| Terceiro parecer, nota 7 | `hiddenLeftoverLeavesNothingToErase` |
-| Terceiro parecer, notas 8 a 11 | Só regra da tela, neste contrato |
-| Terceiro parecer, nota 12 | `uncheckedDeviceIsNotAnEmptyOne` |
-| Terceiro parecer, textos de mudança | `changedAnswerSaysWhatChanged` |
-| Terceiro parecer, nota 13 | `undoneTextWaitsForALockedCheck` para `E2-undo`, `savedTextIsNoLongerLocalInput` para `saved`, `answerAtTheEndOfTheVisitChangesNothing` para `E7-late` e `identicalCopies` para `E12-references` |
-| Verificação independente da quarta rodada, cópia que o envio leva | `leavingDoesNotCountTheCopyTheSendWillTake`, `leavingDoesNotCountTheCopyOfAnEarlierSend`, `disputeDoesNotCountTheCopyTheCheckWillTake` |
-| Verificação independente da quarta rodada, envio que não apareceu | `undoneTextWaitsForASendItCouldNotSee` |
-| pareceres anteriores. Envio de outra abertura | `undoneTextOutlivesAHiddenSendStillOnItsWay`, `newsOfASendOutlivesAnOlderReading`, `newsFromTheDeviceOutlivesAnOlderReading`, `newsDuringALockOutlivesAnOlderReading`, `undoneTextThatCannotBeKeptWaitsForAnotherSend`, `copyOutlivesAFirstReadingOlderThanTheSend`, `untouchedTextFollowsAReadingOlderThanTheNews`, `droppingTheRecoveredTextKeepsTheNews`, `newsBeforeTheFirstWordOutlivesAnOlderReading`, `newsDuringItsOwnSendOutlivesTheAnswer`, `ownSendIsNotNews` |
-| pareceres anteriores. `keepsCopies` durante o envio | `keepsCopiesIsNotTheCopyBeingSent`, `keepsCopiesDoesNotCountTheSentOneInADispute`, `laterCopyNobodyCanSeeIsNotPromised` |
-| pareceres anteriores. Escolha adiada | `postponedChoiceIsAChange` |
-| pareceres anteriores. Teste que não trava | `retypedDuringSaveAndCloseKeepsACopy`, `retypedDuringSaveAndCloseAsksWhenItCannotBeKept` |
-| pareceres anteriores. Salvar e fechar que não enviou | `refusedSaveAndCloseSaysWhy` |
-| pareceres anteriores. Fechar uma vez depois do envio | `closingOnceMoreAfterSaveAndClose` |
-| Segundo parecer do pareceres anteriores. Pedido de fechar com Salvar em curso | `requestToCloseOutlivesTheFirstOfTwoSends`, `requestToCloseEndsWithTheIdentity`, `wordsTypedAtTheEndGoInAnotherSend` |
-| Segundo parecer do pareceres anteriores. Uma linha para cada pergunta de sair | `everyQuestionToLeaveHasOneRow`, `closingOnceMoreAfterSaveAndClose` e as sequências |
-| Segundo parecer do pareceres anteriores. Quebra de linha no fim | `finalLineBreakWaitsForAnotherSend` |
-| Segundo parecer do pareceres anteriores. Cópia ilegível em envio | `unreadableCopyBeingSentIsNotPromised` |
-| Segundo parecer do pareceres anteriores. Aviso sem leitura em curso | `newsWithoutAReadingKeepsUndoneText` |
-| Proteções antigas que as novas encobririam | `undoneTextOutlivesASendSomeoneElseSettled`, `unansweredWriteMayHaveReplacedALaterCopy` |
-| Verificação independente da quarta rodada, estados | `copyCountsAgainAfterALockedCheck`, `consumedCopyFoundAfterALockGivesItsBase`, `anActionThatCouldNotSendAsksAgain`, `changedIdentityIsAChange`, `changedCopiesComeBeforeTheIdentity`, `undoneDuringAReadingThatBringsNothingKeepsACopy` |
+| Reaberto com tentativa, o envio fica bloqueado, e a verificação exige geração válida | `reopenedRetryGate`, `verificationNeedsGeneration` |
+| Leituras que falham e gravação local que falha mantêm o bloqueio e o texto | `reopenedRetryGate`, `failedFlushWhileVerifying` |
+| Depois de reabrir, a base antiga não é usada, e uma publicação recusada mantém a original | `noOldBaseAfterReopening`, `thirdRestoresEarlierPublication`, `rejectedPublicationKeepsOriginal` |
+| Um terceiro que restaura uma publicação anterior não dispensa o conflito | `thirdRestoresEarlierPublication` |
+| Um conteúdo de terceiro durante a verificação abre conflito | `thirdDuringVerification` |
+| Depois de um Salvar conferido não sobra rascunho fantasma | `noGhostAfterVerifiedSave` |
+| A cópia recriada após reiniciar usa a base publicada e o tamanho exato dos bytes enviados | `noOldBaseAfterReopening`, `recreatedBaseAcrossRestart`, `recreatedBaseUsesExactSentBytes` |
+| O abandono sobrevive à leitura que falha e não recaptura o hash pendente | `abandonSurvivesFailedRead`, `abandonDoesNotRecapturePendingHash` |
+| A gravação antes da resposta herda a base nova | `autosaveBeforeResponse` |
+| A confirmação de cópia guardada recusa digitação até terminar, inclusive na leitura do inventário | `storedChoiceRejectsConcurrentInput`, `storedChoiceStaysReadOnlyThroughInventory` |
+| A escolha de cópia guardada que falha libera a digitação | `storedChoiceFailureUnlocksInput` |
+| A escolha do texto em edição conserva a digitação feita durante ela | `memoryChoiceKeepsConcurrentInput` |
+| Após abandono, texto igual ao enviado adota a versão lida, com ou sem reabertura e queda | `abandonedTextMatchesSent` |
+| Sem abandono, um terceiro com o mesmo texto da edição atual vira a base | `thirdMatchesCurrentText` |
+| Depois de reiniciar, a próxima edição parte da versão conciliada | `reopenAfterCleanReconciliation` |
+| Um conteúdo diferente continua em conflito | `differentTextStillConflicts` |
+| Descartar o recuperado ou recarregar encerra a verificação | `discardEndsVerification`, `reloadEndsVerification` |
+| A gravação entre a conclusão e a releitura mantém a base publicada | `journalKeepsSettledBase`, `autosaveBeforeVerificationRead`, `autosaveBeforeResponse` |
+| Abandonar sem entrada local não cria rascunho | `cleanAbandonHasNoDraft` |
+| Salvar confirmado encerra a verificação anterior | `successClearsPriorVerification` |
+| O abandono espera o inventário e descarta o hash retido | `abandonmentWaitsForInventory`, `abandonmentDropsRetainedHash` |
+| CRLF e ausência de quebra final valem após abandono ou coincidência com terceiro | `reconciledFormat` compara os bytes enviados após trocar a segunda linha |
+| A divergência mantém texto, formato e conflito | `divergentFormatStaysLocal` |
+| Todos os caminhos da sequência de publicação | `shortPublicationSequences` |
+| A tecla durante a confirmação da memória permanece | `memoryChoiceKeepsConcurrentInput` |
+| Sem geração válida, a verificação não termina | `verificationNeedsGeneration` |
+| Um Salvar comum depois de um Salvar e fechar que falhou salva e não fecha | `plainSaveAfterFailedClose` |
+| Divergência de identidade numa resposta de sucesso não vira Salvo | `mismatchOnSuccessfulResponse` |
+| Gravação local que falha durante a verificação impede encerrar e não perde o texto | `failedFlushWhileVerifying` |
 
-`mutations.py --round3`, `--round4`, `--round5` e `--round6` executam os negativos desta rodada e das três correções do PR.
+O caminho público impede Salvar enquanto houver verificação. Para provar a defesa de `saved` separadamente, `successClearsPriorVerification` injeta uma referência antiga no ator de teste depois da admissão, com a resposta de Salvar suspensa. `abandonmentWaitsForInventory` e `abandonmentDropsRetainedHash` exercitam a interface pública. Cada retirada precisa produzir falha de expectativa.
 
-### Limite observado em revisão anterior
-
-- Se o envio nunca foi publicado e a cópia ilegível foi descartada após perder a chave, a ausência do registro pode ser interpretada como publicação. A base provisória causa conflito falso contra o original, sem perda do texto. Distinguir essas causas de remoção fica fora desta rodada.
-
-### Provas da releitura após reabertura
-
-O teste de sequências percorre 116 caminhos. São 80 combinações de cinco desfechos (publicação, recusa, verificação, abandono e coincidência de texto), reabertura, edição posterior, queda na releitura e mudança de terceiro. Outros oito caminhos combinam descarte ou recarga, reinício e nova mudança. Quatro verificam o abandono sem digitação enquanto a Máquina muda, com e sem pendência por outro caminho e queda da primeira leitura. Os 24 restantes variam o instante da gravação de 1 s (antes da conclusão, antes da releitura, durante a leitura ou depois da queda), reinício e publicação com ou sem restauração por terceiro ou recusa. Conferem o texto enviado e a versão, o conflito diante de mudança, a base da primeira edição após conciliação limpa e a ausência de cópias após sucesso ou descarte. O reinício em Linux cria outro Editor, outra visita e outro ator de Drafts sobre os mesmos registros em memória. A interrupção real do processo continua para aparelho. M1 testa a tecla durante a confirmação da memória, que permanece editável. R10 cobre separadamente a recusa de entrada durante a confirmação da cópia guardada.
+### Provas da verificação de publicação em Linux
 
 | Critério | Teste |
 |---|---|
-| R1 | `reopenedRetryGate`, `verificationNeedsGeneration` |
-| R2 | `reopenedRetryGate`, `failedFlushWhileVerifying` |
-| R3 | `noOldBaseAfterReopening`, `thirdRestoresEarlierPublication`, `rejectedPublicationKeepsOriginal` |
-| R4 (1a) | `thirdRestoresEarlierPublication` |
-| R5 | `thirdDuringVerification` |
-| R6 (1b) | `noGhostAfterVerifiedSave` |
-| R7 (1c) | `noOldBaseAfterReopening`, `recreatedBaseAcrossRestart`, `recreatedBaseUsesExactSentBytes` |
-| R8 | `abandonSurvivesFailedRead`, `abandonDoesNotRecapturePendingHash` |
-| R9 | `autosaveBeforeResponse` |
-| R10 (nota 2) | `storedChoiceRejectsConcurrentInput`, `storedChoiceStaysReadOnlyThroughInventory` |
-| R11 | `storedChoiceFailureUnlocksInput` |
-| R12 | `memoryChoiceKeepsConcurrentInput` |
-| R13, abandono com e sem reabertura e queda | `abandonedTextMatchesSent` |
-| R13, terceiro com o mesmo texto sem abandono | `thirdMatchesCurrentText` |
-| R13, próxima edição após reinício | `reopenAfterCleanReconciliation` |
-| R13, mudança divergente | `differentTextStillConflicts` |
-| R14, descarte e recarga | `discardEndsVerification`, `reloadEndsVerification` |
-| R15, gravação entre conclusão e releitura | `journalKeepsSettledBase`, `autosaveBeforeVerificationRead`, `autosaveBeforeResponse` |
-| R16, abandono sem entrada local | `cleanAbandonHasNoDraft` |
-| R17, encerrar após salvar | `successClearsPriorVerification` |
-| R17, aguardar inventário e abandonar referência retida | `abandonmentWaitsForInventory`, `abandonmentDropsRetainedHash` |
-| R18, CRLF e ausência de quebra final após abandono ou coincidência com terceiro | `reconciledFormat` compara os bytes enviados após trocar a segunda linha |
-| R18, divergência mantém texto, formato e conflito | `divergentFormatStaysLocal` |
-| Sequências | `shortPublicationSequences` |
-| M1 | `memoryChoiceKeepsConcurrentInput` |
-| M2 | `verificationNeedsGeneration` |
-| M3 | `plainSaveAfterFailedClose` |
-| M4 | `mismatchOnSuccessfulResponse` |
-| M5 | `failedFlushWhileVerifying` |
+| A publicação verificada deixa o texto limpo, sem cópia, e o Salvar seguinte usa a base nova | `verifiedPublication` |
+| A verificação com edição posterior, leitura que falha, recusa com os bytes enviados, quedas repetidas e texto igual ao anterior da Máquina chega à base certa | `verifiedWithNewerEdit`, `verificationSurvivesReadFailure`, `sentBytesOnMachineSettleRefusal`, `repeatedDropsKeepAttempt`, `laterEditMatchesPreviousMachine` |
+| A gravação antes da resposta já leva a base nova | `autosaveBeforeResponse` |
+| A gravação antes da leitura de verificação leva o hash certo, e os metadados novos avançam a revisão | `autosaveBeforeVerificationRead` |
+| Um terceiro conteúdo abre conflito por tamanho ou hash, nunca só pelos segundos | `verifiedAgainstThirdContent`, `newerInputAgainstThirdContent`, `sizeOrHashConflict` |
+| Envio que não saiu mantém a base | `notSentKeepsBase` |
+| O diário grava durante a leitura remota | `journalDuringRead` |
+| Ao voltar a leitura vale o texto mais novo, e a própria cópia não vira disputa | `latestOnReadReturn`, `retryOwnCopy` |
+| Depois de descartar o ilegível ou recuperar a chave, o texto em memória é guardado sem conflito falso | `recoveryAfterDiscard`, `lossAndRecovery` |
+| Falha de gravação durante a conferência conserva o texto e é informada | `refreshWriteFailure` |
+| Cópia nova depois de resultado incerto exige escolha revalidada | `unknownThenTwoCopies`, `deferAndRevalidate` |
+| A escolha entre cópias: restaurar, continuar, publicação pendente, duas publicações, textos idênticos e falha que conserva a memória | `restoreWhileEditing`, `restoreStoredChoice`, `continueActualCopy`, `chooseWithPublication`, `twoPublicationsBlockChoice`, `identicalCopies`, `deferAndRevalidate`, `failedChoicePreservesMemory`, `unknownThenTwoCopies` |
 
-O caminho público impede Salvar enquanto houver verificação. Para provar a defesa de `saved` separadamente, `successClearsPriorVerification` injeta uma referência antiga no ator de teste depois da admissão, com a resposta de Salvar suspensa. Os outros dois testes de R17 exercitam a interface pública. Cada retirada precisa produzir falha de expectativa.
+A tecla durante a leitura local de `retryRead` tem teste próprio em `typingDuringRetryRead`. A leitura local fica retida enquanto uma tecla chega após a nova leitura da Máquina.
 
-### Provas da correção em Linux
-
-| Critério | Teste |
-|---|---|
-| E1 | `verifiedPublication` |
-| E2 | `verifiedWithNewerEdit`, `verificationSurvivesReadFailure`, `sentBytesOnMachineSettleRefusal`, `repeatedDropsKeepAttempt`, `laterEditMatchesPreviousMachine` |
-| E3 | `autosaveBeforeResponse` |
-| E4 | `autosaveBeforeVerificationRead` |
-| E5 | `verifiedAgainstThirdContent`, `newerInputAgainstThirdContent`, `sizeOrHashConflict` |
-| E6 | `notSentKeepsBase` |
-| E7 | `journalDuringRead` |
-| E8 e nota 8 | `latestOnReadReturn`, `retryOwnCopy` |
-| E9 | `recoveryAfterDiscard`, `lossAndRecovery` |
-| E10 | `refreshWriteFailure` |
-| E11 | `unknownThenTwoCopies`, `deferAndRevalidate` |
-| E12 | `restoreWhileEditing`, `restoreStoredChoice`, `continueActualCopy`, `chooseWithPublication`, `twoPublicationsBlockChoice`, `identicalCopies`, `deferAndRevalidate`, `failedChoicePreservesMemory`, `unknownThenTwoCopies` |
-
-A nota 6 tem teste próprio em `typingDuringRetryRead`. A leitura local fica retida enquanto uma tecla chega após a nova leitura da Máquina.
-
-### Notas do parecer de revisão anterior fora da correção
+### Pontos em aberto
 
 Perguntas em aberto para Salvar, sem decisão neste contrato.
 
-- 4. Quem coordena a reserva de N se o diário já gravou N+1 antes de `beginSave(N)`?
-- 14. Quem conclui a tentativa sem marca de publicação como não enviada na reabertura e em que momento libera Salvar?
+- Quem coordena a reserva de N se o diário já gravou N+1 antes de `beginSave(N)`?
+- Quem conclui a tentativa sem marca de publicação como não enviada na reabertura e em que momento libera Salvar?
 
 Outros pontos para acompanhamento.
 
-- 5. Fechar por `requestClose` enquanto se repete uma leitura. Resolvido na [terceira rodada](#terceira-rodada-do-editor).
-- 7. Intenção de Salvar e fechar após falha local posterior à publicação. Resolvido em [Salvar e fechar](#salvar-e-fechar): o pedido acaba e o editor fica aberto.
-- 9. Geração consumida quando a divergência de identidade coincide com o sucesso remoto.
-- 10. Pergunta de saída ainda aberta quando termina o envio.
-- 11. Notificação de alterações assíncronas. A composição ainda precisa consultar o estado.
-- 12. O parecer apontou lacunas nos testes de exclusão durante a conclusão, divergência após sucesso, limpeza da intenção de fechar e conflito após desbloqueio. A fila local agora ordena a conclusão. E9 exige que o desbloqueio isolado não cause conflito.
-- 13. Arquivo ausente agora permite consulta da cópia local. Outros erros iniciais exigem nova leitura.
-- 15. Integração da saída que preserva o texto com os rótulos da futura tela em caso de pendência ou divergência.
-- 16. Distinção entre espera pela reserva e envio em curso.
-- 17. Apresentação de cópias que reaparecem sem rede. A releitura local agora precede a consulta remota. A apresentação automática fica para a integração.
+- Geração consumida quando a divergência de identidade coincide com o sucesso remoto.
+- Pergunta de saída ainda aberta quando termina o envio.
+- Notificação de alterações assíncronas. A composição ainda precisa consultar o estado.
+- A fila local ordena a conclusão. O desbloqueio isolado do aparelho não pode causar conflito.
+- Arquivo ausente permite consultar a cópia local. Outros erros iniciais exigem nova leitura.
+- Integração da saída que preserva o texto com os rótulos da futura tela em caso de pendência ou divergência.
+- Distinção entre espera pela reserva e envio em curso.
+- Apresentação de cópias que reaparecem sem rede. A releitura local precede a consulta remota. A apresentação automática fica para a integração.
 
 ## Limites e diferenças
 
-- O Kotlin absorve falhas locais. R12 exige aviso e proíbe tratar falha de leitura como ausência. Digitar o texto da Máquina limpa o estado, mas não atualiza silenciosamente a versão original do rascunho. A confirmação de descarte usa a última leitura. A edição exige leitura remota. Arquivo ausente admite consulta da cópia local.
+- O Kotlin absorve falhas locais. Aqui a falha local gera aviso, e uma falha de leitura nunca é tratada como ausência. Digitar o texto da Máquina limpa o estado, mas não atualiza silenciosamente a versão original do rascunho. A confirmação de descarte usa a última leitura. A edição exige leitura remota. Arquivo ausente admite consulta da cópia local.
 - A composição obtém `DraftScope(attempt)` da mesma inscrição em Machines e o `DraftStore` de `DeviceStorage.drafts()`. Nenhuma tela liga os dois ainda. Só os testes usam acesso interno para preparar dados sintéticos e simular o resultado da publicação. Não se cria identidade alternativa no produto.
 - Não se exercitou rede, SFTP, armazenamento físico, comandos de publicação, escolha de sobrescrita, autenticação ou tela. As provas sobre não envio, remoção seletiva e sobrevivência à rotação das chaves em disco estão em [Drafts](../Drafts). Os testes daqui observam a repercussão no Editor. T20, T22, T23, T25, T35, T36 e T39 ainda exigem as integrações descritas no mapa.
 
@@ -658,7 +660,7 @@ Referências em `core/src/test/kotlin/tech/intrador/tailterm/files`. Cada nome a
 | `theStoreIsNeverUsedOnTheThreadTheEditorTypesOn` | `slowAndFailedDisk` |
 | `aRecoveredDraftTypedBackToTheMachinesTextIsNoLongerADraft` | `equalAndUndo` |
 | `typingNeverSettlesAConflictWithTheMachine` | `conflictKeepsOriginalBase` |
-| `aStoreThatFailsNeverKeepsTheFileFromOpeningOrBeingSaved` | slowAndFailedDisk e lossAndRecovery. R12 exige avisar e impedir publicação insegura. |
+| `aStoreThatFailsNeverKeepsTheFileFromOpeningOrBeingSaved` | slowAndFailedDisk e lossAndRecovery. A falha é avisada e a publicação insegura é impedida. |
 | `removingAMachineForgetsItsDraftsAndNoOthers` | Drafts e Remover. selectiveRemoval cobre a parte local. |
 | `aStoredDraftReadsBackAsItWasAndAnythingElseIsRefused` | Drafts. roundTripAndIsolation e bindingAndTamper cobrem o codec. |
 

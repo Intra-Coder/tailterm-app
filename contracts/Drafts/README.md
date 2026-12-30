@@ -176,7 +176,7 @@ Usar `mutations.py --choice` para executar só os negativos da escolha. Cada exe
 
 `publishedVectors` usa [NIST, AES-GCM de 256 bits, exemplo 5](https://csrc.nist.gov/CSRC/media/Projects/Cryptographic-Standards-and-Guidelines/documents/examples/AES_GCM.pdf#page=27) e [RFC 4231, caso 1](https://www.rfc-editor.org/rfc/rfc4231.html#section-4.2). No Linux, o adaptador usa libcrypto.so.3. No sistema Apple usa [CryptoKit](https://developer.apple.com/documentation/cryptokit/aes/gcm), ainda sem execução neste ambiente.
 
-Os controles da integração com o Editor usam `python3 contracts/Drafts/mutations.py --editor` após `swift test --package-path ios/Packages/Drafts -j 2`. Executar sob o mesmo teto de recursos do [Editor](../Editor/README.md#reprodução-no-linux). Esses controles recompilam Drafts em duas pastas descartáveis e ligam os objetos de teste do SwiftPM. O [mapa da segunda rodada](../Editor/README.md#segunda-rodada-do-editor) identifica o teste de cada nota.
+Os controles da integração com o Editor usam `python3 contracts/Drafts/mutations.py --editor` após `swift test --package-path ios/Packages/Drafts -j 2`. Executar sob o mesmo teto de recursos do [Editor](../Editor/README.md#reprodução-no-linux). Esses controles recompilam Drafts em duas pastas descartáveis e ligam os objetos de teste do SwiftPM. A [tabela de conciliação, saída e cópias](../Editor/README.md#conciliação-saída-e-cópias) liga cada regra ao teste.
 
 ## Separação confirmada dos rascunhos · Proteção 3
 
