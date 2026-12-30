@@ -27,7 +27,7 @@ the differential run. Design criteria are the numbered ones of the iOS design pl
 | P-071 | One typed wheel notch in X10, UTF-8, SGR or RXVT | C1 | `boundedWheelReports` | Pointer coordinates on a real grid |
 | P-055 | Output is held back near 1 MiB while input still goes out. The last grid wins | — | `saturationAndFinalStderr`, `gridChangesDuringBackpressure`, `theWriterIsToldOfEveryInput` | Access: the real PTY, 80×24, truecolor, keepalive |
 | P-058, P-059 | Final output comes before one typed end, which repeats for a late reader. `close` is idempotent and `hostKeyMismatch` stays distinct | S1, S4 | `saturationAndFinalStderr`, `aConnectionThatCannotSendKeepsWhatItDelivered`, `typedEndAndWaitingReader`, `anAbandonedReaderDoesNotEndTheSession`, `theNextReaderLosesNothing`, `aWokenReaderLeavesTheOutputItNoLongerOwns`, `manyReadersGetEverythingOnce`, `aFullQueueResumesWithTheNextReader`, `movingTheSessionKeepsItsReader` | Mac: the reason in pt-BR on screen |
-| R08 | A stale Lease is refused on entry and again immediately before sending | E1 | `staleAuthority`, `recheckAtSendAndOneWriter` | Mac and device: T14 with two windows, suspension and a real drop |
+| R08 | A stale Lease is refused on entry and again immediately before sending. The next window gets its Lease only after the write that the transport already has is over | E1 | `staleAuthority`, `recheckAtSendAndOneWriter`, `aKeyThatWaitedForRoomIsCheckedAgain`, `theNextWindowWaitsForTheWriteOnItsWay` | Mac and device: T14 with two windows, suspension and a real drop |
 
 Kotlin counterparts are the `clipboard…`, `…Cancel…`, `oversized…`, `…Paste…` and `…HeldBack…` tests of
 [SshSessionConnectorTest](../../core/src/test/kotlin/tech/intrador/tailterm/session/SshSessionConnectorTest.kt).
@@ -37,7 +37,10 @@ Kotlin counterparts are the `clipboard…`, `…Cancel…`, `oversized…`, `…
 TerminalInput scopes key and paste admission to an `InputPeriod` using
 `InputPeriod.$current.withValue`. A suspension expires the period without revoking the
 Session owner's Lease. Shell discards expired input at admission, while draining queued
-writes and after waiting for PTY capacity. A period cannot grant ownership. Resizes remain
+writes and after waiting for PTY capacity. `isLeaving` says that the
+connection has a write of that period and has not finished it: if the Session ends then, it did not leave. A turn of the wheel also carries `InputPeriod.$program`,
+the period of the program that took it: it expires with either, also while it waits for
+room (`theWheelThatWaitedForRoomIsCheckedAgain`), and is never told as lost. A period cannot grant ownership. Resizes remain
 coalesced independently. Session adapters must forward calls in the same task so the
 task-local period reaches Shell. Refusing an old paste question still uses its original Lease.
 
@@ -49,6 +52,9 @@ cover suspension before admission, inside Session calls and during backpressure 
 
 Everything below is internal to the module. The public interface is `Session` and its value types.
 
+[SessionOwner](../../ios/Packages/Shell/Sources/Shell/SessionOwner.swift) does all of this over a `PTY`, which the
+app implements with the channel of Access. The steps, for whoever changes it:
+
 - One reader per attempt calls `offer` with chunks of up to 4096 bytes, in arrival order for both
   channels. On `false` it stops reading both, waits for `readable`, and retries the same chunk.
 - It calls `end(reason)` once, after stdout and stderr are drained. A changed host key is `.hostKeyMismatch`.
@@ -58,7 +64,14 @@ Everything below is internal to the module. The public interface is `Session` an
   reason are refused. So return `false` only when the connection is gone. When the Machine only closed its
   input, or ended, wait until the reader of Access has drained both channels and called `end(reason)`.
 - A new attempt is a new `TerminalSession` with the same `SessionID`, so an old Lease or paste never fits it.
-- `SessionOwner` belongs to the integration: it maps `SessionID` to the attempt and calls `move` and `detach`.
+- `SessionOwner` keeps one attempt running for the app, whatever its windows do, and only it calls `move` and
+  `detach`. It has one write in flight. A write that fails never becomes the reason of the end: the terminal is
+  ending, and the reader still has the last output and the reason (`aKeyLeftBehindKeepsTheReason`).
+- Access takes the bytes first and waits for room afterwards, so that one write cannot be refused any more, and
+  half a paste would be worse than a whole one. `move` revokes the old Lease at once and grants the new one when
+  that write is over. Until then no window writes, and after it nothing of the old one leaves.
+- `InputError.stale` means that the window lost the Session. `.spent` means only that this question or paste was
+  already used, and the window keeps it.
 - The emulator needs the options and the delegate of [The clipboard barrier](#the-clipboard-barrier).
 
 ## Reading a Session
@@ -73,6 +86,16 @@ Everything below is internal to the module. The public interface is `Session` an
   may still be applying its last event.
 - `.copy` is the only legitimate write to the clipboard. The emulator's delegate denies its own reads and writes,
   with no answer, banner or alert. Whoever takes over a Session does not apply a late copy by itself.
+
+## Conditions for the integration
+
+| Condition | Where it is met | Proof |
+| --- | --- | --- |
+| Whoever replaces the reader cancels it, waits until it ends, having applied the output that it had already taken, and only then reads. Otherwise `TerminalInput.read` finds the old one still there and returns `nil`, and the Session is left with no reader | `LiveSession.read` in the app | `aSecondReadingNeverOvertakes` in TerminalInput, `replacementsKeepTheOrderAndTheInput` here with the global order and no sorting, `testReplacingTheReaderKeepsTheOrder` on the Mac |
+| The view denies the emulator any direct access to the clipboard | The app draws by itself. The emulator is the core `Terminal`, with a delegate that answers nothing | T15 `testOnlyTheApprovedCopyReachesTheClipboard` and T16 `testTheMachineNeverReadsTheClipboard`, on the Mac with the real `UIPasteboard`. `testTheEmulatorItselfHasNoWayToTheClipboard` feeds the emulator without the filter |
+| R09, T17: every `.copy` carries an opaque origin that Shell fixes when the filter produces it: Session, Lease, growing number, period of use and the clipboard's change count. It is written at once only if the Lease is the current one, the Session has been visible and active without interruption since, and nobody copied anything else. As in Android, there is no limit of time and no key has to come first. A copy of the Machine is not somebody else's, so two in a row are both written. Any other waits for a tap: the latest only, in memory, until the Session closes | [CopyRequests](../../ios/Packages/Shell/Sources/Shell/CopyRequests.swift), `CopyWatch` | `CopyTests` through the real filter, `testACopyInSightIsWrittenAtOnce`, `testALateCopyWaitsForATap` and `testWhatTheOwnerCopiedMeanwhileStays` on the Mac |
+| A drop ends the Session with its reason, even if the input that waited has expired or lost its window, and without another key | `TerminalSession.transmitNext`. In the app the reason comes from the reader of the PTY | `aDropWithExpiredInputEndsAtOnce`, `theReasonDoesNotWaitForAnotherKey` |
+| Keys keep working after a new reader (E3), and `move` and `detach` during a reading neither end it nor drop output (E7) | `TerminalSession` | `replacementsKeepTheOrderAndTheInput`, `windowsComeAndGoDuringTheReading` |
 
 ## The clipboard barrier
 

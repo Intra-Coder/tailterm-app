@@ -38,6 +38,9 @@ public final class SSHAccess: Access {
                 await link.close()
                 return .failure(error)
             }
+            #if DEBUG
+            await Submission.beforeHandOver?()
+            #endif
             return .success(link)
         }
     }
@@ -46,34 +49,47 @@ public final class SSHAccess: Access {
         try await query(seed, retry: retry, ui: ui).snapshot
     }
 
-    /// For `MachineList`. The text goes back only after its identities were saved. `ui` names the
-    /// window that asked for the list and whether the owner chose to try again after a refusal.
-    public func listQuery(
-        ui: @escaping @Sendable () async -> (window: any AccessUI, retry: Bool)?
-    ) -> MachineList.Query {
-        { [self] seed in
-            guard let (window, retry) = await ui() else { return nil }
+    public func listQuery() -> MachineList.Query {
+        { [self] request in
+            guard let ui = request.window as? any AccessUI, ui.scene == request.context.scene else {
+                throw SearchFailure.interrupted
+            }
             do throws(AccessError) {
-                return try await query(seed, retry: retry, ui: window).json
+                return try await query(request.seed, retry: request.retry, ui: ui, request: request).json
             } catch {
                 switch error {
-                case .vpnOff: throw SeedQueryFailure.vpnOff
                 case .hostKeyMismatch(let key?): throw TrustError.mismatch(key)
+                case .hostKeyMismatch(nil): throw SearchFailure.unreadableKey
+                case .approvalDenied: throw SearchFailure.approvalDenied
+                case .approvalExpired: throw SearchFailure.approvalExpired
+                case .policyDenied: throw SearchFailure.policyDenied
+                case .loginRefused: throw SearchFailure.loginRefused
+                case .unknownLoginUser: throw SearchFailure.unknownLoginUser
+                case .declined: throw TrustError.declined
+                case .unanswered: throw SearchFailure.unanswered
                 case .trust(let cause): throw cause
-                // The owner's answer, or silence, is not a reason to ask about the next Seed.
-                case .declined, .unanswered: throw TrustError.declined
-                case .cancelled: throw CancellationError()
-                default: return nil
+                case .vpnOff: throw SearchFailure.vpnOff
+                case .outsideTailnet: throw SearchFailure.outsideTailnet
+                case .trustWithdrawn: throw TrustError.stale
+                default:
+                    switch request.waiting {
+                    case .asking: throw SearchFailure.interrupted
+                    case .approval: throw error == .cancelled ? SearchFailure.cancelled : .approvalDropped
+                    default: break
+                    }
+                    if request.confirmed { throw SearchFailure.confirmedWithoutList }
+                    if error == .cancelled { throw CancellationError() }
+                    throw request.resolution ?? .noAnswer
                 }
             }
         }
     }
 
-    private func query(_ seed: Seed, retry: Bool, ui: any AccessUI)
+    private func query(_ seed: Seed, retry: Bool, ui: any AccessUI, request: SeedRequest? = nil)
         async throws(AccessError) -> (snapshot: TrustSnapshot, json: String) {
         guard let machine = MachineID(seed.name) else { throw .unreachable }
         let target = Target(machine: machine, loginUser: seed.loginUser, mark: nil)
-        return try await run(target, .seed, .seed(retry: retry), ui) { [trust] link, attempt in
+        return try await run(target, .seed, .seed(retry: retry), ui, request: request) { [trust] link, attempt in
             let result = await Self.answer(of: link, attempt, trust)
             if case .failure(let error) = result { attempt.fail(error) }
             await link.close()
@@ -104,6 +120,7 @@ public final class SSHAccess: Access {
     /// The one path of every login. `use` runs inside the attempt, so whatever stops the attempt stops it.
     private func run<Value: Sendable>(
         _ target: Target, _ purpose: LoginPurpose, _ rule: LoginAttempt.Trust, _ ui: any AccessUI,
+        request: SeedRequest? = nil,
         use: @escaping @Sendable (AuthenticatedLink, LoginAttempt) async -> Result<Value, AccessError>
     ) async throws(AccessError) -> Value {
         let record = purpose.ending ?? EndRecord()
@@ -131,7 +148,9 @@ public final class SSHAccess: Access {
         var purpose = purpose
         purpose.ending = record
         let attempt = LoginAttempt(opening, rule: rule, ui: ui, trust: trust, questions: questions, clock: clock,
-                                   record: record, approvalWait: purpose.approvalWait)
+                                   record: record, approvalWait: purpose.approvalWait, request: request)
+        purpose.search = request
+        purpose.loggedIn = { [weak attempt] in attempt?.loggedIn() }
         attempt.watch(news, observation)
         let task = Task { [purpose] () -> Result<Value, AccessError> in
             do throws(AccessError) {
@@ -161,7 +180,7 @@ public final class SSHAccess: Access {
         // same short name is another Machine.
         var name = target.machine
         if case .present(let snapshot) = await trust.state(), let full = snapshot.links[name] { name = full }
-        let answers = try await addresses(of: name)
+        let answers = try await addresses(of: name, request: attempt.request)
         guard !answers.isEmpty else { throw .unreachable }
         guard let peer = TailnetPeer(answers, machine: opening.machine, epoch: opening.epoch) else { throw .outsideTailnet }
         // A Seed has one limit for everything. Elsewhere the wait for the key has its own.
@@ -173,15 +192,25 @@ public final class SSHAccess: Access {
     }
 
     /// Asked once. An address is parsed, never looked up.
-    private func addresses(of machine: MachineID) async throws(AccessError) -> [IPAddress] {
+    private func addresses(of machine: MachineID, request: SeedRequest?) async throws(AccessError) -> [IPAddress] {
         if let literal = IPAddress(literal: machine.name) { return [literal] }
-        let found = await abandonable { [resolver] in (try? await resolver.addresses(for: machine.name)) ?? [] }
+        let found = await abandonable { [resolver] () -> [IPAddress] in
+            do {
+                let addresses = try await resolver.addresses(for: machine.name)
+                if addresses.isEmpty { request?.resolution = .unresolved }
+                return addresses
+            } catch {
+                request?.resolution = .resolutionFailed
+                return []
+            }
+        }
         guard let found else { throw .cancelled }
         return found
     }
 
     /// Without a proven absence of the route, the VPN is never blamed.
     private func routed(_ error: AccessError, _ target: Target, _ attempt: LoginAttempt) -> AccessError {
+        if attempt.request?.resolution != nil { return error }
         guard error == .outsideTailnet || error == .unreachable && !attempt.presented else { return error }
         let known = target.reported + [IPAddress(literal: target.machine.name)].compactMap(\.self)
         return tailnetRoute(to: known, networks: networks()) == .absent ? .vpnOff : error
