@@ -237,7 +237,7 @@ private func noDrafts(_: MachineID, _: MachineEpoch?) {}
     }
 
     private func isMarkedRemoved(_ site: Site) throws -> Bool {
-        try JSONDecoder().decode(Ledger.self, from: #require(site.ledger.load())).removed.contains(desk.name)
+        try JSONDecoder().decode(Ledger.self, from: #require(try site.ledger.load())).removed.contains(desk.name)
     }
 
     private func open(_ list: MachineList) async throws {
@@ -279,7 +279,7 @@ private func noDrafts(_: MachineID, _: MachineEpoch?) {}
         let (_, list, reply) = try await found(site)
         try await removedLeavingTheRecent(site, list, reply)
         try await list.addManual(desk.name)
-        let ledger = try #require(site.ledger.load())
+        let ledger = try #require(try site.ledger.load())
         if damaged { try site.ledger.save(Data("invalid".utf8)) }
         else { site.ledger.failReads.withLock { $0 = true } }
         let blind = site.list(site.stores(), reply: reply)

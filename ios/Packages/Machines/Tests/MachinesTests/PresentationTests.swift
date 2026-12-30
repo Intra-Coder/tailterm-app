@@ -84,7 +84,7 @@ struct PresentationTests {
         }
         await list.opened(id("c"))
         await list.opened(Machine(manual: id("gone")))
-        #expect(try stores.recent.load() ?.map(\.id) == [id("c"), id("e"), id("d"), id("b")])
+        #expect(try stores.recent.load()?.map(\.id) == [id("c"), id("e"), id("d"), id("b")])
         var options = try await list.editOptions(for: id("c"))
         options.loginUser = "root"
         try await list.save(options)
