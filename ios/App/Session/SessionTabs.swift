@@ -1,3 +1,4 @@
+import Access
 import Machines
 import Observation
 import Shell
@@ -12,11 +13,13 @@ struct SessionTabSource {
         let tab: UInt64
         let machine: Machine
         let grid: Shell.Grid
+        let presentation: ConnectionWindow
+        let live: LiveSession?
         var command: [UInt8] { machine.autoTmux ? SessionCommand.tmux : [] }
     }
 
     var recordRecent: @MainActor (Machine) async -> Void
-    var currentMachine: @MainActor (ConnectionIdentity) async -> Machine?
+    var currentMachine: @MainActor (ConnectionIdentity) async -> Reopening
     var open: @MainActor (Request, @escaping @MainActor (URL) -> Void) async throws -> any LoginTerminal
 }
 
@@ -45,6 +48,7 @@ final class SessionTab: Identifiable {
     let id: UInt64
     let name: String
     let machineKey: String
+    let presentation = ConnectionWindow()
     fileprivate(set) var identity: ConnectionIdentity
     fileprivate(set) var machine: Machine
     fileprivate(set) var live: LiveSession?
@@ -69,8 +73,8 @@ final class SessionTab: Identifiable {
 
 @MainActor @Observable
 final class SessionTabWindow {
-    fileprivate var workspace = Workspace()
-    let terminal = ConnectionWindow()
+    var workspace = Workspace()
+    let inputScene = SceneID()
     @ObservationIgnored weak var scene: UIWindowScene?
     fileprivate(set) var focusMachine: String?
     fileprivate(set) var focusFiles = false
@@ -101,11 +105,15 @@ final class SessionTabWindow {
 /// when Files or Remote screen covers it. Only a visible terminal gets a lease.
 @MainActor @Observable
 final class SessionTabs {
+    static let product = SessionTabs(source: .services { await MachineServices.process.value })
     private(set) var tabs: [SessionTab] = []
     private var windows: [String: SessionTabWindow] = [:]
     private var nextID: UInt64 = 0
     private var clock: UInt64 = 0
     private let source: SessionTabSource
+    @ObservationIgnored private var recent: Task<Reopening, Never>?
+    @ObservationIgnored private var trustObservation: TrustObservation?
+    @ObservationIgnored private var away = false
 
     @ObservationIgnored private var lifecycle: [any NSObjectProtocol] = []
 
@@ -115,6 +123,7 @@ final class SessionTabs {
                              (UIApplication.willEnterForegroundNotification, true)] {
             lifecycle.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
+                    self?.away = !back
                     for live in self?.tabs.compactMap(\.live) ?? [] { back ? live.resume() : live.suspend() }
                 }
             })
@@ -127,21 +136,55 @@ final class SessionTabs {
 
     isolated deinit { for observer in lifecycle { NotificationCenter.default.removeObserver(observer) } }
 
-    func window(_ id: String) -> SessionTabWindow {
+    func window(_ id: String, preferred: SessionTabWindow? = nil) -> SessionTabWindow {
+        if let preferred, let key = windows.first(where: { $0.value === preferred })?.key, key != id {
+            windows[key] = nil
+        }
         if let window = windows[id] { return window }
-        let window = SessionTabWindow()
+        let window = preferred ?? SessionTabWindow()
         windows[id] = window
         return window
     }
 
     func closeWindow(_ id: String) {
         guard let window = windows.removeValue(forKey: id) else { return }
-        visible(in: window)?.live?.release(window.terminal.id)
+        visible(in: window)?.live?.release(window.inputScene)
     }
 
     func tab(_ id: UInt64?) -> SessionTab? { tabs.first { $0.id == id } }
     func visible(in window: SessionTabWindow) -> SessionTab? { tab(window.visibleSession) }
-    func tabs(for machine: Machine) -> [SessionTab] { tabs.filter { $0.identity.matches(machine) } }
+    func tabs(for machine: Machine) -> [SessionTab] {
+        tabs.filter { $0.identity.matches(machine) && $0.identity.machine.mark == machine.mark }
+    }
+
+    func follow(_ rows: [Machine]) {
+        for tab in tabs {
+            tab.identity.follow(rows)
+            tab.live?.follow(rows)
+        }
+    }
+
+    var machines: [MachineID] { tabs.filter { $0.status != .ended }.compactMap { $0.machine.id } }
+
+    func observeRemoval(in trust: TrustStore) {
+        trustObservation?.cancel()
+        trustObservation = trust.observe { [weak self] event in
+            guard case .removed(let id) = event else { return }
+            Task { @MainActor in
+                for tab in self?.tabs ?? [] where tab.machine.id == id {
+                    guard let self else { return }
+                    if let live = tab.live, !live.hasEnded { live.removed(id) }
+                    else if tab.status == .connecting { self.remove(tab, reason: .vanished) }
+                }
+            }
+        }
+    }
+
+    func outside(_ rows: [Machine]) -> [SessionTab] {
+        tabs.filter { tab in
+            !rows.contains { $0.mark != nil && tab.identity.matches($0) && tab.identity.machine.mark == $0.mark }
+        }
+    }
 
     func listActions(in window: SessionTabWindow) -> SessionListActions {
         SessionListActions(count: tabs.count, mark: { [weak self, weak window] machine in
@@ -150,12 +193,9 @@ final class SessionTabs {
             guard let recent = open.max(by: { $0.used < $1.used }) else { return nil }
             let count = "Sessões (\(open.count))"
             return owner(of: recent).map { $0 !== window } == true ? count + " · Em outra janela" : count
-        }, new: { [weak self, weak window] machine in
-            if let window { self?.open(machine, in: window, new: true) }
-        }, resume: { [weak self, weak window] in
-            if let self, let window, let mostRecent { select(mostRecent, in: window) }
         })
     }
+
     var mostRecent: SessionTab? { tabs.max { $0.used < $1.used } }
 
     func number(_ tab: SessionTab) -> Int? {
@@ -176,15 +216,21 @@ final class SessionTabs {
         guard machine.id != nil, contains(window) else { return }
         if !new, let recent = tabs(for: machine).max(by: { $0.used < $1.used }) {
             select(recent, in: window)
-            let record = source.recordRecent
-            Task { await record(machine) }
+            _ = record { .open(machine) }
             return
         }
         nextID += 1
         let tab = SessionTab(id: nextID, machine: machine)
         tabs.append(tab)
         select(tab, in: window)
-        start(tab, reconnecting: false)
+        start(tab, after: record { .open(machine) })
+    }
+
+    func resume(_ tab: SessionTab, in window: SessionTabWindow) {
+        guard self.tab(tab.id) === tab, contains(window) else { return }
+        let machine = tab.identity.machine
+        _ = record { .open(machine) }
+        select(tab, in: window)
     }
 
     func select(_ tab: SessionTab, in window: SessionTabWindow) {
@@ -198,6 +244,19 @@ final class SessionTabs {
         if window.visibleSession == tab.id { touch(tab) }
         show(.session(tab.id), in: window)
         window.closeSidebar()
+    }
+
+    /// The Access question belongs to its tab, including while its window
+    /// is showing another tab or Files is waiting for the same key.
+    func showAsker(_ id: UUID, from caller: UUID, scene: UIWindowScene?,
+                   failed: @escaping @MainActor () -> Void) -> Bool {
+        guard let asker = tabs.first(where: { $0.presentation.scene == id }) else { return false }
+        let source = tabs.first(where: { $0.presentation.scene == caller }).flatMap { owner(of: $0) }
+            ?? windows.values.first { scene != nil && $0.scene === scene }
+        guard let destination = owner(of: asker) ?? source else { failed(); return true }
+        select(asker, in: destination)
+        if destination !== source { ConnectionScenes.show(destination.scene, failed: failed) }
+        return true
     }
 
     func show(_ route: Route, in window: SessionTabWindow) {
@@ -249,25 +308,39 @@ final class SessionTabs {
         select(tab, in: destination)
     }
 
-    func reconnect(_ tab: SessionTab) {
+    func reconnect(_ tab: SessionTab, confirmed machine: Machine? = nil) {
         guard self.tab(tab.id) === tab, tab.status == .ended else { return }
-        start(tab, reconnecting: true)
+        let identity = tab.identity
+        let resolve = source.currentMachine
+        start(tab, after: record {
+            if let machine { return .open(machine) }
+            return await resolve(identity)
+        })
     }
 
-    func cancelApproval(_ tab: SessionTab) {
-        guard self.tab(tab.id) === tab, tab.approval != nil else { return }
-        if tab.live == nil {
-            remove(tab, reason: .approvalCancelled)
-        } else {
+    func cancelLogin(_ tab: SessionTab, restoring refusal: ConnectionEnding? = nil) {
+        guard self.tab(tab.id) === tab, tab.status == .connecting else { return }
+        let approval = tab.approval != nil || tab.presentation.approval != nil
+        if let live = tab.live {
             cancel(tab)
             tab.status = .ended
-            tab.failure = "A aprovação foi cancelada."
-            if let window = owner(of: tab), window.visibleSession == tab.id {
-                show(.machines, in: window)
-                window.focusMachine = tab.machineKey
+            if approval {
+                tab.failure = "A aprovação foi cancelada."
+                if let window = owner(of: tab) {
+                    show(.machines, in: window)
+                    window.focusMachine = tab.machineKey
+                }
+            } else if let refusal {
+                tab.presentation.tabRefused(refusal, live: live)
+            } else {
+                tab.presentation.tabOpened(live)
             }
+        } else {
+            remove(tab, reason: .approvalCancelled)
         }
     }
+
+    func cancelApproval(_ tab: SessionTab) { cancelLogin(tab) }
 
     func close(_ tab: SessionTab) { remove(tab, reason: .closed) }
 
@@ -303,35 +376,66 @@ final class SessionTabs {
     private func refresh(_ window: SessionTabWindow, leaving before: SessionTab?) {
         let after = visible(in: window)
         guard before !== after else { return }
-        before?.live?.release(window.terminal.id)
+        before?.live?.release(window.inputScene)
         guard let after else { return }
         touch(after)
-        after.live?.take(window.terminal.id)
+        after.live?.take(window.inputScene)
     }
 
-    private func start(_ tab: SessionTab, reconnecting: Bool) {
+    /// Serialize only the list writes, in the order the owner asked. A slow
+    /// login has no part in choosing which Machine is the most recent.
+    private func record(_ resolve: @escaping @MainActor () async -> Reopening) -> Task<Reopening, Never> {
+        let previous = recent
+        let write = source.recordRecent
+        let pending = Task {
+            _ = await previous?.value
+            let result = await resolve()
+            if case .open(let row) = result { await write(row) }
+            return result
+        }
+        recent = pending
+        return pending
+    }
+
+    private func start(_ tab: SessionTab, after recorded: Task<Reopening, Never>) {
+        let refusal = tab.presentation.refusal
         cancel(tab)
         tab.connectionRevision += 1
         tab.status = .connecting
         tab.failure = nil
         let attempt = UUID()
         tab.attempt = attempt
+        tab.presentation.prepareTab(tab.machine, live: tab.live) { [weak self, weak tab] in
+            if let tab { self?.cancelLogin(tab, restoring: refusal) }
+        }
         tab.login = Task { [weak self, weak tab, source] in
-            guard let tab else { return }
-            let machine = reconnecting ? await source.currentMachine(tab.identity) : tab.machine
-            guard tab.attempt == attempt else { return }
-            guard let machine, tab.identity.matches(machine) else {
-                tab.attempt = nil
-                tab.login = nil
+            let reopening = await recorded.value
+            guard let tab, tab.attempt == attempt else { return }
+            defer {
+                if tab.attempt == attempt {
+                    tab.login = nil
+                    tab.attempt = nil
+                    tab.approval = nil
+                }
+            }
+            let machine: Machine
+            switch reopening {
+            case .open(let row) where tab.identity.matches(row):
+                machine = row
+            case .choose, .open:
+                tab.presentation.tabRefused(.choose(tab.machine), live: tab.live)
                 tab.status = .ended
-                tab.failure = "A máquina não está disponível na lista."
+                return
+            case .removed:
+                tab.presentation.tabRefused(.missing(tab.machine), live: tab.live)
+                tab.status = .ended
                 return
             }
             tab.machine = machine
-            await source.recordRecent(machine)
-            guard tab.attempt == attempt else { return }
             do {
-                let terminal = try await source.open(.init(tab: tab.id, machine: machine, grid: tab.live?.terminalGrid ?? Shell.Grid())) { [weak tab] url in
+                let request = SessionTabSource.Request(tab: tab.id, machine: machine, grid: tab.live?.terminalGrid ?? Shell.Grid(),
+                                                       presentation: tab.presentation, live: tab.live)
+                let terminal = try await source.open(request) { [weak tab] url in
                     guard let tab, tab.attempt == attempt else { return }
                     tab.approval = url
                 }
@@ -339,28 +443,31 @@ final class SessionTabs {
                     await terminal.close()
                     return
                 }
-                tab.attempt = nil
-                tab.approval = nil
-                tab.login = nil
-                tab.machine = machine
-                tab.status = .connected
-                if let live = tab.live {
-                    live.reconnect(terminal, machine: machine)
+                let live: LiveSession
+                if let previous = tab.live {
+                    live = previous
+                    previous.reconnect(terminal, machine: machine)
                 } else {
-                    tab.live = LiveSession(machine, terminal, onEnd: { [weak self, weak tab] reason in
+                    live = LiveSession(machine, terminal, onEnd: { [weak self, weak tab] reason in
                         guard let self, let tab else { return }
                         self.ended(tab, reason: reason)
                     })
+                    tab.live = live
                 }
+                tab.presentation.tabOpened(live)
+                tab.status = .connected
+                if self.away { live.suspend() }
                 if let window = self.owner(of: tab), window.visibleSession == tab.id {
-                    tab.live?.take(window.terminal.id)
+                    live.take(window.inputScene)
                 }
             } catch {
                 guard tab.attempt == attempt else { return }
-                tab.login = nil
-                tab.attempt = nil
-                tab.approval = nil
-                tab.failure = "A conexão não abriu. Verifique a rede e tente novamente."
+                if case .connecting = tab.presentation.phase {
+                    let ending = ConnectionEnding(title: "A conexão não abriu",
+                                                  text: "Verifique a rede e tente novamente.")
+                    tab.presentation.tabRefused(ending, live: tab.live)
+                    tab.failure = ending.title + ". " + (ending.text ?? "")
+                }
                 tab.status = .ended
             }
         }
@@ -380,6 +487,7 @@ final class SessionTabs {
         tab.login?.cancel()
         tab.login = nil
         tab.approval = nil
+        tab.presentation.cancelTab(live: tab.live)
     }
 
     private func remove(_ tab: SessionTab, reason: TabRemoval) {
@@ -404,5 +512,19 @@ final class SessionTabs {
             refresh(window, leaving: before[index])
         }
         if let live = tab.live, !live.hasEnded { live.disconnect() }
+    }
+}
+
+extension SessionTabSource {
+    static func services(_ load: @escaping @MainActor () async -> MachineServices) -> Self {
+        Self(recordRecent: { machine in
+            await load().list.opened(machine)
+        }, currentMachine: { identity in
+            await load().reopening(identity.machine)
+        }, open: { request, _ in
+            let services = await load()
+            return try await request.presentation.openTab(request, user: services.user(request.machine),
+                                                          access: services.access, trust: services.trust)
+        })
     }
 }

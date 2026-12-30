@@ -20,9 +20,9 @@ enum TerminalStyle {
 // One selection per scene. NavigationStack needs Hashable values, while
 // WorkspaceLayout owns the origin and the decision about where Back leads.
 enum Page: Hashable {
-    case machines, session(UInt64), files(UInt64, fromSession: Bool)
+    case machines, session(UInt64), files(UInt64, fromSession: Bool, origin: UInt64? = nil)
 
-    /// The window's one connection, in the place of a Session until Session brings its own.
+    /// The route used by the hosted tests of the Access presentation.
     static let connection = Page.session(.max)
 
     static let sidebar: CGFloat = 280
@@ -33,14 +33,14 @@ enum Page: Hashable {
         case .machines, .remoteScreen: self = .machines
         case .session(let id): self = .session(id)
         case .files(let id, .machines): self = .files(id, fromSession: false)
-        case .files(let id, .session): self = .files(id, fromSession: true)
+        case .files(let id, .session(let tab)): self = .files(id, fromSession: true, origin: tab == id ? nil : tab)
         }
     }
 
     var machine: UInt64? {
         switch self {
         case .machines: nil
-        case .session(let id), .files(let id, _): id
+        case .session(let id), .files(let id, _, _): id
         }
     }
 
@@ -48,8 +48,8 @@ enum Page: Hashable {
         switch self {
         case .machines: .machines
         case .session(let id): .session(id)
-        case .files(let id, let fromSession):
-            .files(visit: id, origin: fromSession ? .session(id) : .machines)
+        case .files(let id, let fromSession, let tab):
+            .files(visit: id, origin: fromSession ? .session(tab ?? id) : .machines)
         }
     }
 
@@ -93,8 +93,7 @@ extension Workspace {
         if page == .machines { focus = nil } else { closeSidebar() }
     }
 
-    /// The page stays to say how it ended, but no Session is there any more to be selected or to
-    /// have the keyboard. Which tab comes next is for the Tabs slice.
+    /// Clear the selection of a standalone Access presentation when it ends.
     mutating func connectionEnded() {
         selection = nil
         focus = nil
@@ -104,13 +103,86 @@ extension Workspace {
 /// Owns the visit across changes of page and layout in one window.
 @MainActor @Observable
 final class WorkspaceNavigation {
-    var workspace: Workspace
-    let connection = ConnectionWindow()
+    private var initialWorkspace: Workspace
+    private let inactiveConnection = ConnectionWindow()
+    let tabs: SessionTabs?
+    private(set) var tabWindow: SessionTabWindow?
     private(set) var files: FilePresentation?
+    private var visit = UInt64.max
 
-    init(_ page: Page) {
-        workspace = Workspace(route: page.route)
-        workspace.selection = page.machine
+    #if TAILTERMTEST
+    convenience init(_ page: Page) { self.init(page, tabs: nil) }
+    #endif
+
+    init(_ page: Page, tabs: SessionTabs?) {
+        var initial = Workspace(route: page.route)
+        initial.selection = page.machine
+        initialWorkspace = initial
+        self.tabs = tabs
+        if let tabs {
+            let window = tabs.window(UUID().uuidString)
+            window.workspace = initial
+            tabWindow = window
+        }
+    }
+
+    var workspace: Workspace {
+        get { tabWindow?.workspace ?? initialWorkspace }
+        set {
+            if let tabWindow { tabWindow.workspace = newValue }
+            else { initialWorkspace = newValue }
+        }
+    }
+
+    var tab: SessionTab? { tabs?.tab(tabWindow?.session) }
+    var connection: ConnectionWindow { tab?.presentation ?? inactiveConnection }
+
+    func attach(_ scene: UIWindowScene) {
+        if let tabs {
+            let window = ConnectionScenes.shared.keep(scene, tabs: tabs, preferred: tabWindow)
+            tabWindow = window
+            nameScene()
+            if let activity = scene.session.stateRestorationActivity {
+                ConnectionScenes.shared.receive(activity, tabs: tabs, in: window)
+            }
+        } else {
+            ConnectionScenes.shared.keep(scene, for: connection)
+        }
+    }
+
+    func nameScene() {
+        guard let scene = tabWindow?.scene else { return }
+        scene.title = switch workspace.route {
+        case .machines: "Máquinas"
+        case .session: tab.map { "\($0.name) · Sessão" } ?? "Sessão"
+        case .files:
+            files?.login.window.machine.map { "\($0.name) · Arquivos" } ?? "Arquivos"
+        case .remoteScreen: "Tela remota"
+        }
+    }
+
+    func arrange(_ metrics: WindowMetrics) {
+        if let tabs, let tabWindow { tabs.arrange(metrics, in: tabWindow) }
+        else { _ = workspace.arrange(metrics) }
+    }
+
+    /// The entry for a card, a recent, or an app-icon shortcut.
+    func openOrResume(_ machine: Machine) { open(machine, new: false) }
+
+    func newSession(_ machine: Machine) { open(machine, new: true) }
+
+    private func open(_ machine: Machine, new: Bool) {
+        guard let tabs, let tabWindow else { return }
+        let previous = tabWindow.session
+        tabs.open(machine, in: tabWindow, new: new)
+        if previous != tabWindow.session, files?.isFor(machine) != true { closeFiles() }
+    }
+
+    func show(_ tab: SessionTab) {
+        guard let tabs, let tabWindow else { return }
+        let previous = tabWindow.session
+        tabs.resume(tab, in: tabWindow)
+        if previous != tabWindow.session, files?.isFor(tab.machine) != true { closeFiles() }
     }
 
     var visibleFiles: FilePresentation? { Page(route: workspace.route).showsFiles ? files : nil }
@@ -119,6 +191,7 @@ final class WorkspaceNavigation {
     var listWindow: ConnectionWindow { visibleFiles?.login.window ?? connection }
 
     func darkTop(sidebar: Placement.Sidebar) -> Bool {
+        if let tab, tab.live == nil { return false }
         if Page(route: workspace.route) == .connection && connection.displayedSession == nil { return false }
         return WorkspacePalette.light.lightSystemIcons(on: workspace.route, sidebar: sidebar, fullScreenImage: false)
     }
@@ -126,6 +199,24 @@ final class WorkspaceNavigation {
     @discardableResult
     func browse(_ machine: Machine, services: MachineServices) -> FilePresentation? {
         guard machine.mark != nil else { return nil }
+        if tabs != nil {
+            let origin = tab.flatMap { $0.identity.matches(machine) ? $0.id : nil }
+            if let files, files.canResume(on: machine) {
+                select(.files(visit, fromSession: origin != nil, origin: origin))
+                return files
+            }
+            guard let next = FilePresentation(machine, services: services) else { return nil }
+            closeFiles()
+            files = next
+            visit -= 1
+            var terminal = origin
+            #if TAILTERMTEST && targetEnvironment(simulator)
+            if ProcessInfo.processInfo.arguments.contains("-sample-files-panel") { terminal = visit }
+            #endif
+            select(.files(visit, fromSession: terminal != nil, origin: terminal))
+            next.model.send(.start)
+            return next
+        }
         let fromSession = connection.session?.isOf(machine) == true
         if let files, files.canResume(on: machine) {
             select(.files(fromSession ? .max : 1, fromSession: fromSession))
@@ -177,7 +268,9 @@ final class WorkspaceNavigation {
                     if let notice = AddressNotice(machine, rows: current, connect: {}) { window.updateNotice(notice.ending) }
                     return
                 }
-                if window === self.connection {
+                if let tab = self.tab, let tabs = self.tabs, window === tab.presentation {
+                    tabs.reconnect(tab, confirmed: row)
+                } else if self.tabs == nil, window === self.connection {
                     window.connect(row, user: services.user(row), access: services.access, trust: services.trust,
                                    again: true, replacing: window.session, fromNotice: true)
                 } else if let files = self.visibleFiles, window === files.login.window {
@@ -191,6 +284,11 @@ final class WorkspaceNavigation {
     @discardableResult
     func select(_ page: Page, keepingFiles: Bool = false) -> String? {
         let returning = page == .machines ? files?.row : nil
+        if let tabs, let tabWindow {
+            if !page.showsFiles && !keepingFiles { closeFiles() }
+            tabs.show(page.route, in: tabWindow)
+            return returning
+        }
         if !page.showsFiles && !(page == .connection && keepingFiles) { closeFiles() }
         if page != .connection && page.back != .connection { connection.leave() }
         workspace.show(page)

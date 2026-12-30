@@ -47,7 +47,6 @@ final class ConnectionWindow {
     struct Page: Equatable { let id = UUID(); let url: URL }
 
     /// A new one for each window, as Access asks.
-    var recentList: MachineList?
     let scene = UUID()
     /// The same window, as Shell knows it.
     let id = SceneID()
@@ -79,6 +78,7 @@ final class ConnectionWindow {
     private var reply: AsyncStream<Bool>.Continuation?
     /// The question was shown and got no tap, even if Access took it back.
     private var unanswered = false
+    private var cancelTabAttempt: (() -> Void)?
 
     #if TAILTERMTEST && targetEnvironment(simulator)
     /// A page in a given state, to look at. It connects to nothing.
@@ -183,7 +183,6 @@ final class ConnectionWindow {
             if let replacing { Sessions.shared.remove(replacing) }
             Sessions.shared.add(live)
             self.show(live)
-            await self.recentList?.opened(machine)
         }
     }
 
@@ -195,16 +194,109 @@ final class ConnectionWindow {
         }
     }
 
-    private static func open(_ target: Target, _ access: any Access, _ ui: Window) async throws(AccessError) -> AccessPTY {
+    private static func open(_ target: Target, _ access: any Access, _ ui: Window, grid: Shell.Grid = .init(),
+                             command: [UInt8] = []) async throws(AccessError) -> AccessPTY {
         let link = try await access.connect(target, purpose: .session, ui: ui)
         do throws(AccessError) {
             guard !Task.isCancelled else { throw .cancelled }
-            return AccessPTY(try await link.openPTY(), link: link)
+            return AccessPTY(try await link.openPTY(command: command, columns: grid.columns, rows: grid.rows), link: link)
         }
         catch {
             await link.close()
             throw error
         }
+    }
+
+    /// The registry owns the lifetime of a tab's attempt and of its output.
+    /// This page owns only the Access questions and the reason a login ended.
+    func openTab(_ request: SessionTabSource.Request, user: String, access: (any Access)?,
+                 trust: TrustStore? = nil) async throws -> any LoginTerminal {
+        let row = request.machine
+        machine = row
+        guard let access else {
+            phase = .unavailable
+            throw AccessError.cancelled
+        }
+        guard let id = row.id, let target = Target(row, user: user) else {
+            tabRefused(.failed(.outsideTailnet, machine: row.name), live: request.live)
+            throw AccessError.outsideTailnet
+        }
+        let attempt = UUID()
+        current = attempt
+        let (news, sink) = AsyncStream<News>.makeStream()
+        let ui = Window(scene: scene, news: sink)
+        let watching = Task { [weak self] in
+            for await item in news {
+                self?.heed(item, attempt)
+            }
+        }
+        let result: Result<AccessPTY, AccessError>
+        do throws(AccessError) {
+            result = .success(try await Self.open(target, access, ui, grid: request.grid, command: request.command))
+        } catch { result = .failure(error) }
+        sink.finish()
+        await watching.value
+        guard current == attempt, !Task.isCancelled else {
+            if case .success(let terminal) = result { await terminal.close() }
+            throw AccessError.cancelled
+        }
+        switch result {
+        case .success(let terminal):
+            clearTabQuestion()
+            return terminal
+        case .failure(let failure):
+            let unsaved = failure == .dropped ? await Self.hasNoIdentity(id, in: trust) : false
+            guard current == attempt, !Task.isCancelled else { throw AccessError.cancelled }
+            connectingAddress = false
+            finished(failure, wasOpen: request.live != nil, unsaved: unsaved, attempt)
+            if let live = request.live, case .ended(let ending) = phase { tabRefused(ending, live: live) }
+            throw failure
+        }
+    }
+
+    private func clearTabQuestion() {
+        closeQuestion()
+        wait(for: nil)
+        approval = nil
+        pageFailed = false
+        closePage()
+        connectingAddress = false
+        cancelTabAttempt = nil
+    }
+
+    func prepareTab(_ machine: Machine, live: LiveSession?, cancel: @escaping () -> Void) {
+        clearTabQuestion()
+        self.machine = machine
+        current = UUID()
+        refusal = nil
+        sheet = nil
+        unanswered = false
+        phase = .connecting
+        connectingAddress = live != nil
+        cancelTabAttempt = cancel
+    }
+
+    func tabRefused(_ ending: ConnectionEnding, live: LiveSession?) {
+        connectingAddress = false
+        if let live {
+            phase = .open(live)
+            refusal = ending
+        } else {
+            phase = .ended(ending)
+        }
+    }
+
+    func tabOpened(_ live: LiveSession) {
+        clearTabQuestion()
+        refusal = nil
+        phase = .open(live)
+    }
+
+    func cancelTab(live: LiveSession?) {
+        current = nil
+        clearTabQuestion()
+        sheet = nil
+        if let live { phase = .open(live) }
     }
 
     /// Another window keeps the Session until someone asks for it here.
@@ -254,6 +346,7 @@ final class ConnectionWindow {
     }
 
     func cancelAddressLogin() {
+        if let cancelTabAttempt { return cancelTabAttempt() }
         guard connectingAddress, let machine else { return }
         let output = previousOutput
         previousOutput = nil

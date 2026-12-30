@@ -330,7 +330,7 @@ private final class TabsExampleOrigin {
         self?.recent.removeAll { $0.id == machine.id }
         self?.recent.insert(machine, at: 0)
     }, currentMachine: { [weak self] identity in
-        self?.machines.first(where: identity.matches)
+        self?.machines.first(where: identity.matches).map(Reopening.open) ?? .removed
     }, open: { [weak self] request, approval in
         guard let self else { throw CancellationError() }
         return try await self.open(request, approval: approval)
@@ -388,7 +388,7 @@ private final class TabsExampleOrigin {
         guard let terminal = connections[tab.id], let live = tab.live, live.status.canWrite else { return }
         slow = terminal
         terminal.block()
-        live.paste("texto em trânsito", from: .extraKey, in: window.terminal.id)
+        live.paste("texto em trânsito", from: .extraKey, in: window.inputScene)
     }
 
     func releasePaste() { slow?.release(); slow = nil }

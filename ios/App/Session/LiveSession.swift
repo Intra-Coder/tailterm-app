@@ -630,9 +630,12 @@ final class Sessions {
     }
 
     /// With an open Session, also those that already left the list.
-    var machines: [MachineID] { all.filter { !$0.hasEnded }.compactMap(\.machine.id) }
+    var machines: [MachineID] {
+        SessionTabs.product.machines + all.filter { !$0.hasEnded }.compactMap(\.machine.id)
+    }
 
     func observeRemoval(in trust: TrustStore) {
+        SessionTabs.product.observeRemoval(in: trust)
         removalObserver?.cancel()
         removalObserver = trust.observe { [weak self] event in
             guard case .removed(let id) = event else { return }
@@ -643,7 +646,9 @@ final class Sessions {
     }
 
     /// Open on this Machine now, in sight or not. Removing the Machine ends them.
-    func open(on id: MachineID) -> Int { all.count { $0.machine.id == id && !$0.hasEnded } }
+    func open(on id: MachineID) -> Int {
+        SessionTabs.product.machines.count { $0 == id } + all.count { $0.machine.id == id && !$0.hasEnded }
+    }
 
     /// Whether there is still something to go back to.
     func has(_ live: LiveSession) -> Bool { !live.isClosed && all.contains { $0 === live } }

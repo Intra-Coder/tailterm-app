@@ -21,6 +21,8 @@ struct SessionScreen: View {
     var address: AddressNotice?
     /// The tabs screen owns chrome and login state when it hosts the terminal.
     var tabStatus: SessionTab.Status?
+    var leaseWindow: SceneID?
+    private var place: SceneID { leaseWindow ?? window.id }
     @AccessibilityFocusState private var terminalFocused: Bool
     private var refusal: ConnectionEnding? { address?.ending ?? window.refusal }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -41,7 +43,7 @@ struct SessionScreen: View {
 
     var body: some View {
         Group {
-            if live.holder == window.id { terminal } else { elsewhere.tint(Color(SessionScheme.accent)) }
+            if live.holder == place { terminal } else { elsewhere.tint(Color(SessionScheme.accent)) }
         }
         .background(Color(SessionScheme.background).ignoresSafeArea())
         .navigationTitle(name)
@@ -50,7 +52,7 @@ struct SessionScreen: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbarVisibility(isTight || tabStatus != nil ? .hidden : .visible, for: .navigationBar)
-        .toolbar { if tabStatus == nil, live.holder == window.id { ToolbarItem(placement: .topBarTrailing) { actions.tint(Color(SessionScheme.accent)) } } }
+        .toolbar { if tabStatus == nil, live.holder == place { ToolbarItem(placement: .topBarTrailing) { actions.tint(Color(SessionScheme.accent)) } } }
         .task(id: covered) { if !covered, let keys, let saved = try? await keys.load() { row = saved } }
         .onChange(of: covered, initial: true) {
             moved = .now
@@ -60,12 +62,12 @@ struct SessionScreen: View {
         .onChange(of: live.isClosed, initial: true) { _, closed in if tabStatus == nil, closed { window.closed() } }
         .onChange(of: live.holder) { _, holder in
             // The window that had it is gone. If it was this one, on its way out, it stays free.
-            if holder == nil, window.session === live { live.take(window.id) }
+            if tabStatus == nil, holder == nil, window.session === live { live.take(place) }
             cover()
         }
         .onChange(of: live.state, initial: true) { _, state in
             guard window.refusal == nil, case .ended(let ending) = state else { return }
-            if ending.identity != nil, live.holder == window.id { window.showIdentity() }
+            if ending.identity != nil, live.holder == place { window.showIdentity() }
             else { say(ending) }
         }
         .onChange(of: refusal, initial: true) { _, refusal in
@@ -74,7 +76,7 @@ struct SessionScreen: View {
     }
 
     /// The sheet may have been here before the Session, and the alert opens some time after its question.
-    private func cover() { if live.holder == window.id { live.isCovered = covered || question != nil } }
+    private func cover() { if live.holder == place { live.isCovered = covered || question != nil } }
 
     private func say(_ ending: SessionEnding, output: Bool = false) {
         var words = AttributedString(ending.title + ". " + ending.text + (output ? " " + AddressNotice.output : ""))
@@ -88,7 +90,7 @@ struct SessionScreen: View {
     /// An iPhone on its side with the keyboard up. The bar gives its place to the terminal, and the key
     /// that hides the keyboard brings it back.
     private var isTight: Bool {
-        height == .compact && live.showsKeyboard && !hardware.isConnected && !live.hasEnded && live.holder == window.id
+        height == .compact && live.showsKeyboard && !hardware.isConnected && !live.hasEnded && live.holder == place
     }
 
     private var terminal: some View {
@@ -99,7 +101,7 @@ struct SessionScreen: View {
                     if live.lateCopy != nil { lateCopy }
                 }
                 .onGeometryChange(for: CGFloat.self, of: \.size.height) { banners = $0 }
-                TerminalSurface(live: live, window: window.id, letter: letter, covered: banners)
+                TerminalSurface(live: live, window: place, letter: letter, covered: banners)
                     .accessibilityFocused($terminalFocused)
                     .onAppear { if live.keepsKeyboardClosed { terminalFocused = true } }
                     .overlay(alignment: .bottomTrailing) { end }
@@ -109,11 +111,12 @@ struct SessionScreen: View {
                                    show: { ConnectionScenes.shared.showAsker(of: window) })
                         .frame(maxHeight: space.size.height * 0.6)
                 } else if let refusal {
-                    EndingPanel(ending: .refused(refusal), limit: space.size.height * 0.6, list: machines, address: address)
+                    EndingPanel(ending: .refused(refusal), limit: space.size.height * 0.6, list: machines, address: address,
+                                keepsOutput: tabStatus != nil, spoken: refusal.spoken)
                 } else if tabStatus != .connecting, case .ended(let ending) = live.state {
-                    EndingPanel(ending: ending, limit: space.size.height * 0.6, retry: retry, close: closeTab, details: { window.showIdentity() })
+                    EndingPanel(ending: ending, limit: space.size.height * 0.6, retry: retry, close: closeTab, keepsOutput: tabStatus != nil, details: { window.showIdentity() })
                 } else if tabStatus != .connecting, showsKeys {
-                    ExtraKeysRow(live: live, window: window.id, layout: row.editor.draft, hide: isTight ? { hideKeyboard() } : nil)
+                    ExtraKeysRow(live: live, window: place, layout: row.editor.draft, hide: isTight ? { hideKeyboard() } : nil)
                 }
             }
             .padding(.bottom, keyboard)
@@ -144,7 +147,7 @@ struct SessionScreen: View {
     /// The button closes the alert by itself.
     private func answer(_ asked: PasteRequest, _ allow: Bool) {
         (question, moved) = (nil, .now)
-        live.send(.answer(asked, allow), in: window.id)
+        live.send(.answer(asked, allow), in: place)
     }
 
     private func alertSettles() async {
@@ -285,7 +288,7 @@ struct SessionScreen: View {
                         .mainAction()
                         .accessibilityIdentifier("session-show")
                     }
-                    WideButton(title: "Trazer para cá") { live.take(window.id) }
+                    WideButton(title: "Trazer para cá") { live.take(place) }
                         .buttonStyle(.bordered).accessibilityIdentifier("session-take")
                 }
                 .padding(.top, 8)
@@ -306,9 +309,8 @@ private struct EndingPanel: View {
     /// Reconectar found no Machine for sure, and the list is where to go on.
     var list: (() -> Void)?
     var address: AddressNotice?
-    /// The tabs screen owns chrome and login state when it hosts the terminal.
-    var tabStatus: SessionTab.Status?
-    @AccessibilityFocusState private var terminalFocused: Bool
+    var keepsOutput = false
+    var spoken: String?
     @Environment(\.dynamicTypeSize) private var size
     var details: () -> Void = {}
     @State private var height = CGFloat(0)
@@ -343,13 +345,15 @@ private struct EndingPanel: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
                 Label(ending.title, systemImage: ending.symbol).font(.headline)
-                    .accessibilityAddTraits(.isHeader).accessibilityIdentifier("ending-title")
+                    .accessibilityAddTraits(.isHeader).accessibilityLabel(spoken ?? ending.title)
+                    .accessibilityIdentifier("ending-title")
                 Text(verbatim: address?.display(ending.text) ?? ending.text)
                     .font(.subheadline).accessibilityLabel(ending.text).accessibilityIdentifier("ending-text")
                 if address?.connect != nil {
-                    Text(AddressNotice.output).font(.subheadline).foregroundStyle(Color(SessionScheme.muted))
+                    Text(keepsOutput ? "A saída permanece na aba." : AddressNotice.output)
+                        .font(.subheadline).foregroundStyle(Color(SessionScheme.muted))
                 } else if ending.reconnects {
-                    Text("Reconectar abre um terminal novo e apaga a saída desta tela.")
+                    Text(keepsOutput ? "Reconectar conserva a saída desta aba." : "Reconectar abre um terminal novo e apaga a saída desta tela.")
                         .font(.subheadline).foregroundStyle(Color(SessionScheme.muted))
                 }
             }

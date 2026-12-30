@@ -193,12 +193,13 @@ final class ConnectionUITests: XCTestCase {
         shot("open")
         Thread.sleep(forTimeInterval: 1)
         disconnect()
-        expect("Desconectado de aurora")
+        expectList()
+        XCTAssertTrue(terminal.waitForNonExistence(timeout: 5))
         shot("disconnected")
         try mark("stop")
 
         // The key is known now. Turning the device keeps the connection.
-        tap("connection-retry")
+        tap("row-aurora")
         expectTerminal()
         turn(.landscapeLeft)
         expectTerminal()
@@ -207,9 +208,9 @@ final class ConnectionUITests: XCTestCase {
         expectTerminal()
         if pad { disconnect() } else {
             // Leaving the page keeps the Session, and the row says so.
-            app.navigationBars.buttons.firstMatch.tap()
+            tap("show-machines")
             expectList()
-            XCTAssertTrue(app.buttons["row-aurora"].firstMatch.label.contains("sessão aberta"))
+            XCTAssertTrue(app.buttons["row-aurora"].firstMatch.label.contains("Sessões (1)"))
         }
         guard pad else { return }
         // A third of the window: one page at a time, as on an iPhone.
@@ -341,7 +342,8 @@ final class ConnectionUITests: XCTestCase {
         tap("identity-trust")
         expectTerminal()
         disconnect()
-        tap("connection-retry")
+        expectList()
+        tap("row-brisa")
         let close = app.buttons["mismatch-close"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 12))
         expectSheet("A identidade de brisa mudou")
@@ -357,19 +359,21 @@ final class ConnectionUITests: XCTestCase {
     @MainActor
     func testChoosingTheMachineIsLeftToTheOwner() {
         launch(flags: ["-sample-homonym"], holdIdentity: true)
-        tap("row-aurora")
-        expectSheet("Confirmar a identidade de aurora")
+        tap("row-gaivota")
+        expectSheet("Confirmar a identidade de gaivota")
         trustHeldIdentity()
         expectTerminal()
         XCTAssertTrue(app.staticTexts["sheet-title"].waitForNonExistence(timeout: 5))
-        disconnect()
-        expect("Desconectado de aurora")
-        tap("connection-retry")
-        // One reading for VoiceOver, title and text.
-        expect("Escolha a máquina na lista. O Tailterm não conseguiu confirmar qual delas é aurora.exemplo.ts.net e não se conectou.")
-        for id in ["connection-retry", "connection-back", "connection-options"] { XCTAssertFalse(app.buttons[id].exists, id) }
+        app.typeText("sair 7\n")
+        tap("session-reconnect")
+        let notice = app.staticTexts["ending-title"].firstMatch
+        XCTAssertTrue(app.buttons["session-list"].waitForExistence(timeout: 12))
+        let spoken = "Escolha a máquina na lista\\. O Tailterm não conseguiu confirmar qual delas é gaivota"
+            + "\\.[a-z]+\\.ts\\.net e não se conectou\\."
+        XCTAssertTrue(NSPredicate(format: "SELF MATCHES %@", spoken).evaluate(with: notice.label))
+        for id in ["session-reconnect", "connection-back", "connection-options"] { XCTAssertFalse(app.buttons[id].exists, id) }
         shot("choose")
-        tap("connection-machines")
+        tap("session-list")
         expectList()
         XCTAssertFalse(app.staticTexts["sheet-title"].exists)
     }
@@ -416,7 +420,7 @@ final class ConnectionUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["sheet-title"].firstMatch.waitForNonExistence(timeout: 5))
         XCTAssertEqual(Set(current), ["row-aurora"])
         disconnect()
-        expect("Desconectado de aurora")
+        expectList()
         XCTAssertTrue(app.buttons["row-aurora"].firstMatch.isHittable)
         XCTAssertEqual(current, [])
     }
@@ -426,29 +430,34 @@ final class ConnectionUITests: XCTestCase {
     func testNoRowIsTheCurrentOneWhileInDoubt() throws {
         try XCTSkipUnless(pad)
         launch(flags: ["-sample-homonym", "-sample-homonym-returns"], holdIdentity: true)
-        tap("row-aurora")
-        expectSheet("Confirmar a identidade de aurora")
+        tap("row-gaivota")
+        expectSheet("Confirmar a identidade de gaivota")
         trustHeldIdentity()
         expectTerminal()
         XCTAssertTrue(app.staticTexts["sheet-title"].waitForNonExistence(timeout: 5))
-        disconnect()
-        expect("Desconectado de aurora")
-        tap("connection-retry")
-        XCTAssertTrue(app.buttons["connection-machines"].waitForExistence(timeout: 12))
+        app.typeText("sair 7\n")
+        tap("session-reconnect")
+        XCTAssertTrue(app.buttons["session-list"].waitForExistence(timeout: 12))
         turnToLandscape()
-        let opened = app.buttons["row-" + "aurora.exemplo.ts.net"].firstMatch, other = app.buttons["row-" + "aurora.outra.ts.net"].firstMatch
+        let rows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "row-gaivota"))
+        let opened = rows.matching(NSPredicate(format: "identifier CONTAINS %@", "exemplo")).firstMatch
+        let other = rows.matching(NSPredicate(format: "identifier CONTAINS %@", "outra")).firstMatch
         XCTAssertTrue(other.waitForExistence(timeout: 8))
         XCTAssertEqual(current, [])
         pullList(until: opened)
         // The longer list has a search field, and is drawn again with it.
         XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5))
-        XCTAssertTrue(app.buttons["connection-machines"].exists && other.exists)
+        XCTAssertTrue(app.buttons["session-list"].exists && other.exists)
         XCTAssertEqual(current, [])
         shot("doubt")
         // The owner says which one, and from then on the list marks it.
-        opened.tap()
+        let options = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@ AND identifier CONTAINS %@",
+                                                        "actions-gaivota", "exemplo")).firstMatch
+        XCTAssertTrue(options.waitForExistence(timeout: 5))
+        options.tap()
+        tap("new-session")
         expectTerminal()
-        XCTAssertEqual(Set(current), ["row-" + "aurora.exemplo.ts.net"])
+        XCTAssertEqual(Set(current), [opened.identifier])
     }
 
     @MainActor
@@ -753,20 +762,16 @@ final class ConnectionUITests: XCTestCase {
         expectTerminal()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
         disconnect()
-        expect("Desconectado de eco")
+        expectList()
 
         // With another Session open, giving up the approval still leads to Machines and not to it.
-        if pad { showList() } else {
-            tap("connection-back")
-            expectList()
-        }
         tap("row-aurora")
         expectSheet("Confirmar a identidade de aurora")
         Thread.sleep(forTimeInterval: 1)
         tap("identity-trust")
         expectTerminal()
         if pad { showList() } else {
-            app.navigationBars.buttons.firstMatch.tap()
+            tap("show-machines")
             expectList()
         }
         tap("row-eco")

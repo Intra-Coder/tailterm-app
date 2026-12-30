@@ -314,7 +314,7 @@ final class SessionUITests: XCTestCase {
         shot("exit")
         tap("session-reconnect")
         expectPrompt()
-        XCTAssertFalse(screen.contains("último erro"))
+        expect("último erro")
         app.typeText("cair\n")
         expectEnd("A conexão com gaivota caiu", "Verifique a rede e reconecte.")
         expect("a rede vai cair")
@@ -386,7 +386,7 @@ final class SessionUITests: XCTestCase {
         expectKeyboard(out: true)
     }
 
-    /// Each new terminal replaces the page that asked for it. The third time, with two taps in a row.
+    /// Each new connection retains the same terminal. The third time, with two taps in a row.
     @MainActor
     func testReconnectAgainAndAgain() {
         launch()
@@ -397,7 +397,8 @@ final class SessionUITests: XCTestCase {
             let button = app.buttons["session-reconnect"].firstMatch
             if round < 3 { button.tap() } else { button.doubleTap() }
             expectPrompt()
-            XCTAssertFalse(screen.contains("último erro"), "Round \(round) kept the old output")
+            XCTAssertTrue(button.waitForNonExistence(timeout: 5))
+            expect("último erro")
         }
         app.typeText("ola\n")
         expect("Olá do servidor de teste.")
@@ -459,10 +460,10 @@ final class SessionUITests: XCTestCase {
 
         // The Session goes on behind the list, and after the background.
         if !pad {
-            app.navigationBars.buttons.firstMatch.tap()
+            tap("show-machines")
             let row = app.buttons["row-gaivota"].firstMatch
             XCTAssertTrue(row.waitForExistence(timeout: 5))
-            XCTAssertTrue(row.label.contains("sessão aberta"))
+            XCTAssertTrue(row.label.contains("Sessões (1)"))
             shot("row")
             row.tap()
         } else { shot("row") }
@@ -477,6 +478,32 @@ final class SessionUITests: XCTestCase {
         XCTAssertTrue(app.buttons["Desconectar"].firstMatch.waitForExistence(timeout: 5))
         shot("menu")
         app.buttons["Desconectar"].firstMatch.tap()
-        XCTAssertTrue(app.staticTexts["Desconectado de gaivota"].waitForExistence(timeout: 8))
+        XCTAssertTrue(terminal.waitForNonExistence(timeout: 8))
+        XCTAssertTrue(app.buttons["row-gaivota"].firstMatch.waitForExistence(timeout: 8))
     }
+
+    @MainActor
+    func testNewSessionUsesAnotherTerminalAndRecentResumesIt() {
+        launch()
+        open()
+        app.typeText("ola\n")
+        expect("Olá do servidor de teste.")
+        tap("show-machines")
+        tap("actions-gaivota")
+        tap("new-session")
+        expectPrompt()
+        XCTAssertFalse(screen.contains("Olá do servidor de teste."))
+
+        tap("session-tab-1")
+        expect("Olá do servidor de teste.")
+        tap("session-tab-2")
+        expectPrompt()
+        XCTAssertFalse(screen.contains("Olá do servidor de teste."))
+        tap("show-machines")
+        tap("recent-gaivota")
+        expectPrompt()
+        XCTAssertTrue(app.buttons["session-tab-2"].firstMatch.isSelected)
+        XCTAssertFalse(screen.contains("Olá do servidor de teste."))
+    }
+
 }

@@ -1,6 +1,7 @@
 import KeySettings
 import Machines
 import SwiftUI
+import TerminalInput
 
 /// The host supplies window navigation and the actions owned by other screens.
 struct SessionTabsScreen: View {
@@ -9,15 +10,19 @@ struct SessionTabsScreen: View {
         var files: (Machine) -> Void
         var extraKeys: () -> Void
         var move: ((SessionTab) -> Void)?
+        var options: (() -> Void)?
     }
 
     let tabs: SessionTabs
     let window: SessionTabWindow
     var keys: KeyPreferences?
     var covered = false
+    var product = false
+    var address: AddressNotice?
     let actions: Actions
     @Environment(\.openURL) private var openURL
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.verticalSizeClass) private var height
     @ScaledMetric(relativeTo: .body) private var barHeight = 62.0
     @State private var showsPicker = false
     @State private var confirmation: Confirmation?
@@ -52,7 +57,7 @@ struct SessionTabsScreen: View {
     var body: some View {
         if let tab = tabs.visible(in: window) {
             VStack(spacing: 0) {
-                header(tab)
+                if !hidesBar(tab) { header(tab) }
                 if let url = tab.approval {
                     ScrollView {
                         VStack(alignment: .leading) {
@@ -72,13 +77,20 @@ struct SessionTabsScreen: View {
                     .frame(maxHeight: 140)
                     .accessibilityIdentifier("tabs-failure")
                 }
-                if let live = tab.live, live.holder == window.terminal.id {
-                    SessionScreen(live: live, window: window.terminal, keys: keys,
+                if let live = tab.live, live.holder == window.inputScene {
+                    SessionScreen(live: live, window: tab.presentation, keys: keys,
                                   covered: covered || showsPicker || confirmation != nil,
                                   retry: { tabs.reconnect(tab) }, closeTab: { confirmClose(tab) },
-                                  machines: actions.machines, options: nil,
-                                  disconnect: { tabs.disconnect(tab) }, tabStatus: tab.status)
+                                  machines: actions.machines, options: actions.options,
+                                  disconnect: { tabs.disconnect(tab) }, address: address, tabStatus: tab.status,
+                                  leaseWindow: window.inputScene)
                         .id(tab.id)
+                } else if product {
+                    ConnectionView(window: tab.presentation, retry: { tabs.reconnect(tab) }, back: {
+                        if tab.status == .connecting { tabs.cancelLogin(tab) }
+                        else { actions.machines() }
+                    }, options: { actions.options?() }, machines: actions.machines,
+                                   show: { ConnectionScenes.shared.showAsker(of: tab.presentation) }, address: address)
                 } else {
                     Spacer()
                     if tab.status == .ended {
@@ -92,6 +104,7 @@ struct SessionTabsScreen: View {
             .foregroundStyle(Color(SessionScheme.barText))
             .tint(Color(SessionScheme.accent))
             .background(Color(SessionScheme.background))
+            .toolbarVisibility(.hidden, for: .navigationBar)
             .sheet(isPresented: $showsPicker) { picker(tab) }
             .alert(confirmation?.title ?? "", isPresented: Binding(
                 get: { confirmation != nil }, set: { if !$0 { confirmation = nil } }
@@ -112,6 +125,11 @@ struct SessionTabsScreen: View {
         }
     }
 
+    private func hidesBar(_ tab: SessionTab) -> Bool {
+        guard let live = tab.live else { return false }
+        return height == .compact && live.showsKeyboard && !HardwareKeyboard.shared.isConnected && !live.hasEnded
+    }
+
     private func header(_ tab: SessionTab) -> some View {
         HStack(spacing: 4) {
             Button(action: actions.machines) {
@@ -119,7 +137,7 @@ struct SessionTabsScreen: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Máquinas")
-            .accessibilityIdentifier("tabs-machines")
+            .accessibilityIdentifier(product ? "show-machines" : "tabs-machines")
             Group {
                 if tabs.tabs.count == 1 {
                     compactLabel(tab)
@@ -275,16 +293,26 @@ struct SessionTabsScreen: View {
         return Menu {
             if let live = tab.live {
                 Section {
-                    Button("A− Diminuir fonte") { live.resizeFont { $0.smaller() } }
+                    Button(product ? "Diminuir fonte" : "A− Diminuir fonte") { live.resizeFont { $0.smaller() } }
                         .disabled(!live.status.canShrink)
-                    Button("A+ Aumentar fonte") { live.resizeFont { $0.larger() } }
+                    Button(product ? "Aumentar fonte" : "A+ Aumentar fonte") { live.resizeFont { $0.larger() } }
                         .disabled(!live.status.canGrow)
                 }
                 .menuActionDismissBehavior(.disabled)
+                if live.status.selecting {
+                    Button("Copiar seleção", systemImage: "doc.on.doc") { live.copyVisible() }
+                }
                 Button("Copiar tela", systemImage: "doc.on.doc") { live.copyVisible(selection: false) }
+                Button("Selecionar tudo", systemImage: "selection.pin.in.out") { live.input.select(.all) }
+                if let canvas = live.canvas, live.showsKeyboard {
+                    Button("Ocultar teclado", systemImage: "keyboard.chevron.compact.down") { _ = canvas.resignFirstResponder() }
+                }
             }
             Button("Arquivos", systemImage: "folder") { actions.files(tab.machine) }
             Button("Teclas extras", systemImage: "keyboard", action: actions.extraKeys)
+            if let options = actions.options {
+                Button("Opções da máquina", systemImage: "slider.horizontal.3", action: options)
+            }
             if tab.status == .ended {
                 Button("Reconectar", systemImage: "arrow.clockwise") { tabs.reconnect(tab) }
                     .keyboardShortcut("r", modifiers: .command)
@@ -309,6 +337,6 @@ struct SessionTabsScreen: View {
             Image(systemName: "ellipsis").frame(width: 44, height: 44)
         }
         .accessibilityLabel("Ações da sessão")
-        .accessibilityIdentifier("tabs-actions")
+        .accessibilityIdentifier(product ? "session-actions" : "tabs-actions")
     }
 }

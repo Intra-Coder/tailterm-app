@@ -7,13 +7,17 @@ fechar a janela, a conexão continua e a aba fica disponível para outra janela.
 
 ## Integração
 
-- `SessionTabSource.recordRecent` registra a máquina ao abrir ou retomar. Na
-  abertura, termina antes de `open` iniciar o login. `currentMachine` resolve
+- O fluxo de Máquinas, dos recentes e de Nova sessão usa o mesmo registro
+  do processo. O atalho do ícone usa `WorkspaceNavigation.openOrResume(_:)`.
+  O registro ordena as gravações de recentes pela ação na interface. O
+  login aguarda a gravação dessa ação e segue em sua própria tentativa.
+  `currentMachine` resolve
   a identidade na lista atual para Reconectar, aplicando as opções vigentes.
-- `SessionTabSource.open` recebe a máquina, a grade e o comando em bytes. A
-  composição abre o PTY pelo caminho autorizado de Access e devolve um
-  `LoginTerminal`. Durante Aprovação, fornece à tela apenas o URL validado.
-  O cancelamento da tarefa encerra a tentativa. Um PTY que chega depois de
+- `SessionTabSource.open` recebe a máquina, a grade e o comando em bytes.
+  No app e no servidor de teste, `ConnectionWindow` apresenta as perguntas
+  de Access da aba e abre o PTY por esse caminho autorizado. O dono pode
+  trocar de aba enquanto uma pergunta aguarda sua resposta. O cancelamento
+  encerra a tentativa a que a pergunta pertence. Um PTY que chega depois de
   a aba fechar é fechado sem ser apresentado. Com tmux automático, o pedido
   inclui o mesmo comando e a mesma tabela de rolagem que o Android.
 - Máquinas usa `open(_:in:new:)` para cartão, recente e Nova sessão. A marca,

@@ -32,7 +32,7 @@ struct WorkspaceView: View {
     let theme: ColorScheme?
 
     init(page: Page, compact: Bool, theme: ColorScheme? = nil) {
-        self.init(navigation: WorkspaceNavigation(page), compact: compact, theme: theme)
+        self.init(navigation: WorkspaceNavigation(page, tabs: .product), compact: compact, theme: theme)
     }
 
     init(navigation: WorkspaceNavigation, compact: Bool, theme: ColorScheme? = nil) {
@@ -75,14 +75,14 @@ struct WorkspaceView: View {
                 }
             }
             .onChange(of: connection.phase) { _, phase in
-                if case .ended = phase { navigation.connectionEnded() }
+                if navigation.tabs == nil, case .ended = phase { navigation.connectionEnded() }
             }
             .onChange(of: geometry.size, initial: true) { _, _ in
                 // Commit the new window size so Workspace resets an explicit overlay choice.
-                _ = workspace.arrange(metrics)
+                navigation.arrange(metrics)
             }
             .background {
-                let terminalBesideFiles = layout.files == .besideTerminal && page.back == .connection
+                let terminalBesideFiles = layout.files == .besideTerminal
                 let presenter = slots.presenter(session: connection, files: files?.login.window,
                                                 fallback: openWindow, in: questions)
                 let slot: PresentationSlots.Source = presenter === connection ? .session : .files
@@ -102,7 +102,31 @@ struct WorkspaceView: View {
                                                       }))
             }
         }
-        .background { SceneReader { ConnectionScenes.shared.keep($0, for: connection) } }
+        .background {
+            SceneReader { scene in
+                Task { @MainActor in navigation.attach(scene) }
+            }
+        }
+        .onChange(of: navigation.tabWindow?.focusMachine) { _, row in
+            if let row {
+                machinesWindow.returningFromFiles = row
+                navigation.tabWindow?.consumeFocus()
+            }
+        }
+        .onChange(of: workspace.route) { _, route in
+            navigation.nameScene()
+            if route == .machines {
+                navigation.closeFiles()
+            } else if case .session(let id) = route, let tab = navigation.tabs?.tab(id),
+                      let files, !files.isFor(tab.machine) {
+                navigation.closeFiles()
+            }
+        }
+        .onContinueUserActivity(ConnectionScenes.sessionActivity) { activity in
+            if let tabs = navigation.tabs, let window = navigation.tabWindow {
+                ConnectionScenes.shared.receive(activity, tabs: tabs, in: window)
+            }
+        }
         .background {
             if let files {
                 SceneReader { ConnectionScenes.shared.keep($0, for: files.login.window, files: files.model) }
@@ -112,7 +136,6 @@ struct WorkspaceView: View {
         .task { await machinesWindow.observe() }
         .onChange(of: machinesWindow.services.map { ObjectIdentifier($0.list) }, initial: true) { _, _ in
             guard let services = machinesWindow.services else { return }
-            connection.recentList = services.list
             machinesWindow.questions = services.asker?.register()
         }
         .background {
@@ -143,7 +166,8 @@ struct WorkspaceView: View {
         }
         .onChange(of: machinesWindow.state, initial: true) { _, state in
             guard let state else { return }
-            Sessions.shared.follow(state.machines)
+            if let tabs = navigation.tabs { tabs.follow(state.machines) }
+            else { Sessions.shared.follow(state.machines) }
             if files?.model.state.folder != nil { files?.login.follow(state.machines) }
         }
         .onChange(of: connection.session) { _, live in
@@ -216,21 +240,13 @@ struct WorkspaceView: View {
                     .frame(width: Page.sidebar)
                     .overlay(alignment: .trailing) { Divider() }
             }
-            NavigationStack {
-                content(beside ? page.back : page, sidebar: layout.sidebar, beside: beside)
-                    .toolbar {
-                        if case .overlay = layout.sidebar {
-                            ToolbarItem(placement: .topBarLeading) {
-                                Button("Máquinas", systemImage: "sidebar.left") { workspace.openSidebar() }
-                                    .accessibilityIdentifier("show-machines")
-                            }
-                        }
-                    }
-            }
-            if beside {
-                NavigationStack { content(page, sidebar: layout.sidebar, beside: true) }
-                    .frame(width: Page.panel)
-                    .overlay(alignment: .leading) { Divider() }
+            if page.showsFiles {
+                if beside { pane(page.back, sidebar: layout.sidebar, beside: true) }
+                pane(page, sidebar: layout.sidebar, beside: beside)
+                    .frame(width: beside ? Page.panel : nil)
+                    .overlay(alignment: .leading) { if beside { Divider() } }
+            } else {
+                pane(page, sidebar: layout.sidebar, beside: false)
             }
         }
         .accessibilityHidden(showing)
@@ -261,6 +277,20 @@ struct WorkspaceView: View {
         .animation(reduceMotion ? nil : .default, value: showing)
     }
 
+    private func pane(_ page: Page, sidebar: Placement.Sidebar, beside: Bool) -> some View {
+        NavigationStack {
+            content(page, sidebar: sidebar, beside: beside)
+                .toolbar {
+                    if case .overlay = sidebar, !page.showsFiles || !beside {
+                        ToolbarItem(placement: .topBarLeading) {
+                            Button("Máquinas", systemImage: "sidebar.left") { workspace.openSidebar() }
+                                .accessibilityIdentifier("show-machines")
+                        }
+                    }
+                }
+        }
+    }
+
     private func backFromStack(to page: Page) {
         if let model = visibleFiles?.model, !model.state.backLeavesVisit {
             model.send(.back)
@@ -288,9 +318,15 @@ struct WorkspaceView: View {
                      connected: visibleFiles == nil ? connection.selectedMachine : openWindow.machine,
                      shown: visibleFiles == nil ? connection.session : nil,
                      inDoubt: openWindow.isInDoubt, open: { select($0) },
-                     connect: { connect($0, again: false) }, files: browse, goBack: {
+                     connect: { openOrResume($0) }, files: browse, goBack: {
                          endSearch()
                          if connection.goBack(to: $0) { select(.connection, keepingFiles: files?.isFor($0.identity) == true) }
+                     }, sessionTabs: navigation.tabs, tabWindow: navigation.tabWindow, showTab: {
+                         endSearch()
+                         navigation.show($0)
+                     }, newTab: { machine in
+                         endSearch()
+                         navigation.newSession(machine)
                      })
             .safeAreaInset(edge: .bottom, spacing: 0) { searchActions }
     }
@@ -374,11 +410,31 @@ struct WorkspaceView: View {
         UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
-    private func connect(_ machine: Machine, again: Bool) {
-        guard let services = machinesWindow.services else { return }
+    /// The app-icon shortcut calls the same route as a Machine card or recent.
+    func openOrResume(_ machine: Machine) {
+        guard machinesWindow.services != nil else { return }
         endSearch()
-        connection.connect(machine, user: services.user(machine), access: services.access, trust: services.trust, again: again)
-        select(.connection, keepingFiles: files?.isFor(machine) == true)
+        if navigation.tabs != nil {
+            navigation.openOrResume(machine)
+            return
+        }
+        #if TAILTERMTEST
+        if let services = machinesWindow.services {
+            connection.connect(machine, user: services.user(machine), access: services.access, trust: services.trust)
+            select(.connection, keepingFiles: files?.isFor(machine) == true)
+        }
+        #endif
+    }
+
+    private func tabScreen(_ tabs: SessionTabs, window: SessionTabWindow, tab: SessionTab,
+                           sidebar: Placement.Sidebar) -> some View {
+        SessionTabsScreen(tabs: tabs, window: window, keys: machinesWindow.services?.keys,
+                          covered: isCovered, product: true, address: notice(tab.presentation),
+                          actions: .init(machines: { seeMachines(sidebar, from: tab.presentation) },
+                                         files: browse, extraKeys: { machinesWindow.sheet = .keys },
+                                         move: UIApplication.shared.supportsMultipleScenes
+                                            ? { ConnectionScenes.shared.move($0) } : nil,
+                                         options: hasOptions ? { machinesWindow.sheet = .options(tab.machine) } : nil))
     }
 
     @ViewBuilder
@@ -389,6 +445,7 @@ struct WorkspaceView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color("Surface"))
         case .connection:
+            #if TAILTERMTEST
             let machines = { seeMachines(sidebar, from: connection) }
             let options = { machinesWindow.sheet = connection.machine.map(PreferencePage.options) }
             if let live = connection.displayedSession {
@@ -402,21 +459,26 @@ struct WorkspaceView: View {
                                machines: machines,
                                show: { ConnectionScenes.shared.showAsker(of: connection) }, address: notice(connection))
             }
-        #if DEBUG
+            #else
+            EmptyView()
+            #endif
         case .session(let id):
-            TerminalExample(id: id, machineName: files?.model.target.machine.label)
-                .toolbar {
-                    if !beside {
-                        ToolbarItem(placement: .topBarTrailing) {
-                            Button("Arquivos", systemImage: "folder") { select(.files(id, fromSession: true)) }
-                                .accessibilityIdentifier("open-files")
+            if let tabs = navigation.tabs, let window = navigation.tabWindow, let tab = tabs.tab(id) {
+                tabScreen(tabs, window: window, tab: tab, sidebar: sidebar)
+            } else {
+                #if DEBUG
+                TerminalExample(id: id, machineName: files?.model.target.machine.label)
+                    .toolbar {
+                        if !beside {
+                            ToolbarItem(placement: .topBarTrailing) {
+                                Button("Arquivos", systemImage: "folder") { select(.files(id, fromSession: true)) }
+                                    .accessibilityIdentifier("open-files")
+                            }
                         }
                     }
-                }
-        #else
-        case .session: EmptyView()
-        #endif
-        case .files(let id, _):
+                #endif
+            }
+        case .files(let id, _, _):
             if let files {
                 FilesView(model: files.model, login: files.login.window, stack: sidebar == .stack,
                           close: {

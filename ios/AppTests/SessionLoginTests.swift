@@ -59,35 +59,37 @@ final class SessionLoginTests: XCTestCase {
         let (access, mark) = try await access()
         var machine = Machine(manual: "gaivota")
         machine.mark = mark
-        let window = ConnectionWindow()
-        window.connect(machine, user: "demo", access: access)
-        try await until("the question") { if case .question = window.sheet { true } else { false } }
-        guard case .question(let question) = window.sheet else { return }
-        window.trust(question)
-        try await until("the terminal") { window.session != nil }
-        var old = try XCTUnwrap(window.session)
+        let tabs = SessionTabs(source: .init(recordRecent: { _ in }, currentMachine: { .open($0.machine) },
+                                             open: { request, _ in
+            try await request.presentation.openTab(request, user: "demo", access: access)
+        }))
+        let window = tabs.window("terminal")
+        tabs.open(machine, in: window)
+        let tab = try XCTUnwrap(tabs.visible(in: window))
+        defer { tabs.close(tab) }
+        let page = tab.presentation
+        try await until("the question") { if case .question = page.sheet { true } else { false } }
+        guard case .question(let question) = page.sheet else { return }
+        page.trust(question)
+        try await until("the terminal") { tab.live != nil }
+        let live = try XCTUnwrap(tab.live)
         for times in [1, 2, 1] {
-            try await until("the prompt") { old.status.canWrite && self.text(old).contains("demo:~$") }
-            old.send(.text("sair 7"))
-            old.send(.key(.enter))
-            try await until("the end") { old.hasEnded }
-            // Nothing is awaited in between: the old connection has only begun to close.
-            for _ in 0..<times { window.connect(machine, user: "demo", access: access, again: true) }
-            XCTAssertNil(window.session, "The old output is still the page")
-            try await until("another terminal") { window.session != nil }
-            let new = try XCTUnwrap(window.session)
-            XCTAssertFalse(new === old)
-            XCTAssertEqual(new.holder, window.id)
-            XCTAssertNil(old.holder, "The old Session came back to the window")
-            XCTAssertTrue(Sessions.shared[Machine(manual: "gaivota")] === new)
-            old = new
+            try await until("the prompt") { live.status.canWrite && self.text(live).contains("demo:~$") }
+            live.send(.text("sair 7"))
+            live.send(.key(.enter))
+            try await until("the end") { tab.status == .ended }
+            for _ in 0..<times { tabs.reconnect(tab) }
+            XCTAssertEqual(tab.status, .connecting)
+            try await until("the new connection") { tab.status == .connected && live.status.canWrite }
+            XCTAssertTrue(tab.live === live)
+            XCTAssertTrue(tabs.visible(in: window) === tab)
+            XCTAssertEqual(tabs.tabs.count, 1)
+            XCTAssertEqual(live.holder, window.inputScene)
+            XCTAssertTrue(text(live).contains("último erro"))
         }
-        try await until("the last prompt") { old.status.canWrite && self.text(old).contains("demo:~$") }
-        XCTAssertFalse(text(old).contains("último erro"))
-        window.leave()
-        Sessions.shared.remove(old)
-        old.disconnect()
-        try await until("the end") { old.hasEnded }
+        live.send(.text("ola"))
+        live.send(.key(.enter))
+        try await until("the new connection answers") { self.text(live).contains("Olá do servidor de teste.") }
     }
 
     private func text(_ live: LiveSession) -> String {

@@ -226,6 +226,7 @@ schemes:
             - SessionUITests/testAddressNoticeIsReachedAtTheLargestText
             - SessionUITests/testCommandHistoryTurnAndEnds
             - SessionUITests/testKeysCopyPasteAndReturn
+            - SessionUITests/testNewSessionUsesAnotherTerminalAndRecentResumesIt
             - SessionUITests/testReconnectAgainAndAgain
             - SessionUITests/testTheKeyboardOfTheIPadLeavesTheExtraKeysWhole
             - WorkspaceUITests/testDesignWidths

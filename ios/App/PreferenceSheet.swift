@@ -57,6 +57,8 @@ struct PreferenceSheet: View {
                                      services: services, window: window, close: { dismiss() })
                 }
                 .task { keysDamaged = (try? await services.keys.load().damaged) == true }
+            case .keys:
+                PreferenceEditor(kind: .keys, services: services, window: window, close: { dismiss() })
             case .add:
                 PreferenceEditor(kind: .add, services: services, window: window, close: { dismiss() })
             case .options(let machine):

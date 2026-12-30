@@ -41,15 +41,35 @@ final class ConnectionScenes {
 
     private var sessions: [ObjectIdentifier: @MainActor () -> Void] = [:]
 
-    func keep(_ scene: UIWindowScene, tabs: SessionTabs) -> SessionTabWindow {
+    func keep(_ scene: UIWindowScene, tabs: SessionTabs, preferred: SessionTabWindow? = nil) -> SessionTabWindow {
         let id = scene.session.persistentIdentifier
-        let window = tabs.window(id)
+        let window = tabs.window(id, preferred: preferred)
         window.scene = scene
         sessions[ObjectIdentifier(scene)] = { [weak tabs, weak window, weak scene] in
             guard let window, window.scene === scene else { return }
             tabs?.closeWindow(id)
         }
         return window
+    }
+
+    static let sessionActivity = "tech.intrador.tailterm.session"
+    private var moves: [String: UInt64] = [:]
+
+    func move(_ tab: SessionTab) {
+        let token = UUID().uuidString
+        moves[token] = tab.id
+        let activity = NSUserActivity(activityType: Self.sessionActivity)
+        activity.userInfo = ["move": token]
+        let request = UISceneSessionActivationRequest(role: .windowApplication, userActivity: activity, options: nil)
+        UIApplication.shared.activateSceneSession(for: request) { [weak self] _ in
+            Task { @MainActor in self?.moves[token] = nil }
+        }
+    }
+
+    func receive(_ activity: NSUserActivity, tabs: SessionTabs, in window: SessionTabWindow) {
+        guard activity.activityType == Self.sessionActivity, let token = activity.userInfo?["move"] as? String,
+              let id = moves.removeValue(forKey: token), let tab = tabs.tab(id) else { return }
+        tabs.move(tab, to: window)
     }
 
     private var entries: [UUID: Entry] = [:]
@@ -92,7 +112,10 @@ final class ConnectionScenes {
         if searches[asker] != nil {
             return showSearch(asker) { [weak connection] in connection?.failedToShow(asker) }
         }
-        Self.show(entries[asker]?.scene) { [weak connection] in connection?.failedToShow(asker) }
+        let failed: @MainActor () -> Void = { [weak connection] in connection?.failedToShow(asker) }
+        if SessionTabs.product.showAsker(asker, from: connection.scene, scene: entries[connection.scene]?.scene,
+                                         failed: failed) { return }
+        Self.show(entries[asker]?.scene, failed: failed)
     }
 
     /// Never creates a window: one that was closed stays closed.

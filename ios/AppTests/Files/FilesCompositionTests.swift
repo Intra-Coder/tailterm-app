@@ -114,47 +114,89 @@ private struct FileResolver: AddressResolver {
         let machine = try #require(app.state?.machines.first)
         let id = try #require(machine.id)
         let files = try #require(FilePresentation(machine, services: app.services))
-        let page = ConnectionWindow()
-        defer { files.model.close(); page.leave() }
+        let tabs = SessionTabs(source: .services { app.services })
+        tabs.observeRemoval(in: app.services.trust)
+        let window = tabs.window("first")
+        defer {
+            files.model.close()
+            for tab in tabs.tabs { tabs.close(tab) }
+        }
 
         var unmarked = machine
         unmarked.mark = nil
         #expect(FilePresentation(unmarked, services: app.services) == nil)
-        page.recentList = app.services.list
-        page.connect(unmarked, user: "demo", access: app.services.access)
-        try await wait("Unmarked connection refused") {
-            if case .ended = page.phase { return true }
-            return false
-        }
+        tabs.open(unmarked, in: window)
+        let refused = try #require(tabs.visible(in: window))
+        try await wait("Unmarked connection refused") { refused.status == .ended }
         #expect(app.transport.connections.isEmpty)
+        #expect(refused.live == nil)
+        tabs.close(refused)
 
-        page.connect(machine, user: "demo", access: app.services.access)
+        tabs.open(machine, in: window)
+        let tab = try #require(tabs.visible(in: window))
+        let page = tab.presentation
         try await wait("The question") { page.sheet != nil }
         guard case .question(let question) = page.sheet else { Issue.record("Missing question"); return }
-        #expect(await app.services.list.state.recent.isEmpty)
-        page.trust(question)
-        try await wait("The terminal") { page.session != nil }
-        let live = try #require(page.session)
-        defer { live.disconnect(); Sessions.shared.remove(live) }
-        let deadline = ContinuousClock.now + .seconds(8)
-        while await app.services.list.state.recent.isEmpty, ContinuousClock.now < deadline { await Task.yield() }
         #expect(await app.services.list.state.recent.map(\.id) == [machine.id])
-        let other = ConnectionWindow()
-        other.connect(unmarked, user: "demo", access: app.services.access)
-        try await wait("Unmarked row cannot take an existing Session") {
-            if case .ended = other.phase { return true }
-            return false
-        }
-        #expect(other.session == nil)
+        page.trust(question)
+        try await wait("The terminal") { tab.live != nil }
+        let live = try #require(tab.live)
+        let second = tabs.window("second")
+        tabs.open(unmarked, in: second)
+        let other = try #require(tabs.visible(in: second))
+        try await wait("Unmarked row cannot take an existing Session") { other.status == .ended }
+        #expect(other.live == nil)
+        #expect(tabs.visible(in: window)?.live === live)
         files.model.send(.start)
         try await wait("The folder and the terminal") { files.model.state.phase == .ready }
         #expect(!live.hasEnded)
         #expect(app.transport.connections.count == 2)
 
-        #expect(Sessions.shared.open(on: id) == 1)
+        #expect(tabs.machines == [id])
         try await app.services.list.remove(app.services.list.removal(of: id)) { _, _ in }
         try await wait("Both links ended") { live.hasEnded && files.model.state.phase == .ended(.machineRemoved) }
-        #expect(Sessions.shared.open(on: id) == 0)
+        #expect(tabs.machines.isEmpty)
+    }
+
+    @MainActor @Test func aSlowLoginDoesNotMoveItsMachineAheadOfTheNextRecent() async throws {
+        let app = try FilesComposition()
+        defer { app.clean() }
+        try await app.services.list.addManual("aurora")
+        try await app.services.list.addManual("brisa")
+        let rows = await app.services.list.state.machines
+        let first = try #require(rows.first { $0.name == "aurora" })
+        let second = try #require(rows.first { $0.name == "brisa" })
+        let tabs = SessionTabs(source: .services { app.services })
+        let window = tabs.window("first")
+        defer { for tab in tabs.tabs { tabs.close(tab) } }
+
+        tabs.open(first, in: window)
+        let a = try #require(tabs.visible(in: window))
+        try await wait("First identity") { a.presentation.sheet != nil }
+        #expect(await app.services.list.state.recent.map(\.id) == [first.id])
+        tabs.open(second, in: window)
+        let b = try #require(tabs.visible(in: window))
+        try await wait("Second identity") { b.presentation.sheet != nil }
+        #expect(await app.services.list.state.recent.map(\.id) == [second.id, first.id])
+
+        guard case .question(let aQuestion) = a.presentation.sheet,
+              case .question(let bQuestion) = b.presentation.sheet else { Issue.record("Missing questions"); return }
+        b.presentation.trust(bQuestion)
+        try await wait("Second Session") { b.status == .connected }
+        a.presentation.trust(aQuestion)
+        try await wait("First Session") { a.status == .connected }
+        #expect(await app.services.list.state.recent.map(\.id) == [second.id, first.id])
+        #expect(tabs.visible(in: window) === b)
+        #expect(a.live?.holder == nil)
+
+        tabs.open(first, in: window)
+        let deadline = ContinuousClock.now + .seconds(8)
+        while await app.services.list.state.recent.first?.id != first.id, ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        #expect(await app.services.list.state.recent.map(\.id) == [first.id, second.id])
+        #expect(tabs.visible(in: window) === a)
+        #expect(app.transport.connections.count == 2)
     }
 
     /// The added Machines cannot be read while the device is locked. That does not mean that they left the list.

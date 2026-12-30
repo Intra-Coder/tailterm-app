@@ -3,13 +3,14 @@ import SwiftUI
 import WorkspaceLayout
 
 enum PreferencePage: Identifiable {
-    case add, options(Machine), settings, seeds
+    case add, options(Machine), settings, seeds, keys
     var id: String {
         switch self {
         case .add: "add"
         case .options: "options"
         case .settings: "settings"
         case .seeds: "seeds"
+        case .keys: "keys"
         }
     }
 }
@@ -167,7 +168,14 @@ struct MachinesView: View {
     let connect: (Machine) -> Void
     let files: (Machine) -> Void
     let goBack: (LiveSession) -> Void
-    var sessionActions: SessionListActions?
+    var sessionTabs: SessionTabs?
+    var tabWindow: SessionTabWindow?
+    var showTab: (SessionTab) -> Void = { _ in }
+    var newTab: (Machine) -> Void = { _ in }
+    private var sessionActions: SessionListActions? {
+        guard let sessionTabs, let tabWindow else { return nil }
+        return sessionTabs.listActions(in: tabWindow)
+    }
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var size
     /// The Session whose row VoiceOver is on. When its Machine is back in the list, it goes to that row.
@@ -206,7 +214,9 @@ struct MachinesView: View {
         .toolbar {
             if let sessionActions, sessionActions.count > 0 {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button("Sessões (\(sessionActions.count))", action: sessionActions.resume)
+                    Button("Sessões (\(sessionActions.count))") {
+                        if let tab = sessionTabs?.mostRecent { showTab(tab) }
+                    }
                         .frame(minHeight: 44)
                         .accessibilityIdentifier("resume-sessions")
                 }
@@ -472,13 +482,23 @@ struct MachinesView: View {
 
     /// The Sessions that no Machine in sight stands for, open or ended. The search filters them too.
     private var outside: [LiveSession] {
+        guard sessionTabs == nil else { return [] }
         let noticed = notice != nil
         // The notice hides the search too.
         return Sessions.shared.outside(window.state, noticed: noticed).filter { noticed || window.browser.finds($0.machine) }
     }
 
     @ViewBuilder private var outsideSection: some View {
-        if !outside.isEmpty {
+        if let sessionTabs {
+            let state = window.state
+            let rows = notice == nil ? state?.machines : state?.added
+            let outside = rows.map { sessionTabs.outside($0) } ?? []
+            let visible = outside.filter { notice != nil || window.browser.finds($0.machine) }
+            if !visible.isEmpty {
+                title("Sessões fora da lista")
+                ForEach(visible) { tab in sessionRow(tab, outside: true) }
+            }
+        } else if !outside.isEmpty {
             title("Sessões fora da lista")
             ForEach(outside) { row($0) }
         }
@@ -514,6 +534,30 @@ struct MachinesView: View {
         .accessibilityAddTraits(shown === live ? .isSelected : [])
         .accessibilityIdentifier("outside-" + live.machine.rowID)
         .accessibilityFocused($heard, equals: live.id.uuidString)
+        .listRowBackground(Color("Surface"))
+    }
+
+    private func sessionRow(_ tab: SessionTab, outside: Bool = false) -> some View {
+        let title = sessionTabs?.title(tab) ?? tab.name
+        let elsewhere = sessionTabs?.owner(of: tab).map { $0 !== tabWindow } == true
+        let selected = tabWindow?.session == tab.id && !inDoubt
+        return Button { showTab(tab) } label: {
+            HStack(alignment: .top) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(verbatim: title).font(.headline)
+                    Label(tab.status.title, systemImage: tab.status.symbol).font(.caption)
+                    if elsewhere { Text("Em outra janela").font(.caption) }
+                }
+                if selected { Image(systemName: "checkmark").accessibilityHidden(true) }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.leading, outside ? 0 : 16)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .accessibilityIdentifier(outside ? "outside-" + tab.machine.rowID : "session-sidebar-\(tab.id)")
         .listRowBackground(Color("Surface"))
     }
 
@@ -594,10 +638,9 @@ struct MachinesView: View {
             let user = machine.knowsOptions ? window.services?.user(machine) ?? machine.loginUser : nil
             let manual = machine.status == .unknown
             let status = manual ? "adicionada manualmente" : machine.status == .online ? "online" : "offline"
-            let row = SessionRow(machine)
-            let live = row.live
+            let live = sessionTabs == nil ? SessionRow(machine).live : nil
             let session = sessionActions.map { $0.mark(machine) } ?? live.map { $0.hasEnded ? "Sessão encerrada" : "Sessão aberta" }
-            let action = row.action(connects: connects, demo: demo)
+            let action = demo ? "Conectar a" : (!connects ? "Opções de" : (session == nil ? "Conectar a" : "Voltar a"))
             let sampleID = text.isRepeated ? machine.rowID : machine.name
             let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
             layout {
@@ -649,7 +692,8 @@ struct MachinesView: View {
                     }
                 }
                 .accessibilityAction(named: "Opções") { window.sheet = .options(machine) }
-                .accessibilityIdentifier(demo ? "machine-1" : window.services?.sample == true ? "row-" + sampleID : "machine")
+                .accessibilityIdentifier(demo ? "machine-1" : window.services?.sample == true
+                                         ? (takesFocus ? "row-" : "recent-") + sampleID : "machine")
                 .accessibilityFocused($heard, equals: live?.id.uuidString ?? "machine-" + machine.rowID)
                 if window.services?.access != nil {
                     Menu { options(machine) } label: {
@@ -674,6 +718,9 @@ struct MachinesView: View {
             }
             .contextMenu { options(machine) }
             .listRowBackground(Color("Surface"))
+            if takesFocus, UIDevice.current.userInterfaceIdiom == .pad, machine.mark != nil, let sessionTabs {
+                ForEach(sessionTabs.tabs(for: machine)) { tab in sessionRow(tab) }
+            }
         }
     }
 
@@ -682,7 +729,7 @@ struct MachinesView: View {
         if demo { return selected == 1 }
         guard machine.mark != nil else { return false }
         // An address may have gone to another Machine since. The Session is still of the one that it opened.
-        if let shown { return Sessions.shared[machine] === shown }
+        if sessionTabs == nil, let shown { return Sessions.shared[machine] === shown }
         return connected?.id == machine.id
     }
 
@@ -690,8 +737,9 @@ struct MachinesView: View {
         if machine.mark != nil, window.services?.access != nil {
             Button("Arquivos", systemImage: "folder") { files(machine) }.accessibilityIdentifier("browse-files")
         }
-        if machine.mark != nil, let sessionActions {
-            Button("Nova sessão", systemImage: "plus") { sessionActions.new(machine) }
+        if machine.mark != nil, sessionTabs != nil, window.services?.access != nil {
+            Button("Nova sessão", systemImage: "plus") { newTab(machine) }
+                .accessibilityIdentifier("new-session")
         }
         Button("Opções", systemImage: "slider.horizontal.3") { window.sheet = .options(machine) }
     }
@@ -701,6 +749,4 @@ struct MachinesView: View {
 struct SessionListActions {
     let count: Int
     let mark: (Machine) -> String?
-    let new: (Machine) -> Void
-    let resume: () -> Void
 }
