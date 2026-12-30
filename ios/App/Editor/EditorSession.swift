@@ -76,6 +76,7 @@ final class EditorSession {
 
     @ObservationIgnored private var started = false
     @ObservationIgnored private var answering = false
+    @ObservationIgnored private var answeringLeave = false
     @ObservationIgnored private var savingToClose = false
     @ObservationIgnored private var verifyTask: Task<Void, Never>?
     @ObservationIgnored private var verifyID: UUID?
@@ -159,7 +160,7 @@ final class EditorSession {
         }
         if next.choice == nil || next.choice == .deferred { choosing = false }
         if hasFilesPreview, let before = state?.text, let after = next.text,
-           !before.utf8.elementsEqual(after.utf8), let change = EditorInput.difference(from: before, to: after) {
+           !before.utf8.elementsEqual(after.utf8), let change = EditorInputChange.difference(from: before, to: after) {
             if previewPosition >= change.range.upperBound {
                 previewPosition += change.text.utf16.count - change.range.count
             } else if previewPosition >= change.range.lowerBound {
@@ -170,7 +171,7 @@ final class EditorSession {
         reservation = actions.reservation()
         if !fromInput { input?.display(next) }
         if endingFilesVisit { input?.view.isEditable = false }
-        if savingToClose, !answering, !next.closingAfterSave {
+        if savingToClose, !answering, !answeringLeave, !next.closingAfterSave {
             savingToClose = false
             if next.prompt == nil && next.saveError == nil && !next.identityMismatch { close() }
         }
@@ -206,6 +207,7 @@ final class EditorSession {
     }
 
     func close() {
+        input?.deliverPendingInput()
         guard editor != nil else { complete(); return }
         stopVerifying(cancelRead: false)
         confirmation = nil
@@ -223,6 +225,7 @@ final class EditorSession {
     }
 
     func flush(background: Bool) {
+        input?.deliverPendingInput()
         guard let editor, !finished else { return }
         let lease = background ? EditorBackgroundWrite() : nil
         let previous = flushTask
@@ -235,6 +238,7 @@ final class EditorSession {
     }
 
     func save(retry: Bool = false) {
+        input?.deliverPendingInput()
         refresh()
         guard actions.savingAvailable, (state?.canSave == true || retry), !verifying else {
             if state?.dirty == true { actionRefused = true }
@@ -242,9 +246,21 @@ final class EditorSession {
         }
         actionRefused = false
         conflictVisible = true
-        run {
-            if retry { await $0.retryDraft() }
-            await $0.save()
+        guard let editor else { return }
+        Task { [weak self] in
+            if retry { await editor.retryDraft() }
+            let previous = await editor.state
+            await editor.save()
+            guard let self, let now = self.snapshot() else { return }
+            self.clearVerificationAfterSave(from: previous, to: now)
+            self.update(now)
+        }
+    }
+
+    private func clearVerificationAfterSave(from previous: EditorState?, to now: EditorState) {
+        guard now.saveError == nil, !now.identityMismatch, let previous else { return }
+        if now.lastReadVersion != previous.lastReadVersion || (now.status == .saved && previous.status != .saved) {
+            verification = nil
         }
     }
 
@@ -291,6 +307,7 @@ final class EditorSession {
     }
 
     func deferChoice() {
+        input?.deliverPendingInput()
         choosing = false
         confirmation = nil
         run { await $0.deferChoice() }
@@ -307,13 +324,22 @@ final class EditorSession {
     }
 
     func answer(_ response: Response, _ shown: Confirmation) {
-        guard !answering, let editor else { return }
-        answering = true
+        guard !finished, !answeringLeave, let editor else { return }
+        if response == .leave {
+            // Discard can answer a newer question while a send is still suspended.
+            answeringLeave = true
+            savingToClose = false
+        } else {
+            guard !answering else { return }
+            answering = true
+        }
+        input?.deliverPendingInput()
         actionRefused = false
         confirmation = nil
         let question = shown.question
         if response == .saveAndClose { savingToClose = true }
         Task {
+            let previous = snapshot()
             let result: Answer
             switch response {
             case .leave: result = await editor.discardAndClose(question)
@@ -324,9 +350,13 @@ final class EditorSession {
             case .choose: result = await editor.choose(question)
             case .abandon: result = await editor.abandonVerification(question)
             }
-            guard let now = snapshot() else { return }
-            answering = false
-            if response == .saveAndClose {
+            if response == .leave { answeringLeave = false } else { answering = false }
+            guard !finished, let now = snapshot() else { return }
+            if response == .saveAndClose || response == .overwrite {
+                clearVerificationAfterSave(from: previous, to: now)
+            }
+            if answeringLeave { return }
+            if response == .saveAndClose, savingToClose {
                 saveAndCloseRefused = result == .accepted && !now.closed && now.prompt == .leave && now.dirty && !now.canSaveAndClose
             }
             if result != .accepted && response == .saveAndClose { savingToClose = false }
@@ -362,6 +392,8 @@ final class EditorSession {
         let id = UUID()
         verifyID = id
         verifyTask = Task {
+            let previous = snapshot()?.lastReadVersion
+            let wasPending = pending
             var result: Verification?
             if let reference, let verify = actions.verify {
                 // Capture the package's reference before the external action can
@@ -377,6 +409,12 @@ final class EditorSession {
                 await editor.retryDraft()
             }
             guard verifyID == id else { return }
+            let now = snapshot()
+            if reference == nil, result == nil, wasPending, let now,
+               now.readError == nil, now.saveError == nil, !now.needsDraftRetry, now.pending.isEmpty,
+               let previous, now.lastReadVersion == previous {
+                result = .previous
+            }
             verification = presentation(result, reference: reference)
             verifying = false
             verifyID = nil
@@ -413,13 +451,15 @@ private final class EditorBackgroundWrite {
 
     init() {
         id = UIApplication.shared.beginBackgroundTask(withName: "Editor") { [weak self] in
-            Task { @MainActor in self?.end() }
+            // UIKit invokes the expiration handler synchronously on the main thread.
+            MainActor.assumeIsolated { self?.end() }
         }
     }
 
     func end() {
         guard id != .invalid else { return }
-        UIApplication.shared.endBackgroundTask(id)
+        let ending = id
         id = .invalid
+        UIApplication.shared.endBackgroundTask(ending)
     }
 }

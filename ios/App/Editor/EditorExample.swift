@@ -44,10 +44,17 @@ struct EditorExample: View {
         Group {
             if let session, !closed {
                 VStack(spacing: 0) {
-                    if let source, ["slow", "retry", "saving", "reservation", "reload"].contains(mode) {
+                    if let source, ["slow", "retry", "saving", "closing-notice", "overwrite", "reservation", "reload"].contains(mode) {
                         Button("Liberar resposta") { Task { await source.release() } }
                             .frame(minHeight: 44)
                             .accessibilityIdentifier("editor.sample.release")
+                    }
+                    if mode == "closing-notice", session.state?.closingAfterSave == true {
+                        Text("Fechamento solicitado").accessibilityIdentifier("editor.sample.closing")
+                    }
+                    if mode == "paste", let input = session.input {
+                        Button("Colar texto de exemplo") { input.pasteExampleWithoutProposal() }
+                            .frame(minHeight: 44)
                     }
                     if mode == "restart", session.state?.durable == true {
                         Text("Cópia guardada").accessibilityIdentifier("editor.sample.durable")
@@ -234,7 +241,7 @@ private actor EditorExampleSource: TextReader, EditorSaver {
         sends += 1
         if sends == 1 {
             switch mode {
-            case "conflict", "reload":
+            case "conflict", "reload", "overwrite":
                 bytes = Data("Outra versão\n".utf8)
                 throw .conflict
             case "unknown", "checking": throw .unknown
@@ -246,11 +253,12 @@ private actor EditorExampleSource: TextReader, EditorSaver {
                 await waitForRelease()
                 reservation.withLock { $0 = .held(folder: "/exemplo", lock: "/exemplo/.tailterm-lock") }
                 throw .lockUnavailable
-            case "saving":
+            case "saving", "closing-notice":
                 await waitForRelease()
             default: break
             }
         }
+        if mode == "overwrite", request.intent == .resolveConflict { await waitForRelease() }
         bytes = request.edit.fileBytes
         return Self.version(of: bytes)
     }

@@ -199,18 +199,24 @@ schemes:
             - EditorUITests/testCompactStatusOpensVerificationWithoutCoveringTheEditor
             - EditorUITests/testConfirmationCountsLostCopiesAtLargestText
             - EditorUITests/testCopiesAreKeptWhenLeavingWithoutTyping
+            - EditorUITests/testDeferredChoiceNamesTheCopyOfMyText
             - EditorUITests/testDraggingTextDownDismissesKeyboardAndKeepsTheWords
             - EditorUITests/testEditingDuringSaveRemainsUnsavedUntilAnotherSend
             - EditorUITests/testIdentityChangeBlocksSavingAndLeavesCopyAvailable
+            - EditorUITests/testLeavingAnUnconfirmedSaveAndCloseOnlyReportsTheCopy
             - EditorUITests/testLeavingTextInMemoryKeepsTheStoredCopies
+            - EditorUITests/testLeavingWhileOverwriteWaitsForTheMachine
+            - EditorUITests/testLeavingWhileSaveAndCloseWaitsForTheMachine
             - EditorUITests/testMovingToAPanelKeepsTheInsertionPointAndUndo
             - EditorUITests/testNarrowPortraitKeepsSaveAndLargestStatusWithLongFileName
             - EditorUITests/testOpeningFinishesAndShowsTheFile
+            - EditorUITests/testPastingCRLFWithoutAProposalCanBeUndone
             - EditorUITests/testPermissionAndMissingFileSayWhy
             - EditorUITests/testReservationWaitsWithoutCancelAndShowsTheLock
             - EditorUITests/testRotationKeepsTextAndInsertionPoint
             - EditorUITests/testSaveAndCloseSendsTheText
             - EditorUITests/testSizeAndEncodingHaveDistinctRefusals
+            - EditorUITests/testSuccessfulSaveClearsThePreviousVerificationResult
             - EditorUITests/testToolbarAndTwoTextLinesWithLandscapeKeyboard
             - EditorUITests/testTypingClosesTheLeaveQuestionWithoutLosingText
             - EditorUITests/testTypingInvalidatesAChoiceAndKeepsBothCopies
