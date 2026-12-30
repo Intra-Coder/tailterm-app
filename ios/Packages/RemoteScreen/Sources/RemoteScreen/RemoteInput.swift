@@ -20,17 +20,21 @@ public enum RemoteInput: Sendable, Equatable {
 @_spi(Control)
 public final class InputProgress: Sendable {
     private let outstanding = Atomic<Int>(0)
-    public init() {}
+    private let onSettled: @Sendable () -> Void
+
+    public init(onSettled: @escaping @Sendable () -> Void = {}) { self.onSettled = onSettled }
 
     public func expectInputs(_ count: Int) {
         outstanding.wrappingAdd(count, ordering: .relaxed)
     }
 
     func settled() {
-        outstanding.wrappingSubtract(1, ordering: .relaxed)
+        let change = outstanding.wrappingSubtract(1, ordering: .relaxed)
+        if change.newValue == 0 { onSettled() }
     }
 
-    public var hasUnwrittenTransitions: Bool { outstanding.load(ordering: .relaxed) != 0 }
+    public var remaining: Int { outstanding.load(ordering: .relaxed) }
+    public var hasUnwrittenTransitions: Bool { remaining != 0 }
 }
 
 struct InputQueue {

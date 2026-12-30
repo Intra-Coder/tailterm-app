@@ -21,6 +21,10 @@ public enum ControlEvent: Sendable, Redacted {
     case focusLost, inactive, active, background, leave, closed
 }
 
+enum PendingEdit: Sendable {
+    case insert(Unicode.Scalar), backspace
+}
+
 /// Consume in order in the originating attempt's event loop. No second queue.
 public struct ControlResult: Sendable, Redacted {
     public enum End: Sendable { case background, leave }
@@ -28,6 +32,8 @@ public struct ControlResult: Sendable, Redacted {
     public internal(set) var end: End?
     public internal(set) var inputs: [RemoteInput] = []
     public internal(set) var unsupportedCount = 0
+    var text: [(pressedAt: Int, edit: PendingEdit)] = []
+    var discardedComposition = ""
 
     public func send() async {
         if !inputs.isEmpty {
@@ -44,7 +50,12 @@ public struct ControlResult: Sendable, Redacted {
         inputs.append(.pointer(x: p.x, y: p.y, buttons: buttons))
     }
 
-    mutating func tap(_ code: UInt32) {
+    mutating func tap(_ code: UInt32, scalar: Unicode.Scalar? = nil) {
+        switch code {
+        case SpecialKey.enter.rawValue: text.append((inputs.count, .insert("\n")))
+        case SpecialKey.backspace.rawValue: text.append((inputs.count, .backspace))
+        default: if let scalar { text.append((inputs.count, .insert(scalar))) }
+        }
         inputs.append(.key(keysym: code, pressed: true))
         inputs.append(.key(keysym: code, pressed: false))
     }
@@ -58,6 +69,7 @@ public final class RemoteControl: Redacted {
     private var active = true
     private var ended = false
     public var viewport: Viewport { gestures.viewport }
+    var composition: String? { keyboard.composition }
 
     public init(screen: RemoteScreen, viewport: Viewport, touchSlop: Double = 8) {
         self.screen = screen
@@ -70,6 +82,7 @@ public final class RemoteControl: Redacted {
         switch event {
         case .closed, .background, .leave:
             ended = true
+            result.discardedComposition = keyboard.composition ?? ""
             keyboard = Keyboard()
             // A terminal notification means the link has already gone away.
             if case .closed = event {
@@ -82,6 +95,7 @@ public final class RemoteControl: Redacted {
         case .inactive, .focusLost:
             if case .inactive = event { active = false }
             gestures.cancel(&result)
+            result.discardedComposition = keyboard.composition ?? ""
             keyboard.clearComposition()
         case .resize(let w, let h):
             gestures.layout(viewport.resized(width: w, height: h), &result)

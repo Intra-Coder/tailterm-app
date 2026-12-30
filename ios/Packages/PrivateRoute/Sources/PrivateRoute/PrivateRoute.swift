@@ -10,16 +10,28 @@ public struct PrivateRoute: Sendable {
     public func connect(_ attempt: RouteAttempt, ui: any AccessUI,
                         lost: @escaping @Sendable (RouteAttempt, RouteError) -> Void = { _, _ in })
         async throws(RouteError) -> VerifiedLink {
+        try await connect(attempt, ui: ui, changed: {}, lost: lost)
+    }
+
+    /// The callback is a wake-up to read the attempt's local Approval and probe state.
+    public func connect(_ attempt: RouteAttempt, ui: any AccessUI,
+                        changed: @escaping @Sendable () -> Void,
+                        lost: @escaping @Sendable (RouteAttempt, RouteError) -> Void = { _, _ in })
+        async throws(RouteError) -> VerifiedLink {
         guard !Task.isCancelled else { throw .access(.cancelled) }
-        guard attempt.begin() else { throw .alreadyUsed }
+        let record = EndRecord()
+        guard attempt.begin(record) else { throw .alreadyUsed }
         guard let target = Target(attempt.machine) else { throw .access(.unreachable) }
 
         // The login, the link and the route write to one record, and it alone decides the cause.
-        let record = EndRecord()
         let budget = OpeningBudget(clock: access.clock, record: record)
         let opening = Task { () -> Result<(AuthenticatedLink, LoopbackChannel), RouteError> in
             let purpose = LoginPurpose.remoteScreen(port: attempt.port.port, ending: record,
-                                                    approvalWait: budget.approval)
+                                                    approvalWait: { waiting in
+                budget.approval(waiting)
+                attempt.approval(waiting)
+                changed()
+            })
             let ssh: AuthenticatedLink
             do throws(AccessError) { ssh = try await access.connect(target, purpose: purpose, ui: ui) }
             catch {
@@ -27,6 +39,8 @@ public struct PrivateRoute: Sendable {
                 if case .access = record.record(.access(error)) { return .failure(.access(error)) }
                 return .failure(RouteError(record.cause!))
             }
+            attempt.authenticated(ssh)
+            changed()
             do throws(ForwardError) {
                 guard ssh.machine == target.machine, record.check() == nil else { throw .access(.cancelled) }
                 return .success((ssh, try await ssh.openLoopback()))

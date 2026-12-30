@@ -45,6 +45,7 @@ struct TailtermApp: App {
             .onReceive(NotificationCenter.default.publisher(for: .deviceStorageChanged)) { _ in
                 DeviceEvents.shared.changed()
             }
+            .presentingRemoteScreenExample()
     }
 }
 

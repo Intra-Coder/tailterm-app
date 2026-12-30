@@ -102,6 +102,30 @@ cópias. No fundo real, chamar `background()`. No limite são 32 MiB por matriz,
 para o quadro em edição e o pendente, mais 32 MiB do quadro exibido.
 Esta é uma conta de pixels, não uma medição no aparelho.
 
+## Apresentação iOS
+
+Criar um `RemoteScreenScene(machine:source:actions:)` no dono da visita da janela.
+A Máquina vem da origem escolhida pela pessoa. `RemoteScreenSource(route:)` recebe
+a rota já composta. `RemoteScreenActions` entrega Voltar, Abrir sessão, Abrir
+Tailscale, a leitura local da VPN e a consulta de identidade salva. O app usa
+`identityRequired` de Access para distinguir identidade ausente e só automática.
+
+Apresentar `RemoteScreenWindow(scene:)` em painel ou apresentação sem retorno por
+gesto de borda. Reusar a mesma cena em mudanças de tamanho ou de apresentação.
+Quando a navegação externa retirar a visita, chamar `scene.closeWindow()` antes de
+descartar a apresentação. A própria janela também encerra quando sua cena desconecta.
+
+A ação de identidade carrega o conjunto salvo fora da visita. Ela retorna as
+impressões e uma ação vinculada ao conjunto exibido, utilizável uma vez na mesma
+janela. A ação confirma só por toque, depois da espera da folha, e revalida o
+conjunto imediatamente antes de gravar. Confirmar mostra o resultado e deixa a
+abertura de uma nova visita para outro toque.
+
+`-sample-remote-screen` abre o exemplo em Debug. O exemplo usa
+Access, a rota, o motor RFB e o Controle com uma Máquina em memória e um registro de nomes fictícios em um diretório temporário. Os testes
+da classe `RemoteScreenUITests` anexam capturas sem preencher o campo de senha
+com comandos do teste e ficam fora do esquema TailtermProva.
+
 ## Ações depois de `closed`
 
 `ScreenEnd.canRetry` permite oferecer nova tentativa por ação da pessoa.
@@ -113,13 +137,16 @@ produzir `closedByOwner`. **Voltar** encerra e sai sem tela de fim e sem aviso
 de entrada, mesmo se houver perda. **Desconectar** mantém a tela de fim.
 
 - Antes da entrega do enlace, **Cancelar** cancela a tarefa de `connect`.
-  O fim `cancelled` mostra “Conexão cancelada” e apenas Voltar.
+  A ação registrada mostra “Conexão cancelada” com Reconectar e Voltar, mesmo
+  antes de existir enlace. `cancelled` sem a ação mostra “Conexão interrompida”
+  com Voltar.
 - Depois da entrega do enlace ao motor, **Cancelar** chama `screen.close()`, inclusive
   com senha pendente. Como no Android, `closedByOwner` oferece Reconectar e Voltar.
-- `inputOverflow` mostra “Fila de entrada cheia”, Reconectar e Voltar.
+- `inputOverflow` mostra “Envio interrompido”, Reconectar e Voltar.
 - Em toda tela de fim, se [o Controle](../RemoteControl/README.md) indicar
   `lastInputMayNotHaveReachedMachine`, acrescentar “Parte da última entrada pode não ter chegado a {máquina}. Confira antes de repetir.”
-  Usar o nome da Máquina. Nunca mostrar a entrada nem repeti-la automaticamente.
+  Usar o nome da Máquina. O texto não enviado pode ser copiado por toque.
+  A visita descarta a entrada ao repetir.
 
 | Fim | Pode repetir |
 | --- | --- |
@@ -241,8 +268,8 @@ Transversais a T31–T33, `expiredBudgetNeverStartsRFB`, `remainingBudgetPausesO
 `coalescesOnlyConsecutiveMoves`, `evictsMotionForKeyAndButtonRelease` e
 `saturationAndLossAbortBlockedWrites` bloqueiam o escritor. A rota SSH está em
 [PrivateRoute](../PrivateRoute/README.md) e a entrada em
-[RemoteControl](../RemoteControl/README.md). O app segue sem acesso à rota
-até T41 e T42.
+[RemoteControl](../RemoteControl/README.md). A lista, a Sessão e Arquivos aguardam a ligação com a origem real e os ensaios
+T41 e T42.
 
 ## DES e reprodução
 

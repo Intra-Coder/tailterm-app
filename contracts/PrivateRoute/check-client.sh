@@ -32,10 +32,10 @@ reject '_ = LoopbackChannel()' "$hidden"
 reject '_ = RouteAttempt(machine, host: "other")' 'extra argument'
 reject '_ = RemoteScreen(link: bytes)' "$hidden"
 reject '_ = await RemoteScreen.open(bytes)' 'cannot convert'
-# The graph of the app stays disconnected until T41/T42. The doubles of Access stay out of the
-# app: only the hosted unit tests compile them, by this exact line. Any other mention is refused.
+# Only the presentation target links the three packages. The list, Session and Files have no
+# entry point to this route. The doubles of Access remain exclusive to the hosted unit tests.
 doubles='      - Packages/Access/Sources/AccessTesting'
-names='PrivateRoute|RemoteScreen|AccessTesting'
+names='PrivateRoute|RemoteScreen|RemoteControl|AccessTesting'
 disconnected() {
     local project=$1/ios/project.yml found=0 status=0
     if [[ -f $project ]]; then
@@ -47,6 +47,18 @@ disconnected() {
             /^    [^ #]/ { list = $0 }
             { tests = section == "targets:" && target == "  TailtermTests:" }
             tests && list == "    sources:" && $0 == doubles { next }
+            section == "packages:" && /^  (PrivateRoute|RemoteScreen|RemoteControl):$/ {
+                if (++declared[$0] == 1) next
+            }
+            section == "packages:" && /^    path: Packages\/(PrivateRoute|RemoteScreen|RemoteControl)$/ {
+                if (++paths[$0] == 1) next
+            }
+            section == "targets:" && target == "  Tailterm:" && list == "    dependencies:" &&
+                /^      - package: (PrivateRoute|RemoteScreen|RemoteControl)$/ {
+                if (++dependencies[$0] == 1) next
+            }
+            section == "schemes:" && target == "  TailtermProva:" &&
+                /^            - RemoteScreenUITests\/test[A-Za-z]+$/ { next }
             { fault = $0 ~ names }
             /&/ && $0 != "        UISupportedInterfaceOrientations: &orientations" { fault = 1 }
             /TailtermTests/ && $0 != "  TailtermTests:" &&
@@ -62,8 +74,15 @@ disconnected() {
         echo "ios/project.yml does not exist. No app project graph to inspect."
     fi
     if [[ -d $1/ios/App ]]; then
-        grep -REn "$names" "$1/ios/App" || status=$?
+        grep -REn "$names" "$1/ios/App" --exclude-dir=RemoteScreen |
+            grep -vE '/TailtermApp.swift:[0-9]+: +\.presentingRemoteScreenExample\(\)$' ||
+            status=$?
         [[ $status == 1 ]] || found=1
+        status=0
+        if [[ -d $1/ios/App/RemoteScreen ]]; then
+            grep -REn 'AccessTesting|@_spi' "$1/ios/App/RemoteScreen" || status=$?
+            [[ $status == 1 ]] || found=1
+        fi
     fi
     return "$found"
 }
@@ -119,13 +138,13 @@ for type in 'type: application' '"type": application' 'type : application' 'temp
     refuse "the doubles in hosted tests with $type" project.yml \
         "$tests s|^    type: .*|    $type|" "    $(sed 's/[][*]/\\&/g' <<< "$type")"
 done
-for module in PrivateRoute RemoteScreen; do
+for module in PrivateRoute RemoteScreen RemoteControl; do
     refuse "the package $module in the project" project.yml \
         "s|^packages:\$|&$break  $module:$break    path: Packages/$module|" "  $module:"
     refuse "the sources of $module in the hosted tests" project.yml \
         "$tests s|^$doubles\$|&$break      - Packages/$module/Sources/$module|" \
         "      - Packages/$module/Sources/$module"
 done
-for module in PrivateRoute RemoteScreen AccessTesting; do
+for module in PrivateRoute RemoteScreen RemoteControl AccessTesting; do
     refuse "$module in the code of the app" App/TailtermApp.swift "1s|^|import $module$break|" "import $module"
 done

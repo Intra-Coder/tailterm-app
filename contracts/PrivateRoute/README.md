@@ -1,7 +1,7 @@
 # Rota da Tela remota · P-144 a P-151
 
-**Alto risco. Produção bloqueada.** O app não depende desta rota. Nenhum ID tem aceite
-de porte. Ainda faltam T41 e T42, a ponte Apple, a tela e as provas em aparelho.
+**Alto risco.** A tela usa esta rota por uma origem injetada. A entrada pela lista,
+Sessão ou Arquivos depende de T41, T42, da ponte Apple e das provas em aparelho.
 
 ## Uma visita
 
@@ -67,6 +67,19 @@ await screen.close()
   motor. O motor recebe o restante no mesmo relógio, desconta só a espera da senha
   e encerra a contagem em `connected`.
 
+## Aprovação e fechamento
+
+`RouteAttempt.approval`, `failure` e `canProbe` consultam registros locais.
+Quando a Aprovação continua pendente na volta ao app, o painel pode aparecer no
+mesmo turno. Se ela foi aceita durante a ausência, `probe()` pede uma resposta
+nova no SSH já autenticado da mesma tentativa. A tela conserva a indicação de
+segundo plano até a resposta, e até o pedido de senha no caso de prazo esgotado.
+
+Depois de receber `closed` do motor, `VerifiedLink.waitForRelease()` espera o
+fechamento que o motor iniciou. A espera serve para só então abrir um novo SSH.
+Antes da entrega, o próprio retorno de `connect` delimita o fim. Voltar ou ir para
+segundo plano descarta o pedido de reconexão que ainda aguarda essa liberação.
+
 ## Uma só causa
 
 Login, enlace e rota escrevem no mesmo registro da tentativa (`EndRecord`, em Access).
@@ -106,9 +119,9 @@ continua com a primeira causa do enlace, e só a divergência a substitui.
 A confiança é ouvida por um observador síncrono de Machines, que só registra a causa.
 Ele sai no fim da tentativa ou, se ela deu um enlace, no fim do enlace.
 
-## Estados e ações para a próxima fatia
+## Estados e ações da tela
 
-A coluna de repetição indica oferta de **Tentar de novo** por toque na visita.
+A coluna de repetição indica oferta de **Reconectar** por toque na visita.
 Sair e cancelar nunca iniciam outra tentativa. A janela não exibe nem registra
 texto de erro vindo do servidor. Só apresenta a URL de Aprovação validada e os
 detalhes de identidade previstos no contrato de Acesso.
@@ -139,7 +152,8 @@ detalhes de identidade previstos no contrato de Acesso.
 | `timeout` | Sim | Explicar prazo esgotado e oferecer conferir ou mudar a porta |
 | Porta aceita e fechada antes do primeiro byte RFB, ou perda após aceitar o canal e antes do primeiro `passwordRequired` (`routeLost`, `unreachable` ou `dropped`) | Sim | Conferir se é a porta da Tela remota, se a Máquina aceita a conexão nela mesma em 127.0.0.1 e oferecer mudar a porta. Não afirmar recusa |
 | Queda a partir do primeiro `passwordRequired` (`routeLost` ou `dropped`) ou queda do SSH antes do canal | Sim | Informar perda da conexão e consultar a causa retida. Um fim após a senha sem resultado é queda, uma recusa completa é senha incorreta |
-| Cancelar antes da entrega do enlace (`cancelled`) | Não | Só Voltar |
+| Cancelar antes da entrega do enlace (`cancelled`) | Sim | Conexão cancelada, Reconectar e Voltar |
+| Fim `cancelled` sem ação de Cancelar | Não | Conexão interrompida e Voltar |
 | Cancelar após a entrega do enlace, inclusive com senha pendente, ou Desconectar (`closedByOwner`) | Sim | Reconectar e Voltar |
 | Voltar | Não | Voltar sai sem tela de fim. Preservar a porta durante a visita |
 | `alreadyUsed` | Não | Descartar chamada duplicada |
@@ -237,7 +251,7 @@ verde antes e depois e a falha do teste escolhido com o defeito ativo.
 | 8 | `cancelDialAndLateChannelCannotAffectRetry` |
 | 9 | `visitBindsPortMachineAndAttemptOnce`, `check-client.sh`, segundo consumidor em `aRekeyOutranksADropThroughoutTheVisit` |
 | 10 | `TestRouteOpenSSH`, `TestRouteEnd`, diálogo separado no motor Swift |
-| 11 e 12 | `check-client.sh` no CI inspeciona o app quando presente e avisa quando falta `ios/project.yml`. Aceita a menção aos dublês `AccessTesting` só nas fontes de `TailtermTests`; cada recusa roda contra uma cópia alterada. Revisão deste contrato |
+| 11 e 12 | `check-client.sh` no CI inspeciona o app quando presente e avisa quando falta `ios/project.yml`. Aceita a menção aos dublês `AccessTesting` só nas fontes de `TailtermTests` e o uso dos pacotes da Tela remota só no alvo da apresentação; cada recusa roda contra uma cópia alterada. Revisão deste contrato |
 | P1 | `blockedIOCannotKeepAnAbandonedLoginAlive`, `anUnclaimedLinkReleasesAllWatchers` |
 | P2-1 e P2-2 | `refusedPasswordFollowedByEOF`, `refusedPasswordFollowedByADrop`, `eofWithoutAPasswordResultIsALoss`, `cancellationAndDeadlineKeepTheirOriginInEveryPhase`, `releaseAfterDeadlineKeepsTheOriginalFailure`, `rekeyBeforeChannelConfirmationOutranksTheAlarm` |
 | Junção com o motor | `retainedVisitReasonsOnlyExplainGenericFailures`, `aQueuedResponseCanBeRevokedBeforeItsTurn`, `rejectionPrecedesBlockedSSHRelease` e [RL1 a RL8](../RemoteScreen/README.md) |

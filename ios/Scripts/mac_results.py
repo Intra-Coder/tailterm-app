@@ -14,9 +14,10 @@ from simulator import select
 # UI and composition tests launch the app. Narrow only hosted tests with a known boundary.
 APP = "WorkspaceLayout Machines Drafts KeySettings FileListing FileBrowser Access TransportBridge TailtermKit"
 UI = set("""MachineUITests WorkspaceUITests ListStateUITests ManualNoticeUITests PreferenceFailureUITests
-ProtectionUITests ConnectionUITests FilesUITests WorkspaceWindowUITests HomonymUITests RemovalUITests SessionUITests ProtectionInterruption""".split())
+ProtectionUITests ConnectionUITests FilesUITests WorkspaceWindowUITests HomonymUITests RemovalUITests SessionUITests RemoteScreenUITests ProtectionInterruption""".split())
 MODULES = {name: APP for name in UI}
 MODULES.update({
+    "RemoteScreenUITests": APP + " PrivateRoute RemoteControl RemoteScreen",
     "ConnectionGalleryTests": APP, "DeviceCompositionTests": APP, "RecoveryScreenTests": APP,
     "SlowDeviceTests": APP, "DeviceStorageTests": APP,
     # The test server refreshes the list of the app. The visit to Files has the errors of FileBrowser.
@@ -42,7 +43,7 @@ SUPPORT = {"ios/AppTests/MachineFixture.swift", "ios/AppTests/ScriptedTerminal.s
            "ios/UITests/RenderedContrast.swift", "ios/UITests/SheetDrag.swift",
            "ios/UITests/SheetScroll.swift", "ios/UITests/TestSignal.swift"}
 GALLERIES = {"ConnectionGalleryTests", "FilesGalleryTests", "ListGalleryTests", "SessionGalleryTests"}
-MEDIA = (UI - {"ProtectionInterruption"}) | GALLERIES
+MEDIA = (UI - {"ProtectionInterruption", "RemoteScreenUITests"}) | GALLERIES
 
 
 def source(name):
@@ -330,6 +331,7 @@ TIMES = {
         # No complete green run yet: these leave room for what did not finish or did not exist.
         "RemovalUITests": 900, "FilesUITests": 330, "SessionUITests": 300,
         # Estimated from the number of tests, not yet measured.
+        "RemoteScreenUITests": 80,
         "FilesWindowsTests": 20, "ReopeningTests": 15,
     },
     "iPad": {
@@ -341,6 +343,7 @@ TIMES = {
         "WorkspaceUITests": 300, "WorkspaceWindowUITests": 300,
         # Estimated from the number of tests, not yet measured.
         "FilesUITests": 540, "SessionUITests": 360, "SessionTests": 40, "SessionRowTests": 30,
+        "RemoteScreenUITests": 360,
         "FilesWindowsTests": 20, "ReopeningTests": 15,
     },
 }

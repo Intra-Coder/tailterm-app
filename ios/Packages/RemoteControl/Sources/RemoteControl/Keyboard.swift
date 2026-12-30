@@ -23,7 +23,7 @@ private struct Press {
 }
 
 struct Keyboard {
-    private var composition: String?
+    private(set) var composition: String?
     // Already sent to the Machine. Marking a region alone never replays it.
     private var marked = 0
     private var last: Press?
@@ -39,7 +39,9 @@ struct Keyboard {
         var budget = Self.limit
         switch edit {
         case .compose(let text): composition = text
-        case .clear: clearComposition()
+        case .clear:
+            result.discardedComposition = composition ?? ""
+            clearComposition()
         case .commit(let text):
             commit(text, now, &budget, &result)
         case .finish:
@@ -92,7 +94,7 @@ struct Keyboard {
                 result.unsupportedCount += 1
                 continue
             default:
-                result.tap(code <= 255 ? code : 0x01000000 | code)
+                result.tap(code <= 255 ? code : 0x01000000 | code, scalar: scalar)
                 continue
             }
             if accept(key, .text, now) { result.tap(key.rawValue) }

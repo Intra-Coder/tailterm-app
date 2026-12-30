@@ -163,3 +163,43 @@ import Testing
         }
     }
 }
+
+extension CauseTests {
+    @Test func lastFailedDialIsVisibleWhileTrustIsWithdrawnAndSSHCloses() async throws {
+        let lab = ScreenLab()
+        lab.transport.script.dial = { _ in .fails }
+        lab.transport.script.closing = { $0.holdsClosing = true }
+        let attempt = RouteAttempt(lab.machine)
+        let opening = Task { try await PrivateRoute(access: lab.access).connect(attempt, ui: lab.ui) }
+        try await until { lab.transport.connections.first?.closeCalls == 1 }
+        let ssh = try #require(lab.transport.connections.first)
+        defer { ssh.holdsClosing = false }
+        #expect(attempt.failure == .access(.unreachable))
+        try await lab.withdrawTrust()
+        #expect(attempt.failure == .access(.unreachable))
+        ssh.holdsClosing = false
+        let result = await opening.result
+        guard case .failure(let error as RouteError) = result else { Issue.record("Expected a failed dial"); return }
+        #expect(error == .access(.unreachable))
+        #expect(ssh.closeCalls == 1 && lab.listeners == 0)
+    }
+
+    @Test func pendingApprovalIsLocalAndAcceptanceExposesASingleProbe() async throws {
+        let lab = ScreenLab()
+        lab.transport.script.trusted = { _ in }
+        let attempt = RouteAttempt(lab.machine)
+        let opening = Task { try await PrivateRoute(access: lab.access).connect(attempt, ui: lab.ui) }
+        defer { opening.cancel() }
+        try await until { lab.transport.connections.first?.decisions == [true] }
+        let ssh = try #require(lab.transport.connections.first)
+        ssh.banner("https://login.tailscale.com/a/test")
+        try await until { !lab.ui.approvals.isEmpty }
+        #expect(attempt.approval == .pending && !attempt.canProbe && attempt.failure == nil)
+        ssh.emit(.loggedIn)
+        let link = try await opening.value
+        #expect(attempt.approval == .accepted && attempt.canProbe)
+        try await attempt.probe()
+        await link.close()
+        #expect(ssh.closeCalls == 1)
+    }
+}

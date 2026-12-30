@@ -38,6 +38,13 @@ packages:
     path: Packages/Shell
   TerminalInput:
     path: Packages/TerminalInput
+  RemoteScreen:
+    path: Packages/RemoteScreen
+  PrivateRoute:
+    path: Packages/PrivateRoute
+  RemoteControl:
+    path: Packages/RemoteControl
+
 targets:
   Tailterm:
     type: application
@@ -95,6 +102,9 @@ targets:
       - package: FileBrowser
       - package: Access
       - package: TransportBridge
+      - package: PrivateRoute
+      - package: RemoteScreen
+      - package: RemoteControl
       - package: Shell
       - package: TerminalInput
     scheme:
@@ -196,6 +206,15 @@ schemes:
             - ProtectionInterruption/testReopenAtEachCommitBoundary
             - ProtectionUITests/testOtherStatesAndSizes
             - ProtectionUITests/testResetKeepsTheAddedMachines
+            - RemoteScreenUITests/testApprovalAcrossBackground
+            - RemoteScreenUITests/testApprovalOutcomes
+            - RemoteScreenUITests/testCancellationAndPortStayInTheScene
+            - RemoteScreenUITests/testCompositionNoticeCoversImageWithoutExposingText
+            - RemoteScreenUITests/testFailuresAndIdentityAtLargestText
+            - RemoteScreenUITests/testFrameAndRouteFailuresAtLargestText
+            - RemoteScreenUITests/testLiveExitDropsWriterAndCopiesText
+            - RemoteScreenUITests/testLiveSurvivesRotationAndEndsInBackground
+            - RemoteScreenUITests/testPasswordRefusalAndIdentityChanges
             - RemovalUITests/testARemovalElsewhereSaysThatTheEditWasNotSaved
             - RemovalUITests/testASearchThatNamesItCancels
             - RemovalUITests/testASeedLeavesTheSeedsFirst

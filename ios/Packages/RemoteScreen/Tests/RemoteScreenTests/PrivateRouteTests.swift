@@ -392,3 +392,39 @@ extension PrivateRouteTests {
         #expect(state.events.withLock { $0 } == [.passwordRequired, connected, .closed(.closedByOwner)])
     }
 }
+
+extension PrivateRouteTests {
+    @Test func closingWithPasswordResponseBlockedDoesNotReportCancellation() async throws {
+        let lab = ScreenLab()
+        lab.transport.script.loopback = { $0.send(greeting) }
+        let losses = Mutex<[RouteError]>([])
+        let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui) { _, error in
+            losses.withLock { $0.append(error) }
+        }
+        let screen = try #require(await RemoteScreen.open(link))
+        try #require(await screen.next() == .passwordRequired)
+        let ssh = try #require(lab.transport.connections.first)
+        let channel = try #require(ssh.channels.first)
+        let writesBeforePassword = channel.sendCalls
+        channel.holdsWrites = true
+        ssh.holdsClosing = true
+        defer {
+            channel.holdsWrites = false
+            ssh.holdsClosing = false
+        }
+        await submit(screen)
+        try await withinVisit { channel.sendCalls == writesBeforePassword + 1 }
+        let closing = Task { await screen.close() }
+        defer { closing.cancel() }
+        #expect(await screen.next() == .closed(.closedByOwner))
+        try await withinVisit { ssh.closeCalls == 1 }
+        #expect(await link.loss == nil)
+        #expect(losses.withLock { $0.isEmpty })
+        #expect(channel.written == choice)
+        ssh.holdsClosing = false
+        await link.waitForRelease()
+        await closing.value
+        #expect(losses.withLock { $0.isEmpty })
+        #expect(ssh.blockedCalls == 0 && channel.closeCalls == 1)
+    }
+}

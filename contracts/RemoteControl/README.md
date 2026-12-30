@@ -25,8 +25,10 @@ consomem memória adicional proporcional à entrada pendente. Medir sob carga.
 Não misturar `ControlResult.send()` manual com esse emissor. A admissão não
 confirma que a Máquina recebeu o lote.
 
-A cena observa `ControlAttempt` no ator principal com Observation.
-`hasPendingInput` cobre a fila local e o lote até a confirmação da admissão.
+A cena e a tela leem `ControlAttempt` no ator principal com Observation.
+Uma notificação só pede nova leitura do estado. Os callbacks de entrada e de
+ciclo de vida chamam `handle` fora da notificação. `hasPendingInput` cobre a
+fila local e a admissão. `hasPendingText` acompanha o texto até a última escrita.
 Mostrar “Enviando…” só depois de 0,5 s de espera contínua. Cancelar o aviso
 e seu temporizador assim que a espera acabar, inclusive ao sair.
 
@@ -43,7 +45,14 @@ Ficam fora a senha, a composição local, controles sem tecla, movimentos que
 a fila pode combinar e posições inválidas depois da classificação pelo motor,
 pedidos de quadro e a soltura de limpeza gerada pela própria saída. Uma
 recusa não se apaga com outro lote. Ler o indicador ao tratar `closed` e
-antes de liberar a tentativa. Uma nova tentativa começa com ambos falsos.
+antes de liberar a tentativa. Uma nova tentativa começa sem avisos nem texto pendente. Ao terminar,
+`takeRecoveredText()` entrega à cena, em ordem, o texto cuja pressão ainda
+não concluiu a escrita e a composição descartada. Enter vira quebra de linha.
+Apagar edita o próprio trecho, e Escape, Tab, setas e Delete ficam fora.
+Uma pressão escrita pode já ter inserido o caractere, mesmo se faltou a soltura.
+O aviso de entrada permanece nesse caso. A cópia exige toque e usa a área de
+transferência local. A tela usa apenas o estado da entrada para os avisos.
+Com divergência de identidade, a cena descarta o texto recuperado.
 Seguir as [ações de fim](../RemoteScreen/README.md#ações-depois-de-closed).
 
 Rotação e janela dividida substituem só a vista. A cena mantém uma única tarefa
