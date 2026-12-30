@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -329,7 +330,15 @@ private fun MachineList(
 ) {
     val online = state.machines.filter { it.online }
     val offline = state.machines.filterNot { it.online }
+    val noSeeds = (state as? MachineListState.Discovered)?.discovery is Discovery.NoSeeds
+    val listState = rememberLazyListState()
+    LaunchedEffect(noSeeds) {
+        // Cached rows can appear while Seed settings are still loading. Reveal the notice
+        // above those rows even when the lazy list has already anchored to the first row.
+        if (noSeeds) listState.scrollToItem(0)
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         // The floating Adicionar rises 16 dp above the navigation bar and is 56 dp tall: the last
         // card scrolls clear of it with the same 16 dp to spare.
@@ -338,8 +347,7 @@ private fun MachineList(
         ),
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.sm),
     ) {
-        val discovery = (state as? MachineListState.Discovered)?.discovery
-        if (discovery is Discovery.NoSeeds) {
+        if (noSeeds) {
             val center = state.machines.isEmpty() && roomForCenteredNotice
             item(key = "no-seeds") {
                 NoSeedsNotice(
