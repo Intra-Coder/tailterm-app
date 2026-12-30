@@ -473,6 +473,11 @@ final class ConnectionUITests: XCTestCase {
             close.firstMatch.tap()
             XCTAssertTrue(reopen.waitForExistence(timeout: 8))
             expect("birch pede sua aprovação")
+            for action in ["connection-cancel", "search-approval-cancel", "search-approval-open"] {
+                let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"),
+                                                       object: app.buttons[action].firstMatch)
+                XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed, action)
+            }
             if cancel == "session" {
                 tap("connection-cancel")
                 tap("search-approval-open")

@@ -111,7 +111,7 @@ struct WorkspaceView: View {
                     }
             }
         }
-        .overlay(alignment: .bottom) {
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             if let questions {
                 switch machinesWindow.state?.waiting {
                 case .asking(_, let id), .approval(_, let id):
