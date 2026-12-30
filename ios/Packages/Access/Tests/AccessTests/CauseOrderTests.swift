@@ -228,7 +228,7 @@ import Testing
         #expect(await world.pins() == nil)
     }
 
-    /// The same for the first Seed. The answer did not count, so the next query asks at once.
+    /// The same for the first Seed. The late tap neither confirms the Seed nor requests another question.
     @Test func aTapAfterTheDropConfirmsNoSeed() async throws {
         let world = World(), tap = Promise<Bool>(), ui = TestUI { await tap.wait() }
         world.answers([:])
@@ -245,7 +245,9 @@ import Testing
         #expect(await query.value == .dropped)
         #expect(await world.pins(World.seed) == nil)
         let again = TestUI()
-        try await world.ask("seed", again)
+        await #expect(throws: AccessError.trust(.retryRequired)) { try await world.ask("seed", again) }
+        #expect(again.asked.isEmpty)
+        try await world.ask("seed", retry: true, again)
         #expect(again.asked.count == 1)
     }
 

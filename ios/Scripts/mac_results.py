@@ -32,7 +32,8 @@ MODULES.update({
     "SeedQuestionTests": APP,
     "SeedQuestionSheetTests": APP,
     "ListAskerTests": APP,
-    "WorkspaceTests": "WorkspaceLayout Machines", "publishedVectors": "Drafts",
+    "WorkspaceTests": "WorkspaceLayout Machines Access TransportBridge FileBrowser FileListing Drafts KeySettings",
+    "publishedVectors": "Drafts",
 })
 SUPPORT = {"ios/AppTests/MachineFixture.swift", "ios/AppTests/ScriptedTerminal.swift", "ios/UITests/RenderedContrast.swift", "ios/UITests/TestSignal.swift"}
 GALLERIES = {"ConnectionGalleryTests", "FilesGalleryTests", "ListGalleryTests", "SessionGalleryTests"}

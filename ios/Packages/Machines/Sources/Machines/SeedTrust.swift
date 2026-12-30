@@ -6,10 +6,11 @@ extension TrustStore {
     /// login ended meanwhile: nothing suspends between it and the question or a write.
     public func verifySeed(
         _ attempt: TrustAttempt, key: HostKeyBlob, retry: Bool = false,
-        configured: Bool = false, delivered: @Sendable () -> Bool = { true },
+        request: SeedRequest? = nil, delivered: (@Sendable () -> Bool)? = nil,
         unless over: @Sendable () -> Bool = { false },
         ask: @Sendable (SeedPrompt) async -> Bool
     ) async throws(TrustError) -> SeedTicket {
+        let configured = request != nil
         let seedRevision = settlement.seedRevision
         let id = attempt.machine
         try validate(attempt)
@@ -27,7 +28,12 @@ extension TrustStore {
             firstQuestion = attempt
             defer { if firstQuestion == attempt { firstQuestion = nil } }
             let previous = retryRequired
-            defer { if !delivered() { retryRequired = previous } }
+            // Only Access knows whether its window received the question. A yes that
+            // could not be saved does not authorize another automatic delivery.
+            var savedConfirmation = false
+            defer {
+                if firstQuestion == attempt, let delivered, !savedConfirmation { retryRequired = delivered() || previous }
+            }
             let consent = try await seedDecision(attempt, key: key, first: true, unless: over, ask: ask)
             func stillListed() throws(TrustError) {
                 if configured || settlement.hasSeedStore {
@@ -42,11 +48,14 @@ extension TrustStore {
                     if configured || settlement.seedRevision != seedRevision { try stillListed() }
                     try active(attempt.scene)
                     guard !over() else { throw .cancelled }
+                    try request?.beginConfirmation()
                 } catch {
                     retryRequired = false
                     throw error
                 }
             }
+            savedConfirmation = true
+            request?.answered(confirmed: true)
             retryRequired = false
         } else if saved == nil {
             record.pins[id] = [key: TrustOrigin(automaticSource: id)]

@@ -19,7 +19,8 @@ busca automática. O app continua com a consulta sintética e o login desligado.
 `search` acompanha a busca e seu resultado com identificador, origem, cena, ordem e nome inicial.
 Com o provedor assíncrono `window`, a automática sem dona fica em `waiting == .deferred` antes
 de resolver ou iniciar o relógio. O toque assume essa busca. Depois de iniciada a rede, outro
-toque é recusado sem alterar a dona nem autorizar uma pergunta futura. A entrega da pergunta
+toque é recusado sem alterar a dona nem autorizar uma pergunta futura. A automática nunca
+substitui uma busca tocada em curso, inclusive antes da chave e no comando depois da Aprovação. A entrega da pergunta
 consome a repetição da busca tocada. Cada consulta recebe o mesmo contexto em `SeedRequest`.
 
 `waiting` distingue pergunta e Aprovação com nome e cena. Durante a espera, desbloquear,
@@ -31,11 +32,19 @@ reordenar não invalida a resposta.
 `cancel(_:scene:)` só cancela a geração indicada e, quando informada, exige a cena dona.
 Cancelar a consulta impede avançar. A janela que sai retira a pergunta sem transferi-la.
 `stopped` informa o motivo, a espera em que a busca terminou, a Seed e a próxima pelo nome.
-Um toque usa esse nome na ordem agora salva. Se ele saiu, a lista avisa a mudança sem consultar.
+Um toque usa esse nome na ordem agora salva. Se ele saiu, o toque consome a indicação e avisa
+a mudança sem consultar. O toque seguinte começa pelo primeiro nome da lista atual. Cancelar
+a busca adiada ou retirar uma Seed antes da chegada da janela não avança a posição.
 Aprovação pedida e não concluída bloqueia toda busca automática até um toque, inclusive quando
 o aviso ainda estava na fila ou a conexão caiu. As causas detalhadas ficam em `SearchFailure`.
-`confirmedWithoutList` indica chave gravada e lista ausente. As telas podem continuar usando
-`MachineListState.Failure`.
+`confirmedWithoutList` indica chave gravada e lista ausente. A redefinição da confiança retira
+as linhas do cache de todas as janelas mesmo quando a próxima consulta exige toque.
+As telas podem continuar usando `MachineListState.Failure`.
+
+A tabela executável `searchTransitions` em `SearchTransitions.swift` cruza toque, atualização
+automática, salvamento, cancelamento, desbloqueio, queda e resposta com cada situação da lista.
+Os limites entre a entrega, as releituras e a escrita são cobertos por `aDropAfterYesNeedsATouch`
+e `cancellationFromTheWriteReportsTheSavedKey`.
 
 Cada janela mantém seu `MachineBrowser` e chama `content(for:)` a cada valor. A origem
 também aparece na busca. Só os grupos trazem os avisos da descoberta e as recentes.
@@ -53,10 +62,12 @@ aceita espaços internos, como no Kotlin. Apenas as pontas são aparadas.
    inválido ou repetido, mantém a folha aberta com o motivo de `validation`. Um campo
    em branco pode ser ignorado. O pacote grava apenas `names` e não inclui `input`
    automaticamente.
-2. `save` grava a lista, inicia a descoberta no ator e retorna sem esperar resposta.
-   A fase passa a `loading` com as linhas anteriores. Mesmo que a Seed nunca responda,
-   a tela fecha ao receber sucesso, sem consultar `isDirty` e sem estado extra de
-   confirmação. Fechar a folha ou a janela deixa a descoberta no ator.
+2. `save` grava as Seeds e retorna sem esperar resposta de rede. Se há próxima Seed indicada,
+   exigência de toque, busca tocada ou espera em curso, salvar não inicia descoberta.
+   Retirar uma Seed da busca adiada encerra a espera antes da rede. Nas esperas por pergunta
+   ou Aprovação, só retirar o nome em uso interrompe a tentativa. Nos demais casos, salvar
+   inicia uma automática em `loading` com as linhas anteriores. A folha fecha ao receber
+   sucesso, mesmo que a Seed nunca responda.
 3. Falha de gravação mantém a folha e a edição para repetir. Não muda a fase nem
    inicia outra consulta. Nas opções, se a leitura para salvar falhar, `save` lança
    `StorageFailure.load` sem substituir as escolhas das outras Máquinas.
@@ -168,17 +179,12 @@ da confiança. O adaptador em memória só existe nos testes.
    `retry: true` só cabe na ação explícita de tentar novamente. A consulta
    exige que a gravação tenha terminado. Depois de reler a confiança e logo antes
    de começar a gravação da primeira Seed, Machines confere a janela, o cancelamento,
-   a presença da Seed perguntada e se a consulta ainda está no prazo. Se o prazo
-   venceu, devolve `cancelled` sem guardar a chave nem exigir um pedido explícito
-   para perguntar de novo. O chamador conserva a causa do fim da consulta.
-   Depois do sim, a primeira releitura confere a confiança para emitir o
-   consentimento. Se a janela fechar ou a busca for cancelada durante essa
-   leitura, o consumo do consentimento recusa a operação e Machines mantém a
-   exigência de um novo pedido explícito (`retry: true`). A segunda releitura
-   acontece depois de consumir o consentimento. Se a janela fechar ou a busca
-   for cancelada nessa leitura, a conferência antes da gravação recusa a
-   operação e libera a próxima busca para perguntar de novo. Nos dois casos
-   a chave fica sem gravação.
+   a presença da Seed perguntada e se a consulta ainda está no prazo.
+   A entrega à janela é o marco. Uma queda a partir daí exige novo toque, inclusive depois
+   do sim, durante qualquer releitura ou na última conferência antes de gravar. A chave
+   fica sem gravação. Antes da entrega, continua valendo a decisão anterior.
+   O cancelamento que chega depois do início da escrita aguarda o resultado. Se a chave
+   foi salva, a lista mostra a confirmação sem lista, nunca confirmação interrompida.
    Uma gravação iniciada no prazo termina e a confirmação devolve sucesso quando
    o armazenamento confirma a chave, mesmo que o prazo vença nesse intervalo. O prazo da consulta
    não vale para a confirmação independente de identidade ou de Seed.

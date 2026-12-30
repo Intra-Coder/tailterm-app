@@ -4,9 +4,9 @@ import Foundation
 @testable import Machines
 import Testing
 
-private let approvalPage = "https://login.tailscale.com/a/1"
+let approvalPage = "https://login.tailscale.com/a/1"
 
-private func search(_ world: World, _ ui: any AccessUI, names: [String] = ["seed", "other"],
+func search(_ world: World, _ ui: any AccessUI, names: [String] = ["seed", "other"],
                     window: MachineList.Window? = nil, query: MachineList.Query? = nil) -> MachineList {
     let seeds = Memory<[String]>()
     seeds.save(names.map(full))

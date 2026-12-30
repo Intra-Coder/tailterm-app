@@ -4,18 +4,20 @@ import WorkspaceLayout
 
 struct WorkspaceView: View {
     @State private var machinesWindow = MachinesWindow()
-    @State private var connection = ConnectionWindow()
-    @State private var files: FilePresentation?
+    @State private var navigation: WorkspaceNavigation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var workspace: Workspace
+    private var workspace: Workspace {
+        get { navigation.workspace }
+        nonmutating set { navigation.workspace = newValue }
+    }
+    private var connection: ConnectionWindow { navigation.connection }
+    private var files: FilePresentation? { navigation.files }
     let compact: Bool
     let theme: ColorScheme?
 
     init(page: Page, compact: Bool, theme: ColorScheme? = nil) {
-        var initial = Workspace(route: page.route)
-        initial.selection = page.machine
-        _workspace = State(initialValue: initial)
+        _navigation = State(initialValue: WorkspaceNavigation(page))
         self.compact = compact
         self.theme = theme
     }
@@ -46,7 +48,7 @@ struct WorkspaceView: View {
             }
             .preferredColorScheme(darkTop ? .dark : theme)
             .onChange(of: connection.phase) { _, phase in
-                if page == .connection, case .ended = phase { workspace.connectionEnded() }
+                if case .ended = phase { navigation.connectionEnded() }
             }
             .onChange(of: geometry.size, initial: true) { _, _ in
                 // Commit the new window size so Workspace resets an explicit overlay choice.
@@ -63,15 +65,14 @@ struct WorkspaceView: View {
                 Color.clear.modifier(ConnectionSheets(window: presenter,
                                                       compact: compact, typeSize: typeSize,
                                                       files: presenter === visibleFiles?.login.window ? visibleFiles?.model : nil,
-                                                      forFiles: presenter === files?.login.window,
                                                       names: machinesWindow.names(open: openRow),
                                                       list: machinesWindow.state,
                                                       removable: { await machinesWindow.services?.canRemove($0) ?? false },
-                                                      backToList: {
-                                                          if showingHiddenFileSheet {
-                                                              files?.model.close()
-                                                              files = nil
-                                                          } else { select(Page(route: workspace.route).back) }
+                                                      dismissMismatch: { mismatch in
+                                                          if let row = navigation.dismissMismatch(mismatch, in: presenter,
+                                                                                                  terminalBesideFiles: terminalBesideFiles) {
+                                                              machinesWindow.returningFromFiles = row
+                                                          }
                                                       }))
             }
         }
@@ -103,7 +104,7 @@ struct WorkspaceView: View {
     }
 
     /// The Machine that this window has open, in Files or in the connection page.
-    private var visibleFiles: FilePresentation? { Page(route: workspace.route).showsFiles ? files : nil }
+    private var visibleFiles: FilePresentation? { navigation.visibleFiles }
     private var openRow: String? { visibleFiles?.row ?? connection.session?.identity.rowID ?? connection.machine?.rowID }
     private var openWindow: ConnectionWindow { visibleFiles?.login.window ?? connection }
 
@@ -176,13 +177,9 @@ struct WorkspaceView: View {
     }
 
     private func select(_ page: Page, keepingFiles: Bool = false) {
-        if let files, !page.showsFiles, !keepingFiles, (visibleFiles != nil || page != .machines) {
-            if page == .machines { machinesWindow.returningFromFiles = files.row }
-            files.model.close()
-            self.files = nil
+        if let returning = navigation.select(page, keepingFiles: keepingFiles) {
+            machinesWindow.returningFromFiles = returning
         }
-        if page != .connection && page.back != .connection { connection.leave() }
-        workspace.show(page)
     }
 
     /// Nothing connects: the owner picks the Machine there.
@@ -196,7 +193,8 @@ struct WorkspaceView: View {
 
     private var machines: some View {
         MachinesView(window: machinesWindow, selected: workspace.selection,
-                     connected: openWindow.machine, shown: visibleFiles == nil ? connection.session : nil,
+                     connected: visibleFiles == nil ? connection.selectedMachine : openWindow.machine,
+                     shown: visibleFiles == nil ? connection.session : nil,
                      inDoubt: openWindow.isInDoubt, open: { select($0) },
                      connect: { connect($0, again: false) }, files: browse, goBack: {
                          endSearch()
@@ -213,8 +211,7 @@ struct WorkspaceView: View {
             return
         }
         guard let next = FilePresentation(machine, services: services) else { return }
-        files?.model.close()
-        files = next
+        navigation.replaceFiles(with: next)
         var example = false
         #if TAILTERMTEST && targetEnvironment(simulator)
         example = ProcessInfo.processInfo.arguments.contains("-sample-files-panel")
@@ -263,7 +260,8 @@ struct WorkspaceView: View {
             let options = { machinesWindow.sheet = connection.machine.map(PreferencePage.options) }
             if let live = connection.session {
                 SessionScreen(live: live, window: connection, keys: machinesWindow.services?.keys,
-                              covered: isCovered, retry: retry, back: back, options: hasOptions ? options : nil)
+                              covered: isCovered, retry: retry, back: back, options: hasOptions ? options : nil,
+                              disconnect: { navigation.disconnect(live) })
                     .id(live.id)
             } else {
                 ConnectionView(window: connection, retry: retry, back: back, options: options,
@@ -287,7 +285,9 @@ struct WorkspaceView: View {
         case .files(let id, _):
             if let files {
                 FilesView(model: files.model, login: files.login.window, stack: sidebar == .stack,
-                          close: { select(destination.back) }, machines: { seeMachines(sidebar) })
+                          close: {
+                              if navigation.files?.model === files.model { select(destination.back) }
+                          }, machines: { seeMachines(sidebar) })
                     .id(files.model.id)
             } else {
                 #if DEBUG
@@ -306,13 +306,6 @@ struct WorkspaceView: View {
     }
 }
 
-private extension Page {
-    var showsFiles: Bool {
-        if case .files = self { return true }
-        return false
-    }
-}
-
 private extension Workspace {
     func placement(_ metrics: WindowMetrics) -> Placement {
         var snapshot = self
@@ -325,11 +318,10 @@ private struct ConnectionSheets: ViewModifier {
     let compact: Bool
     let typeSize: DynamicTypeSize
     let files: FilesModel?
-    let forFiles: Bool
     let names: MachineNames?
     let list: MachineListState?
     let removable: (Machine) async -> Bool
-    let backToList: () -> Void
+    let dismissMismatch: (ConnectionWindow.Mismatch) -> Void
 
     private func sheet(fullScreen: Bool) -> Binding<ConnectionWindow.Sheet?> {
         let shown = window.presentedSheet(files: files)
@@ -360,7 +352,7 @@ private struct ConnectionSheets: ViewModifier {
             // After an open Session, its last output is under this sheet.
             IdentityMismatchSheet(mismatch: mismatch, names: names, list: list,
                                   removable: { await removable(mismatch.machine) },
-                                  close: mismatch.wasOpen && !forFiles ? { window.closeIdentity() } : backToList)
+                                  close: { dismissMismatch(mismatch) })
         case .approval(let page):
             ApprovalPage(url: page.url) { window.close(page, failed: $0) }
         }

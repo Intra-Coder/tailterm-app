@@ -299,7 +299,7 @@ final class FilesGalleryTests: XCTestCase {
     }
 
     /// Ver máquinas asks for the focus before the sidebar with the list is on the screen.
-    func testChoosingLeadsToTheListAndToNoRow() async throws {
+    func testChoosingRequestsListTitleFocusAndTheListConsumesIt() async throws {
         let window = MachinesWindow()
         let rows = (1...9).map { Machine(manual: "aurora\($0).exemplo.ts.net") }
         let state = MachineListState(phase: .ready, seedIssues: [], source: nil, age: nil, machines: rows, added: rows, recent: [],
@@ -323,8 +323,8 @@ final class FilesGalleryTests: XCTestCase {
         screen.isHidden = false
         defer { screen.isHidden = true }
         let deadline = ContinuousClock.now + .seconds(8)
-        while window.focus != nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
-        XCTAssertNil(window.focus, "The list never took it")
+        while window.focus != nil, ContinuousClock.now < deadline { await Task.yield() }
+        XCTAssertNil(window.focus, "The list never consumed the focus request")
     }
 
     /// Looks at the drawing itself: nothing to the right of the last letter of a broken line.

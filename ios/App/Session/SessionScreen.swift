@@ -16,6 +16,7 @@ struct SessionScreen: View {
     let back: () -> Void
     /// nil when its Machine is not in the list.
     let options: (() -> Void)?
+    var disconnect: (() -> Void)? = nil
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var row = KeyPreferences.Selection()
     @State private var keyboard = CGFloat(0)
@@ -148,7 +149,7 @@ struct SessionScreen: View {
             } else {
                 VStack(alignment: .leading) {
                     Text("\(name) \(LiveSession.stuck)").fixedSize(horizontal: false, vertical: true)
-                    Button("Desconectar", role: .destructive) { live.disconnect() }
+                    Button("Desconectar", role: .destructive) { disconnectSession() }
                         .frame(minHeight: 44).accessibilityIdentifier("session-coming-disconnect")
                 }
             }
@@ -235,12 +236,16 @@ struct SessionScreen: View {
                 if let options { Button("Opções da máquina", systemImage: "slider.horizontal.3", action: options) }
             }
             if live.hasEnded { Button("Fechar aba", systemImage: "xmark", action: close) }
-            else { Button("Desconectar", systemImage: "xmark.circle", role: .destructive) { live.disconnect() } }
+            else { Button("Desconectar", systemImage: "xmark.circle", role: .destructive) { disconnectSession() } }
         } label: {
             Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44)
         }
         .accessibilityLabel("Ações da sessão")
         .accessibilityIdentifier("session-actions")
+    }
+
+    private func disconnectSession() {
+        if let disconnect { disconnect() } else { live.disconnect() }
     }
 
     private func close() {

@@ -18,12 +18,13 @@ struct ConnectionEnding: Equatable {
     /// nil when there is nothing left to connect to.
     var retry: String? = "Tentar de novo"
     var second = Second.back
+    var selectsMachine = true
 
     /// One reading of title and text, when both must be heard at once.
     var spoken: String? { second == .machines ? [title, text].compactMap(\.self).joined(separator: ". ") : nil }
 
     static func disconnected(_ machine: String) -> Self {
-        Self(title: "Desconectado de \(machine)", retry: "Reconectar")
+        Self(title: "Desconectado de \(machine)", retry: "Reconectar", selectsMachine: false)
     }
 
     /// The list was read, and this Machine is not in it. Only an ending of Access says that the owner removed it.

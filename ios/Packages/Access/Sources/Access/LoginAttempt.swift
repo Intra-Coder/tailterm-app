@@ -302,7 +302,7 @@ final class LoginAttempt: LoginChecks {
         case .seed(let retry):
             let ticket = try await trusted { [trust, opening, ui, id] () async throws(TrustError) in
                 try await trust.verifySeed(
-                    opening, key: presented, retry: retry, configured: self.request != nil,
+                    opening, key: presented, retry: retry, request: self.request,
                     delivered: { self.state.withLock { $0.seedOpen } }, unless: { over() != nil }
                 ) { prompt in
                     // Delivery and withdrawal compete for one decision. Cancellation can return
@@ -330,7 +330,6 @@ final class LoginAttempt: LoginChecks {
                 }
             }
             state.withLock { state in
-                if state.seedOpen { self.request?.answered(confirmed: true) }
                 state.seedOpen = false
                 state.ticket = ticket
             }
