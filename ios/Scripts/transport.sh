@@ -40,7 +40,8 @@ mkdir -p "$(dirname "$output")"
 rm -rf "$output"
 case $kind in
     product) options=(-target=ios/arm64) ;;
-    simulator) options=(-target="iossimulator/$arch") ;;
+    simulator) options=(-target="iossimulator/$arch")
+        go build -trimpath -o "$work/testserver" ./testserver ;;
     test)
         options=(-target="iossimulator/$arch" -tags=tailtermtest)
         go build -trimpath -o "$work/testserver" ./testserver ;;

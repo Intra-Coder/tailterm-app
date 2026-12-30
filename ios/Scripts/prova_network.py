@@ -1,11 +1,15 @@
 """A temporary loopback address for the disposable GitHub-hosted Mac only."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, ExitStack
+import json
 import os
 from pathlib import Path
+import selectors
 import socket
+import socketserver
 import subprocess
 import sys
+import threading
 import time
 
 ADDRESS = "100.64.0.1"
@@ -85,6 +89,44 @@ def network():
         yield listener
 
 
+class Forward(socketserver.BaseRequestHandler):
+    def handle(self):
+        if self.client_address[0] not in {ADDRESS, "127.0.0.1"}:
+            return
+        with socket.create_connection(("127.0.0.1", self.server.port), timeout=10) as local:
+            local.settimeout(None)
+            with selectors.DefaultSelector() as streams:
+                streams.register(local, selectors.EVENT_READ, self.request)
+                streams.register(self.request, selectors.EVENT_READ, local)
+                while True:
+                    for key, _ in streams.select():
+                        block = key.fileobj.recv(65536)
+                        if not block:
+                            return
+                        key.data.sendall(block)
+
+
+def run(listener, binary, command):
+    with subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as server:
+        try:
+            port = json.loads(server.stdout.readline())["shell"]
+            with socketserver.ThreadingTCPServer((ADDRESS, 22), Forward, bind_and_activate=False) as bridge:
+                bridge.socket.close()
+                bridge.socket = listener.dup()
+                bridge.daemon_threads = True
+                bridge.port = port
+                thread = threading.Thread(target=bridge.serve_forever, daemon=True)
+                thread.start()
+                try:
+                    env = dict(os.environ, TEST_RUNNER_PROVA_DISPOSABLE="1")
+                    return subprocess.call(command, env=env, timeout=1800)
+                finally:
+                    bridge.shutdown()
+                    thread.join()
+        finally:
+            server.stdin.close()
+
+
 @contextmanager
 def running(command, **options):
     process = subprocess.Popen(command, **options)
@@ -160,5 +202,8 @@ if __name__ == "__main__":
     action = sys.argv[1]
     if action == "probe":
         probe(Path(sys.argv[2]), sys.argv[3])
+    elif action == "test":
+        with network() as listener:
+            sys.exit(run(listener, sys.argv[2], sys.argv[3:]))
     elif action != "guard":
         raise SystemExit("Unknown Prova operation")

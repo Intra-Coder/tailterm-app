@@ -74,6 +74,7 @@ def compare(work):
 
     expected = {
         "config": ("Release", "Prova"),
+        "login": ([], ["PROVA"]),
         "identity": ("tech.intrador.tailterm", "tech.intrador.tailterm.prova"),
         "name": ("Tailterm", "Tailterm Prova"),
         "simulator": ("iphoneos iphonesimulator", "iphonesimulator"),
@@ -101,6 +102,8 @@ def compare(work):
         if key in allowed:
             pair = (" ".join(sorted(left.split())) if allowed[key] == "simulator" and isinstance(left, str)
                     else left, right)
+            if allowed[key] == "login":
+                pair = (flags(release), flags(prova))
             if pair != expected[allowed[key]]:
                 unexpected.append(difference(key, left, right))
         elif left != right and normalize(left, "Release") != normalize(right, "Prova"):
@@ -127,13 +130,17 @@ def compare(work):
     for name, targets in modules.items():
         require(targets.keys() == baseline.keys(), f"Swift module inventory differs in {name}")
         for module, settings in targets.items():
-            if settings != baseline[module]:
-                unexpected.append(difference(module, baseline[module], settings, "ReleaseDevice", name))
+            wanted = baseline[module]
+            if name == "Prova" and module == APP:
+                require("PROVA" not in wanted["conditions"], "Release cannot enable login")
+                wanted = dict(wanted, conditions=sorted(wanted["conditions"] + ["PROVA"]))
+            if settings != wanted:
+                unexpected.append(difference(module, wanted, settings, "ReleaseDevice", name))
     require(not unexpected, "Swift compiler setting differences:\n" + "\n".join(unexpected))
     for module, settings in baseline.items():
         require(settings["optimization"] in ("-O", "-Osize"), f"Unoptimized Swift module {module}")
         require(not TEST_FLAGS.intersection(settings["conditions"]), f"Test flags in {module}")
-    print("Release and Prova: app settings and Swift module optimization and conditions match")
+    print("Release and Prova settings match within the allowlist. Only the Prova app enables login.")
 
 
 def schemes(folder):

@@ -37,7 +37,7 @@ class ProvaChecks(unittest.TestCase):
             "TEMP_FILES_DIR": "/Build/Intermediates.noindex/Tailterm.build/Release.build/Tailterm.build",
             "TEMP_FILE_DIR": "/Build/Intermediates.noindex/Tailterm.build/Release.build/Tailterm.build",
         }
-        self.prova = dict(self.release, CONFIGURATION="Prova",
+        self.prova = dict(self.release, CONFIGURATION="Prova", SWIFT_ACTIVE_COMPILATION_CONDITIONS="PROVA",
                           PRODUCT_BUNDLE_IDENTIFIER="tech.intrador.tailterm.prova",
                           SUPPORTED_PLATFORMS="iphonesimulator", TAILTERM_DISPLAY_NAME="Tailterm Prova")
         for key in ("TARGET_BUILD_DIR", "FRAMEWORK_SEARCH_PATHS", "SWIFT_RESPONSE_FILE_PATH_normal_arm64",
@@ -45,13 +45,14 @@ class ProvaChecks(unittest.TestCase):
             self.prova[key] = self.release[key].replace("Release", "Prova")
         self.device = dict(self.release, PLATFORM_NAME="iphoneos")
 
-    def compare(self, *, device=None, package_optimization="-O", **drift):
+    def compare(self, *, device=None, package_optimization="-O", prova_login="-D PROVA", **drift):
         for name, app in [("ReleaseSimulator", self.release), ("ReleaseDevice", self.device | (device or {})),
                           ("Prova", self.prova | drift)]:
             (self.work / f"{name}.json").write_text(json.dumps([{"target": APP, "buildSettings": app}]))
             path = self.work / f"{name}.log"
             machine_optimization = package_optimization if name == "Prova" else "-O"
-            path.write_text(f"""    builtin-SwiftDriver -- swiftc -module-name Tailterm -O -whole-module-optimization
+            login = prova_login if name == "Prova" else ""
+            path.write_text(f"""    builtin-SwiftDriver -- swiftc -module-name Tailterm -O -whole-module-optimization {login}
     builtin-SwiftDriver -- swiftc -module-name Machines {machine_optimization} -D SWIFT_PACKAGE -D RELEASE -Xcc -DCLANG_ONLY -wmo
     builtin-SwiftDriver -- swiftc -module-name TailtermUITests -Onone
 """)
@@ -97,6 +98,18 @@ class ProvaChecks(unittest.TestCase):
         ]:
             with self.subTest(key=key), self.assertRaises(SystemExit):
                 self.compare(device={key: value})
+
+    def test_login_condition_only_in_prova(self):
+        for conditions in ("", "DEBUG PROVA", "PROVA EXTRA"):
+            with self.assertRaises(SystemExit):
+                self.compare(SWIFT_ACTIVE_COMPILATION_CONDITIONS=conditions)
+        with self.assertRaises(SystemExit):
+            self.compare(prova_login="")
+        with self.assertRaises(SystemExit):
+            self.compare(prova_login="-D PROVA -D OTHER")
+        self.device["SWIFT_ACTIVE_COMPILATION_CONDITIONS"] = "PROVA"
+        with self.assertRaises(SystemExit):
+            self.compare()
 
     def test_archive_rejects_bypassing_the_switch(self):
         import shutil
