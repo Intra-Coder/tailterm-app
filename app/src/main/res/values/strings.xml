@@ -11,12 +11,12 @@
     <string name="seeds_explanation">Uma máquina de consulta informa ao Tailterm as máquinas da sua tailnet; ele pergunta na ordem abaixo até uma responder.</string>
     <string name="seeds_name_supporting">Sem o domínio da tailnet.</string>
     <string name="seeds_name_example">Ex.: servidor</string>
+    <string name="seeds_name_required">Informe o nome de uma máquina de consulta.</string>
     <string name="seeds_name_invalid">Digite o nome curto no MagicDNS, sem o domínio da tailnet.</string>
     <string name="seeds_name_duplicate">Esta máquina de consulta já está na lista.</string>
     <string name="seeds_login">Usuário de login das máquinas de consulta</string>
-    <string name="seeds_login_supporting">A conta SSH usada para consultar a tailnet.</string>
-    <string name="seeds_login_required">Informe o usuário de login para salvar a lista.</string>
-    <string name="seeds_empty_explanation">Configure uma para ver aqui as máquinas da sua tailnet.</string>
+    <string name="seeds_login_supporting">Este usuário também vale para máquinas sem conta própria.</string>
+    <string name="seeds_login_required">Informe o usuário de login que também vale para máquinas sem conta própria.</string>
     <string name="seeds_configure">Configurar</string>
     <string name="seeds_remove_action">Remover %1$s</string>
     <string name="seeds_empty">Nenhuma máquina de consulta configurada.</string>
@@ -73,6 +73,7 @@
     <string name="reason_host_key_mismatch">a chave da máquina não confere com a esperada e a conexão foi recusada.</string>
     <string name="reason_login_refused">a máquina recusou o login sem senha. Verifique se o Tailscale SSH está ativo e permite esse usuário.</string>
     <string name="reason_policy_denied">a política da tailnet negou o login. Revise as regras de SSH para esta máquina e este usuário.</string>
+    <string name="reason_login_user_required">informe o usuário de login nas opções da máquina.</string>
     <string name="reason_unknown_login_user">o usuário de login não existe na máquina. Confira o nome ou crie a conta na máquina.</string>
     <string name="reason_approval_denied">o Tailscale negou a aprovação do login. Reconecte para pedir uma nova aprovação ou revise a regra de SSH em modo de verificação.</string>
     <string name="reason_approval_expired">a aprovação do Tailscale não chegou a tempo. Reconecte para receber um novo link de aprovação.</string>

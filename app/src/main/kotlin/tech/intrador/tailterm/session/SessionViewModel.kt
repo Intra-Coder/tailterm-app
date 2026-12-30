@@ -160,7 +160,7 @@ class SessionViewModel @JvmOverloads constructor(
                 ended.machine
             }
             if (machine.loginUser.isBlank()) {
-                _active.value = ended.copy(phase = SessionPhase.Ended(CloseReason.UnknownLoginUser))
+                _active.value = ended.copy(phase = SessionPhase.Ended(CloseReason.LoginUserRequired))
             } else {
                 open(machine)
             }

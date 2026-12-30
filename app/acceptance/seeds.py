@@ -17,6 +17,13 @@ NOTICE = "Nenhuma máquina de consulta configurada."
 CONFIGURE = "Configurar máquinas de consulta"
 SAVE = "Salvar"
 SEARCHING = "Buscando a lista de máquinas…"
+SHARED_LOGIN = "Este usuário também vale para máquinas sem conta própria."
+LOGIN_REQUIRED = "Informe o usuário de login que também vale para máquinas sem conta própria."
+OLD_EXPLANATION = "Configure uma para ver aqui as máquinas da sua tailnet."
+RECONNECT = "Reconectar"
+MACHINES = "Máquinas"
+CLOSE_FILES = "Fechar arquivos"
+MACHINE_OPTIONS = "Opções de homelab"
 
 
 def adb(*args, data=None):
@@ -90,11 +97,22 @@ def press(text):
 
 def configure_from_notice():
     nodes = require(NOTICE)
-    buttons = [node for node in nodes if matching(node, CONFIGURE)]
-    # The toolbar and the notice share a spoken label. The notice button is below the toolbar.
-    assert len(buttons) >= 2
-    tap(max(buttons, key=lambda node: center(node)[1]))
+    parents = {child: parent for parent in nodes for child in parent if child in nodes}
 
+    def clickable_ancestor(node):
+        while node is not None and node.get("clickable") != "true":
+            node = parents.get(node)
+        return node
+
+    # The toolbar and the notice share a spoken label. The notice button is below the toolbar.
+    actions = {clickable_ancestor(node) for node in nodes if matching(node, CONFIGURE)}
+    actions.discard(None)
+    assert len(actions) >= 2
+    notice_action = max(actions, key=lambda node: center(node)[1])
+    # Compose may expose the role in a semantic child of the clickable control.
+    assert any(node.get("class") == "android.widget.Button" for node in notice_action.iter("node"))
+    assert notice_action.get("focusable") == "true", notice_action.attrib
+    tap(notice_action)
 
 def editables(nodes):
     return [node for node in nodes if node.get("class") == "android.widget.EditText"]
@@ -110,6 +128,7 @@ def assert_unconfigured():
     assert has(nodes, CONFIGURE)
     assert not has(nodes, SEARCHING)
     assert not has(nodes, "Tentar de novo")
+    assert not has(nodes, OLD_EXPLANATION)
     return nodes
 
 
@@ -164,6 +183,145 @@ def wait_for_ime():
     raise AssertionError("The name field did not open the keyboard")
 
 
+def require_focused_field(index):
+    screen(lambda nodes: len(editables(nodes)) > index
+           and editables(nodes)[index].get("focused") == "true",
+           f"keyboard focus on field {index + 1}")
+    wait_for_ime()
+
+
+def close_settings_after_save():
+    screen(lambda nodes: not has(nodes, SAVE) and has(nodes, CONFIGURE),
+           "Machines after saving")
+
+
+def discard_settings():
+    press("Voltar")
+    press("Descartar")
+
+
+def seed_one_manual():
+    preferences("manual_machines", [("names", 5, "homelab")])
+
+
+def verify_login_request(output):
+    print("Verifying account prompts for Sessions and Files", flush=True)
+    reset()
+    seed_one_manual()
+    start()
+    assert_unconfigured()
+    press("homelab")
+    require(MACHINE_OPTIONS)
+    require_focused_field(0)
+    screenshot(output, "opcoes-usuario-obrigatorio")
+    shell("input", "keyevent", "KEYCODE_BACK")
+    press("Cancelar")
+    nodes = assert_unconfigured()
+    assert not has(nodes, "Sessões (") and not has(nodes, CLOSE_FILES)
+
+    press("homelab")
+    require(MACHINE_OPTIONS)
+    require_focused_field(0)
+    shell("input", "text", "tester")
+    shell("input", "keyevent", "KEYCODE_BACK")
+    # Keep reads possible while making the atomic DataStore write fail.
+    shell("run-as", PACKAGE, "mkdir", "-p", "files/datastore")
+    shell("run-as", PACKAGE, "chmod", "500", "files/datastore")
+    try:
+        press(SAVE)
+        nodes = require("Não foi possível salvar as opções. Tente novamente.")
+        assert has(nodes, MACHINE_OPTIONS) and has(nodes, "tester")
+        assert not has(nodes, RECONNECT) and not has(nodes, CLOSE_FILES)
+        screenshot(output, "opcoes-falha-ao-salvar")
+    finally:
+        shell("run-as", PACKAGE, "chmod", "700", "files/datastore")
+    press(SAVE)
+    require_session()
+
+    reset()
+    seed_one_manual()
+    start()
+    assert_unconfigured()
+    press("Arquivos")
+    require(MACHINE_OPTIONS)
+    require_focused_field(0)
+    shell("input", "text", "tester")
+    shell("input", "keyevent", "KEYCODE_BACK")
+    press(SAVE)
+    require(CLOSE_FILES)
+
+
+def require_session():
+    nodes = screen(lambda nodes: has(nodes, MACHINES) and has(nodes, RECONNECT), "ended SSH attempt")
+    assert not has(nodes, "usuário de login não existe na máquina")
+    assert not has(nodes, "informe o usuário de login nas opções da máquina")
+
+
+def verify_shared_login(output):
+    print("Verifying shared login upgrade, reconnect, and empty order", flush=True)
+    reset()
+    preferences("manual_machines", [("names", 5, "homelab\nelm")])
+    preferences("machine_options", [("login/elm", 5, "operator")])
+    preferences("seeds", [("order", 5, "acorn")])
+    preferences("machine_cache", [("machines", 5, json.dumps([{"address": "cedar", "os": "MACOS"}]))])
+    start()
+    require("entra como alex")
+    require("entra como macuser")
+    press("homelab")
+    require_session()
+    press(MACHINES)
+
+    press(CONFIGURE)
+    require("1. acorn")
+    tap(field(0))
+    shell("input", "text", "pine")
+    press(SAVE)
+    require(LOGIN_REQUIRED)
+    require_focused_field(1)
+    shell("input", "text", "tester")
+    shell("input", "keyevent", "KEYCODE_BACK")
+    require(SHARED_LOGIN)
+    screenshot(output, "campo-seeds-conta-compartilhada")
+    press(SAVE)
+    close_settings_after_save()
+    require("entra como tester")
+    require("entra como operator")
+
+    # The cached Machine opens directly, and the previous Session remains on its original tab.
+    press("cedar")
+    require_session()
+    press(MACHINES)
+    press("homelab")
+    require_session()
+    press(RECONNECT)
+    require_session()
+    press(MACHINES)
+
+    press(CONFIGURE)
+    require("2. pine")
+    press("Remover acorn")
+    press("Remover pine")
+    press(SAVE)
+    assert_unconfigured()
+    require("entra como tester")
+    require("entra como operator")
+
+    # A legacy order can also be emptied before a shared account is chosen.
+    reset()
+    seed_one_manual()
+    preferences("seeds", [("order", 5, "acorn")])
+    start()
+    require("entra como alex")
+    press(CONFIGURE)
+    press("Remover acorn")
+    press(SAVE)
+    assert_unconfigured()
+    stop()
+    start()
+    assert_unconfigured()
+    require("entra como alex")
+
+
 def verify_settings_round_trip(output):
     print("Verifying Configure, discard, validation, and legacy preferences", flush=True)
     reset()
@@ -179,19 +337,30 @@ def verify_settings_round_trip(output):
     configure_from_notice()
     field(0)
     shell("input", "text", "servidor.exemplo")
+    tap(field(1))
     press(SAVE)
     require("Digite o nome curto no MagicDNS, sem o domínio da tailnet.")
+    require_focused_field(0)
     screenshot(output, "campo-seeds-erro")
-    press("Voltar")
-    press("Descartar")
+    discard_settings()
+    assert_unconfigured()
+
+    configure_from_notice()
+    tap(field(1))
+    shell("input", "text", "tester")
+    press(SAVE)
+    require("Informe o nome de uma máquina de consulta.")
+    require_focused_field(0)
+    screenshot(output, "campo-seeds-falta-nome")
+    discard_settings()
     assert_unconfigured()
 
     configure_from_notice()
     tap(field(0))
     shell("input", "text", "cedar")
     press(SAVE)
-    nodes = require("Informe o usuário de login para salvar a lista.")
-    tap(editables(nodes)[-1])
+    require(LOGIN_REQUIRED)
+    require_focused_field(1)
     shell("input", "text", "tester")
     press(SAVE)
     screen(lambda nodes: not has(nodes, SAVE) and has(nodes, CONFIGURE) and not has(nodes, NOTICE),
@@ -263,8 +432,6 @@ def capture_states(output):
                 start()
                 shell("wm", "user-rotation", "lock", str(rotation))
                 nodes = assert_unconfigured()
-                explanation = "Configure uma para ver aqui as máquinas da sua tailnet."
-                assert has(nodes, explanation) == (scenario == "vazio")
                 screenshot(output, f"maquinas-{suffix}", landscape=rotation != 0)
                 if scenario != "vazio":
                     machine = "homelab" if scenario == "manual" else "cedar"
@@ -345,6 +512,8 @@ def main():
     set_layout("1.0", 0)
     try:
         verify_settings_round_trip(args.artifacts)
+        verify_login_request(args.artifacts)
+        verify_shared_login(args.artifacts)
         record_save(args.artifacts)
         capture_states(args.artifacts)
     except Exception:

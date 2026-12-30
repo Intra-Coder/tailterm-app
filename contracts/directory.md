@@ -29,6 +29,11 @@ the last valid answer in memory.
 | `stopsAtTheFirstSeedThatAnswers` | Two valid answers, one call | `testDiscoveryThroughSeeds` |
 | `failsWhenNoSeedAnswers` | Missing answer, missing Self and empty text yield no source | `noUsableAnswer` |
 | `aSeedQueryThatThrowsIsSkipped` | Error followed by a valid answer | `skipsQueryErrors` |
+| `anUpgradedSeedListKeepsItsAccountsUntilASharedUserIsSaved` | Legacy accounts give way to a shared account after saving it | Shared account policy |
+| `addingASeedAppliesTheSharedUserBeforeAnySeedAnswers` | New Seed and shared account apply to cached and manual Machines before discovery answers | Shared account policy |
+| `aReconnectResolvesTheLatestAccountForASessionOpenedBeforeTheChange` | A reconnect resolves the saved login even when the previous Machine is absent from the latest list | Shared account policy |
+| `emptyingTheOrderPreservesBothSharedAndLegacyLoginDefaults` | An empty Seed order keeps the account that Machines already use and makes no queries | Shared account policy |
+| `aMachinesOwnAccountWinsUntilTheOverrideIsCleared` | Per-Machine overrides win and can be cleared to use the shared account | Shared account policy |
 
 [TailscaleStatus.kt](../core/src/main/kotlin/tech/intrador/tailterm/TailscaleStatus.kt)
 has no separate Kotlin test class. `requiresSelfObject` rejects missing or malformed Self,

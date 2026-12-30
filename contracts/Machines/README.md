@@ -53,6 +53,13 @@ Máquina também reportada pela Seed continua aparecendo apenas com os dados del
   consulta nem verificação de chave de Seed. Uma lista salva mantém seus nomes e
   sua ordem. Uma falha de leitura mantém a lista de Máquinas disponível, mostra
   o erro de armazenamento e oferece uma nova leitura, sem consultar Seeds.
+- No Android e no iOS, o usuário de login informado em Máquinas de consulta
+  também é o padrão de todas as Máquinas sem conta própria, inclusive as manuais
+  e as guardadas. Uma conta própria tem prioridade. Listas antigas sem usuário
+  conservam as contas anteriores até a pessoa informar um usuário compartilhado.
+  Esvaziar a lista conserva esse usuário ou o padrão já vigente para as outras
+  Máquinas. A mudança vale na próxima Sessão ou reconexão e preserva Sessões que
+  continuam abertas. Se faltar uma conta, a interface pede o usuário.
 - A tela exibe a faixa `manualReadFailed` mesmo durante a busca, independentemente
   da fase e junto das linhas disponíveis. A próxima publicação após a recuperação
   retira a faixa. Se a Seed respondeu sem linhas, a falha das manuais mantém

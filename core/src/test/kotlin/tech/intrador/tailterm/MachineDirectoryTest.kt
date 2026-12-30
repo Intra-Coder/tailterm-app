@@ -320,7 +320,7 @@ class MachineDirectoryTest {
             seedStore = InMemorySeedStore(),
             machineOptions = options,
             seedQuery = SeedQuery { error("Queried a Seed") },
-            allowLegacyLoginUsers = { false },
+            loginDefaults = { MachineLoginDefaults() },
         )
         val withUser = checkNotNull(directory.addManual("cedar"))
         val withTmux = checkNotNull(directory.addManual("homelab"))
@@ -332,6 +332,120 @@ class MachineDirectoryTest {
         assertFalse(listed.getValue("cedar").autoTmux)
         assertEquals("", listed.getValue("homelab").loginUser)
         assertTrue(listed.getValue("homelab").autoTmux)
+    }
+
+    @Test
+    fun anUpgradedSeedListKeepsItsAccountsUntilASharedUserIsSaved() = runBlocking {
+        val setup = LoginScenario()
+        assertEquals("macuser", setup.directory.named("cedar")?.loginUser)
+        assertEquals("alex", setup.directory.addManual("homelab")?.let { setup.directory.current(it).loginUser })
+
+        setup.save(listOf("acorn"), "tester")
+
+        assertEquals("tester", setup.directory.named("cedar")?.loginUser)
+        assertEquals("tester", setup.directory.named("homelab")?.loginUser)
+    }
+
+    @Test
+    fun addingASeedAppliesTheSharedUserBeforeAnySeedAnswers() = runBlocking {
+        val setup = LoginScenario()
+        setup.directory.addManual("homelab")
+
+        setup.save(listOf("acorn", "pine"), "tester")
+
+        assertEquals("tester", setup.directory.named("homelab")?.loginUser)
+        assertEquals("tester", setup.directory.named("cedar")?.loginUser)
+        assertEquals("tester", setup.directory.addManual("elm")?.loginUser)
+        assertTrue(setup.queried.isEmpty())
+        setup.directory.discover()
+        assertEquals(listOf("acorn" to "tester", "pine" to "tester"), setup.queried)
+    }
+
+    @Test
+    fun aReconnectResolvesTheLatestAccountForASessionOpenedBeforeTheChange() = runBlocking {
+        val setup = LoginScenario()
+        val opened = checkNotNull(setup.directory.named("cedar"))
+        assertEquals("macuser", opened.loginUser)
+
+        setup.save(listOf("acorn", "pine"), "tester")
+        assertEquals("tester", setup.directory.current(opened).loginUser)
+
+        setup.discoverReplacement()
+        assertEquals(null, setup.directory.named("cedar"))
+        assertEquals(opened.copy(loginUser = "tester"), setup.directory.current(opened))
+    }
+
+    @Test
+    fun emptyingTheOrderPreservesBothSharedAndLegacyLoginDefaults() = runBlocking {
+        val setup = LoginScenario()
+        setup.directory.addManual("homelab")
+        setup.save(emptyList(), "")
+
+        assertTrue(setup.directory.discover() is Discovery.NoSeeds)
+        assertEquals("alex", setup.directory.named("homelab")?.loginUser)
+        assertEquals("macuser", setup.directory.named("cedar")?.loginUser)
+
+        setup.save(listOf("acorn"), "tester")
+        setup.save(emptyList(), "  ")
+
+        assertTrue(setup.directory.discover() is Discovery.NoSeeds)
+        assertEquals("tester", setup.directory.named("homelab")?.loginUser)
+        assertEquals("tester", setup.directory.named("cedar")?.loginUser)
+        assertEquals("tester", setup.directory.addManual("elm")?.loginUser)
+        assertTrue(setup.queried.isEmpty())
+    }
+
+    @Test
+    fun aMachinesOwnAccountWinsUntilTheOverrideIsCleared() = runBlocking {
+        val setup = LoginScenario()
+        val cedar = checkNotNull(setup.directory.named("cedar"))
+        setup.directory.saveOptions(cedar, MachineOptions("operator", autoTmux = true))
+        setup.save(listOf("acorn", "pine"), "tester")
+        setup.save(emptyList(), "")
+
+        assertEquals("operator", setup.directory.current(cedar).loginUser)
+        assertTrue(setup.directory.current(cedar).autoTmux)
+        setup.directory.saveOptions(cedar, MachineOptions(autoTmux = true))
+        assertEquals("tester", setup.directory.current(cedar).loginUser)
+        assertTrue(setup.directory.current(cedar).autoTmux)
+    }
+
+    private class LoginScenario {
+        private var settings = SeedSettings(listOf("acorn"), loginUser = null)
+        private var reply: String? = null
+        val queried = mutableListOf<Pair<String, String>>()
+        private val store = object : SeedStore {
+            override suspend fun load(): List<String> = settings.names
+            override suspend fun targets(): List<Machine> =
+                settings.names.map { Machine(it, loginUser = settings.loginDefaults.forOs(null).orEmpty()) }
+            override suspend fun save(seeds: List<String>) {
+                settings = settings.saving(seeds)
+            }
+        }
+        private val cache = object : MachineCache {
+            private var list = MachineList(listOf(Machine("cedar", os = MachineOs.MACOS)))
+            override suspend fun load() = list
+            override suspend fun save(list: MachineList) { this.list = list }
+        }
+        val directory = MachineDirectory(
+            seedStore = store,
+            seedQuery = SeedQuery { seed ->
+                queried += seed.name to seed.loginUser
+                reply
+            },
+            cache = cache,
+            machineOptions = FakeMachineOptionsStore(),
+            loginDefaults = { settings.loginDefaults },
+        )
+
+        fun save(names: List<String>, user: String?) {
+            settings = settings.saving(names, user)
+        }
+
+        suspend fun discoverReplacement() {
+            reply = """{"Self":{"DNSName":"acorn.example.ts.net.","OS":"linux","TailscaleIPs":["100.64.0.1"]}}"""
+            assertTrue(directory.discover() is Discovery.Found)
+        }
     }
 
     @Test

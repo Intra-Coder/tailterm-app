@@ -32,6 +32,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,9 +69,6 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
@@ -531,7 +529,6 @@ private fun NoSeedsNotice(
     modifier: Modifier,
 ) {
     val title = stringResource(R.string.seeds_empty)
-    val explanation = stringResource(R.string.seeds_empty_explanation)
     val action = stringResource(R.string.machines_seeds_action)
     val focus = remember { FocusRequester() }
     LaunchedEffect(restoreFocus) {
@@ -541,27 +538,24 @@ private fun NoSeedsNotice(
         }
     }
     val configure: @Composable () -> Unit = {
-        Button(
-            onClick = onConfigure,
-            modifier = Modifier.focusRequester(focus).clearAndSetSemantics {
-                contentDescription = action
-                role = Role.Button
-                onClick {
-                    onConfigure()
-                    true
-                }
-            },
-        ) { Text(stringResource(R.string.seeds_configure)) }
+        val buttonModifier = Modifier.focusRequester(focus).semantics { contentDescription = action }
+        val label: @Composable () -> Unit = {
+            Text(stringResource(R.string.seeds_configure), Modifier.clearAndSetSemantics {})
+        }
+        if (noMachines) {
+            Button(onClick = onConfigure, modifier = buttonModifier) { label() }
+        } else {
+            FilledTonalButton(onClick = onConfigure, modifier = buttonModifier) { label() }
+        }
     }
     if (center) {
-        EmptyState(R.drawable.art_no_machines, title, modifier, line = explanation, action = configure)
+        EmptyState(R.drawable.art_no_machines, title, modifier, action = configure)
     } else {
         Column(
             modifier.fillMaxWidth().padding(horizontal = MaterialTheme.spacing.lg, vertical = MaterialTheme.spacing.lg),
             verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.sm),
         ) {
             Text(title, style = MaterialTheme.typography.titleMedium)
-            if (noMachines) Text(explanation, style = MaterialTheme.typography.bodyMedium)
             configure()
         }
     }

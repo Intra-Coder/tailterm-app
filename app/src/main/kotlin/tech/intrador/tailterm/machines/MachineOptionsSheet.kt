@@ -31,14 +31,21 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import java.io.IOException
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import tech.intrador.tailterm.Machine
 import tech.intrador.tailterm.MachineOptions
@@ -71,7 +78,8 @@ fun MachineOptionsSheet(
     save: (MachineOptions) -> Unit,
     onRemove: () -> Unit,
     onClose: () -> Unit,
-    requireLogin: Boolean,
+    defaultLoginUser: String?,
+    focusLogin: Boolean,
 ) {
     // [loaded] is what the store holds; the draft differs from it while the owner has edits. Both
     // survive a configuration change, and a restored draft is not overwritten by a fresh load.
@@ -81,6 +89,7 @@ fun MachineOptionsSheet(
     val saving = lastSave == OptionsSave.Running
     // The sheet is sliding back up after a swipe that an edit stopped from closing it.
     var restoring by remember { mutableStateOf(false) }
+    var focusedLogin by rememberSaveable { mutableStateOf(false) }
     var loginError by rememberSaveable { mutableStateOf(false) }
     var loadFailed by remember { mutableStateOf(false) }
     var confirmingDiscard by rememberSaveable { mutableStateOf(false) }
@@ -165,6 +174,19 @@ fun MachineOptionsSheet(
         }
         val options = draft
         if (options != null) {
+            val loginFocus = remember { FocusRequester() }
+            val window = LocalWindowInfo.current
+            val keyboard = LocalSoftwareKeyboardController.current
+            LaunchedEffect(focusLogin, window) {
+                if (focusLogin && !focusedLogin) {
+                    snapshotFlow { sheetState.isVisible && window.isWindowFocused }.first { it }
+                    if (loginFocus.requestFocus()) {
+                        focusedLogin = true
+                        withFrameNanos { }
+                        keyboard?.show()
+                    }
+                }
+            }
             OutlinedTextField(
                 value = options.loginUserOverride.orEmpty(),
                 onValueChange = {
@@ -174,8 +196,8 @@ fun MachineOptionsSheet(
                 label = { Text(stringResource(R.string.machine_options_login)) },
                 supportingText = {
                     Text(
-                        if (requireLogin) stringResource(R.string.machine_options_login_required)
-                        else stringResource(R.string.machine_options_login_default, Machine.defaultLoginUser(machine.os)),
+                        if (defaultLoginUser == null) stringResource(R.string.machine_options_login_required)
+                        else stringResource(R.string.machine_options_login_default, defaultLoginUser),
                     )
                 },
                 enabled = !saving,
@@ -186,7 +208,7 @@ fun MachineOptionsSheet(
                     capitalization = KeyboardCapitalization.None,
                     autoCorrectEnabled = false,
                 ),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier.fillMaxWidth().focusRequester(loginFocus),
             )
             TmuxItem(options.autoTmux, enabled = !saving, onChange = { edit(options.copy(autoTmux = it)) })
         } else if (!loadFailed) {
@@ -222,7 +244,7 @@ fun MachineOptionsSheet(
             confirmEnabled = options != null && !saving,
             onConfirm = {
                 if (options != null) {
-                    if (requireLogin && options.loginUserOverride.isNullOrBlank()) loginError = true else save(options)
+                    if (defaultLoginUser == null && options.loginUserOverride.isNullOrBlank()) loginError = true else save(options)
                 }
             },
         )

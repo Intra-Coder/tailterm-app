@@ -21,7 +21,6 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import java.io.IOException
 import kotlinx.coroutines.launch
-import tech.intrador.tailterm.Machine
 import tech.intrador.tailterm.R
 
 /** The add-Machine form in a bottom sheet, which slides away once the Machine is on the list. */
@@ -30,7 +29,7 @@ import tech.intrador.tailterm.R
 internal fun AddMachineSheet(
     onAdd: suspend (String) -> Boolean,
     onClose: () -> Unit,
-    legacyLoginUsers: Boolean,
+    defaultLoginUser: String?,
 ) {
     val sheetState = rememberMachineSheetState()
     val scope = rememberCoroutineScope()
@@ -49,7 +48,7 @@ internal fun AddMachineSheet(
         state = sheetState,
         onDismiss = onClose,
     ) {
-        AddMachineForm(onAdd = onAdd, onCancel = close, onAdded = close, legacyLoginUsers = legacyLoginUsers)
+        AddMachineForm(onAdd = onAdd, onCancel = close, onAdded = close, defaultLoginUser = defaultLoginUser)
     }
 }
 
@@ -62,7 +61,7 @@ private fun AddMachineForm(
     onAdd: suspend (String) -> Boolean,
     onCancel: () -> Unit,
     onAdded: () -> Unit,
-    legacyLoginUsers: Boolean,
+    defaultLoginUser: String?,
 ) {
     var entry by rememberSaveable { mutableStateOf("") }
     var error by rememberSaveable { mutableStateOf<Int?>(null) }
@@ -100,7 +99,7 @@ private fun AddMachineForm(
         supportingText = {
             Text(when {
                 error != null -> stringResource(checkNotNull(error))
-                legacyLoginUsers -> stringResource(R.string.add_machine_hint, Machine.DEFAULT_LOGIN_USER)
+                defaultLoginUser != null -> stringResource(R.string.add_machine_hint, defaultLoginUser)
                 else -> stringResource(R.string.add_machine_hint_no_login)
             })
         },

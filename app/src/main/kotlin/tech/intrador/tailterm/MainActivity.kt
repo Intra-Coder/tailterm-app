@@ -49,6 +49,7 @@ import tech.intrador.tailterm.machines.FabHeight
 import tech.intrador.tailterm.machines.MachineListScreen
 import tech.intrador.tailterm.machines.MachineListViewModel
 import tech.intrador.tailterm.machines.MachineOptionsSheet
+import tech.intrador.tailterm.machines.OptionsSave
 import tech.intrador.tailterm.machines.MachineShortcuts
 import tech.intrador.tailterm.machines.SeedSettingsScreen
 import tech.intrador.tailterm.session.ExtraKeysSettingsScreen
@@ -153,13 +154,20 @@ private fun TailtermApp(
 
     // Keep the open options sheet and its draft through rotation or a theme change.
     var optionsMachine by rememberSaveable(stateSaver = savedMachine) { mutableStateOf<Machine?>(null) }
+    var requestedDestination by rememberSaveable { mutableStateOf<MachineDestination?>(null) }
+
+    fun requestLogin(machine: Machine, destination: MachineDestination) {
+        requestedDestination = destination
+        optionsMachine = machine
+    }
+
     fun openFiles(machine: Machine) {
-        if (machine.loginUser.isBlank()) optionsMachine = machine else filesNavigation.open(machine)
+        if (machine.loginUser.isBlank()) requestLogin(machine, MachineDestination.FILES) else filesNavigation.open(machine)
     }
 
     fun newSession(machine: Machine) {
         if (machine.loginUser.isBlank()) {
-            optionsMachine = machine
+            requestLogin(machine, MachineDestination.SESSION)
             return
         }
         selectedId = sessions.open(machine).id
@@ -390,7 +398,7 @@ private fun TailtermApp(
             AddMachineSheet(
                 onAdd = machines::addManual,
                 onClose = { addSheetOpen = false },
-                legacyLoginUsers = machineList.legacyLoginUsers,
+                defaultLoginUser = machineList.loginDefaults.forOs(null),
             )
         }
         if (machineListShown && editing != null) {
@@ -401,17 +409,30 @@ private fun TailtermApp(
                     load = { machines.optionsFor(editing) },
                     saves = machines.optionsSave,
                     save = { machines.saveOptions(editing, it) },
-                    requireLogin = !machineList.legacyLoginUsers,
+                    defaultLoginUser = machineList.loginDefaults.forOs(editing.os),
+                    focusLogin = requestedDestination != null,
                     onRemove = { machines.removeManual(editing) },
                     onClose = {
+                        val destination = requestedDestination
+                        val saved = (machines.optionsSave.value as? OptionsSave.Done)?.machine
+                        requestedDestination = null
                         optionsMachine = null
                         machines.optionsClosed()
+                        if (saved != null && saved.loginUser.isNotBlank()) {
+                            when (destination) {
+                                MachineDestination.SESSION -> newSession(saved)
+                                MachineDestination.FILES -> openFiles(saved)
+                                null -> Unit
+                            }
+                        }
                     },
                 )
             }
         }
     }
 }
+
+private enum class MachineDestination { SESSION, FILES }
 
 /** A Machine in saved instance state, in the cached list's encoding; public data only. */
 private val savedMachine = Saver<Machine?, String>(

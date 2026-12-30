@@ -32,6 +32,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
@@ -65,13 +66,15 @@ private val magicDnsLabel = Regex("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?")
 private const val SEED_KEY_PREFIX = "seed/"
 private fun seedKey(name: String): String = SEED_KEY_PREFIX + name
 
+private enum class SeedField { NAME, LOGIN }
+
 @Composable
 @OptIn(ExperimentalMaterial3Api::class)
 internal fun SeedSettingsScreen(
     store: AndroidSeedStore,
     focusOnOpen: Boolean,
     onBack: () -> Unit,
-    onSaved: () -> Unit,
+    onSaved: suspend () -> Unit,
 ) {
     // [stored] is the list as loaded; [seeds] the owner's draft of it.
     var stored by rememberSaveable { mutableStateOf<ArrayList<String>?>(null) }
@@ -82,6 +85,8 @@ internal fun SeedSettingsScreen(
     var loginUser by rememberSaveable { mutableStateOf("") }
     var focusedOnOpen by rememberSaveable { mutableStateOf(false) }
     var loginError by rememberSaveable { mutableStateOf(false) }
+    var nameRequired by rememberSaveable { mutableStateOf(false) }
+    var focusError by remember { mutableStateOf<SeedField?>(null) }
     var saving by remember { mutableStateOf(false) }
     var storageError by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -121,6 +126,7 @@ internal fun SeedSettingsScreen(
     val name = input.trim().lowercase(Locale.ROOT)
     val valid = current != null && magicDnsLabel.matches(name) && name !in current
     val nameFocus = remember { FocusRequester() }
+    val loginFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val addIndex = if (current.isNullOrEmpty()) 1 else current.size + 1
     val focusEmpty = focusOnOpen && stored?.isEmpty() == true && !focusedOnOpen
@@ -128,6 +134,18 @@ internal fun SeedSettingsScreen(
         if (focusEmpty && listState.layoutInfo.visibleItemsInfo.none { it.key == "add" }) {
             listState.scrollToItem(addIndex)
         }
+    }
+
+    LaunchedEffect(focusError) {
+        val field = focusError ?: return@LaunchedEffect
+        listState.scrollToItem(if (field == SeedField.NAME) addIndex else addIndex + 1)
+        withFrameNanos { }
+        val requester = if (field == SeedField.NAME) nameFocus else loginFocus
+        if (requester.requestFocus()) {
+            withFrameNanos { }
+            keyboard?.show()
+        }
+        focusError = null
     }
 
     SettingsScreen(
@@ -143,12 +161,14 @@ internal fun SeedSettingsScreen(
                 val user = loginUser.trim()
                 val addsSeeds = next.any { it !in stored.orEmpty() }
                 when {
-                    pending != null && !valid -> {
-                        scope.launch { listState.scrollToItem(addIndex) }
+                    pending != null && !valid -> focusError = SeedField.NAME
+                    next.isEmpty() && user.isNotEmpty() && user != storedUser -> {
+                        nameRequired = true
+                        focusError = SeedField.NAME
                     }
                     next.isNotEmpty() && user.isEmpty() && (addsSeeds || storedUser.isNotEmpty()) -> {
                         loginError = true
-                        scope.launch { listState.scrollToItem(addIndex + 1) }
+                        focusError = SeedField.LOGIN
                     }
                     else -> {
                         saving = true
@@ -211,6 +231,7 @@ internal fun SeedSettingsScreen(
                         if (valid) {
                             seeds = ArrayList(current + name)
                             nameInput.clearText()
+                            nameRequired = false
                         }
                     }
                     LaunchedEffect(focusEmpty) {
@@ -234,6 +255,7 @@ internal fun SeedSettingsScreen(
                             placeholder = { Text(stringResource(R.string.seeds_name_example)) },
                             supportingText = {
                                 Text(stringResource(when {
+                                    nameRequired && input.isBlank() -> R.string.seeds_name_required
                                     name in current -> R.string.seeds_name_duplicate
                                     !valid && input.isNotBlank() -> R.string.seeds_name_invalid
                                     else -> R.string.seeds_name_supporting
@@ -241,7 +263,7 @@ internal fun SeedSettingsScreen(
                             },
                             lineLimits = TextFieldLineLimits.SingleLine,
                             enabled = !saving,
-                            isError = !valid && input.isNotBlank(),
+                            isError = (!valid && input.isNotBlank()) || (nameRequired && input.isBlank()),
                             keyboardOptions = KeyboardOptions(
                                 capitalization = KeyboardCapitalization.None,
                                 autoCorrectEnabled = false,
@@ -272,7 +294,9 @@ internal fun SeedSettingsScreen(
                             capitalization = KeyboardCapitalization.None,
                             autoCorrectEnabled = false,
                         ),
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = MaterialTheme.spacing.lg),
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = MaterialTheme.spacing.lg)
+                            .focusRequester(loginFocus),
                     )
                 }
             }

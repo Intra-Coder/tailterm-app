@@ -93,7 +93,7 @@ class MachineDirectory private constructor(
     private val drafts: EditorDraftStore = InMemoryEditorDraftStore(),
     private val records: MachineRecords = MachineRecords(manualMachines),
     private val clock: () -> Long = System::currentTimeMillis,
-    private val allowLegacyLoginUsers: suspend () -> Boolean = { true },
+    private val loginDefaults: suspend () -> MachineLoginDefaults = { MachineLoginDefaults(legacy = true) },
     private val loadSeedNames: suspend () -> List<String> = { loadSeeds().map(Machine::name) },
 ) {
     constructor(
@@ -121,10 +121,10 @@ class MachineDirectory private constructor(
         drafts: EditorDraftStore = InMemoryEditorDraftStore(),
         records: MachineRecords = MachineRecords(manualMachines),
         clock: () -> Long = System::currentTimeMillis,
-        allowLegacyLoginUsers: suspend () -> Boolean = { true },
+        loginDefaults: suspend () -> MachineLoginDefaults = { MachineLoginDefaults(legacy = true) },
     ) : this(
         seedStore::targets, seedQuery, machineOptions, cache, hostKeys, manualMachines,
-        recentMachines, drafts, records, clock, allowLegacyLoginUsers, seedStore::load,
+        recentMachines, drafts, records, clock, loginDefaults, seedStore::load,
     )
 
     /**
@@ -153,14 +153,18 @@ class MachineDirectory private constructor(
     /**
      * [machine] as the current list has it, matched by name: its Login user and auto-tmux options
      * and the host keys its Seed publishes now. A manual Machine a Seed now reports, by MagicDNS
-     * name or tailnet address, resolves to that Seed's entry, as the list shows it. [machine]
-     * itself when it is no longer listed.
+     * name or tailnet address, resolves to that Seed's entry, as the list shows it. When a
+     * Machine leaves the list, a new attempt keeps its address and keys and uses any account
+     * currently configured for it or shared by the Seeds.
      */
     suspend fun current(machine: Machine): Machine {
         val machines = machines()
-        return machines.firstOrNull { it.name == machine.name }
+        val listed = machines.firstOrNull { it.name == machine.name }
             ?: machines.firstOrNull { machine.manual && it.isKnownAs(machine.name) }
-            ?: machine
+        if (listed != null) return listed
+        val options = readable(MachineOptions()) { optionsFor(machine) }
+        val sharedUser = readLoginDefaults().sharedUser
+        return machine.copy(loginUser = options.loginUserOverride ?: sharedUser ?: machine.loginUser)
     }
 
     /**
@@ -193,12 +197,13 @@ class MachineDirectory private constructor(
      */
     suspend fun addManual(entry: String): Machine? {
         val name = manualMachineName(entry) ?: return null
-        lock.withLock {
+        return lock.withLock {
             val names = manualMachines.load()
             if (name !in names) manualMachines.save(names + name)
-            publish()
+            val list = publish()
+            list.machines.firstOrNull { it.manual && it.name == name }
+                ?: withOptions(listOf(manualMachine(name))).single()
         }
-        return manualMachine(name)
     }
 
     /**
@@ -317,16 +322,18 @@ class MachineDirectory private constructor(
         }
     }
 
+    private suspend fun readLoginDefaults(): MachineLoginDefaults =
+        readable(MachineLoginDefaults()) { loginDefaults() }
+
     private suspend fun withOptions(machines: List<Machine>): List<Machine> {
         if (machines.isEmpty()) return machines
-        val legacy = readable(false) { allowLegacyLoginUsers() }
+        val defaults = readLoginDefaults()
         val stored = machineOptions?.let { readable(null) { it.read() } }
-        if (legacy && stored == null) return machines
+        if (defaults.legacy && stored == null) return machines
         return machines.map { machine ->
             val options = stored?.get(machine.name)
-            val defaultLogin = if (legacy) Machine.defaultLoginUser(machine.os) else ""
             machine.copy(
-                loginUser = options?.loginUserOverride ?: defaultLogin,
+                loginUser = options?.loginUserOverride ?: defaults.forOs(machine.os).orEmpty(),
                 autoTmux = options?.autoTmux ?: if (stored == null) machine.autoTmux else false,
             )
         }
