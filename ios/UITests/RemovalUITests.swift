@@ -52,7 +52,7 @@ final class RemovalUITests: XCTestCase {
         let found = app.buttons["row-" + row].firstMatch
         reachRow(found, line: line)
         found.tap()
-        XCTAssertTrue(app.textFields["login-user"].firstMatch.waitForExistence(timeout: 8), line: line)
+        app.waitForFocused(app.textFields["login-user"].firstMatch, line: line)
     }
 
     @MainActor
@@ -433,7 +433,7 @@ final class RemovalUITests: XCTestCase {
     /// The two ways out of the list, one after the other. Recorded on the iPhone.
     @MainActor
     func testBothWaysOutOfTheList() throws {
-        guard !pad else { return }
+        try XCTSkipIf(pad)
         launch()
         XCTAssertTrue(app.buttons["row-farol"].firstMatch.waitForExistence(timeout: 12))
         try mark("unmark-start")
@@ -481,7 +481,7 @@ final class RemovalUITests: XCTestCase {
         reachRow(row)
         row.tap()
         let remove = app.buttons["remove"].firstMatch
-        XCTAssertTrue(app.textFields["login-user"].firstMatch.waitForExistence(timeout: 8))
+        app.waitForFocused(app.textFields["login-user"].firstMatch)
         app.scrollSheet(to: remove)
         remove.tap()
         let title = app.staticTexts["sheet-title"].firstMatch

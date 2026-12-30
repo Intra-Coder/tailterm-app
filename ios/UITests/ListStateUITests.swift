@@ -160,8 +160,8 @@ final class ListStateUITests: XCTestCase {
     }
 
     @MainActor
-    func testResizeWhileSearching() {
-        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+    func testResizeWhileSearching() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
         continueAfterFailure = false
         let app = XCUIApplication()
         let device = XCUIDevice.shared

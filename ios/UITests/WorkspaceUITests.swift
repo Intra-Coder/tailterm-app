@@ -75,7 +75,7 @@ final class WorkspaceUITests: XCTestCase {
 
     @MainActor
     func testDesignWidths() throws {
-        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
         let app = XCUIApplication()
         app.launchArguments = ["-sample-workspace"]
         XCUIDevice.shared.orientation = .landscapeLeft
