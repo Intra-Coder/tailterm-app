@@ -150,10 +150,14 @@ def source(env, number, attempt, name, entries):
     return "none"
 
 
+# The most Macs of one device, the CAP of `mac_results.py`.
+PARTS = 6
+
+
 def previous(env):
     # Walk back only across attempts proven never to have touched the Mac.
     # A missing receipt from an actual execution must cause a cache miss.
-    # A family has up to three jobs, "simulator (iPhone, 1)". The answer then names, for each part,
+    # A family has up to PARTS jobs, "simulator (iPhone, 1)". The answer then names, for each part,
     # the attempt whose receipt it left: "1234-1,none".
     family = env.get("FAMILY")
     target = f"simulator ({family}, " if family else "macos"
@@ -179,7 +183,7 @@ def previous(env):
             elif any(executed(env, number, attempt, job) for job in found):
                 if not family:
                     return f"{number}-{attempt}"
-                return ",".join(source(env, number, attempt, target + f"{part})", found) for part in (1, 2, 3))
+                return ",".join(source(env, number, attempt, target + f"{part})", found) for part in range(1, PARTS + 1))
             attempt -= 1
     # Only the first PR attempt can inherit the default branch's receipt.
     if env.get("GITHUB_EVENT_NAME") == "pull_request" and len(history) < 20:
@@ -243,7 +247,7 @@ def restore_source(env):
 if __name__ == "__main__":
     if sys.argv[1:] == ["history"]:
         prior, generation, scope = restore_source(os.environ)
-        parts = prior.split(",") if "," in prior else ["none"] * 3
+        parts = prior.split(",") if "," in prior else ["none"] * PARTS
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:
             print("scope=" + scope, file=out)
             for part, token in enumerate(parts, 1):

@@ -234,14 +234,16 @@ targets:
                     history, "jobs", side_effect=lambda env, run, attempt: attempts[attempt - 1]):
                 return history.previous(env)
 
-        self.assertEqual(previous([[job(1), job(2, "failure"), other]]), "200-1,200-1,none")
-        self.assertEqual(previous([[job(1), other]]), "200-1,none,none")
-        self.assertEqual(previous([[job(1), cancelled(2)]]), "200-1,none,none")
+        self.assertEqual(previous([[job(1), job(2, "failure"), other]]), "200-1,200-1,none,none,none,none")
+        self.assertEqual(previous([[job(1), other]]), "200-1,none,none,none,none,none")
+        self.assertEqual(previous([[job(1), cancelled(2)]]), "200-1,none,none,none,none,none")
         # A rerun of the failed job lists the other one again. Its receipt stays in the attempt that ran it.
         first = [job(1), job(2, "failure", 8)]
-        self.assertEqual(previous([first, [job(1), job(2, runner=9, at="20")]]), "200-1,200-2,none")
+        self.assertEqual(previous([first, [job(1), job(2, runner=9, at="20")]]), "200-1,200-2,none,none,none,none")
+        # The last part of the largest division is found too.
+        self.assertEqual(previous([[job(1), job(history.PARTS)]]), "200-1,none,none,none,none,200-1")
         # Cancelled in the queue twice: only the copy of the first job is left in between.
-        self.assertEqual(previous([[job(1), cancelled(2)], [job(1), cancelled(2)]]), "200-1,none,none")
+        self.assertEqual(previous([[job(1), cancelled(2)], [job(1), cancelled(2)]]), "200-1,none,none,none,none,none")
 
     def test_workflow_keeps_the_jobs_of_a_device_apart(self):
         import yaml
