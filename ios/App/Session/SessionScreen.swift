@@ -322,6 +322,8 @@ private struct EndingPanel: View {
             }
             .frame(maxWidth: 640)
             .padding(.horizontal, 16).padding(.vertical, 12)
+            // Squeezed, their words are drawn over one another. The text above is what gives way, and scrolls.
+            .fixedSize(horizontal: false, vertical: true)
             .onGeometryChange(for: CGFloat.self, of: \.size.height) { bottom = $0 }
         }
         .frame(maxWidth: .infinity)
