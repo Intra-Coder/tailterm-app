@@ -88,6 +88,24 @@ func failedCopyCheckAfterLoadingDispute(hiddenLeftover: Bool) async throws {
     #expect(asking.draftError == nil)
 }
 
+@Test func aliasPendingDoesNotPromiseACopyAfterFailedLocalWrite() async throws {
+    let lab = try await Lab()
+    try await pendingAlias(in: lab)
+    let editor = try await lab.open()
+    lab.disk.fail.withLock { $0 = true }
+
+    await editor.type("memory")
+    await editor.requestClose()
+    let asking = await editor.state
+    let question = try #require(asking.question)
+    #expect(asking.pending.map(\.original) == [alias])
+    #expect(asking.draftError == .storage && !asking.copiesUnchecked)
+    #expect(question.loss.editorText && !question.keepsCopies)
+    #expect(LeavingRow.fitting(asking) == [.lost])
+    #expect(try await lab.draft() == nil)
+    #expect(try await lab.draft(alias)?.edit.text == "sent")
+}
+
 @Test func failedInventoryDoesNotPromiseAnUnreadableCopy() async throws {
     let lab = try await Lab()
     let editor = try await lab.open()

@@ -457,7 +457,7 @@ func refusedSaveAndCloseSaysWhy(_ reason: String) async throws {
 
 /// The remembered copy is later than the send, and a write without an answer
 /// went over it before the key was gone.
-@Test func unansweredWriteMayHaveReplacedALaterCopy() async throws {
+@Test(arguments: [false, true]) func unansweredWriteMayHaveReplacedALaterCopy(indexUnavailable: Bool) async throws {
     let lab = try await Lab()
     let editor = try await lab.open()
     await editor.type("mine")
@@ -470,12 +470,23 @@ func refusedSaveAndCloseSaysWhy(_ reason: String) async throws {
     await editor.inactive()
     lab.disk.failAfterWrite.withLock { $0 = false }
     await editor.type("second")
-    lab.disk.keys.withLock { $0.content[1] = .unavailableNow }
+    let keys = lab.disk.keys.withLock { ring in
+        let available = ring
+        if indexUnavailable { ring.index[1] = .unavailableNow }
+        else { ring.content[1] = .unavailableNow }
+        return available
+    }
+    if indexUnavailable {
+        // With no index key this lookup succeeds but cannot identify the record.
+        #expect(try await lab.store.copies(lab.scope, path: path).isEmpty)
+    }
     await editor.requestClose()
     let asking = await editor.state
-    #expect(asking.question?.loss.editorText == true)
-    #expect(asking.draftError == .unavailableNow)
-    lab.disk.keys.withLock { $0.content[1] = .available(contentKey) }
+    let question = try #require(asking.question)
+    #expect(question.loss.editorText && !question.keepsCopies)
+    #expect(LeavingRow.fitting(asking) == [.unchecked])
+    if !indexUnavailable { #expect(asking.draftError == .unavailableNow) }
+    lab.disk.keys.withLock { $0 = keys }
     #expect(try await lab.draft()?.edit.text == "later")
 }
 

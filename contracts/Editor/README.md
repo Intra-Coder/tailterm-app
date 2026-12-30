@@ -242,7 +242,7 @@ Com a chave de índice disponível e a chave do conteúdo perdida, Drafts ainda 
 A integração da tela do Editor deve oferecer:
 
 - Fora do conflito, com `canDiscardUnreadable` verdadeiro, mostrar no editor “Há uma cópia não salva deste arquivo que não pode ser lida. Tente de novo ou descarte essa cópia em Ajustes.” e o botão **Tentar de novo**, que chama `retryDraft()`.
-- Manter **Copiar todo o texto** disponível sempre que `copiesUnchecked` ou `canDiscardUnreadable` for verdadeiro.
+- Manter **Copiar todo o texto** disponível sempre que `copiesUnchecked` for verdadeiro ou `unreadable` não estiver vazio, inclusive se a chave estiver indisponível por enquanto.
 - Permitir acessar Ajustes preservando o texto aberto. Se o acesso exigir fechar o editor, orientar a pessoa a copiar todo o texto antes de fechar.
 
 | Situação | Texto | Ações |
