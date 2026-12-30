@@ -1,7 +1,7 @@
-import Access
+@_spi(PrivateRoute) import Access
 import AccessTesting
 import Dispatch
-@_spi(RFB) import PrivateRoute
+@_spi(RFB) @testable import PrivateRoute
 import Synchronization
 import Testing
 
@@ -364,7 +364,8 @@ extension LifetimeTests {
             if drop {
                 channel.send(refusal)
                 ssh.end(.dropped)
-                try await until { await link.loss == .access(.dropped) }
+                try await until { await stream.observedEnd }
+                #expect(await link.loss == .access(.dropped))
                 #expect(try await stream.read(upTo: 4) == refusal)
             } else {
                 // Leave a complete payload in front of EOF while the reader drains
@@ -373,7 +374,7 @@ extension LifetimeTests {
                 channel.send(payload)
                 try await until { ssh.blockedCalls == 2 }
                 channel.finish(.eof)
-                try await until { ssh.blockedCalls == 1 }
+                try await until { await stream.eof && ssh.blockedCalls == 1 }
                 var received: [UInt8] = []
                 while received.count < payload.count {
                     received += try await stream.read(upTo: 16)
@@ -429,5 +430,35 @@ extension LifetimeTests {
         #expect(await link.loss == nil)
         #expect(losses.withLock { $0.isEmpty })
         #expect(channel.written.isEmpty)
+    }
+}
+
+extension LifetimeTests {
+    @Test(arguments: [false, true]) func winnerLogsInWhileExpiredDialCloses(_ lateAlarm: Bool) async throws {
+        let clock = TestNetworkClock()
+        // Deliver only the expiry first, leaving the stagger alarm late.
+        let lab = ScreenLab(clock: AccessClock(now: clock.access.now, sleep: { duration in
+            try await clock.access.sleep(!lateAlarm && duration == .milliseconds(250) ? .seconds(29) : duration)
+        }))
+        lab.resolver.set(["100.64.0.1", "100.64.0.2"])
+        lab.transport.script.dial = { address in
+            if address == "100.64.0.1" { return .hangs }
+            if lateAlarm { clock.advance(.milliseconds(14_750), wakeSleepers: false) }
+            return .connects
+        }
+        let login = Task { try await lab.open() }
+        defer { login.cancel() }
+        try await until {
+            lab.transport.connections.first?.blockedCalls == 1 && clock.waits.contains(.seconds(15))
+        }
+        let first = lab.transport.connections[0]
+        first.holdsClosing = true
+        defer { first.holdsClosing = false }
+        if lateAlarm { try await until { clock.waits.contains(.milliseconds(250)) } }
+        clock.advance(lateAlarm ? .milliseconds(250) : .seconds(15))
+        try await until { first.closeCalls == 1 && lab.transport.connections.last?.openCalls == 1 }
+        let link = try await login.value
+        #expect(first.loginUsers.isEmpty)
+        await link.close()
     }
 }

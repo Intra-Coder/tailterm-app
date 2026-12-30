@@ -16,7 +16,7 @@ public struct PrivateRoute: Sendable {
 
         // The login, the link and the route write to one record, and it alone decides the cause.
         let record = EndRecord()
-        let budget = OpeningBudget(clock: access.clock, record: record)
+        let budget = OpeningBudget(attempt: attempt, clock: access.clock, record: record)
         let opening = Task { () -> Result<(AuthenticatedLink, LoopbackChannel), RouteError> in
             let purpose = LoginPurpose.remoteScreen(port: attempt.port.port, ending: record,
                                                     approvalWait: budget.approval)
@@ -66,11 +66,13 @@ private final class OpeningBudget: Sendable {
         var loggedIn = false
         var settled = false
     }
+    private let attempt: RouteAttempt
     private let clock: AccessClock
     private let record: EndRecord
     private let state: Mutex<State>
 
-    init(clock: AccessClock, record: EndRecord) {
+    init(attempt: RouteAttempt, clock: AccessClock, record: EndRecord) {
+        self.attempt = attempt
         self.clock = clock
         self.record = record
         state = Mutex(State(deadline: clock.now() + .seconds(30)))
@@ -86,10 +88,12 @@ private final class OpeningBudget: Sendable {
             guard !state.settled, !state.loggedIn else { return }
             if waiting {
                 guard state.paused == nil, clock.now() < state.deadline else { return }
+                attempt.setApproval(.pending)
                 state.paused = clock.now()
                 state.timer?.cancel()
                 record.clearLimit()
             } else {
+                attempt.setApproval(.inactive)
                 state.loggedIn = true
                 guard let paused = state.paused else { return }
                 state.deadline += clock.now() - paused
@@ -128,6 +132,8 @@ private final class OpeningBudget: Sendable {
             state.timer?.cancel()
             state.cancel = nil
             state.settled = true
+            let interrupted = state.paused != nil && record.cause == .access(.dropped)
+            attempt.setApproval(interrupted ? .interrupted : .inactive)
             return state.deadline
         }
     }

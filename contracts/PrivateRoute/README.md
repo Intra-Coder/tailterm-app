@@ -5,20 +5,128 @@ de porte. Ainda faltam T41 e T42, a ponte Apple, a tela e as provas em aparelho.
 
 ## Uma visita
 
+A cena serializa as ações e guarda a tentativa atual até terminar a limpeza.
+Para trocar, inclusive com senha pendente, pedir a saída **fora** do laço.
+Mudar apenas a referência não acorda uma espera em `next()`.
+
 ```swift
-let route = PrivateRoute(access: access) // o SSHAccess do processo
+// Ação da cena. A tentativa atual continua sendo a mesma até concluirTentativa.
+func pedirTroca() async {
+    guard currentAttempt != nil else {
+        iniciarTentativa()
+        return
+    }
+    await sair(.troca)
+}
+
+func sair(_ motivo: Saida) async {
+    trocaPendente = motivo == .troca
+    guard let attempt = currentAttempt else { return }
+    if motivo == .background && attempt.approval == .pending { return }
+    saida = motivo
+    if let control = activeControl { // desde a primeira imagem
+        control.handle(motivo == .background ? .background : .leave)
+    } else if let screen = activeScreen {
+        if motivo == .background { await screen.background() }
+        else { await screen.close() }
+    } else {
+        cancelarAbertura?()
+    }
+}
+
+// A cena já conferiu a causa final e descartou qualquer troca proibida.
+func concluirTentativa(_ attempt: RouteAttempt) {
+    guard attempt === currentAttempt else { return }
+    let iniciarOutra = trocaPendente
+    activeScreen = nil
+    activeControl = nil
+    cancelarAbertura = nil
+    trocaPendente = false
+    saida = nil
+    currentAttempt = nil
+    if iniciarOutra { iniciarTentativa() }
+}
+
+// Consumidor da cena. As tarefas de abertura são canceláveis separadamente.
+let route = PrivateRoute(access: access)
 let attempt = RouteAttempt(machine, port: port)
-let link = try await route.connect(attempt, ui: window, lost: lost)
-guard let screen = await RemoteScreen.open(link) else { return }
+currentAttempt = attempt
+let link: VerifiedLink
+do {
+    let login = Task { try await route.connect(attempt, ui: window, lost: lost) }
+    cancelarAbertura = { login.cancel() }
+    link = try await login.value
+} catch {
+    registrarErro(attempt, error)
+    concluirTentativa(attempt)
+    return
+}
+guard attempt === currentAttempt, saida == nil, !Task.isCancelled else {
+    await link.close()
+    conferirPerda(attempt, await link.loss)
+    concluirTentativa(attempt)
+    return
+}
+let opening = Task { await RemoteScreen.open(link) }
+cancelarAbertura = { opening.cancel() }
+guard let screen = await opening.value else { return } // outro consumidor já é dono
+activeScreen = screen
+if saida == .background { await screen.background() }
+else if saida != nil { await screen.close() }
 while let event = await screen.next() {
-    guard !Task.isCancelled, attempt === currentAttempt else { break }
-    handle(event)
-    if case .closed = event { break }
+    if case .closed(let cause) = event {
+        registrarFim(attempt, cause)
+        break
+    }
+    if attempt === currentAttempt, saida == nil { handle(event) }
 }
 await screen.close()
+await link.close()
+conferirPerda(attempt, await link.loss)
+concluirTentativa(attempt)
 ```
 
-- A cena, e não a vista, mantém a tarefa que roda esse laço, até `closed`. Ver
+Sem tentativa em curso, inclusive na tela de fim, iniciar direto.
+`iniciarTentativa` instala a nova tentativa antes de suspender. Ao concluir,
+limpar a saída registrada (inicialmente nula) e os demais campos também nos
+caminhos de erro e de enlace tardio.
+Reabrir a mesma Máquina durante a limpeza mostra “Encerrando a conexão anterior…”
+e guarda um único pedido, sujeito às mesmas regras de Reconectar.
+
+O consumidor da cena continua ativo até o fim. Para Cancelar, Voltar, fechar a janela ou
+segundo plano (salvo Aprovação pendente), registrar a saída sem agendar troca e agir conforme
+[o motivo](../RemoteScreen/README.md#ações-depois-de-closed). Conferir a saída registrada,
+inclusive troca, logo após cada retorno.
+Se houve saída durante `connect`, fechar o enlace sem abrir o motor. Se foi durante
+`open`, fechar o motor retornado e consumir até `closed`, sem apresentar o pedido de senha.
+Cancelar a tarefa já terminada não tem efeito. Depois da primeira imagem, enviar
+`background` ao Controle para segundo plano e `leave` nas demais saídas. Só `concluirTentativa` libera a troca. Chamá-lo também
+após erro de `connect` ou fechamento do enlace tardio, sem esperar um evento
+do motor que não foi aberto. Conferir a causa retida antes de iniciar outra tentativa.
+
+Mostrar o fim na hora. Reconectar espera terminar o fechamento da tentativa anterior:
+antes da entrega, aguardar o retorno de `connect` e, se vier um enlace tardio,
+de `link.close()`. Depois da entrega, aguardar `closed`, `screen.close()` e por
+último `link.close()`, que espera a liberação do SSH.
+Um toque em Reconectar nesse intervalo fica registrado uma vez e mostra
+“Encerrando a conexão anterior…”. Voltar continua disponível e descarta o toque.
+Voltar, ir para segundo plano ou fechar a janela descarta qualquer troca pendente,
+inclusive Reconectar, reabrir a Máquina ou trocar a porta. Conservar a última porta
+válida escolhida durante a visita, mesmo se a troca ainda aguardava a limpeza.
+Retomar a cena não inicia outra tentativa.
+Se chegar divergência de chave, ela substitui a tela e cancela o Reconectar pendente.
+
+Depois de `closed`, a chamada final a `link.close()` aguarda a liberação do SSH
+mesmo se o motor já estava fechando e uma segunda chamada a `screen.close()`
+voltou cedo. Um aviso de cancelamento da limpeza não altera o fim publicado.
+Ver `switchingWhilePasswordIsPendingClosesSSH` e `switchingFromFinishedVisitStartsLive`.
+
+- A cena mantém uma única tarefa de `next()` desde a abertura até `closed`.
+  Recriar a vista só relê o estado da cena, inclusive o pedido de senha.
+  Registrar a ação antes de cancelar. Se Cancelar coincidir com o retorno
+  de `connect`, fechar o enlace tardio sem iniciar o motor. A cena mostra o
+  fim pela ação registrada, sem esperar por `closed`, que pode nunca existir.
+  Respeitar uma causa anterior e qualquer divergência de chave. Ver
   [Tela remota](../RemoteScreen/README.md).
 - A visita guarda a última porta válida. Começa com `RemotePort.standard` (5900).
   `RemotePort(text)` apara espaços externos e exige só dígitos ASCII, de 1 a 65535.
@@ -34,7 +142,7 @@ await screen.close()
   só garante o fechamento do SSH sem tarefa suspensa em `next()` ou na admissão.
   Sair do laço sempre passa por `screen.close()`, inclusive ao mudar de tentativa.
   `link.close()` avisa `lost` com `cancelled`. Após a entrega ao motor, Cancelar
-  usa `screen.close()` e encerra com `closedByOwner` sem anunciar uma perda. Nunca há nova discagem automática.
+  usa `screen.close()` antes do primeiro quadro e `leave` no Controle depois. A visita encerra com `closedByOwner` sem anunciar uma perda. Nunca há nova discagem automática.
 - Só `SSHAccess` recebe o destino SSH e o usuário configurado. A finalidade leva a porta
   uma vez. `openLoopback()` não recebe parâmetros. A verificação do blob em Machines
   e Access precede a autenticação. Um login dedicado abre só `direct-tcpip` para
@@ -61,7 +169,8 @@ await screen.close()
   DNS, TCP, chave, autenticação e abertura do canal. Nessa visita substitui os
   dois temporizadores de DNS e da primeira chave de Access. O fim segue
   [uma só causa](#uma-só-causa). Cada discagem TCP da visita
-  dispõe de até 15 s. O aviso síncrono do primeiro banner de Aprovação validado
+  dispõe de até 15 s, incluindo a fila antes de iniciar TCP. Uma discagem
+  expirada fecha em paralelo com o login vencedor, sem poder iniciar SSH. O aviso síncrono do primeiro banner de Aprovação validado
   pausa a conta até o evento de login, sem depender da entrega à janela. O prazo
   da Aprovação no transporte continua valendo. A rota vigia o prazo até anexar o
   motor. O motor recebe o restante no mesmo relógio, desconta só a espera da senha
@@ -108,8 +217,36 @@ Ele sai no fim da tentativa ou, se ela deu um enlace, no fim do enlace.
 
 ## Estados e ações para a próxima fatia
 
-A coluna de repetição indica oferta de **Tentar de novo** por toque na visita.
-Sair e cancelar nunca iniciam outra tentativa. A janela não exibe nem registra
+Em toda linha com Sim, oferecer **Reconectar** e **Voltar**. Usar os
+[textos dos fins](../RemoteScreen/README.md#textos-dos-fins).
+
+**Segundo plano com a Aprovação pendente** (`attempt.approval == .pending`)
+não encerra a tentativa. Não registrar saída, cancelar o login, abrir outra página
+nem renovar o prazo da Aprovação. Vale o aviso síncrono do transporte, mesmo
+se a página ainda estiver visível depois do login. Se a Aprovação for concedida
+antes da volta, a conexão segue até o pedido de senha e espera ali, com o prazo
+de rede pausado. Ao voltar:
+
+- Aprovação ainda pendente: **Verificando a conexão…** e, viva, o painel e a mesma página.
+- Aprovada e ainda abrindo: a página fecha e aparece **Conectando a {máquina}…**, com **Cancelar**.
+- Já no pedido de senha: a página fecha e aparece o pedido, com o campo vazio.
+- Caiu com a Aprovação pendente (`.access(.dropped)` com `attempt.approval == .interrupted`):
+  **A conexão caiu durante a aprovação**.
+- Aprovada, mas caiu, perdeu a rota ou passou do prazo antes da volta
+  (`dropped`, `routeLost`, `unreachable` ou `timeout`): **Tela remota encerrada**,
+  com o texto de segundo plano. Não orientar a conferir a porta nem dizer que a
+  máquina demorou. Identidade trocada e recusas da Máquina mantêm o próprio aviso.
+  As demais causas, inclusive expiração da Aprovação, também conservam seu aviso.
+- Depois da volta, uma nova ida ao segundo plano segue a regra geral: encerra,
+  salvo se a Aprovação ainda estiver pendente.
+
+Fora da espera, inclusive se a concessão veio antes de ir para segundo plano,
+registrar `background`, cancelar a abertura ou enviar a ação de segundo plano
+ao motor ou Controle. Mostrar o fim por segundo plano com Reconectar e Voltar.
+Respeitar a causa anterior e a divergência de chave.
+
+Na tabela abaixo, a regra da concessão no fundo tem precedência sobre as orientações
+gerais de queda, rota, prazo e porta. Sair e cancelar nunca iniciam outra tentativa. A janela não exibe nem registra
 texto de erro vindo do servidor. Só apresenta a URL de Aprovação validada e os
 detalhes de identidade previstos no contrato de Acesso.
 
@@ -138,13 +275,19 @@ detalhes de identidade previstos no contrato de Acesso.
 | `targetConnectFailed` | Sim | Não foi possível acessar a porta {porta} na Máquina. Conferir se a Máquina aceita a conexão nela mesma em 127.0.0.1 ou mudar porta |
 | `timeout` | Sim | Explicar prazo esgotado e oferecer conferir ou mudar a porta |
 | Porta aceita e fechada antes do primeiro byte RFB, ou perda após aceitar o canal e antes do primeiro `passwordRequired` (`routeLost`, `unreachable` ou `dropped`) | Sim | Conferir se é a porta da Tela remota, se a Máquina aceita a conexão nela mesma em 127.0.0.1 e oferecer mudar a porta. Não afirmar recusa |
-| Queda a partir do primeiro `passwordRequired` (`routeLost` ou `dropped`) ou queda do SSH antes do canal | Sim | Informar perda da conexão e consultar a causa retida. Um fim após a senha sem resultado é queda, uma recusa completa é senha incorreta |
-| Cancelar antes da entrega do enlace (`cancelled`) | Não | Só Voltar |
-| Cancelar após a entrega do enlace, inclusive com senha pendente, ou Desconectar (`closedByOwner`) | Sim | Reconectar e Voltar |
+| `dropped` com Aprovação interrompida | Sim | A conexão caiu durante a aprovação |
+| Queda a partir do primeiro `passwordRequired` (`routeLost` ou `dropped`) ou outra queda do SSH antes do canal | Sim | Informar perda da conexão e consultar a causa retida. Um fim após a senha sem resultado é queda, uma recusa completa é senha incorreta |
+| Cancelar antes da primeira imagem, com ou sem enlace, inclusive durante `open` ou com senha pendente | Sim | Conexão cancelada |
+| Desconectar depois da primeira imagem | Sim | Desconectado |
+| `cancelled` do motor sem ação registrada | Não | Conexão interrompida e Voltar |
 | Voltar | Não | Voltar sai sem tela de fim. Preservar a porta durante a visita |
 | `alreadyUsed` | Não | Descartar chamada duplicada |
-| Senha incorreta, fundo real ou fila de entrada cheia | Sim | Limpar senha e imagem. Reabrir só por toque |
+| Senha incorreta (`authenticationFailed`) | Sim | Senha VNC recusada |
+| Segundo plano (`background`) | Sim | Tela remota encerrada. Voltar ao app não reabre a conexão |
+| Fila de entrada cheia (`inputOverflow`) | Sim | Envio interrompido. Mostrar o aviso da última entrada uma única vez |
 | Versão, autenticação ou codificação incompatível, erro de protocolo | Não | Indicar incompatibilidade e oferecer conferir ou mudar a porta |
+
+Limpar senha e imagem em todo fim. Reconectar só por toque.
 
 Os casos de Acesso acima entram somente em `RouteError.access`. A ação de
 `trust(...)` cobre os motivos de [TrustError](../../ios/Packages/Machines/Sources/Machines/TrustTypes.swift)
@@ -206,6 +349,10 @@ for package in Access PrivateRoute RemoteScreen; do
 done
 bash contracts/PrivateRoute/check-client.sh
 python3 contracts/PrivateRoute/mutations.py constructor
+python3 contracts/PrivateRoute/mutations.py liveLoser failedClose switchPassword staleScreen finishedSwitch openCancel ownerAction
+python3 contracts/PrivateRoute/mutations.py backgroundApproval approved approvalDrop approvedLoss approvedRefusal outsideApproval connectExit openExit discardSwitch keepPort
+python3 contracts/PrivateRoute/mutations.py addressQueue winner lateExpiry finishEOF refusedDrop
+python3 contracts/PrivateRoute/mutations.py ownerPassword retryCancel returnLink scene
 (cd ios/Transport && bash prepare.sh && go test -race -run 'Test(Route|LoopbackOnly|ForwardingRefusals|OpenSSHForwarding)' .)
 python3 contracts/PrivateRoute/mutations.py close tcp retain session15 queued doubleClose borrow
 python3 contracts/PrivateRoute/mutations.py rearm origins release beforeChannel abandon expire readCancel

@@ -1,4 +1,6 @@
-import Access
+@_spi(PrivateRoute) import Access
+import Foundation
+import Machines
 import AccessTesting
 @_spi(RFB) import PrivateRoute
 import Synchronization
@@ -101,4 +103,47 @@ extension ScreenLab {
             #expect(await lab.failure() == .access(cause))
         }
     }
+}
+
+extension RouteTests {
+    @Test func lateLoginCannotHandOverWhileWindowIsHeld() async throws {
+        let clock = TestNetworkClock(), record = EndRecord(), window = HeldWindow()
+        defer { window.release.signal() }
+        let lab = ScreenLab(clock: clock.access, resolving: {
+            for await _ in window.entered.stream { break }
+        })
+        record.setLimit(.seconds(30), now: clock.access.now) { .deadline }
+        lab.transport.script.trusted = { ssh in
+            clock.advance(.seconds(31), wakeSleepers: false)
+            ssh.emit(.loggedIn)
+        }
+        let purpose = LoginPurpose.remoteScreen(port: LoopbackPort(5900)!, ending: record, approvalWait: { _ in })
+        let target = try #require(Target(lab.machine))
+        do {
+            let link = try await lab.access.connect(target, purpose: purpose, ui: window)
+            Issue.record("SSH handed over after the route deadline")
+            await link.close()
+        } catch {
+            #expect(error == .cancelled)
+        }
+        #expect(record.cause == .deadline)
+        #expect(lab.transport.connections.first?.decisions == [true])
+    }
+}
+
+// Only Access's serial notification queue waits. Resolution suspends until it gets there.
+private final class HeldWindow: AccessUI {
+    let scene = UUID()
+    let entered = AsyncStream<Void>.makeStream()
+    let release = DispatchSemaphore(value: 0)
+
+    func progress(_ stage: AccessStage, attempt: AttemptID) {
+        guard stage == .reaching else { return }
+        entered.continuation.yield()
+        release.wait()
+    }
+
+    func approval(_ url: ApprovalURL, attempt: AttemptID) {}
+    func confirm(_ key: HostKey, for machine: MachineID, attempt: AttemptID) async -> Bool { false }
+    func confirmSeed(_ prompt: SeedPrompt, attempt: AttemptID) async -> Bool { false }
 }

@@ -1,3 +1,4 @@
+import Dispatch
 import Machines
 
 /// The one login over the transport: a race between the Machine's addresses in TCP only, then
@@ -5,6 +6,15 @@ import Machines
 struct TransportLogin: SSHAdapter {
     let dialer: any SSHDialer
     let clock: AccessClock
+    private let dialQueue: @Sendable () -> DispatchQueue
+
+    // Each blocking dial needs its own queue so one address cannot stall the next.
+    init(dialer: any SSHDialer, clock: AccessClock,
+         dialQueue: @escaping @Sendable () -> DispatchQueue = { DispatchQueue(label: "tailterm.dial") }) {
+        self.dialer = dialer
+        self.clock = clock
+        self.dialQueue = dialQueue
+    }
 
     func login(_ peer: TailnetPeer, user: String, purpose: LoginPurpose, algorithms: HostAlgorithms,
                checks: any LoginChecks) async throws(AccessError) -> AuthenticatedLink {
@@ -21,7 +31,7 @@ struct TransportLogin: SSHAdapter {
     private func reach(_ peer: TailnetPeer, purpose: LoginPurpose, algorithms: HostAlgorithms, record: EndRecord)
         async throws(AccessError) -> any SSHConnection {
         let (steps, step) = AsyncStream<Step>.makeStream()
-        var started: [(connection: any SSHConnection, timer: Task<Void, Never>)] = []
+        var started: [(connection: any SSHConnection, deadline: Duration?, timer: Task<Void, Never>)] = []
         var waiting = peer.addresses[...]
         var pending = Set<Int>()
         var expired: [Int: Task<Void, Never>] = [:]
@@ -49,9 +59,10 @@ struct TransportLogin: SSHAdapter {
                     })
                 }
                 Task {
-                    let connected = await blocking {
+                    let connected = await blocking(on: dialQueue()) {
                         // Its turn may come after the limit.
                         guard record.check() == nil else { return false }
+                        if let deadline, clock.now() >= deadline { return false }
                         return (try? connection.connect()) != nil
                     }
                     if let deadline, clock.now() >= deadline {
@@ -60,7 +71,7 @@ struct TransportLogin: SSHAdapter {
                         step.yield(connected ? .connected(index) : .failed(index))
                     }
                 }
-                started.append((connection, Task { [clock] in
+                started.append((connection, deadline, Task { [clock] in
                     if (try? await clock.sleep(.milliseconds(250))) != nil { step.yield(.due(after: index)) }
                 }))
                 return
@@ -93,16 +104,23 @@ struct TransportLogin: SSHAdapter {
         } onCancel: { step.yield(.cancelled) }
 
         for limit in limits { limit.cancel() }
-        for (_, timer) in started { timer.cancel() }
+        for dial in started { dial.timer.cancel() }
         lost()
         if Task.isCancelled { winner = nil }
-        // Every loser is gone before the first SSH byte.
+        // Expired TCP attempts are already closing and can never enter SSH.
+        // Join them on failure, but let a successful login proceed independently.
         await withTaskGroup(of: Void.self) { group in
-            for (index, (connection, _)) in started.enumerated() where index != winner && expired[index] == nil {
+            for (index, dial) in started.enumerated() where index != winner && expired[index] == nil {
+                let connection = dial.connection
+                // The winner can arrive before an overdue alarm.
+                if winner != nil, let deadline = dial.deadline, clock.now() >= deadline {
+                    Task { await blocking { connection.close() } }
+                    continue
+                }
                 group.addTask { await blocking { connection.close() } }
             }
         }
-        for close in expired.values { await close.value }
+        if winner == nil { for close in expired.values { await close.value } }
         if let winner {
             let connection = started[winner].connection
             if !Task.isCancelled { return connection }
