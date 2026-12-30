@@ -322,7 +322,7 @@ final class RemovalUITests: XCTestCase {
     func testAFailedRemovalAsksAgainAndFinishes() throws {
         continueAfterFailure = false
         let files = try AppPreferences()
-        addTeardownBlock { files.release() }
+        addTeardownBlock { try files.release() }
         XCUIDevice.shared.orientation = .portrait
 
         func launch() {
@@ -405,10 +405,12 @@ final class RemovalUITests: XCTestCase {
         XCTAssertTrue(recents.waitForExistence(timeout: 8))
         ask("willow")
         try files.permit(0o000, "recent")
-        try files.permit(0o500)
+        // The options go first, and the registrations that come after them cannot be saved.
+        try files.lockLedger(true)
         touch("removal-remove") { again.exists }
         title("A remoção de willow não terminou")
-        try files.permit(0o755)
+        XCTAssertFalse(try files.read("options").contains("willow"), "Nothing was erased before the failure")
+        try files.lockLedger(false)
         touch("removal-again") { !sheet.exists }
         gone("willow")
 

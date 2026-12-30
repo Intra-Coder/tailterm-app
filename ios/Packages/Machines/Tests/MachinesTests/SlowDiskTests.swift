@@ -66,7 +66,7 @@ private struct SlowCache: MachineCacheStorage {
         #expect(await disk.holds {
             let trust = TrustStore(testing: TrustMemory(), registrations: MachineRegistrations(store: Memory<Data>()),
                                    manual: disk)
-            let stores = MachineStores(trust: trust, recent: Memory<[MachineID]>(),
+            let stores = MachineStores(trust: trust, recent: Memory<[RecentMachine]>(),
                                        options: Memory<[MachineID: MachineOptions]>(), seeds: Memory<[String]>())
             let list = MachineList(stores: stores, clock: Date.init, query: { _ in nil })
             _ = await list.state
@@ -78,7 +78,7 @@ private struct SlowCache: MachineCacheStorage {
         #expect(await disk.holds {
             let trust = TrustStore(testing: TrustMemory(), registrations: MachineRegistrations(store: Memory<Data>()),
                                    manual: Memory<[String]>(), cache: SlowCache(disk: disk))
-            let stores = MachineStores(trust: trust, recent: Memory<[MachineID]>(),
+            let stores = MachineStores(trust: trust, recent: Memory<[RecentMachine]>(),
                                        options: Memory<[MachineID: MachineOptions]>(), seeds: Memory<[String]>())
             _ = await MachineList(stores: stores, clock: Date.init, query: { _ in nil }).state
         })

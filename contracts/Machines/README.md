@@ -1220,9 +1220,12 @@ Seed (`SeedRole.names` são todos os nomes dela na lista de Seeds, `isOnlySeed` 
 `Peer` de tipo inválido, com uma entrada que não é objeto ou com uma Máquina sem nome legível, não é resposta
 completa, nem a que traz um `BackendState` diferente do texto `Running`. O nome de `Self` não conta: é quem respondeu. `removeManualMark(_:)` tira só
 a marca que a folha mostrou. `remove(_:drafts:beginning:)` confere tudo, espera `drafts`, confere tudo outra vez e
-apaga Opções e Recentes. Recentes que não podem ser lidos ou gravados não
-seguram a remoção: enquanto a marca de removido vale, a lista tira o nome deles assim que o arquivo volta a
-funcionar. Depois marca o nome como removido, tira pins e vínculos, encerra a época e, por último, tira a
+apaga Opções e Recentes. Recentes que não podem ser lidos ou gravados não seguram a remoção. Cada entrada guarda qual remoção
+do nome veio antes dela (o cadastro de confiança registra a última): a que uma remoção não conseguiu
+apagar não aparece e sai do arquivo assim que ele volta a funcionar, e a gravada depois aparece, com
+a chave aceita ou não. Com o cadastro de confiança ilegível, nenhum recente aparece nem é gravado.
+Se o cadastro for redefinido, as remoções registradas vão junto, e uma entrada velha que ainda
+esteja no arquivo volta a aparecer. Depois marca o nome como removido, tira pins e vínculos, encerra a época e, por último, tira a
 marca manual. Conferir e apagar é um passo só, sem espera e sem gravação de outra janela no meio. A chave antiga nunca
 serve a uma época nova. Uma falha pode deixar a marca manual na lista até o próximo toque em Terminar remoção.
 O cadastro marca o nome como removido antes de tratar o cache. Até um toque ou uma Seed confirmada, chave de

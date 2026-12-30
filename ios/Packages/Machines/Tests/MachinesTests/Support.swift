@@ -47,7 +47,7 @@ extension Memory: MachineCacheStorage where Value == MachineCache {}
 struct Stores: Sendable {
     let cache = Memory<MachineCache>()
     let manual = Memory<[String]>()
-    let recent = Memory<[MachineID]>()
+    let recent = Memory<[RecentMachine]>()
     let options = Memory<[MachineID: MachineOptions]>()
     let seeds = Memory<[String]>()
     let now = Memory<Date>()

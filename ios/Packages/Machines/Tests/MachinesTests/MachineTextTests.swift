@@ -196,7 +196,7 @@ private let longest = "nas." + ([63, 63, 63, 50].map { String(repeating: "a", co
     @Test func rowsThatDoNotConnectEndTheListAndSayWhy() async throws {
         let stores = Stores.full(), bad = "casa_nova.tail1234.ts.net", twice = "porto.tail1234.ts.net"
         try stores.options.save([id(twice): MachineOptions(loginUser: "piloto")])
-        try stores.recent.save([id(twice), id(nas1)])
+        try stores.recent.save([id(twice), id(nas1)].map { RecentMachine($0) })
         let list = stores.list { _ in
             answer([(bad, nil, [a]), (twice, nil, [a]), (twice, nil, [a]), (nas1, nil, [a]), ("", nil, [a])])
         }

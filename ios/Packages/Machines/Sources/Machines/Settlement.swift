@@ -6,7 +6,7 @@ import Synchronization
 /// anybody reads an epoch or the Options, so a person sees everything as before or as after.
 final class Settlement: Sendable {
     struct Preferences: Sendable {
-        let recent: any MachineStore<[MachineID]>
+        let recent: any MachineStore<[RecentMachine]>
         let options: any MachineStore<[MachineID: MachineOptions]>
         let seeds: any MachineStore<[String]>
     }

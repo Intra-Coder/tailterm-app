@@ -13,12 +13,10 @@ extension XCUIApplication {
     }
 }
 
-/// The preference files of the app on this simulator. The runner belongs to the same user of the Mac, so a
+/// The files of the app on this simulator. The runner belongs to the same user of the Mac, so a
 /// test reaches them from outside the app, also in Prova.
 struct AppPreferences: Sendable {
     private let folder: URL
-    private static let files = ["options", "recent"]
-
     init() throws {
         #if DEBUG
         let identifier = "tech.intrador.tailterm.teste"
@@ -51,11 +49,37 @@ struct AppPreferences: Sendable {
         try FileManager.default.removeItem(at: folder.appendingPathComponent(name))
     }
 
-    /// For the teardown, after any failure.
-    func release() {
-        try? permit(0o755)
-        for name in Self.files { try? permit(0o644, name) }
-        try? remove("hold")
+    func read(_ name: String) throws -> String {
+        String(decoding: try Data(contentsOf: folder.appendingPathComponent(name)), as: UTF8.self)
+    }
+
+    func removeIfPresent(_ name: String) throws {
+        if try FileManager.default.contentsOfDirectory(atPath: folder.path).contains(name) { try remove(name) }
+    }
+
+    /// The list of added Machines, and the registrations that trust starts from.
+    private var manual: URL { folder.deletingLastPathComponent().appendingPathComponent("protected/manual") }
+    private var ledger: URL {
+        folder.deletingLastPathComponent().appendingPathComponent("protected/registrations/epochs")
+    }
+
+    /// An immutable file is read and not replaced, also where the app restores the permissions before a write.
+    func lockManual(_ locked: Bool) throws { try lock(manual, locked) }
+    func lockLedger(_ locked: Bool) throws { try lock(ledger, locked) }
+
+    private func lock(_ file: URL, _ locked: Bool) throws {
+        try FileManager.default.setAttributes([.immutable: locked], ofItemAtPath: file.path)
+    }
+
+    /// For the teardown, after any failure. Nothing stays locked or held, and no added or recent name is
+    /// left for the next class.
+    func release() throws {
+        let manager = FileManager.default
+        for file in [manual, ledger] where manager.fileExists(atPath: file.path) { try lock(file, false) }
+        try permit(0o755)
+        for name in try manager.contentsOfDirectory(atPath: folder.path) { try permit(0o644, name) }
+        for name in ["hold", "options", "recent"] { try removeIfPresent(name) }
+        if manager.fileExists(atPath: manual.path) { try manager.removeItem(at: manual) }
     }
 }
 
@@ -264,11 +288,13 @@ extension ListStateUITests {
 
 extension ListStateUITests {
     @MainActor
-    func testSeedSettingsValidatesAndManagesList_P037() {
+    func testSeedSettingsValidatesAndManagesList() throws {
+        // Without a saved list, what shows is the default of the app.
+        try AppPreferences().removeIfPresent("seeds")
         var app = launchClean()
         openSeeds(in: app)
-        ensureDefaultSeeds(in: app)
 
+        XCTAssertFalse(app.buttons["move-seed-3"].exists, "The default has more than three Machines")
         for entry in ["1. acorn", "2. pine", "3. elm"] {
             let row = app.staticTexts[entry].firstMatch
             scrollSheet(to: row, in: app)
@@ -337,6 +363,16 @@ extension ListStateUITests {
             XCTAssertTrue(row.exists)
         }
 
+        // The file cannot be replaced: the edit stays in the sheet and saves on the next try.
+        let files = try AppPreferences()
+        addTeardownBlock { try files.release() }
+        try files.permit(0o500)
+        tapButton("save", in: app)
+        let failure = app.staticTexts["Não foi possível salvar as máquinas de consulta. Sua edição continua aqui."].firstMatch
+        scrollSheet(to: failure, in: app, down: false)
+        let kept = app.staticTexts["5. cedar.example.ts.net"].firstMatch
+        scrollSheet(to: kept, in: app)
+        try files.permit(0o755)
         tapButton("save", in: app)
         XCTAssertTrue(field.waitForNonExistence(timeout: 8))
 

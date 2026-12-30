@@ -202,7 +202,7 @@ private func noDrafts(_: MachineID, _: MachineEpoch?) {}
         let (_, list, reply) = try await found(site)
         try reply.save(nobody)
         await list.refresh()
-        #expect(try site.recent.load() == [desk])
+        #expect(try site.recent.load()?.map(\.id) == [desk])
         let shown = try await list.removal(of: desk)
         try reply.remove()
         func fail(_ value: Bool) {
@@ -217,11 +217,91 @@ private func noDrafts(_: MachineID, _: MachineEpoch?) {}
         // Added again while the file still fails, and then the file works, also in a new process.
         try await list.addManual(desk.name)
         fail(false)
-        #expect(try site.recent.load() == [desk])
+        #expect(try site.recent.load()?.map(\.id) == [desk])
         let reopened = site.list(site.stores(), reply: reply)
         #expect(await reopened.state.machines.map(\.id).contains(desk))
         #expect(await reopened.state.recent.isEmpty)
         #expect(try site.recent.load() == [])
+    }
+
+    /// The removal could not write the recents, so the old entry is still in them.
+    private func removedLeavingTheRecent(_ site: Site, _ list: MachineList, _ reply: Memory<String>) async throws {
+        try reply.save(nobody)
+        await list.refresh()
+        let shown = try await list.removal(of: desk)
+        try reply.remove()
+        site.recent.failWrites.withLock { $0 = true }
+        try await list.remove(shown, drafts: noDrafts)
+        site.recent.failWrites.withLock { $0 = false }
+        #expect(try site.recent.load()?.map(\.id) == [desk])
+    }
+
+    private func isMarkedRemoved(_ site: Site) throws -> Bool {
+        try JSONDecoder().decode(Ledger.self, from: #require(site.ledger.load())).removed.contains(desk.name)
+    }
+
+    private func open(_ list: MachineList) async throws {
+        try await list.opened(#require(await list.state.machines.first { $0.id == desk }))
+    }
+
+    /// No key is accepted on the way, as when the login fails: the mark of the removal stays.
+    @Test func aRecentWrittenAfterTheRemovalShowsAlsoInANewProcess() async throws {
+        let site = Site()
+        let (_, list, reply) = try await found(site)
+        try await removedLeavingTheRecent(site, list, reply)
+        try await list.addManual(desk.name)
+        try await open(list)
+        #expect(try isMarkedRemoved(site))
+        #expect(await list.state.recent.map(\.id) == [desk])
+        let reopened = site.list(site.stores(), reply: reply)
+        #expect(await reopened.state.recent.map(\.id) == [desk])
+        #expect(try site.recent.load()?.map(\.id) == [desk])
+    }
+
+    @Test func aRecentWrittenAfterTheRemovalStaysWhenTheMarkCannotBeCleared() async throws {
+        let site = Site()
+        let (store, list, reply) = try await found(site)
+        try await removedLeavingTheRecent(site, list, reply)
+        try await list.addManual(desk.name)
+        try await store.acceptIfUnpinned(c, for: store.open(desk)) { _ in
+            site.ledger.failWrites.withLock { $0 = true }
+            return true
+        }
+        site.ledger.failWrites.withLock { $0 = false }
+        #expect(try isMarkedRemoved(site))
+        try await open(list)
+        #expect(await site.list(site.stores(), reply: reply).state.recent.map(\.id) == [desk])
+    }
+
+    @Test(arguments: [true, false])
+    func anUnreadableLedgerDoesNotBringTheOldRecentBack(_ damaged: Bool) async throws {
+        let site = Site()
+        let (_, list, reply) = try await found(site)
+        try await removedLeavingTheRecent(site, list, reply)
+        try await list.addManual(desk.name)
+        let ledger = try #require(site.ledger.load())
+        if damaged { try site.ledger.save(Data("invalid".utf8)) }
+        else { site.ledger.failReads.withLock { $0 = true } }
+        let blind = site.list(site.stores(), reply: reply)
+        #expect(await blind.state.machines.map(\.id).contains(desk))
+        #expect(await blind.state.recent.isEmpty)
+        // Nothing was decided about the entry while nothing could tell what it is.
+        #expect(try site.recent.load()?.map(\.id) == [desk])
+        if damaged { try site.ledger.save(ledger) }
+        else { site.ledger.failReads.withLock { $0 = false } }
+        #expect(await site.list(site.stores(), reply: reply).state.recent.isEmpty)
+        #expect(try site.recent.load() == [])
+    }
+
+    /// The bytes on the disk. A name that was never removed is written as before.
+    @Test func theRemovalOfARecentIsSavedWithIt() throws {
+        let removal = UUID()
+        #expect(try MachineArchive.encode([RecentMachine(desk)]) == JSONEncoder().encode([desk.name]))
+        let saved = [RecentMachine(desk, removal: removal), RecentMachine(other)]
+        #expect(try MachineArchive.recents(MachineArchive.encode(saved)) == saved)
+        #expect(throws: (any Error).self) {
+            try MachineArchive.recents(MachineArchive.encode([RecentMachine(desk), RecentMachine(desk, removal: removal)]))
+        }
     }
 
     @Test func aConfirmedSeedBringsTheKeyBack() async throws {

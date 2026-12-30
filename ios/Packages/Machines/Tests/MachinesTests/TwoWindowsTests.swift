@@ -249,7 +249,7 @@ private final class Flaky: MachineStore {
         #expect(now.loginUser != "owner")
         _ = try await store.begin(for: desk, scene: UUID(), as: now.mark)
         await list.opened(now)
-        #expect(try site.recent.load() == [desk])
+        #expect(try site.recent.load()?.map(\.id) == [desk])
         // Taken out, a late touch does not even register the name again.
         try await store.commit(nobody)
         try await list.remove(list.removal(of: desk)) { _, _ in }
@@ -279,7 +279,7 @@ private final class Flaky: MachineStore {
             #expect(row.mark != nil && !row.knowsOptions && row.loginUser == defaultUser)
             await list.opened(row)
         }
-        #expect(try site.recent.load() == [desk])
+        #expect(try site.recent.load()?.map(\.id) == [desk])
         site.options.failReads.withLock { $0 = false }
         site.ledger.failReads.withLock { $0 = true }
         for rows in await [list.state.machines, list.state.added] {

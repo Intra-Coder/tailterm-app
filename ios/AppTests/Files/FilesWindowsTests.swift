@@ -31,7 +31,7 @@ private struct FileWindowResolver: AddressResolver {
                                manual: FileWindowStore<[String]>())
         let seeds = FileWindowStore<[String]>()
         if answer != nil { seeds.save(["semente"]) }
-        let stores = MachineStores(trust: trust, recent: FileWindowStore<[MachineID]>(),
+        let stores = MachineStores(trust: trust, recent: FileWindowStore<[RecentMachine]>(),
                                    options: FileWindowStore<[MachineID: MachineOptions]>(), seeds: seeds)
         let list = MachineList(stores: stores, clock: Date.init, query: { _ in answer })
         let access = SSHAccess(trust: trust, resolver: FileWindowResolver(), dialer: transport,

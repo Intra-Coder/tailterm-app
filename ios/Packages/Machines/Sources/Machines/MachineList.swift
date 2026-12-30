@@ -84,7 +84,7 @@ public actor MachineList {
         let known = Array(Set(reported.compactMap(\.id) + (manual ?? [])))
         let (options, marks, recent) = (try? stores.preferences { [registrations = stores.registrations] stores throws(StorageFailure) in
             (Result { try stores.options.read() ?? [:] }, (try? registrations.marks(known)) ?? [:],
-             Self.recents(in: stores.recent, without: (try? registrations.read().removed) ?? []))
+             Self.recents(in: stores.recent, ledger: try? registrations.read()))
         }) ?? (.failure(StorageFailure.load), [:], [])
         func complete(_ row: inout Machine) {
             guard let id = row.id else { return }
@@ -115,14 +115,13 @@ public actor MachineList {
         )
     }
 
-    /// A removal that could not write the recents left its name there. Its mark lasts until a key is
-    /// accepted for that name again, and until then the name leaves the recents as soon as they can be
-    /// written. A recents file that cannot be read shows none.
-    private static func recents(in store: any MachineStore<[MachineID]>, without removed: Set<String>) -> [MachineID] {
-        guard let saved = try? store.read() else { return [] }
-        let kept = saved.filter { !removed.contains($0.name) }
+    /// A removal that could not write the recents left its entry there. It leaves as soon as they can
+    /// be written. Without the recents, or the ledger that tells such an entry apart, none is shown.
+    private static func recents(in store: any MachineStore<[RecentMachine]>, ledger: Ledger?) -> [MachineID] {
+        guard let ledger, let saved = try? store.read() else { return [] }
+        let kept = saved.filter(ledger.keeps)
         if kept.count != saved.count { try? store.write(kept) }
-        return kept
+        return kept.map(\.id)
     }
 
     /// The first subscriber starts discovery. Slow observers keep the newest complete snapshot.
@@ -480,9 +479,12 @@ public actor MachineList {
         do {
             try stores.preferences { [registrations = stores.registrations] stores throws(StorageFailure) in
                 // Removed or replaced since that touch.
-                guard try mark.holds(now: registrations.mark(of: id)) else { return }
+                // An entry without the removal that preceded it could be taken for an older one.
+                guard try mark.holds(now: registrations.mark(of: id)), let ledger = try? registrations.read()
+                else { return }
+                let opened = RecentMachine(id, removal: ledger.removals?[id.name])
                 let recent = try stores.recent.read() ?? []
-                try stores.recent.write([id] + recent.filter { $0 != id }.prefix(3))
+                try stores.recent.write([opened] + recent.filter { $0.id != id && ledger.keeps($0) }.prefix(3))
             }
             publish()
         } catch {

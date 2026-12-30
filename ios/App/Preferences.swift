@@ -101,11 +101,11 @@ struct PreferenceFiles: Sendable {
     }
 
     /// A damaged list of recents is only forgotten: the next Session replaces it.
-    private var recentStore: Store<[MachineID]> {
+    private var recentStore: Store<[RecentMachine]> {
         Store(readValue: {
             guard let data = try read(.recent) else { return nil }
-            return try? MachineArchive.ids(JSONDecoder().decode([String].self, from: data))
-        }, replace: { try write(JSONEncoder().encode($0.map(\.name)), to: .recent) })
+            return try? MachineArchive.recents(data)
+        }, replace: { try write(MachineArchive.encode($0), to: .recent) })
     }
 
     func machines(trust: TrustStore) -> MachineStores {

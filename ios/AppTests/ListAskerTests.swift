@@ -127,7 +127,7 @@ final class ListAskerTests: XCTestCase {
         init() {
             trust = TrustStore(testing: storage, registrations: MachineRegistrations(store: Memory<Data>()),
                                manual: Memory<[String]>())
-            let stores = MachineStores(trust: trust, recent: Memory<[MachineID]>(), options: Memory<[MachineID: MachineOptions]>(),
+            let stores = MachineStores(trust: trust, recent: Memory<[RecentMachine]>(), options: Memory<[MachineID: MachineOptions]>(),
                                       seeds: Memory(["acorn.example.ts.net", "birch.example.ts.net"]))
             let asker = ListAsker(trust: trust)
             let login = SeedLogin(trust)

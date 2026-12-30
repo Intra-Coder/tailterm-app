@@ -191,8 +191,10 @@ schemes:
             - ListStateUITests/testListStatesAndRecovery
             - ListStateUITests/testReorderingSeedsAndKeysByMoveMenu
             - ListStateUITests/testResizeWhileSearching
+            - ListStateUITests/testSeedSettingsValidatesAndManagesList
             - MachineUITests/testMachinePreferencesSurviveRelaunch
             - ManualNoticeUITests/testAddingIsOfferedOnlyWhenItWorks
+            - ManualNoticeUITests/testAutoTmuxAppliesPerMachine
             - ManualNoticeUITests/testSavingHoldsTheSheetUntilTheWriteEnds
             - PreferenceFailureUITests/testANameOfDigitsNeedsTheRest
             - PreferenceFailureUITests/testOptionsOfAMachineThatLeftSaveNothing

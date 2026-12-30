@@ -9,6 +9,44 @@ public enum MachineArchive {
         return try names.map(id)
     }
 
+    /// An entry that no removal preceded is its name alone.
+    private struct Recent: Codable {
+        let name: String
+        let removal: UUID?
+        private enum CodingKeys: CodingKey { case name, removal }
+
+        init(_ recent: RecentMachine) { (name, removal) = (recent.id.name, recent.removal) }
+
+        init(from decoder: any Decoder) throws {
+            if let name = try? decoder.singleValueContainer().decode(String.self) {
+                (self.name, removal) = (name, nil)
+            } else {
+                let values = try decoder.container(keyedBy: CodingKeys.self)
+                name = try values.decode(String.self, forKey: .name)
+                removal = try values.decode(UUID.self, forKey: .removal)
+            }
+        }
+
+        func encode(to encoder: any Encoder) throws {
+            guard let removal else {
+                var value = encoder.singleValueContainer()
+                return try value.encode(name)
+            }
+            var values = encoder.container(keyedBy: CodingKeys.self)
+            try values.encode(name, forKey: .name)
+            try values.encode(removal, forKey: .removal)
+        }
+    }
+
+    public static func recents(_ data: Data) throws -> [RecentMachine] {
+        let saved = try JSONDecoder().decode([Recent].self, from: data)
+        return try zip(ids(saved.map(\.name)), saved).map { RecentMachine($0, removal: $1.removal) }
+    }
+
+    public static func encode(_ recents: [RecentMachine]) throws -> Data {
+        try JSONEncoder().encode(recents.map(Recent.init))
+    }
+
     public static func options(_ values: [String: MachineOptions]) throws -> [MachineID: MachineOptions] {
         try Dictionary(uniqueKeysWithValues: values.map { (try id($0.key), $0.value) })
     }

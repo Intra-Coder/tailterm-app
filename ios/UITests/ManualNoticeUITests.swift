@@ -125,7 +125,9 @@ final class ManualNoticeUITests: XCTestCase {
     }
 
     @MainActor
-    func testAddingValidatesTheAddress_P030() {
+    func testAddingValidatesTheAddress_P030() throws {
+        let files = try AppPreferences()
+        addTeardownBlock { try files.release() }
         var app = launchClean()
         removeAllManualMachines(in: app)
 
@@ -153,6 +155,52 @@ final class ManualNoticeUITests: XCTestCase {
         discard.buttons["Descartar"].tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
         XCTAssertFalse(app.buttons["Opções de willow"].firstMatch.exists)
+
+        // The field has the focus as the sheet opens. Saving it empty is refused, and the keyboard saves.
+        tapButton("add-machine", in: app)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 8), "The field has no focus")
+        tapButton("save", in: app)
+        let empty = app.staticTexts["invalid-address"].firstMatch
+        XCTAssertTrue(empty.waitForExistence(timeout: 5))
+        XCTAssertEqual(empty.label, "Digite um nome da tailnet (como homelab ou homelab.exemplo.ts.net) ou um endereço 100.x da tailnet.")
+        XCTAssertTrue(field.exists)
+        XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "The field lost the focus")
+        app.typeText("100.64.0.3\n")
+        XCTAssertTrue(field.waitForNonExistence(timeout: 8), "The keyboard did not save")
+        verifyListed(optionsName: "100.64.0.3", expectedLabel: "100.64.0.3", in: app)
+
+        // The same address again is not added twice.
+        tapButton("add-machine", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText(" 100.64.0.3 ")
+        tapButton("save", in: app)
+        let listed = app.staticTexts["invalid-address"].firstMatch
+        XCTAssertTrue(listed.waitForExistence(timeout: 5))
+        XCTAssertEqual(listed.label, "Essa máquina já está na lista.")
+        tapButton("leave", in: app)
+        XCTAssertTrue(discard.waitForExistence(timeout: 5))
+        discard.buttons["Descartar"].tap()
+        XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(app.buttons.matching(identifier: "Opções de 100.64.0.3").count, 1)
+
+        // The list cannot be saved: the sheet says so, keeps the text and saves on the next try.
+        try files.lockManual(true)
+        tapButton("add-machine", in: app)
+        XCTAssertTrue(field.waitForExistence(timeout: 8))
+        field.tap()
+        field.typeText("birch")
+        tapButton("save", in: app)
+        let warning = app.staticTexts["add-warning"].firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: 8))
+        XCTAssertEqual(warning.label, "Não foi possível adicionar birch")
+        XCTAssertTrue(app.staticTexts["A lista não mudou."].firstMatch.exists)
+        XCTAssertEqual(field.value as? String, "birch")
+        XCTAssertFalse(app.buttons["Opções de birch"].firstMatch.exists)
+        try files.lockManual(false)
+        tapButton("add-again", in: app)
+        XCTAssertTrue(field.waitForNonExistence(timeout: 8))
+        verifyListed(optionsName: "birch", expectedLabel: "birch", in: app)
 
         // Invalid entries keep the typed text and display the validation example.
         let genericError = "Digite um nome da tailnet (como homelab ou homelab.exemplo.ts.net) ou um endereço 100.x da tailnet."
@@ -208,7 +256,7 @@ final class ManualNoticeUITests: XCTestCase {
     }
 
     @MainActor
-    func testAutoTmuxAppliesPerMachine_P033() {
+    func testAutoTmuxAppliesPerMachine() {
         var app = launchClean()
         removeAllManualMachines(in: app)
 
@@ -267,7 +315,7 @@ final class ManualNoticeUITests: XCTestCase {
     @MainActor
     func testOptionsSurviveRotationAndRecoverFromFailures_P034() throws {
         let files = try AppPreferences()
-        addTeardownBlock { files.release() }
+        addTeardownBlock { try files.release() }
         var app = launchClean()
         removeAllManualMachines(in: app)
         addManualMachine("birch", in: app)
@@ -298,6 +346,22 @@ final class ManualNoticeUITests: XCTestCase {
         discard.buttons["Continuar editando"].tap()
         XCTAssertTrue(discard.waitForNonExistence(timeout: 5))
         checkDraft()
+        // Saying yes drops what was typed, and the Machine keeps what it had.
+        tapButton("leave", in: app)
+        XCTAssertTrue(discard.staticTexts["Descartar as alterações?"].waitForExistence(timeout: 5))
+        discard.buttons["Descartar"].tap()
+        XCTAssertTrue(login.waitForNonExistence(timeout: 8))
+        openOptions(of: "birch", in: app)
+        XCTAssertNotEqual(login.value as? String, "piloto")
+        scrollSheet(to: tmux, in: app)
+        XCTAssertEqual(tmux.value as? String, "0")
+        scrollSheet(to: login, in: app, down: false)
+        login.tap()
+        login.typeText("piloto\n")
+        XCTAssertTrue(app.keyboards.firstMatch.waitForNonExistence(timeout: 5))
+        scrollSheet(to: tmux, in: app)
+        tmux.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
+        checkDraft()
 
         try files.permit(0o500)
         tapButton("save", in: app)
@@ -305,8 +369,13 @@ final class ManualNoticeUITests: XCTestCase {
         scrollSheet(to: failure, in: app, down: false)
         checkDraft()
         try files.permit(0o755)
+        #if DEBUG
+        // Only Debug can keep a write from ending.
+        try save(in: app, holding: files)
+        #else
         tapButton("save", in: app)
         XCTAssertTrue(login.waitForNonExistence(timeout: 8))
+        #endif
 
         app.terminate()
         app = launchClean()
@@ -346,36 +415,16 @@ final class ManualNoticeUITests: XCTestCase {
     @MainActor
     func testSavingHoldsTheSheetUntilTheWriteEnds() throws {
         let files = try AppPreferences()
-        addTeardownBlock { files.release() }
+        addTeardownBlock { try files.release() }
         let app = launchClean()
         removeAllManualMachines(in: app)
         addManualMachine("birch", in: app)
-
-        func checkHeld(line: UInt = #line) {
-            let progress = app.activityIndicators.firstMatch
-            XCTAssertTrue(progress.waitForExistence(timeout: 8), "No progress", line: line)
-            XCTAssertFalse(app.buttons["save"].exists, line: line)
-            let leave = app.buttons["leave"].firstMatch
-            XCTAssertTrue(leave.exists, line: line)
-            XCTAssertFalse(leave.isEnabled, line: line)
-            let bar = app.navigationBars.containing(.button, identifier: "leave").firstMatch
-            let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
-            bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: end)
-            XCTAssertTrue(progress.exists && leave.exists, "The sheet closed while saving", line: line)
-        }
-        func save(line: UInt = #line) throws {
-            try files.write("", to: "hold")
-            tapButton("save", in: app, line: line)
-            checkHeld(line: line)
-            try files.remove("hold")
-            XCTAssertTrue(app.buttons["leave"].firstMatch.waitForNonExistence(timeout: 8), line: line)
-        }
 
         openOptions(of: "birch", in: app)
         let login = app.textFields["login-user"].firstMatch
         login.tap()
         login.typeText("piloto\n")
-        try save()
+        try save(in: app, holding: files)
         XCTAssertFalse(login.exists)
 
         tapButton("settings", in: app)
@@ -385,7 +434,7 @@ final class ManualNoticeUITests: XCTestCase {
         scrollSheet(to: seed, in: app, down: false)
         seed.tap()
         seed.typeText("box-1")
-        try save()
+        try save(in: app, holding: files)
         XCTAssertFalse(seed.exists)
 
         // The seed added above leaves again.
@@ -403,7 +452,7 @@ final class ManualNoticeUITests: XCTestCase {
         scrollSheet(to: alt, in: app)
         let before = alt.value as? String
         alt.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)).tap()
-        try save()
+        try save(in: app, holding: files)
 
         tapButton("settings", in: app)
         tapButton("edit-keys", in: app)
@@ -415,6 +464,24 @@ final class ManualNoticeUITests: XCTestCase {
 
         removeAllManualMachines(in: app)
         app.terminate()
+    }
+    /// Until the write ends the sheet shows progress, offers no second save and does not close.
+    @MainActor
+    private func save(in app: XCUIApplication, holding files: AppPreferences, line: UInt = #line) throws {
+        try files.write("", to: "hold")
+        tapButton("save", in: app, line: line)
+        let progress = app.activityIndicators.firstMatch
+        XCTAssertTrue(progress.waitForExistence(timeout: 8), "No progress", line: line)
+        XCTAssertFalse(app.buttons["save"].exists, line: line)
+        let leave = app.buttons["leave"].firstMatch
+        XCTAssertTrue(leave.exists, line: line)
+        XCTAssertFalse(leave.isEnabled, line: line)
+        let bar = app.navigationBars.containing(.button, identifier: "leave").firstMatch
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.95))
+        bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 0.05, thenDragTo: end)
+        XCTAssertTrue(progress.exists && leave.exists, "The sheet closed while saving", line: line)
+        try files.remove("hold")
+        XCTAssertTrue(leave.waitForNonExistence(timeout: 8), line: line)
     }
     #endif
 

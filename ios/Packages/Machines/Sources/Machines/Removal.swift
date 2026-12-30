@@ -150,10 +150,10 @@ extension TrustStore {
         let options = try stores.options.read() ?? [:]
         beginning()
         if options[id] != nil { try stores.options.write(options.filter { $0.key != id }) }
-        // As on Android, the recents never hold back a removal. A name that stays there is taken out
-        // by the list, which reads the mark below.
-        if let recent = try? stores.recent.read(), recent.contains(id) {
-            try? stores.recent.write(recent.filter { $0 != id })
+        // As on Android, the recents never hold back a removal. An entry that stays there is taken
+        // out by the list, which reads the removal that the mark below records.
+        if let recent = try? stores.recent.read(), recent.contains(where: { $0.id == id }) {
+            try? stores.recent.write(recent.filter { $0.id != id })
         }
         // The mark, the key and only then the epoch: a new epoch never meets the old key, and no key
         // comes back by itself in between.
