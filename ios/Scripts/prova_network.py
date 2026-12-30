@@ -26,6 +26,36 @@ def admin(*command, data=None):
     subprocess.run(["sudo", "-n", *command], input=data, stdout=subprocess.DEVNULL, check=True, timeout=15)
 
 
+# XNU in_pcb.c requires PRIV_NETINET_RESERVEDPORT for a specific IPv4 address.
+# Only bind needs that privilege. The helper sends a single descriptor over
+# its inherited Unix socket and exits before the caller starts listening.
+BIND = """
+import socket
+with socket.socket(fileno=0) as channel, socket.socket() as bound:
+    bound.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    bound.bind(("100.64.0.1", 22))
+    socket.send_fds(channel, [b"B"], [bound.fileno()])
+"""
+
+
+def bound_socket():
+    guard()
+    if os.geteuid() == 0:
+        raise SystemExit("The Prova process must run without privileges")
+    receiver, sender = socket.socketpair()
+    with receiver:
+        with sender:
+            subprocess.run(["sudo", "-n", "/usr/bin/python3", "-I", "-S", "-c", BIND],
+                           stdin=sender, check=True, timeout=15)
+        receiver.settimeout(5)
+        message, descriptors, _, _ = socket.recv_fds(receiver, 1, 1)
+    if message != b"B" or len(descriptors) != 1:
+        for fd in descriptors:
+            os.close(fd)
+        raise SystemExit("Expected one bound socket")
+    return socket.socket(fileno=descriptors[0])
+
+
 @contextmanager
 def network():
     guard()
@@ -36,9 +66,9 @@ def network():
     with ExitStack() as cleanup:
         admin("/sbin/ifconfig", "lo0", "alias", ADDRESS, "255.255.255.255")
         cleanup.callback(admin, "/sbin/ifconfig", "lo0", "-alias", ADDRESS)
-        listener = cleanup.enter_context(socket.socket())
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind((ADDRESS, 22))
+        listener = cleanup.enter_context(bound_socket())
+        if listener.getsockname() != (ADDRESS, 22):
+            raise SystemExit("Unexpected Prova address")
         listener.listen()
         print("Prova: listening on loopback alias, port 22", flush=True)
         cleanup.callback(admin, "/usr/bin/tee", str(HOSTS), data=original)

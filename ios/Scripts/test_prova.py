@@ -120,17 +120,40 @@ class ProvaChecks(unittest.TestCase):
             with self.assertRaises(SystemExit):
                 prova_network.guard()
 
+    def test_socket_is_transferred_before_listen(self):
+        import prova_network as network
+        from unittest.mock import patch
+        run = network.subprocess.run
+
+        def unprivileged(command, **options):
+            self.assertEqual(command[:6], ["sudo", "-n", "/usr/bin/python3", "-I", "-S", "-c"])
+            self.assertIn('bound.bind(("100.64.0.1", 22))', command[-1])
+            helper = command[-1].replace('("100.64.0.1", 22)', '("127.0.0.1", 0)')
+            return run([network.sys.executable, "-I", "-S", "-c", helper], **options)
+
+        with patch.object(network, "guard"), patch.object(network.os, "geteuid", return_value=501), \
+                patch.object(network.subprocess, "run", side_effect=unprivileged):
+            with network.bound_socket() as listener:
+                self.assertEqual(listener.getsockname()[0], "127.0.0.1")
+                self.assertNotEqual(listener.getsockname()[1], 0)
+                listener.listen()
+                listener.settimeout(3)
+                with network.socket.create_connection(listener.getsockname(), timeout=3):
+                    connection, _ = listener.accept()
+                    connection.close()
+
     def test_network_restores_hosts_and_alias_on_failure(self):
         import prova_network as network
         from unittest.mock import patch, call
         hosts = self.work / "hosts"
         hosts.write_bytes(b"")
         with patch.object(network, "guard"), patch.object(network, "HOSTS", hosts), \
-                patch.object(network, "admin") as admin, patch.object(network.socket, "socket") as socket:
+                patch.object(network, "admin") as admin, patch.object(network, "bound_socket") as socket:
+            socket.return_value.__enter__.return_value.getsockname.return_value = (network.ADDRESS, 22)
             with self.assertRaisesRegex(RuntimeError, "lookup failed"):
                 with network.network():
                     raise RuntimeError("lookup failed")
-            socket.return_value.__enter__.return_value.bind.assert_called_once_with((network.ADDRESS, 22))
+            socket.return_value.__enter__.return_value.listen.assert_called_once_with()
             self.assertEqual(admin.call_args_list[-2:], [
                 call("/usr/bin/tee", str(hosts), data=b""),
                 call("/sbin/ifconfig", "lo0", "-alias", network.ADDRESS),
