@@ -1,4 +1,5 @@
 #if TAILTERMTEST && targetEnvironment(simulator)
+import AccessTesting
 @testable import Machines
 import Shell
 import TerminalInput
@@ -89,6 +90,10 @@ private final class Bench {
 
     func close() {
         for text in waiting { text.arrive(nil) }
+        if let new = here.session, new !== live {
+            Sessions.shared.remove(new)
+            new.disconnect()
+        }
         here.leave()
         there.leave()
         Sessions.shared.remove(live)
@@ -248,7 +253,8 @@ private final class Bench {
             live.take(other.id)
             live.setVisible(true)
         case .drop: terminal.end(.dropped)
-        case .reconnect: here.retry(user: { _ in "demo" }, access: nil, reopening: { .open($0) })
+        // The Session that ended goes only when the new connection opens.
+        case .reconnect: here.retry(user: { _ in "demo" }, access: TestAccess(), reopening: { .open($0) })
         case .disconnect: live.disconnect()
         case .close:
             Sessions.shared.remove(live)
@@ -301,7 +307,8 @@ private final class Bench {
     private var page: String {
         let window = [here, there].first { $0.id == live.holder } ?? here
         if live.isClosed || !Sessions.shared.has(live) {
-            return here.phase == .unavailable ? "conexão nova, sem a saída anterior" : live.isClosed ? "Desconectado" : "Máquinas"
+            if let new = here.session, new !== live { return "conexão nova, sem a saída anterior" }
+            return live.isClosed ? "Desconectado" : "Máquinas"
         }
         if isOut { return "nada, o app está fora" }
         if window.session !== live { return "Máquinas" }
