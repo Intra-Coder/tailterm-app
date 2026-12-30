@@ -285,11 +285,19 @@ SH
 chmod +x "$sandbox/bin/"*
 
 # Exercise the recorder with real child processes and fake simulator tools.
-timeout 20 python3 -B - <<'PYTEST'
+python3 -B - <<'PYTEST'
 import os
 from pathlib import Path
 import runpy
+import signal
 import time
+from unittest.mock import Mock, patch
+
+def recorder_deadline(*_):
+    raise TimeoutError("Recorder tests exceeded 20 seconds")
+
+signal.signal(signal.SIGALRM, recorder_deadline)
+signal.alarm(20)
 
 record = runpy.run_path("record-ipad.py")["record"]
 record.__globals__["LOOKUP_TIMEOUT"] = 0.5
@@ -329,15 +337,17 @@ assert_lookup_reaped()
 
 prepare("recorder-exit")
 os.mkfifo("lookup")
-started = time.monotonic()
-try:
-    record_clip(["bash", "-c", 'read -r < lookup && exit 42'])
-except SystemExit as error:
-    assert error.code == 42, error.code
-else:
-    raise AssertionError("Expected the xcodebuild exit code")
-# Allow scheduling overhead while detecting a full retry pause after the lookup.
-assert time.monotonic() - started < 1.4, "Recorder delayed returning the build result"
+# The wait must wake on build exit. Replace only the recorder's clock so
+# subprocess can still use its own timed waits.
+clock = Mock(wraps=time)
+clock.sleep.side_effect = AssertionError("Recorder paused instead of waiting for xcodebuild")
+with patch.dict(record.__globals__, time=clock):
+    try:
+        record_clip(["bash", "-c", 'read -r < lookup && exit 42'])
+    except SystemExit as error:
+        assert error.code == 42, error.code
+    else:
+        raise AssertionError("Expected the xcodebuild exit code")
 assert_lookup_reaped()
 
 prepare("recorder-missing")
@@ -357,6 +367,7 @@ for case, message in [("missed", "Missed the recording window"),
     os.mkfifo("build")
     expect_recording_error(["bash", "-c", 'read -r -t 10 <> build'], message)
 
+signal.alarm(0)
 print("Recorder lookup retry, build exit, missing, missed and long recordings passed")
 PYTEST
 
