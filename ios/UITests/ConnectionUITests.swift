@@ -5,17 +5,21 @@ import XCTest
 /// and key is invented, and no connection leaves the loopback.
 final class ConnectionUITests: XCTestCase {
     @MainActor private lazy var app = XCUIApplication()
+    @MainActor private var events = ""
     @MainActor private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
     @MainActor
-    private func launch(theme: String = "light", flags: [String] = [], reset: Bool = true, stillness: Int? = nil,
+    private func launch(theme: String = "light", flags: [String] = [], reset: Bool = true, holdIdentity: Bool = false,
                         width: Int? = nil) {
         continueAfterFailure = false
         XCTAssertFalse(TestSignal.ports.isEmpty, "Run ios/Scripts/check.sh")
         XCUIDevice.shared.orientation = .portrait
         app.launchArguments = ["-sample-connections"] + (reset ? ["-reset-sample"] : []) + flags
         app.launchEnvironment = ["TAILTERM_THEME": theme, "TAILTERM_TEST_PORTS": TestSignal.ports]
-        app.launchEnvironment["TAILTERM_STILLNESS"] = stillness.map(String.init)
+        if holdIdentity {
+            app.launchEnvironment["TAILTERM_STILLNESS"] = "manual"
+            events = TestSignal.channel(for: app)
+        }
         app.launchEnvironment["TAILTERM_WIDTH"] = width.map(String.init)
         app.launch()
     }
@@ -124,14 +128,17 @@ final class ConnectionUITests: XCTestCase {
 
     @MainActor
     func testOnlyTheTrustButtonTrusts() {
-        launch(theme: "dark", stillness: 3)
+        launch(theme: "dark", holdIdentity: true)
         tap("row-aurora")
         expectSheet("Confirmar a identidade de aurora")
         tap("identity-trust")
         XCTAssertTrue(app.staticTexts["sheet-title"].exists, "An early tap trusted")
+        TestSignal.post("identity-still", on: events)
+        let trust = app.buttons["identity-trust"].firstMatch
+        expectation(for: NSPredicate(format: "value == %@", "sample-ready"), evaluatedWith: trust)
+        waitForExpectations(timeout: 5)
+        // The touch would trust now. The drag and Enter still cannot answer the question.
         app.staticTexts["sheet-title"].firstMatch.press(forDuration: 0.1, thenDragTo: app.buttons["identity-refuse"].firstMatch)
-        // From here on the button would trust, so nothing but its own caution stops Enter.
-        Thread.sleep(forTimeInterval: 3)
         app.typeKey(.return, modifierFlags: [])
         waitForKeyboardNotice()
         XCTAssertTrue(app.staticTexts["sheet-title"].exists, "A drag or Enter closed the question")

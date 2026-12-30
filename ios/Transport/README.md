@@ -31,7 +31,7 @@ No Mac, `ios/Scripts/transport.sh` faz o framework. Baixa o Go de `go.mod` com S
 `testserver` é um servidor SSH com respostas inventadas. Escuta só em 127.0.0.1, em portas que o sistema
 escolhe, com chaves que só existem na memória. O shell repete o que recebe, e um Ctrl-D o encerra sem encerrar
 a conexão. Não roda comando algum nem usa o SSH do computador. Imprime
-as portas em JSON e termina quando sua entrada termina, ou em 40 min.
+as portas em JSON e termina ao receber EOF da execução que mantém sua entrada aberta.
 
 `NewTestConnection`, em `testserver.go`, leva a uma dessas portas. Só existe com a marca `tailtermtest`.
 `NewConnection` não muda: continua só com IP literal e porta 22.
