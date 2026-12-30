@@ -161,6 +161,8 @@ schemes:
             - ConnectionUITests/testSessionAndSearchApprovalsSurviveBackgroundAndCancelIndependently
             - ConnectionUITests/testSettingsDismissalPresentsTheQueuedQuestion
             - ConnectionUITests/testRefuseThenPullToAskAgain
+            - TerminalSelectionUITests/testProgramReceivesReplies
+            - TerminalSelectionUITests/testSelectionMenusAndSharing
             - ConnectionUITests/testApprovalIsGrantedOrCancelled
             - ConnectionUITests/testChangedIdentityHasNoWayPast
             - ConnectionUITests/testChoosingTheMachineIsLeftToTheOwner

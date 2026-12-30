@@ -6,7 +6,7 @@ UIKit or SwiftUI. No P-ID is ported yet: the Mac and device column is still open
 ```text
 Access ── offer(.stdout/.stderr) ──▶ OutputFilter ──▶ bounded queue ──▶ next() ──▶ emulator view
                                           └── .copy(text), the only approved copy
-Access ◀── transmitNext(send) ◀── one queue, one writer ◀── write, resize, paste + current Lease
+Access ◀── transmitNext(send) ◀── one queue, one writer ◀── write, resize, paste, reply + current Lease
 ```
 
 ## Map
@@ -32,15 +32,35 @@ the differential run. Design criteria are the numbered ones of the iOS design pl
 Kotlin counterparts are the `clipboard…`, `…Cancel…`, `oversized…`, `…Paste…` and `…HeldBack…` tests of
 [SshSessionConnectorTest](../../core/src/test/kotlin/tech/intrador/tailterm/session/SshSessionConnectorTest.kt).
 
+## Terminal inquiries
+
+`Session.nextTerminalDelivery()` carries a typed inquiry in output order with the Lease
+at the start of the command. Changing the Lease cannot revive the inquiry, including
+when its last byte arrives in a different window. `Session.next()` still supplies the
+filtered output stream to consumers that only read bytes and copy events.
+
+The allowlist is DA (`CSI c`, `CSI 0 c`, and the corresponding secondary forms with
+`>`), DSR (`CSI 5 n` and `CSI ? 5 n`), CPR (`CSI 6 n` and `CSI ? 6 n`), and
+private DECRQM (`CSI ? Ps $ p`). For DECRQM the app converts decimal digits to a
+mode number in 1…9999 and formats it anew. The answer for a mode outside the libvterm
+mode list is `CSI ? Ps ; 0 $ y`. Mode state and cursor coordinates come from the
+emulator. A reply is at most 15 bytes. Each is a typed key admitted and transmitted
+under the same Lease and input period as typing.
+
+The filter still supplies supported display commands. Neither a color query, a clipboard
+read, a title query, DECRQSS nor XTGETTCAP can produce a typed inquiry. SwiftTerm's
+unsolicited reply bytes never reach the keyboard writer. Tests cover each query and
+refusal, including malformed mode numbers and payloads that contain report text.
+
 ## Suspension with the same Lease
 
-TerminalInput scopes key and paste admission to an `InputPeriod` using
+TerminalInput scopes input admission to an `InputPeriod` using
 `InputPeriod.$current.withValue`. A suspension expires the period without revoking the
 Session owner's Lease. Shell discards expired input at admission, while draining queued
-writes and after waiting for PTY capacity. `isLeaving` says that the
-connection has a write of that period and has not finished it: if the Session ends then, it did not leave. A turn of the wheel also carries `InputPeriod.$program`,
-the period of the program that took it: it expires with either, also while it waits for
-room (`theWheelThatWaitedForRoomIsCheckedAgain`), and is never told as lost. A period cannot grant ownership. Resizes remain
+writes and after waiting for PTY capacity. Only the owner's keys and pastes count as
+waiting or leaving for loss notices. Replies expire with the input period. Wheel
+reports also carry `InputPeriod.$program` and expire with either period, including
+while waiting for room (`theWheelThatWaitedForRoomIsCheckedAgain`). A period cannot grant ownership. Resizes remain
 coalesced independently. Session adapters must forward calls in the same task so the
 task-local period reaches Shell. Refusing an old paste question still uses its original Lease.
 
@@ -203,6 +223,23 @@ only as ESC and a letter (`parser.c`, `c1_allowed`). It shows each byte that is 
 SwiftTerm keeps the byte as the character U+009D or U+0090. Neither shows Ø or É. Inside a title or
 another command the two differ more: libvterm keeps a raw 9D as content, and
 SwiftTerm may open a command.
+
+Titles on the Session PTY end with BEL or `ESC \` (ST). A raw 9C inside a title
+is treated as legacy text because CP850 uses it for £. A TAB inside a title does
+not make the following 90 start DCS. The title is discarded if its bytes are
+invalid UTF-8. An explicit terminator keeps the text after it intact. OSC 52 and
+other OSC commands keep their own termination rules. A raw 9C after an incomplete
+OSC 52 Base64 value cannot approve a copy or let its remaining bytes finish it
+(`aSplitClipboardPayloadCannotCopyAtRawST`). A complete valid OSC 52 can still
+end at raw 9C.
+
+The emulator reads UTF-8. It does not draw the CP850 characters Ç, é, â, à, ç, ê,
+É, ô, ø, £, Ø, × and ƒ from the single bytes 80, 82, 83, 85, 87, 88, 90, 93,
+9B, 9C, 9D, 9E and 9F respectively. Those bytes stand for C1 values in plain
+text. Other legacy bytes, including CP850 á, í, ó, ú, º, ã, Ã and õ, likewise
+do not select their legacy glyphs. In UTF-8 those letters use their ordinary
+glyphs. C0 controls (including TAB and ESC), C1 controls and the payload of
+title commands have no printable cells.
 
 ## Mutations
 

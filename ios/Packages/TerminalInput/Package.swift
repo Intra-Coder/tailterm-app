@@ -3,7 +3,7 @@
 import Foundation
 import PackageDescription
 
-// The app is built on a Mac, always with the emulator. The Linux job runs offline, without it.
+// The app always links SwiftTerm. Linux tests run both offline and with the pinned emulator.
 #if os(macOS)
 let emulator = true
 #else

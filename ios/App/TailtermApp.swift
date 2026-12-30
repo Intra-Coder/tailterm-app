@@ -14,6 +14,7 @@ struct TailtermApp: App {
             } else if ProcessInfo.processInfo.arguments.contains("-sample-session-tabs") { SessionTabsExample()
             } else if ProcessInfo.processInfo.arguments.contains("-sample-seed-question") {
                 SeedQuestionExample()
+            } else if ProcessInfo.processInfo.arguments.contains("-sample-terminal") { TerminalSample()
             } else {
                 protectedWorkspace
             }

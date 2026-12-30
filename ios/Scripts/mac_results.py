@@ -347,6 +347,7 @@ TIMES = {
 }
 # The other hosted classes take about a second each. A UI class without a number counts as a middling one.
 UNMEASURED_UI, UNMEASURED = 5 * 60, 5
+UI.add("TerminalSelectionUITests"); MODULES["TerminalSelectionUITests"] = APP; TIMES["iPhone"]["TerminalSelectionUITests"] = TIMES["iPad"]["TerminalSelectionUITests"] = 60
 # From the start of the build step to the first test, and the share of it that only Release takes.
 # Measured on the iPhone: 20 to 25 minutes. The iPad was not measured yet.
 SETUP, RELEASE = {"iPhone": 23 * 60, "iPad": 13 * 60}, {"iPhone": 60, "iPad": 3 * 60}

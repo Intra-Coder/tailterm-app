@@ -13,10 +13,12 @@ struct TerminalSurface: UIViewRepresentable {
     let letter: Double
     /// What a banner takes from the terminal for a while.
     let covered: CGFloat
+    var openFiles: (() -> Void)? = nil
 
     func makeUIView(context: Context) -> TerminalCanvas { TerminalCanvas(live, window: window) }
     func updateUIView(_ canvas: TerminalCanvas, context: Context) {
         canvas.covered = covered
+        canvas.openFiles = openFiles
         canvas.follow(letter: letter)
     }
     static func dismantleUIView(_ canvas: TerminalCanvas, coordinator: ()) { canvas.stop() }
@@ -68,15 +70,21 @@ final class TerminalCanvas: UIView {
     private var measured: Shell.Grid?
     private var settling: Task<Void, Never>?
     private var gliding: Task<Void, Never>?
+    private var selectionScrolling: Task<Void, Never>?
+    private var selectionTravel: (target: CGPoint, edge: Int)?
+    var openFiles: (() -> Void)?
     private var repeating: (key: UIKeyboardHIDUsage, task: Task<Void, Never>)?
     private var held: Set<UIKeyboardHIDUsage> = []
     private var rightOption = false
+    private var shifts: Set<UIKeyboardHIDUsage> = []
+    private var selectingDrag = false
     private var opened = false, focusing = false
     /// The last row with text, as last drawn. Only without a cursor.
     private var lastText = 0
     /// Not part of the size that the Machine knows: the rows stay, and move up under a banner.
     var covered = CGFloat(0)
     private lazy var editMenu = UIEditMenuInteraction(delegate: self)
+    private var reopenMenuAt: CGPoint?
     private let handles = [SelectionHandle(.start), SelectionHandle(.end)]
     /// Where the pointer went down. A drag begins only some points later.
     private var pressedAt = CGPoint.zero
@@ -131,6 +139,7 @@ final class TerminalCanvas: UIView {
             live.setVisible(false)
         }
         settling?.cancel()
+        stopSelectionTravel()
         gliding?.cancel()
         fitting?.cancel()
         stopRepeating()
@@ -141,6 +150,7 @@ final class TerminalCanvas: UIView {
         if font.size != input.font.size { setNeedsLayout() }
         setNeedsDisplay()
         placeHandles()
+        if input.selection == nil { stopSelectionTravel() }
         guard input.markedText != lastMarked else { return }
         lastMarked = input.markedText
         if lastMarked == nil { fitKeyboard() }
@@ -169,7 +179,10 @@ final class TerminalCanvas: UIView {
 
     override func didMoveToWindow() {
         super.didMoveToWindow()
-        if window == nil, live.canvas === self { live.setVisible(false) }
+        if window == nil {
+            stopSelectionTravel()
+            if live.canvas === self { live.setVisible(false) }
+        }
         show()
         settleFocus()
     }
@@ -411,6 +424,7 @@ final class TerminalCanvas: UIView {
         noteKeyboard()
         stopRepeating()
         rightOption = false
+        shifts.removeAll()
         // The question about a paste takes the focus too, and must stay open. What was being composed comes after it.
         if done, input.canWrite { live.send(input.pending == nil ? .lostFocus : .unmark, in: place) }
         setNeedsDisplay()
@@ -421,6 +435,7 @@ final class TerminalCanvas: UIView {
         let rest = presses.filter { press in
             guard let key = press.key else { return true }
             if key.keyCode == .keyboardRightAlt { rightOption = true }
+            if key.keyCode == .keyboardLeftShift || key.keyCode == .keyboardRightShift { shifts.insert(key.keyCode) }
             guard handle(key) else { return true }
             held.insert(key.keyCode)
             return false
@@ -442,6 +457,7 @@ final class TerminalCanvas: UIView {
         presses.filter { press in
             guard let key = press.key else { return true }
             if key.keyCode == .keyboardRightAlt { rightOption = false }
+            shifts.remove(key.keyCode)
             if repeating?.key == key.keyCode { stopRepeating() }
             return held.remove(key.keyCode) == nil
         }
@@ -562,11 +578,13 @@ final class TerminalCanvas: UIView {
         drag.allowedScrollTypesMask = .all
         let point = UIPanGestureRecognizer(target: self, action: #selector(pointed))
         point.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.indirectPointer.rawValue)]
+        let tap = UITapGestureRecognizer(target: self, action: #selector(tapped))
         let twice = UITapGestureRecognizer(target: self, action: #selector(tappedTwice))
+        tap.require(toFail: twice)
         twice.numberOfTapsRequired = 2
         let secondary = UITapGestureRecognizer(target: self, action: #selector(clicked))
         secondary.buttonMaskRequired = .secondary
-        for gesture in [drag, point, twice, secondary, UITapGestureRecognizer(target: self, action: #selector(tapped)),
+        for gesture in [drag, point, twice, secondary, tap,
                         UILongPressGestureRecognizer(target: self, action: #selector(pressed)),
                         UIPinchGestureRecognizer(target: self, action: #selector(pinched))] {
             gesture.delegate = self
@@ -613,10 +631,11 @@ final class TerminalCanvas: UIView {
             grip = CGVector(dx: handle.letter.midX - handle.pressedAt.x, dy: handle.letter.midY - handle.pressedAt.y)
             input.grab(handle.end)
         case .changed, .ended: break
-        default: return
+        default: return stopSelectionTravel()
         }
-        input.extendSelection(to: cell(at: CGPoint(x: point.x + grip.dx, y: point.y + grip.dy)))
-        if gesture.state == .ended, input.selection != nil { showMenu(point) }
+        let target = CGPoint(x: point.x + grip.dx, y: point.y + grip.dy)
+        moveSelection(toward: target, at: point)
+        finishSelectionGesture(gesture, at: point)
     }
 
     @objc private func tapped() {
@@ -656,9 +675,10 @@ final class TerminalCanvas: UIView {
             input.select(.word, at: cell(at: point))
             UISelectionFeedbackGenerator().selectionChanged()
         // The first word stays where its text goes, whatever the Machine sends meanwhile.
-        case .changed: input.extendSelection(to: cell(at: point))
-        case .ended: showMenu(point)
-        default: break
+        case .changed, .ended:
+            moveSelection(toward: point, at: point)
+            finishSelectionGesture(gesture, at: point)
+        default: stopSelectionTravel()
         }
     }
 
@@ -667,14 +687,52 @@ final class TerminalCanvas: UIView {
         let point = gesture.location(in: self)
         switch gesture.state {
         case .began:
+            gliding?.cancel()
+            editMenu.dismissMenu()
             input.select(.character, at: cell(at: pressedAt), through: cell(at: point))
-        case .changed, .ended: input.extendSelection(to: cell(at: point))
-        default: break
+            moveSelection(toward: point, at: point)
+        case .changed, .ended:
+            moveSelection(toward: point, at: point)
+            finishSelectionGesture(gesture, at: point)
+        default: stopSelectionTravel()
         }
     }
 
+    private func finishSelectionGesture(_ gesture: UIGestureRecognizer, at point: CGPoint) {
+        guard gesture.state == .ended else { return }
+        stopSelectionTravel()
+        if input.selection != nil { showMenu(point) }
+    }
+
+    private func moveSelection(toward target: CGPoint, at finger: CGPoint) {
+        let margin = min(22, bounds.height / 4)
+        let edge = finger.y <= margin ? 1 : finger.y >= bounds.height - margin ? -1 : 0
+        input.extendSelection(to: cell(at: target))
+        guard edge != 0 else { return stopSelectionTravel() }
+        selectionTravel = (target, edge)
+        guard selectionScrolling == nil else { return }
+        selectionScrolling = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(90))
+                guard !Task.isCancelled, let self else { return }
+                guard self.live.holder == self.place, self.window != nil, self.input.selection != nil,
+                      let travel = self.selectionTravel else { return self.stopSelectionTravel() }
+                self.input.extendSelection(to: self.cell(at: travel.target), scrolling: travel.edge)
+            }
+        }
+    }
+
+    private func stopSelectionTravel() {
+        selectionScrolling?.cancel()
+        selectionScrolling = nil
+        selectionTravel = nil
+    }
+
     @objc private func pinched(_ gesture: UIPinchGestureRecognizer) {
-        if gesture.state == .began { input.drag(.pinch, grid: cells) }
+        if gesture.state == .began {
+            stopSelectionTravel()
+            input.drag(.pinch, grid: cells)
+        }
         guard gesture.state == .changed || gesture.state == .ended else { return }
         input.font.pinch(gesture.scale)
         gesture.scale = 1
@@ -692,6 +750,24 @@ final class TerminalCanvas: UIView {
         gesture.setTranslation(.zero, in: self)
         // The wheel of a program is input too.
         guard live.holder == place else { return }
+        if gesture.state == .began {
+            selectingDrag = gesture.numberOfTouches > 0 && !shifts.isEmpty
+            if selectingDrag {
+                gliding?.cancel()
+                editMenu.dismissMenu()
+                let start = CGPoint(x: point.x - moved.x, y: point.y - moved.y)
+                input.select(.character, at: cell(at: start))
+            }
+        }
+        if selectingDrag {
+            switch gesture.state {
+            case .began, .changed, .ended:
+                moveSelection(toward: point, at: point)
+                finishSelectionGesture(gesture, at: point)
+            default: stopSelectionTravel()
+            }
+            return
+        }
         func move(_ dx: CGFloat, _ dy: CGFloat) {
             input.drag(.move(x: point.x - Self.inset, y: point.y + offset, dx: dx, dy: dy), grid: cells)
         }
@@ -726,6 +802,26 @@ final class TerminalCanvas: UIView {
         }
     }
 
+    func shareSelection() {
+        guard let text = input.selectedText()?.text, let presenter = window?.rootViewController else { return }
+        opened = true
+        if isFirstResponder { _ = resignFirstResponder() }
+        var front = presenter
+        while let presented = front.presentedViewController { front = presented }
+        let sheet = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        sheet.popoverPresentationController?.sourceView = self
+        let selection = selectionMenuArea
+        sheet.popoverPresentationController?.sourceRect = selection.isNull ? bounds : selection
+        front.present(sheet, animated: true)
+    }
+
+    private var selectionMenuArea: CGRect {
+        let areas = handles.filter { $0.knob != nil }.map(\.letter)
+        guard let first = areas.first, let last = areas.last else { return .null }
+        if first.minY == last.minY { return first.union(last) }
+        return CGRect(x: 0, y: first.minY, width: bounds.width, height: last.maxY - first.minY)
+    }
+
     private func showMenu(_ point: CGPoint) {
         editMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
     }
@@ -753,6 +849,12 @@ final class TerminalCanvas: UIView {
                 live?.copyVisible()
                 return true
             }]
+            if input.selectedText()?.text != nil {
+                actions.append(UIAccessibilityCustomAction(name: "Compartilhar seleção") { [weak self] _ in
+                    self?.shareSelection()
+                    return true
+                })
+            }
             if live.status.reading {
                 actions.append(UIAccessibilityCustomAction(name: "Ir para o fim") { [weak live] _ in
                     live?.input.toEnd()
@@ -760,6 +862,14 @@ final class TerminalCanvas: UIView {
                 })
             }
             return actions
+        }
+        set {}
+    }
+
+    override var accessibilityHint: String? {
+        get {
+            guard let selection = input.selection else { return nil }
+            return selection.finished ? "Seleção finalizada" : "Seleção ativa"
         }
         set {}
     }
@@ -796,12 +906,50 @@ extension TerminalCanvas: UIGestureRecognizerDelegate, @preconcurrency UIEditMen
         systemTouch != nil && other.name?.hasPrefix("UITextInteractionName") == true
     }
 
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, menuFor configuration: UIEditMenuConfiguration,
+                             suggestedActions: [UIMenuElement]) -> UIMenu? {
+        let point = configuration.sourcePoint
+        let paste = UIAction(title: "Colar", attributes: UIPasteboard.general.hasStrings ? [] : .disabled) { [weak self] _ in
+            self?.paste(nil)
+        }
+        guard input.selection != nil else {
+            var actions: [UIMenuElement] = [UIAction(title: "Copiar", attributes: .disabled) { _ in }]
+            if live.status.canWrite { actions.append(paste) }
+            actions.append(UIAction(title: "Copiar tela") { [weak self] _ in self?.live.copyVisible() })
+            if let openFiles { actions.append(UIAction(title: "Arquivos") { _ in openFiles() }) }
+            return UIMenu(children: actions)
+        }
+        let modes: [(String, SelectionMode)] = [
+            ("Palavra", .word), ("Linha", .line), ("Só o visível", .visible), ("Tudo", .all),
+        ]
+        let selection = modes.map { title, mode in
+            UIAction(title: title) { [weak self] _ in
+                guard let self else { return }
+                self.input.select(mode, around: self.cell(at: point))
+                self.reopenMenuAt = point
+            }
+        }
+        var actions: [UIMenuElement] = [UIAction(title: "Copiar") { [weak self] _ in self?.copy(nil) }]
+        if live.status.canWrite { actions.append(paste) }
+        actions.append(UIMenu(title: "Selecionar", children: selection))
+        if input.selectedText()?.text != nil {
+            actions.append(UIAction(title: "Compartilhar…") { [weak self] _ in self?.shareSelection() })
+        }
+        return UIMenu(children: actions)
+    }
+
+    func editMenuInteraction(_ interaction: UIEditMenuInteraction, willDismissMenuFor configuration: UIEditMenuConfiguration,
+                             animator: any UIEditMenuInteractionAnimating) {
+        animator.addCompletion { [weak self] in
+            guard let self, let point = self.reopenMenuAt else { return }
+            self.reopenMenuAt = nil
+            if self.window != nil, self.input.selection != nil { self.showMenu(point) }
+        }
+    }
+
     /// The menu stays off the text that it is about, and off its handles.
     func editMenuInteraction(_ interaction: UIEditMenuInteraction, targetRectFor configuration: UIEditMenuConfiguration) -> CGRect {
-        let areas = handles.filter { $0.knob != nil }.map(\.letter)
-        guard let first = areas.first, let last = areas.last, areas.count == 2 else { return .null }
-        let whole = first.minY == last.minY ? first.union(last) : CGRect(x: 0, y: first.minY, width: bounds.width, height: last.maxY - first.minY)
-        return whole.insetBy(dx: 0, dy: -SelectionHandle.radius * 2).intersection(bounds)
+        selectionMenuArea.insetBy(dx: 0, dy: -SelectionHandle.radius * 2).intersection(bounds)
     }
 }
 

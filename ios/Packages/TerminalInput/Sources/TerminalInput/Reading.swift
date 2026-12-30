@@ -43,6 +43,7 @@ struct Frame {
 
 @MainActor protocol Screen: AnyObject {
     var frame: Frame { get }
+    func reply(to query: TerminalQuery) -> TerminalReply?
     func feed(_ bytes: [UInt8])
     func resize(columns: Int, rows: Int)
     func row(_ absolute: Int) -> Row
@@ -52,6 +53,10 @@ struct Frame {
     /// The same, but one past the last column when the row is full and the next letter goes to another.
     var edge: Cell { get }
     func runs(_ rows: Range<Int>) -> [[TextRun]]
+}
+
+extension Screen {
+    func reply(to query: TerminalQuery) -> TerminalReply? { nil }
 }
 
 @MainActor
@@ -74,6 +79,7 @@ public final class TerminalInput {
     var tail: Task<Void, Never>?
     /// What the owner did and the Shell does not have yet, in order. The first one may be on its way.
     var queue: [Turn] = []
+    var replies: [PendingReply] = []
     /// The one whose question is open.
     var asking: Turn?
     var running = 0
@@ -113,13 +119,19 @@ public final class TerminalInput {
         guard !reading, !ended else { return nil }
         reading = true
         defer { reading = false }
-        while let event = await session.next() {
-            // An event returned before cancellation is ours to apply.
-            receive(event)
-            switch event {
-            case .output: break
-            case .copy(let text, let origin): onCopy(text, origin)
-            case .ended(let reason): return reason
+        while let delivery = await session.nextTerminalDelivery() {
+            switch delivery {
+            case .query(let query, let origin):
+                if !Task.isCancelled { respond(to: query, from: origin) }
+                continue
+            case .event(let event):
+                // An event returned before cancellation is ours to apply.
+                receive(event)
+                switch event {
+                case .output: break
+                case .copy(let text, let origin): onCopy(text, origin)
+                case .ended(let reason): return reason
+                }
             }
         }
         return nil
