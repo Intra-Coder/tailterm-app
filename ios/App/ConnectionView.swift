@@ -76,7 +76,7 @@ struct ConnectionView: View {
         }
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
-        .frame(maxWidth: 540).padding(24)
+        .padding(16).frame(maxWidth: 540)
     }
 
     @ViewBuilder private var symbol: some View {
@@ -147,7 +147,7 @@ struct ConnectionView: View {
                 }
             }
         }
-        .frame(maxWidth: 540).padding(.horizontal, 24).padding(.vertical, 12)
+        .padding(.horizontal, 16).padding(.vertical, 12).frame(maxWidth: 540)
         .frame(maxWidth: .infinity)
         .background(Color("Surface"))
     }

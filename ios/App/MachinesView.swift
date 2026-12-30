@@ -22,7 +22,21 @@ private extension Machine {
 @Observable @MainActor
 final class MachinesWindow {
     var services: MachineServices?
-    var state: MachineListState?
+    var state: MachineListState? {
+        didSet {
+            if state?.search?.id != oldValue?.search?.id || state?.waiting != oldValue?.waiting {
+                showFailed = false
+            }
+        }
+    }
+    var showFailed = false
+
+    func failedToShow(_ request: MachineListState) {
+        guard let state, state.search?.id == request.search?.id,
+              state.waiting == request.waiting, state.waiting != nil else { return }
+        showFailed = true
+        AccessibilityNotification.Announcement(ConnectionView.showFailed).post()
+    }
     var browser = MachineBrowser()
     var sheet: PreferencePage?
     var questions: ListAsker.Window?

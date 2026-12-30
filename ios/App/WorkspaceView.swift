@@ -17,7 +17,7 @@ struct WorkspaceView: View {
     @Environment(\.scenePhase) private var phase
     private var questions: ListAsker.Window? { machinesWindow.questions }
     @Environment(\.colorScheme) private var scheme
-    @State private var failedSearch: UUID?
+    @State private var displayedSearch: (id: UUID, cover: Bool)?
     @State private var slots = PresentationSlots()
     @State private var navigation: WorkspaceNavigation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -131,8 +131,13 @@ struct WorkspaceView: View {
                     .onChange(of: files?.login.window.presentedSheet(files: visibleFiles?.model)?.id, initial: true) { _, value in
                         slots.update(.files, requested: value != nil, in: questions)
                     }
-                    .sheet(item: searchSheet(questions)) { item in
+                    .sheet(item: searchSheet(questions, cover: false), onDismiss: { displayedSearch = nil }) { item in
                         ListPresentation(window: questions, item: item) { _ in EmptyView() }
+                            .onAppear { displayedSearch = (item.id, false) }
+                    }
+                    .fullScreenCover(item: searchSheet(questions, cover: true), onDismiss: { displayedSearch = nil }) { item in
+                        ListPresentation(window: questions, item: item) { _ in EmptyView() }
+                            .onAppear { displayedSearch = (item.id, true) }
                     }
             }
         }
@@ -166,15 +171,23 @@ struct WorkspaceView: View {
                 set: { machinesWindow.sheet = $0 })
     }
 
-    private func searchSheet(_ window: ListAsker.Window) -> Binding<ListAsker.Presentation?> {
-        let shown = window.presentation
-        return Binding {
-            if case .other = window.presentation?.content { return nil }
-            return window.presentation
-        } set: { value in
-            guard value == nil, let shown else { return }
-            if case .other = shown.content { return }
-            window.dismiss(shown.id)
+    private func searchItem(_ window: ListAsker.Window, cover: Bool) -> ListAsker.Presentation? {
+        guard let item = window.presentation else { return nil }
+        // Keep the current page through a resize. Its successor waits for onDismiss.
+        if let displayedSearch {
+            return displayedSearch.id == item.id && displayedSearch.cover == cover ? item : nil
+        }
+        switch item.content {
+        case .question: return cover ? nil : item
+        case .approval: return compact == cover ? item : nil
+        case .other: return nil
+        }
+    }
+
+    private func searchSheet(_ window: ListAsker.Window, cover: Bool) -> Binding<ListAsker.Presentation?> {
+        let shown = searchItem(window, cover: cover)
+        return Binding { searchItem(window, cover: cover) } set: { value in
+            if value == nil, let shown { window.dismiss(shown.id) }
         }
     }
 
@@ -296,17 +309,13 @@ struct WorkspaceView: View {
                 if id != questions.scene {
                     VStack {
                         if case .approval(let name, _) = state.waiting { approvalTitle(name) }
-                        if failedSearch == search.id {
+                        if machinesWindow.showFailed {
                             Text(ConnectionView.showFailed).foregroundStyle(palette.color(.onSurface))
                                 .accessibilityIdentifier("search-show-failed")
                         }
                         WideButton(title: "Responder na outra janela") {
-                            failedSearch = nil
-                            ConnectionScenes.shared.showSearch(id) {
-                                guard machinesWindow.state?.search?.id == search.id else { return }
-                                failedSearch = search.id
-                                AccessibilityNotification.Announcement(ConnectionView.showFailed).post()
-                            }
+                            machinesWindow.showFailed = false
+                            ConnectionScenes.shared.showSearch(id) { machinesWindow.failedToShow(state) }
                         }
                         .buttonStyle(.borderedProminent)
                         .foregroundStyle(palette.color(.onPrimary))
@@ -488,7 +497,7 @@ private struct ConnectionSheets: ViewModifier {
                                   removable: { await removable(mismatch.machine) },
                                   close: { dismissMismatch(mismatch) })
         case .approval(let page):
-            ApprovalPage(url: page.url) { window.close(page, failed: $0) }
+            ApprovalPage(url: page.url, machine: window.machine?.name ?? "") { window.close(page, failed: $0) }
         }
     }
 }

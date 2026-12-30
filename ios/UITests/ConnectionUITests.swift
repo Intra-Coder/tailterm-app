@@ -501,6 +501,10 @@ final class ConnectionUITests: XCTestCase {
         if flags.contains("-large-sample") { revealSeedTrust().tap() }
         else { tap("seed-trust") }
         XCTAssertTrue(app.staticTexts["approval-search"].firstMatch.waitForExistence(timeout: 12))
+        let heading = app.staticTexts["approval-heading"].firstMatch
+        XCTAssertEqual(heading.label, "acorn pede sua aprovação")
+        XCTAssertLessThan(heading.frame.maxY, app.buttons["approval-page-close"].firstMatch.frame.midY)
+        if !pad { XCTAssertEqual(app.sheets.count, 0) }
     }
 
     @MainActor
@@ -551,10 +555,16 @@ final class ConnectionUITests: XCTestCase {
         app.activate()
         XCTAssertTrue(pending.waitForExistence(timeout: 10))
         XCTAssertTrue(app.staticTexts["approval-session"].firstMatch.exists)
+        XCTAssertEqual(app.staticTexts["approval-heading"].firstMatch.label, "birch pede sua aprovação")
         XCTAssertFalse(search.exists)
         XCTAssertEqual(app.buttons.matching(identifier: "approval-page-close").count, 1)
         tap("approval-page-close")
         expect("birch pede sua aprovação")
+        let cancel = app.buttons["connection-cancel"].firstMatch
+        expectAvailable("connection-cancel")
+        let bounds = app.windows.firstMatch.frame
+        XCTAssertEqual(cancel.frame.minX - bounds.minX, 16, accuracy: 2)
+        XCTAssertEqual(bounds.maxX - cancel.frame.maxX, 16, accuracy: 2)
         tap("connection-cancel")
         expectAvailable("search-approval-open")
         tap("search-approval-open")

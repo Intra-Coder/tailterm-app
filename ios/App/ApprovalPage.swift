@@ -13,9 +13,23 @@ struct ApprovalPage: View {
     static func title(_ name: String) -> String { "\(name) pede sua aprovação" }
 
     let url: URL
+    let machine: String
     let close: (_ failed: Bool) -> Void
 
     var body: some View {
+        VStack(spacing: 0) {
+            Text(verbatim: Self.title(machine))
+                .font(.headline).multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 16).padding(.vertical, 12)
+                .accessibilityAddTraits(.isHeader)
+                .accessibilityIdentifier("approval-heading")
+            page
+        }
+        .background(Color("Surface"))
+    }
+
+    @ViewBuilder private var page: some View {
         #if TAILTERMTEST && targetEnvironment(simulator)
         if TestServer.isOn { TestApprovalPage(url: url, close: close) } else { safari }
         #else
@@ -23,7 +37,7 @@ struct ApprovalPage: View {
         #endif
     }
 
-    private var safari: some View { Safari(url: url, close: close).ignoresSafeArea() }
+    private var safari: some View { Safari(url: url, close: close).ignoresSafeArea(edges: .bottom) }
 }
 
 private struct Safari: UIViewControllerRepresentable {

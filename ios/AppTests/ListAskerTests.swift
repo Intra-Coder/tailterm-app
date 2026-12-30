@@ -407,6 +407,17 @@ final class ListAskerTests: XCTestCase {
         XCTAssertEqual(first.failedApproval, app.login.approval.text)
         let waiting = await app.list.state.waiting
         XCTAssertEqual(waiting, .approval("acorn.example.ts.net", first.scene))
+        let listWindow = MachinesWindow()
+        let current = await app.list.state
+        listWindow.state = current
+        listWindow.failedToShow(current)
+        XCTAssertTrue(listWindow.showFailed)
+        var next = current
+        next.waiting = .approval("birch.example.ts.net", first.scene)
+        listWindow.state = next
+        XCTAssertFalse(listWindow.showFailed)
+        listWindow.failedToShow(current)
+        XCTAssertFalse(listWindow.showFailed)
         first.reopenApproval()
         XCTAssertNil(first.presentation)
         app.asker.update(first, active: true, showsList: true)
