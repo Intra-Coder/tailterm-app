@@ -1,4 +1,5 @@
 import Foundation
+
 /// A missing preference returns nil. A corrupt or inaccessible one throws.
 /// Reads and replacements run synchronously inside the list actor, never across a suspension.
 public protocol MachineStore<Value>: Sendable {
