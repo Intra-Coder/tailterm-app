@@ -305,8 +305,8 @@ final class SystemResolverTests: XCTestCase {
         XCTAssertNil(reach.access)
         do {
             let context = SearchContext(id: UUID(), origin: .automatic, scene: nil, seeds: ["brisa"], initial: nil)
-            _ = try await reach.query(SeedRequest(seed: Seed(name: "brisa"), context: context,
-                                                  window: nil, progress: SearchProgress {}))
+            _ = try await reach.query(SeedRequest(seed: Seed(name: "brisa"), context: context, window: nil,
+                                                  progress: SearchProgress {}))
             XCTFail("The product Seed query should be unavailable")
         } catch {
             XCTAssertEqual(String(describing: error), "transport")

@@ -216,7 +216,8 @@ final class WorkspaceNavigation {
     /// A hidden visit has its own link, so a Session that did not connect leaves it. Desconectar ends both.
     func connectionEnded() {
         guard Page(route: workspace.route) == .connection else { return }
-        if case .ended(.disconnected) = connection.phase { closeFiles() }
+        // Only Desconectar ends without selecting the Machine.
+        if case .ended(let ending) = connection.phase, !ending.selectsMachine { closeFiles() }
         workspace.connectionEnded()
     }
 
