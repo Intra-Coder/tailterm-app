@@ -237,7 +237,9 @@ for family in ["iPhone", "iPad"] {
         screens += ["homonyms", "homonyms-dark", "ended", "empty", "notice", "large"].map { "list-outside-" + $0 }
     }
     if !batched || includes("ConnectionGalleryTests") {
-        screens += ["gallery-large-policy", "gallery-large-elsewhere", "gallery-large-choose"]
+        screens += ["gallery-large-policy", "gallery-large-elsewhere", "gallery-large-choose",
+                    "gallery-large-approval-dropped", "gallery-large-approval-dropped-end"]
+        if family == "iPhone" { screens.append("gallery-large-approval-dropped-landscape") }
         for theme in ["light", "dark"] {
             let panes = family == "iPad" ? ["failure", "beside"] : ["failure", "session", "files"]
             for variant in ["regular", "largest", "missing"] {

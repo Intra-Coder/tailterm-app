@@ -116,7 +116,9 @@ HOSTED_BY_CLASS = {"SessionGalleryTests": {f"{family}-panel-{name}.png" for fami
 GALLERY = {f"{family}-gallery-address-{theme}-{variant}-{pane}.png"
            for family in FAMILIES for theme in ("light", "dark") for variant in ("regular", "largest", "missing")
            for pane in (("failure", "beside") if family == "iPad" else ("failure", "session", "files"))}
-GALLERY.update(f"{family}-gallery-large-{name}.png" for family in FAMILIES for name in ("policy", "elsewhere", "choose"))
+GALLERY.update(f"{family}-gallery-large-{name}.png" for family in FAMILIES
+               for name in ("policy", "elsewhere", "choose", "approval-dropped", "approval-dropped-end"))
+GALLERY.add("iPhone-gallery-large-approval-dropped-landscape.png")
 GALLERY.update(f"{family}-gallery-{theme}-{name}.png" for family in FAMILIES for theme in ("light", "dark")
               for name in ("vpn", "unreachable", "outside", "login", "policy", "user", "declined", "unanswered", "denied",
                      "expired", "approval-dropped", "question-dropped", "seed-question-dropped", "dropped", "removed", "replaced", "closed", "connecting", "question",

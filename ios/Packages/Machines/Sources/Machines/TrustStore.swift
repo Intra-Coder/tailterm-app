@@ -185,6 +185,14 @@ public actor TrustStore {
         return try begin(for: machine, scene: scene)
     }
 
+    /// The keys saved for the Machine that a row showed. None when its name changed hands since, when
+    /// the row has no mark, or when the record cannot be read.
+    public func savedKeys(of machine: MachineID, as mark: IdentityMark?) -> [HostKeyBlob] {
+        guard let mark, (try? settlement.finish()) != nil, case .present(let record) = state(),
+              let now = try? registrations.mark(of: machine), mark.holds(now: now) else { return [] }
+        return record.pins[machine].map { Array($0.keys) } ?? []
+    }
+
     /// For a name that no row showed, such as the one of a Seed.
     public func begin(for machine: MachineID, scene: UUID) throws(TrustError) -> TrustAttempt {
         try active(scene)

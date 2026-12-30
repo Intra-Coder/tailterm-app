@@ -182,6 +182,24 @@ final class QuestionDropTests: XCTestCase {
         }
     }
 
+    /// The answer was given there, and this connection drops before it is written.
+    func testAWindowDoesNotSendToAnswerWhatWasAnswered() async throws {
+        let asker = ConnectionWindow(), asking = Dropping(key.display), trust = try makeTrust()
+        start(asker, asking, trust)
+        let question = try await question(of: asker)
+        let window = ConnectionWindow(), access = Dropping(key.display, elsewhere: asker.scene)
+        start(window, access, trust)
+        let limit = ContinuousClock.now + .seconds(10)
+        while window.elsewhere != asker.scene, .now < limit { try await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertEqual(window.elsewhere, asker.scene)
+        asker.trust(question)
+        access.drop()
+        let ending = try await ending(of: window)
+        XCTAssertEqual(ending, dropped)
+        asker.leave()
+        asking.drop()
+    }
+
     /// Locked or damaged, the record tells nothing.
     func testAnUnreadableRecordIsNotAnAbsence() async throws {
         for fault in [Storage.Fault.locked, .damaged] {

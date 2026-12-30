@@ -391,19 +391,27 @@ private final class Names: RecoverableNames {
         try d.site.seeds.save([first.name, desk.name])
         await r.refresh()
         #expect(r.offer == .remove && !r.canRemove)
-        #expect(RemovalText.reinstalled(reported: false, canRemove: true) == "Se você a reinstalou, remova-a e adicione de novo.")
-        #expect(RemovalText.reinstalled(reported: true, canRemove: false)?.hasPrefix("Se você a reinstalou, atualize a lista.") == true)
-        #expect(RemovalText.reinstalled(reported: false, canRemove: false) == nil)
+        #expect(RemovalText.reinstalled(canRemove: true) == "Se você a reinstalou, remova-a e adicione de novo.")
+        #expect(RemovalText.reinstalled(canRemove: false) == nil)
     }
 
-    /// One orientation for each case. A Seed never confirms its own new identity, whatever else it is.
-    @Test func theOrientationOfAChangedIdentityFollowsTheSeeds() {
-        for (reported, canRemove) in [(true, false), (false, true), (false, false)] {
-            #expect(RemovalText.reinstalled(seed: .oneOfMany, reported: reported, canRemove: canRemove)
-                == "Se você a reinstalou, atualize a lista por outra máquina de consulta. O Tailterm vai mostrar a nova identidade para você conferir.")
-            #expect(RemovalText.reinstalled(seed: .only, reported: reported, canRemove: canRemove)
-                == "Se você a reinstalou, configure uma segunda máquina de consulta. Sem outra, o Tailterm não tem como confirmar a identidade nova desta.")
+    /// Another window removes the Machine and adds it again while a sheet about the first one is open.
+    @Test func theKeysOfARowNeverComeFromTheNextRegistration() async throws {
+        let d = try await Desk(), machine = id(desk.name)
+        func row() async throws -> Machine { try #require(await d.list.state.machines.first { $0.id == machine }) }
+        func trust(_ key: HostKeyBlob) async throws {
+            let attempt = try await d.trust.begin(for: machine, scene: UUID())
+            try await d.trust.accept(key, for: attempt, unless: { false })
         }
+        try await trust(a)
+        let touched = try await row()
+        #expect(await d.trust.savedKeys(of: machine, as: touched.mark) == [a])
+        #expect(await d.trust.savedKeys(of: machine, as: nil) == [])
+        try await d.list.remove(d.list.removal(of: machine)) { _, _ in }
+        try await d.list.addManual(desk.name)
+        try await trust(b)
+        #expect(await d.trust.savedKeys(of: machine, as: touched.mark) == [])
+        #expect(await d.trust.savedKeys(of: machine, as: try await row().mark) == [b])
     }
 
     /// The mark left without confirmation, and another window added the name again.

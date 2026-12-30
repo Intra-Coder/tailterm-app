@@ -123,7 +123,10 @@ continuam desligados em Release.
 Na parte 1 de cada simulador, o CI exige um Mac descartável hospedado pelo GitHub
 e reserva até 19 minutos para verificar a rede antes do build. São até 180 segundos
 para resolver o nome e conectar no simulador. A reserva inclui a criação,
-a inicialização e a limpeza do simulador. O simulador resolve
+a inicialização e a limpeza do simulador. A divisão inclui a Prova e quatro
+minutos de rede no alvo de 45 minutos da parte 1. Se a rede consumir os
+19 minutos inteiros, a parte que cabe no alvo chega a no máximo 60 minutos
+dos 70 disponíveis. O simulador resolve
 a primeira Seed padrão pelo `/etc/hosts` com `getaddrinfo` e abre uma conexão TCP
 em 100.64.0.1:22. Se a verificação falhar, o build para.
 
@@ -217,17 +220,12 @@ teste. Esses nomes só existem com `TAILTERMTEST`, e `test-code.sh` os procura n
 - Na identidade trocada não há como prosseguir: a folha nunca oferece continuar, substituir nem
   redefinir. Uma linha sem marca de identidade pede que a pessoa atualize a lista.
 - A folha "A identidade de {máquina} mudou" diz se a conexão foi recusada antes de entrar ou encerrada.
-  Mostra "Salva neste aparelho", com a chave da confiança gravada para aquela Máquina, antes de
-  "Recebida agora". Sem chave salva legível, só a recebida. A orientação é uma, a do caso:
-
-  | Caso | Orientação |
-  | --- | --- |
-  | Máquina da lista | "Se você a reinstalou, atualize a lista. O Tailterm vai mostrar a nova identidade para você conferir." |
-  | Adicionada à mão que a consulta não informa com identidade | "Se você a reinstalou, remova-a e adicione de novo." |
-  | Máquina de consulta, havendo outra | "Se você a reinstalou, atualize a lista por outra máquina de consulta. O Tailterm vai mostrar a nova identidade para você conferir." |
-  | Única máquina de consulta | "Se você a reinstalou, configure uma segunda máquina de consulta. Sem outra, o Tailterm não tem como confirmar a identidade nova desta." |
-
-  Sem poder ler as máquinas de consulta, ou quando nada no app resolve, não há orientação.
+  Mostra "Salva neste aparelho", com a chave da confiança gravada para o cadastro da Máquina tocada,
+  antes de "Recebida agora", cada uma com o tipo da chave. Sem chave salva legível, ou quando a Máquina
+  foi removida ou adicionada de novo depois do toque, só a recebida.
+- Só a Máquina adicionada à mão que a consulta não informa com identidade, e que Remover aceita, tem
+  orientação: "Se você a reinstalou, remova-a e adicione de novo." Nos outros casos a folha mostra as
+  impressões e nenhuma orientação, porque nenhuma tela ainda confere a identidade nova.
 - "A conexão foi encerrada." só aparece depois de uma conexão aberta. Antes disso, a página de uma Máquina
   removida ou com a identidade trocada diz "O Tailterm não se conectou."
 - As duas folhas de identidade têm o nome curto no título e o DNS completo logo abaixo, ou "Conecta por" e o que foi
@@ -235,15 +233,15 @@ teste. Esses nomes só existem com `TAILTERMTEST`, e `test-code.sh` os procura n
 - Se a conexão cai com a pergunta da identidade aberta e sem toque, nesta janela ou na outra
   por quem ela espera, a página diz que a identidade não foi salva, e só quando o registro lido naquele instante confirma
   isso. A janela que esperava a resposta de outra termina com "Conecte de novo e responda logo, aqui ou
-  na outra janela." Depois de um toque, com a identidade já salva por outra janela
+  na outra janela.", a menos que ela já tenha respondido. Depois de um toque, com a identidade já salva por outra janela
   ou pela lista, ou com o registro ilegível, vale o texto comum de queda. A decisão fica em `ConnectionEnding` e
   `ConnectionWindow`. A consulta registra o motivo da interrupção em `SearchStop`.
 
 | ID | Design | Teste no iPhone e no iPad | Limite a conferir |
 | --- | --- | --- | --- |
 | P-042 | 6 | `testEachRefusalSaysWhy` (fora do ar), `testEndingsSayWhatHappenedAndWhatToDo`, `testEveryPageDrawsInBothThemes` | VPN desligada e endereço fora da tailnet têm só texto e desenho aqui. A decisão é de [Access](../Access/README.md), e a rede real fica para o aparelho |
-| P-045 | 1.3 | `testTrustLoginAndDisconnect`, `testOnlyTheTrustButtonTrusts`, `testFingerprintKeepsEveryCharacterInGroups`, `ConnectionWindowTests` (várias janelas), `QuestionDropTests`, `ConnectionScenesTests`. Só no iPad: `testTheQuestionIsShownAndPassesOn`, com duas janelas reais | Gravação durável e VoiceOver no aparelho. Esc e Enter num teclado físico: o XCTest só entrega ⌘. ao app, que recusa como o Esc |
-| P-046 | 1.3, 11.3 | `testChangedIdentityHasNoWayPast`, `IdentityMismatchTests`, `theOrientationOfAChangedIdentityFollowsTheSeeds`, `testEveryPageDrawsInBothThemes` | A volta depois de bloquear é provada saindo do app. O bloqueio real, no aparelho |
+| P-045 | 1.3 | `testTrustLoginAndDisconnect`, `testOnlyTheTrustButtonTrusts`, `testFingerprintKeepsEveryCharacterInGroups`, `ConnectionWindowTests` (várias janelas), `QuestionDropTests`, `ConnectionScenesTests`. Só no iPad: `testTrustInAThirdOfTheWindow`, num terço da janela, e `testTheQuestionIsShownAndPassesOn`, com duas janelas reais | Gravação durável e VoiceOver no aparelho. Esc e Enter num teclado físico: o XCTest só entrega ⌘. ao app, que recusa como o Esc |
+| P-046 | 1.3, 11.3 | `testChangedIdentityHasNoWayPast`, `IdentityMismatchTests`, `theKeysOfARowNeverComeFromTheNextRegistration` | Falta a tela de conferir a identidade nova, e com ela a orientação dos outros casos. A volta depois de bloquear é provada saindo do app. O bloqueio real, no aparelho |
 | P-047 | 6 | `testEachRefusalSaysWhy` (login e política) | Usuário inexistente tem só texto e desenho |
 | P-048 | 1.4, 11.6 | `testApprovalIsGrantedOrCancelled` | A página do Tailscale e os outros apps, no aparelho. O teste usa uma página local |
 | P-049 | 1.4, 11.6 | `testApprovalIsGrantedOrCancelled` (recusada) | Troca de link e prazos ficam provados em Access. Expirada e queda têm só texto e desenho |
@@ -311,7 +309,10 @@ endereço. O Acesso pergunta pela primeira chave e recusa uma diferente da salva
 Falhar ou cancelar devolve o mesmo aviso, quantas vezes for preciso. A última
 saída só sai quando o terminal novo abre. Só uma Sessão fica viva para a linha.
 
-Com letra maior, os botões ficam empilhados à vista e o texto rola. O endereço
+Com letra maior, os botões ficam empilhados à vista e o texto rola. Nos tamanhos
+de acessibilidade a página não desenha o símbolo nem guarda o lugar dele; o
+progresso de Conectando a… fica
+(`testTheSymbolGivesItsPlaceToTheTextAtAccessibilitySizes`). O endereço
 pode mudar de linha nos separadores. Na página, o foco vai ao título com o texto.
 Na Sessão e em Arquivos, o aviso é anunciado uma vez, sem mover o foco.
 Ver máquinas leva à lista e abre a lateral recolhida do iPad. Se Arquivos veio
@@ -560,20 +561,29 @@ variants. The app reads the same JetBrains Mono font and OFL as Android.
 
 ## Xcode checks
 
-GitHub-hosted macOS 26 runs Xcode 26.5 in parallel for iPhone and iPad.
+GitHub-hosted macOS 26 runs Xcode 26.5 in parallel for iPhone and iPad. A draft pull
+request asks for those Macs only with the `ios-full` label, and until then `macos` fails
+saying so. Marking it ready or adding the label runs the same commit, without a push.
+Main and a run started by hand always ask for them.
 
-Each device has one to three jobs, such as `simulator (iPhone, 1)` and `simulator (iPhone, 2)`.
+Each device has one to six jobs, such as `simulator (iPhone, 1)` and `simulator (iPhone, 2)`.
 Linux decides before asking for a Mac: it reads the stored results, and divides the
-classes by the time each one took (`TIMES` in `ios/Scripts/mac_results.py`). A class
-without a time joins the lighter job. As few jobs are asked for as keep each one,
-build included, within 45 minutes. A class that alone passes that is a warning.
+classes by the time each one took (`TIMES` in `ios/Scripts/mac_results.py`). A new
+class without a time counts as ten minutes if it drives the screen and ninety seconds
+otherwise, and the summary of `directory` names it. As few jobs are asked for as keep
+each one, build included, within 45 minutes, up to the `CAP` of the device. A class
+that alone passes that, or a suite that the cap cannot keep within it, is a warning.
 Every class belongs to exactly one job, and the first one also proves Release and the
-Debug build. A Mac runs the missing classes of its own share and stores its own
-results. A class that Linux did not expect to run, after a change of Xcode or of
+Debug build. On the iPhone that first job alone compiles and runs the tests of
+`TerminalInput`, and `macos` fails when they did not run. Their pass needs a result bundle
+that shows tests that ran, and is reused while nothing they read changes. A Mac runs the missing classes of its own share and stores its own
+results. A class with tests skipped on a device (`NOT_APPLICABLE`) stores a pass that
+names them, and it is reused only while they are the ones declared. A skip that was not
+declared, an absent test or a failure leaves no pass. A class that Linux did not expect to run, after a change of Xcode or of
 simulator, still runs in its job, which may then take longer than expected. The
-required check `macos` asks each planned job for its proof and fails when a job is
-cancelled or absent, proves another commit or another list of classes, or when a
-class of either device lacks its result or media.
+required check `macos` asks each planned job for its proof, by name, and fails when a
+job is cancelled or absent, proves another commit, another division or another list of
+classes, or when a class of either device lacks its result or media.
 
 The check builds Release for generic iOS with signing disabled. It creates
 one disposable simulator of each family and runs the hosted unit tests and

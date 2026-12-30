@@ -60,6 +60,9 @@ final class ConnectionWindow {
     /// The window that asks about the identity this one waits for. It changes if that window leaves.
     private(set) var elsewhere: UUID?
     private(set) var showFailed = false
+    /// The windows that answered their last question, by the name Access knows them by. One that waits
+    /// for such a window has nothing left to say there, even before the answer is written.
+    private static var answered: Set<UUID> = []
     /// Says to VoiceOver what did not work, over what it was reading.
     @ObservationIgnored var announce: @MainActor (String) -> Void = {
         var text = AttributedString($0)
@@ -139,6 +142,7 @@ final class ConnectionWindow {
             leave()
         }
         self.machine = machine
+        Self.answered.remove(scene)
         if let live = returning, !(again && live.hasEnded) {
             if let replacing, replacing !== live { Sessions.shared.remove(replacing) }
             return show(live)
@@ -340,6 +344,7 @@ final class ConnectionWindow {
             wait(for: nil)
             self.reply = reply
             unanswered = true
+            Self.answered.remove(scene)
             sheet = .question(question)
         // The sheet closes, and a tap on its way out finds no question.
         case .withdrawn(let id): if case .question(let question) = sheet, question.id == id { closeQuestion() }
@@ -360,6 +365,7 @@ final class ConnectionWindow {
         guard case .question(question) = sheet else { return }
         reply?.yield(trusted)
         unanswered = false
+        Self.answered.insert(scene)
         closeQuestion()
     }
 
@@ -416,7 +422,8 @@ final class ConnectionWindow {
         guard attempt == current, let machine else { return }
         let approving = approval != nil
         // The question was open here, or in the window that this one waits for.
-        let asking: ConnectionEnding.Asking? = !unsaved ? nil : unanswered ? .session : elsewhere != nil ? .elsewhere : nil
+        let waiting = elsewhere.map { !Self.answered.contains($0) } ?? false
+        let asking: ConnectionEnding.Asking? = !unsaved ? nil : unanswered ? .session : waiting ? .elsewhere : nil
         // Access has already given up on a question that is still here.
         closeQuestion()
         wait(for: nil)
@@ -488,6 +495,7 @@ extension ConnectionWindow {
         -> (ui: any AccessUI, finish: @MainActor () async -> Void) {
         leave()
         self.machine = machine
+        Self.answered.remove(scene)
         current = attempt
         let (news, sink) = AsyncStream<News>.makeStream()
         let watching = Task { [weak self] in

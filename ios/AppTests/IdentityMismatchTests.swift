@@ -36,26 +36,27 @@ final class IdentityMismatchTests: XCTestCase {
     private var other: HostKeyBlob { HostKeyBlob(saved.bytes.dropLast() + [saved.bytes[saved.bytes.count - 1] ^ 1])! }
     private let received = HostKey(algorithm: "ssh-ed25519", fingerprint: "SHA256:recebida")
 
-    private let listed = "Se você a reinstalou, atualize a lista. O Tailterm vai mostrar a nova identidade para você conferir."
-    private let manual = "Se você a reinstalou, remova-a e adicione de novo."
-    private let oneOfMany = "Se você a reinstalou, atualize a lista por outra máquina de consulta. O Tailterm vai mostrar a nova identidade para você conferir."
-    private let only = "Se você a reinstalou, configure uma segunda máquina de consulta. Sem outra, o Tailterm não tem como confirmar a identidade nova desta."
-
     private struct Device {
         let trust: TrustStore
         let storage: Storage
-        let seeds: Memory<[String]>
-        /// The settlement reads the Seeds through these.
+        let manual: Memory<[String]>
+        /// What the trust reads its preferences through.
         let stores: MachineStores
+
+        /// As a row of the list shows it now.
+        func row(_ name: String) throws -> Machine {
+            var row = Machine(reported: name)
+            row.mark = try stores.registrations.mark(of: MachineID(name)!)
+            return row
+        }
     }
 
-    private func device(seeds names: [String]) -> Device {
-        let storage = Storage(), seeds = Memory(names)
-        let trust = TrustStore(testing: storage, registrations: MachineRegistrations(store: Memory<Data>()),
-                               manual: Memory<[String]>())
+    private func device() -> Device {
+        let storage = Storage(), manual = Memory<[String]>()
+        let trust = TrustStore(testing: storage, registrations: MachineRegistrations(store: Memory<Data>()), manual: manual)
         let stores = MachineStores(trust: trust, recent: Memory<[MachineID]>(), options: Memory<[MachineID: MachineOptions]>(),
-                                   seeds: seeds)
-        return Device(trust: trust, storage: storage, seeds: seeds, stores: stores)
+                                   seeds: Memory(["pine.example.ts.net"]))
+        return Device(trust: trust, storage: storage, manual: manual, stores: stores)
     }
 
     private func save(_ key: HostKeyBlob, of name: String, in trust: TrustStore) async throws {
@@ -68,16 +69,16 @@ final class IdentityMismatchTests: XCTestCase {
     }
 
     func testTheSavedKeyIsTheOneTrustedForThatMachine() async throws {
-        let device = device(seeds: ["pine.example.ts.net"])
+        let device = device()
         try await save(saved, of: "acorn.example.ts.net", in: device.trust)
         try await save(other, of: "birch.example.ts.net", in: device.trust)
-        let acorn = Machine(reported: "acorn.example.ts.net")
+        let acorn = try device.row("acorn.example.ts.net")
         var facts = await IdentityMismatchSheet.facts(mismatch(acorn), canRemove: false, trust: device.trust)
         XCTAssertEqual(facts.saved, [saved.display])
-        let birch = Machine(reported: "birch.example.ts.net")
+        let birch = try device.row("birch.example.ts.net")
         facts = await IdentityMismatchSheet.facts(mismatch(birch), canRemove: false, trust: device.trust)
         XCTAssertEqual(facts.saved, [other.display])
-        let cedar = Machine(reported: "cedar.example.ts.net")
+        let cedar = try device.row("cedar.example.ts.net")
         facts = await IdentityMismatchSheet.facts(mismatch(cedar), canRemove: false, trust: device.trust)
         XCTAssertEqual(facts.saved, [])
         // What cannot be read is not shown.
@@ -86,22 +87,47 @@ final class IdentityMismatchTests: XCTestCase {
         XCTAssertEqual(facts.saved, [])
     }
 
-    func testEachCaseHasItsOneOrientation() async throws {
-        let device = device(seeds: ["pine.example.ts.net"])
-        let acorn = Machine(reported: "acorn.example.ts.net")
-        var facts = await IdentityMismatchSheet.facts(mismatch(acorn), canRemove: false, trust: device.trust)
-        XCTAssertEqual(facts.reinstalled, listed)
-        let typed = Machine(manual: "acorn.example.ts.net")
-        facts = await IdentityMismatchSheet.facts(mismatch(typed), canRemove: true, trust: device.trust)
-        XCTAssertEqual(facts.reinstalled, manual)
+    /// Another window removes the Machine and adds it again with the sheet open.
+    func testTheSheetNeverShowsTheKeyOfTheNextRegistration() async throws {
+        let device = device(), name = "acorn.example.ts.net", id = try XCTUnwrap(MachineID(name))
+        device.manual.save([name])
+        try await save(saved, of: name, in: device.trust)
+        let touched = try device.row(name)
+        try await device.trust.remove(device.trust.removal(of: id)) { _, _ in }
+        device.manual.save([name])
+        try await save(other, of: name, in: device.trust)
+        var facts = await IdentityMismatchSheet.facts(mismatch(touched), canRemove: false, trust: device.trust)
+        XCTAssertEqual(facts.saved, [])
+        facts = await IdentityMismatchSheet.facts(mismatch(try device.row(name)), canRemove: false, trust: device.trust)
+        XCTAssertEqual(facts.saved, [other.display])
+    }
 
-        device.seeds.save(["pine.example.ts.net", "acorn.example.ts.net"])
-        facts = await IdentityMismatchSheet.facts(mismatch(acorn), canRemove: false, trust: device.trust)
-        XCTAssertEqual(facts.reinstalled, oneOfMany)
+    /// Nothing in the app yet shows a new identity to be checked, so only Remover has something to offer.
+    func testOnlyAMachineThatCanBeRemovedHasAnOrientation() async throws {
+        let device = device()
+        for machine in [try device.row("acorn.example.ts.net"), Machine(manual: "acorn.example.ts.net")] {
+            var facts = await IdentityMismatchSheet.facts(mismatch(machine), canRemove: false, trust: device.trust)
+            XCTAssertNil(facts.reinstalled)
+            facts = await IdentityMismatchSheet.facts(mismatch(machine), canRemove: true, trust: device.trust)
+            XCTAssertEqual(facts.reinstalled, "Se você a reinstalou, remova-a e adicione de novo.")
+        }
+    }
 
-        device.seeds.save(["acorn.example.ts.net"])
-        facts = await IdentityMismatchSheet.facts(mismatch(acorn), canRemove: false, trust: device.trust)
-        XCTAssertEqual(facts.reinstalled, only)
+    /// Saved keys of other types than the one received: each one says its own, to be told apart.
+    func testEverySavedKeyKeepsItsType() async throws {
+        let device = device(), name = "acorn.example.ts.net", id = try XCTUnwrap(MachineID(name))
+        try await save(saved, of: name, in: device.trust)
+        func field(_ bytes: [UInt8]) -> [UInt8] { [0, 0, 0, UInt8(bytes.count)] + bytes }
+        let rsa = try XCTUnwrap(HostKeyBlob(field(Array("ssh-rsa".utf8)) + field([1, 0, 1]) + field([0x7f, 1, 2, 3])))
+        let ecdsa = try XCTUnwrap(HostKeyBlob(field(Array("ecdsa-sha2-nistp256".utf8)) + field(Array("nistp256".utf8))
+            + field([4] + Array(repeating: 7, count: 64))))
+        var record = try await device.trust.read()
+        record.pins[id] = [rsa: TrustOrigin(), ecdsa: TrustOrigin()]
+        try await device.trust.save(record, changed: [id])
+        let facts = await IdentityMismatchSheet.facts(mismatch(try device.row(name)), canRemove: false, trust: device.trust)
+        XCTAssertEqual(facts.saved, [ecdsa.display, rsa.display])
+        XCTAssertEqual(facts.saved.map(\.kind), ["ECDSA", "RSA"])
+        XCTAssertFalse(facts.saved.contains { $0.algorithm == received.algorithm })
     }
 
     /// The first tap has not been answered when the second one comes.

@@ -12,10 +12,13 @@ struct ConnectionView: View {
     /// Brings the window that asks to the front.
     let show: () -> Void
     var address: AddressNotice?
+    /// For tests: the symbol above the title came on screen.
+    var symbolAppeared: () -> Void = {}
     private func cancel() {
         if window.connectingAddress { window.cancelAddressLogin() } else { back() }
     }
     @Environment(\.colorScheme) private var scheme
+    @Environment(\.dynamicTypeSize) private var textSize
     @AccessibilityFocusState private var titleFocused: Bool
     private var palette: WorkspacePalette { scheme == .dark ? .dark : .light }
     private var name: String { window.machine?.name ?? "" }
@@ -49,9 +52,12 @@ struct ConnectionView: View {
 
     private var page: some View {
         VStack(spacing: 12) {
-            symbol
-                .font(.largeTitle).foregroundStyle(palette.color(.onSurfaceVariant))
-                .frame(minHeight: 44).accessibilityHidden(true)
+            if drawsSymbol {
+                symbol
+                    .font(.largeTitle).foregroundStyle(palette.color(.onSurfaceVariant))
+                    .frame(minHeight: 44).accessibilityHidden(true)
+                    .onAppear(perform: symbolAppeared)
+            }
             Text(verbatim: title)
                 .font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 .accessibilityLabel(Text(verbatim: spoken ?? title))
@@ -74,6 +80,13 @@ struct ConnectionView: View {
         .multilineTextAlignment(.center)
         .fixedSize(horizontal: false, vertical: true)
         .padding(16).frame(maxWidth: 540)
+    }
+
+    /// At the accessibility sizes the text takes the place of the symbol. The progress of a login stays.
+    private var drawsSymbol: Bool {
+        guard textSize.isAccessibilitySize else { return true }
+        guard case .connecting = window.phase else { return false }
+        return window.elsewhere == nil && window.approval == nil
     }
 
     @ViewBuilder private var symbol: some View {

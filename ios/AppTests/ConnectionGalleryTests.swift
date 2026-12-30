@@ -83,17 +83,19 @@ final class ConnectionGalleryTests: XCTestCase {
             .environment(\.dynamicTypeSize, .accessibility5))
     }
 
-    /// The contact sheets of CI have a closed list of names. These are attachments of the test only.
+    /// The contact sheets of CI have a closed list of names. Only the large drop is in it; the others are
+    /// attachments of the test.
     func testDropsAndChangedIdentitiesOutsideTheSheets() async throws {
         let machine = Machine(manual: "aurora")
         let key = try XCTUnwrap(HostKeyBlob(openSSH: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f")).display
         // Another key: any fingerprint will do for the eye.
         let saved = HostKey(algorithm: key.algorithm, fingerprint: "SHA256:" + String(key.fingerprint.dropFirst(7).reversed()))
+        // Saved keys of other types than the one received.
+        let others = ["ecdsa-sha2-nistp256", "ssh-rsa"].map { HostKey(algorithm: $0, fingerprint: saved.fingerprint) }
         let cases = [
-            (name: "listed", seed: RemovalText.SeedStanding.notOne, reported: true, canRemove: false),
-            (name: "manual", seed: .notOne, reported: false, canRemove: true),
-            (name: "seed", seed: .oneOfMany, reported: true, canRemove: false),
-            (name: "only-seed", seed: .only, reported: true, canRemove: false),
+            (name: "listed", facts: IdentityMismatchSheet.Facts(saved: [saved])),
+            (name: "manual", facts: .init(saved: [saved], reinstalled: RemovalText.reinstalled(canRemove: true))),
+            (name: "types", facts: .init(saved: others)),
         ]
         for (theme, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
             try await draw("\(theme)-question-dropped-elsewhere", style,
@@ -102,18 +104,86 @@ final class ConnectionGalleryTests: XCTestCase {
                            page(machine, .ended(.failed(.machineRemoved, machine: "aurora"))))
             try await draw("\(theme)-replaced-before", style,
                            page(machine, .ended(.failed(.identityReplaced, machine: "aurora"))))
-            // Each orientation, with the two fingerprints.
+            // With the orientation, without it, and with saved keys of other types.
             for each in cases {
-                let facts = IdentityMismatchSheet.Facts(
-                    saved: [saved],
-                    reinstalled: RemovalText.reinstalled(seed: each.seed, reported: each.reported, canRemove: each.canRemove))
                 try await draw("\(theme)-mismatch-\(each.name)", style, IdentityMismatchSheet(
-                    mismatch: .init(machine: machine, key: key, wasOpen: false), example: facts, close: {}))
+                    mismatch: .init(machine: machine, key: key, wasOpen: false), example: each.facts, close: {}))
             }
         }
-        try await draw("large-approval-dropped", .light,
-                       page(machine, .ended(.failed(.dropped, machine: "aurora", approving: true)))
-            .environment(\.dynamicTypeSize, .accessibility5))
+        try await drawLargeDrop(machine)
+    }
+
+    func testTheSymbolGivesItsPlaceToTheTextAtAccessibilitySizes() async throws {
+        let machine = Machine(manual: "aurora")
+        let ended = ConnectionWindow.Phase.ended(.failed(.dropped, machine: "aurora", approving: true))
+        let cases: [(ConnectionWindow.Phase, DynamicTypeSize, Bool)] = [
+            (ended, .large, true), (ended, .accessibility1, false), (ended, .accessibility5, false),
+            (.connecting, .accessibility5, true),
+        ]
+        for (phase, size, drawn) in cases {
+            var symbol = false
+            let shown = expectation(description: "page at \(size)")
+            let view = ConnectionView(window: ConnectionWindow(example: machine, phase: phase), retry: {}, back: {},
+                                      options: {}, machines: {}, show: {}, symbolAppeared: { symbol = true })
+            // The page appears after what it holds.
+            let window = try host(.light, NavigationStack { view.onAppear { shown.fulfill() } }
+                .environment(\.dynamicTypeSize, size))
+            defer { window.isHidden = true }
+            await fulfillment(of: [shown], timeout: 5)
+            window.layoutIfNeeded()
+            XCTAssertEqual(symbol, drawn, "\(phase) at \(size)")
+            if case .connecting = phase {
+                XCTAssertNotNil(subview(UIActivityIndicatorView.self, in: window))
+            }
+        }
+    }
+
+    /// The top and the end of a page at the largest size, and on an iPhone also lying on its side.
+    private func drawLargeDrop(_ machine: Machine) async throws {
+        let view = page(machine, .ended(.failed(.dropped, machine: "aurora", approving: true)))
+            .environment(\.dynamicTypeSize, .accessibility5)
+        let window = try host(.light, view)
+        defer { window.isHidden = true }
+        await Task.yield()
+        window.layoutIfNeeded()
+        attach(window, "large-approval-dropped")
+        let scroll = try XCTUnwrap(subview(UIScrollView.self, in: window))
+        func scrollToEnd() {
+            let insets = scroll.adjustedContentInset
+            let end = scroll.contentSize.height - scroll.bounds.height + insets.bottom
+            scroll.setContentOffset(CGPoint(x: 0, y: max(-insets.top, end)), animated: false)
+        }
+        scrollToEnd()
+        await Task.yield()
+        attach(window, "large-approval-dropped-end")
+
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        let scene = try XCTUnwrap(window.windowScene)
+        window.makeKeyAndVisible()
+        func turn(_ orientations: UIInterfaceOrientationMask, until done: () -> Bool) async throws {
+            window.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations()
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: orientations)) { XCTFail($0.localizedDescription) }
+            let deadline = ContinuousClock.now + .seconds(8)
+            while !done(), ContinuousClock.now < deadline { await Task.yield() }
+            _ = try XCTUnwrap(done() ? true : nil, "The screen did not turn")
+            window.layoutIfNeeded()
+        }
+        try await turn(.landscapeRight) { window.bounds.width > window.bounds.height }
+        scroll.setContentOffset(CGPoint(x: 0, y: -scroll.adjustedContentInset.top), animated: false)
+        await Task.yield()
+        attach(window, "large-approval-dropped-landscape")
+        // What is left for the text between the bar and the buttons, against the height of one line.
+        let traits = UITraitCollection(preferredContentSizeCategory: .accessibilityExtraExtraExtraLarge)
+        let line = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traits).lineHeight
+        let insets = scroll.adjustedContentInset
+        let measures = "screen \(window.bounds.size), bar \(insets.top), buttons \(insets.bottom), "
+            + "left \(scroll.bounds.height - insets.top - insets.bottom), line \(line)"
+        print("Landscape at accessibility5: \(measures)")
+        let note = XCTAttachment(string: measures)
+        note.name = "large-approval-dropped-landscape-measures"
+        note.lifetime = .keepAlways
+        add(note)
+        try await turn(.portrait) { window.bounds.height > window.bounds.width }
     }
 
     func testAddressNoticesAfterDrop() async throws {
@@ -220,6 +290,14 @@ final class ConnectionGalleryTests: XCTestCase {
     }
 
     private func draw(_ name: String, _ style: UIUserInterfaceStyle, _ view: some View) async throws {
+        let window = try host(style, view)
+        defer { window.isHidden = true }
+        await Task.yield()
+        window.layoutIfNeeded()
+        attach(window, name)
+    }
+
+    private func host(_ style: UIUserInterfaceStyle, _ view: some View) throws -> UIWindow {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
         window.overrideUserInterfaceStyle = style
@@ -227,12 +305,17 @@ final class ConnectionGalleryTests: XCTestCase {
             .tint((style == .dark ? WorkspacePalette.dark : .light).color(.primary)))
         window.isHidden = false
         window.layoutIfNeeded()
-        await Task.yield()
-        window.layoutIfNeeded()
+        return window
+    }
+
+    private func subview<T: UIView>(_ type: T.Type, in view: UIView) -> T? {
+        view as? T ?? view.subviews.lazy.compactMap { self.subview(type, in: $0) }.first
+    }
+
+    private func attach(_ window: UIWindow, _ name: String) {
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true), name)
         }
-        window.isHidden = true
         let item = XCTAttachment(image: image)
         item.name = "TTExample-gallery-" + name
         item.lifetime = .keepAlways

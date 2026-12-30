@@ -211,14 +211,17 @@ final class ConnectionUITests: XCTestCase {
             expectList()
             XCTAssertTrue(app.buttons["row-aurora"].firstMatch.label.contains("sessão aberta"))
         }
-        guard pad else { return }
-        // A third of the window: one page at a time, as on an iPhone.
-        launch(width: 375)
+    }
+
+    /// A third of the window: one page at a time, as on an iPhone.
+    @MainActor
+    func testTrustInAThirdOfTheWindow() throws {
+        try XCTSkipUnless(pad)
+        launch(holdIdentity: true, width: 375)
         tap("row-aurora")
         expectSheet("Confirmar a identidade de aurora")
-        Thread.sleep(forTimeInterval: 1)
         shot("narrow-identity")
-        tap("identity-trust")
+        trustHeldIdentity()
         expectTerminal()
         XCTAssertTrue(app.staticTexts["sheet-title"].waitForNonExistence(timeout: 5))
         shot("narrow-open")
@@ -356,9 +359,14 @@ final class ConnectionUITests: XCTestCase {
         XCTAssertEqual(fingerprint.label, "Recebida agora")
         XCTAssertNotEqual(fingerprint.value as? String, trusted)
         XCTAssertLessThan(saved.frame.minY, fingerprint.frame.minY)
-        let reinstalled = app.staticTexts["mismatch-reinstalled"].firstMatch
-        XCTAssertTrue(reinstalled.waitForExistence(timeout: 8))
-        XCTAssertEqual(reinstalled.label, "Se você a reinstalou, atualize a lista. O Tailterm vai mostrar a nova identidade para você conferir.")
+        // A Machine of the list: nothing in the app yet checks a new identity, so nothing is advised.
+        XCTAssertFalse(app.staticTexts["mismatch-reinstalled"].exists)
+        // Each fingerprint says the type of its key, under it.
+        let kinds = app.staticTexts.matching(NSPredicate(format: "label == %@", "Chave Ed25519"))
+        XCTAssertEqual(kinds.count, 2)
+        XCTAssertGreaterThan(kinds.element(boundBy: 0).frame.minY, saved.frame.minY)
+        XCTAssertLessThan(kinds.element(boundBy: 0).frame.minY, fingerprint.frame.minY)
+        XCTAssertGreaterThan(kinds.element(boundBy: 1).frame.minY, fingerprint.frame.minY)
         func expectNoWayPast(line: UInt = #line) {
             XCTAssertFalse(app.buttons["identity-trust"].exists, line: line)
             for word in ["Confiar", "Continuar", "Substituir", "Redefinir"] {
@@ -520,6 +528,72 @@ final class ConnectionUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed, action)
     }
 
+    /// Resizing preserves the list Approval and leaves the next Session question free to appear.
+    @MainActor
+    func testSearchApprovalTurnedAndResizedLeavesRoomForTheNextQuestion() async throws {
+        try XCTSkipUnless(pad)
+        let search = app.staticTexts["approval-search"].firstMatch
+        let session = app.staticTexts["approval-session"].firstMatch
+        startListApproval()
+        let window = app.windows.firstMatch
+
+        @MainActor
+        func settle(_ reached: (CGRect) -> Bool, line: UInt = #line) async {
+            let deadline = ContinuousClock.now + .seconds(8)
+            var previous = window.frame
+            var unchangedSince = ContinuousClock.now
+            while ContinuousClock.now < deadline {
+                await Task.yield()
+                let frame = window.frame
+                if frame != previous {
+                    previous = frame
+                    unchangedSince = .now
+                } else if reached(frame) && ContinuousClock.now - unchangedSince >= .milliseconds(250) {
+                    return
+                }
+            }
+            XCTFail("The window did not settle in the requested shape: \(window.frame)", line: line)
+        }
+
+        attachApproval("resize-portrait")
+        XCUIDevice.shared.orientation = .landscapeLeft
+        await settle { $0.origin == .zero && $0.width > $0.height }
+        XCTAssertTrue(search.waitForExistence(timeout: 8), "The turn closed the page")
+        attachApproval("resize-landscape")
+        let wide = window.frame.width
+
+        func resize(to x: CGFloat) {
+            let corner = window.coordinate(withNormalizedOffset: CGVector(dx: 1, dy: 1))
+                .withOffset(CGVector(dx: -4, dy: -4))
+            let target = window.coordinate(withNormalizedOffset: .zero)
+                .withOffset(CGVector(dx: min(x, wide - window.frame.minX - 4), dy: window.frame.height - 4))
+            corner.press(forDuration: 0.3, thenDragTo: target, withVelocity: .slow, thenHoldForDuration: 0.5)
+        }
+
+        resize(to: 400)
+        await settle { $0.width < 600 }
+        attachApproval("resize-narrow")
+        XCTAssertLessThan(window.frame.width, 600, "The window did not get narrow")
+        resize(to: 1400)
+        await settle { $0.width > 700 }
+        attachApproval("resize-wide")
+        XCTAssertGreaterThan(window.frame.width, 700, "The window did not get wide again")
+        XCTAssertTrue(search.waitForExistence(timeout: 8), "The page was lost on the way")
+        tap("approval-page-close")
+        XCTAssertTrue(search.waitForNonExistence(timeout: 8))
+        attachApproval("resize-closed")
+        expectAvailable("search-approval-open")
+        tap("search-approval-open")
+        XCTAssertTrue(search.waitForExistence(timeout: 12), "The page did not come back (wide was \(wide))")
+        attachApproval("resize-again")
+        try TestSignal.send("list-grant")
+        XCTAssertTrue(search.waitForNonExistence(timeout: 10))
+        XCTAssertTrue(app.buttons["row-birch"].waitForExistence(timeout: 12), "No list")
+        tap("row-birch")
+        XCTAssertTrue(session.waitForExistence(timeout: 12), "The next question did not appear")
+        attachApproval("resize-next")
+    }
+
     @MainActor
     private func startListApproval(theme: String = "light", flags: [String] = []) {
         launch(theme: theme, flags: ["-sample-query", "-sample-approvals"] + flags)
@@ -551,10 +625,17 @@ final class ConnectionUITests: XCTestCase {
         let cancel = app.buttons["search-approval-cancel"].firstMatch
         let title = app.staticTexts["search-approval-title"].firstMatch
         var standardHeight: CGFloat = 0
+        var standardPageHeight: CGFloat = 0
         for variant in (pad ? ["ipad-sidebar"] : ["iphone-light", "iphone-dark", "iphone-AX5"]) {
             let large = variant == "iphone-AX5"
             startListApproval(theme: variant == "iphone-dark" ? "dark" : "light",
                               flags: large ? ["-large-sample"] : [])
+            let pageHeight = app.staticTexts["approval-heading"].firstMatch.frame.height
+            if large {
+                XCTAssertGreaterThan(pageHeight, standardPageHeight)
+            } else {
+                standardPageHeight = pageHeight
+            }
             try TestSignal.send("list-grant")
             XCTAssertTrue(search.waitForNonExistence(timeout: 10))
             XCTAssertTrue(app.buttons["row-birch"].firstMatch.waitForExistence(timeout: 12))

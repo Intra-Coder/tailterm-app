@@ -57,7 +57,7 @@ struct IdentityQuestionSheet: View {
 struct IdentityMismatchSheet: View {
     /// What the sheet reads from the device about the Machine.
     struct Facts: Equatable {
-        /// The keys of the saved trust. Empty when there is none to read.
+        /// The keys of the saved trust of the Machine that was touched. Empty when there is none to read.
         var saved: [HostKey] = []
         var reinstalled: String?
     }
@@ -100,22 +100,14 @@ struct IdentityMismatchSheet: View {
         }
     }
 
-    /// A trust that cannot be read has no saved key to show. When it cannot be told whether the Machine
-    /// is a Seed, no orientation is given.
+    /// The saved keys are the ones of the registration that the touched row had, never of a later one.
     static func facts(_ mismatch: ConnectionWindow.Mismatch, canRemove: Bool, trust: TrustStore) async -> Facts {
-        guard let id = mismatch.machine.id else { return Facts() }
-        var facts = Facts()
-        if case .present(let record) = await trust.state() {
-            // The one comparable with the received key comes first.
-            facts.saved = (record.pins[id] ?? [:]).keys.map(\.display).sorted {
-                ($0.algorithm == mismatch.key?.algorithm ? 0 : 1, $0.fingerprint)
-                    < ($1.algorithm == mismatch.key?.algorithm ? 0 : 1, $1.fingerprint)
-            }
-        }
-        if let removal = try? await trust.removal(of: id) {
-            let seed: RemovalText.SeedStanding = removal.seed.map { $0.isOnlySeed ? .only : .oneOfMany } ?? .notOne
-            facts.reinstalled = RemovalText.reinstalled(seed: seed, reported: mismatch.machine.status != .unknown,
-                                                        canRemove: canRemove)
+        var facts = Facts(reinstalled: RemovalText.reinstalled(canRemove: canRemove))
+        guard let id = mismatch.machine.id else { return facts }
+        // The one of the type received comes first. Each says its type beside it.
+        facts.saved = await trust.savedKeys(of: id, as: mismatch.machine.mark).map(\.display).sorted {
+            ($0.algorithm == mismatch.key?.algorithm ? 0 : 1, $0.algorithm, $0.fingerprint)
+                < ($1.algorithm == mismatch.key?.algorithm ? 0 : 1, $1.algorithm, $1.fingerprint)
         }
         return facts
     }
