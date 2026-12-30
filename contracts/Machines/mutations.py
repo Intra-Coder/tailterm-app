@@ -42,6 +42,8 @@ defect("seedDeadline", M+"SeedTrust", "aDeadlineDuringConfirmationReadKeepsNothi
        "try active(attempt.scene)\n                    guard !over()", "try active(attempt.scene)\n                    guard BUG || !over()")
 defect("seedWindow", M+"TrustStore", "closingOrCancellingDuringConfirmationReadKeepsNothing",
        "guard !closed.withLock({ $0.contains(scene) })", "guard BUG || !closed.withLock({ $0.contains(scene) })")
+defect("seedCloseOrder", M+"TrustStore", "closingOrCancellingDuringConfirmationReadKeepsNothing",
+       "markClosed(scene)\n        await discardQuestions(in: scene)", "if BUG { await discardQuestions(in: scene); markClosed(scene) } else { markClosed(scene); await discardQuestions(in: scene) }")
 defect("seedCancellation", M+"TrustStore", "closingOrCancellingDuringConfirmationReadKeepsNothing",
        "guard !Task.isCancelled else { throw .cancelled }", "guard BUG || !Task.isCancelled else { throw .cancelled }")
 defect("seedPreference", M+"SeedTrust", "savingSeedsDuringConfirmationReadKeepsNothing",

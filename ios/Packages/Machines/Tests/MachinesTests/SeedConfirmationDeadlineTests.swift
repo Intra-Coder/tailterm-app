@@ -1,9 +1,16 @@
 import Foundation
 @testable import Machines
+import Synchronization
 import Testing
 
 /// Uses TrustMemory for the disk and clock, with the shared synthetic IDs and keys from TrustTests.
 struct SeedConfirmationDeadlineTests {
+    private final class InlineTaskExecutor: TaskExecutor {
+        func enqueue(_ job: consuming ExecutorJob) {
+            UnownedJob(job).runSynchronously(on: asUnownedTaskExecutor())
+        }
+    }
+
     private func duringConfirmationRead(
         _ memory: TrustMemory, _ action: @escaping @Sendable () -> Void
     ) {
@@ -55,24 +62,45 @@ struct SeedConfirmationDeadlineTests {
         try await store.commit(answer, ticket: ticket)
     }
 
-    @Test(arguments: [false, true])
-    func closingOrCancellingDuringConfirmationReadKeepsNothing(closeScene: Bool) async throws {
+    @Test(arguments: [false, true], [false, true])
+    func closingOrCancellingDuringConfirmationReadKeepsNothing(closeScene: Bool, firstRead: Bool) async throws {
         let memory = TrustMemory(), store = TrustStore(storage: memory)
         let scene = UUID()
         let attempt = try await store.open(first, scene)
+        let closing = Mutex<Task<Void, Never>?>(nil)
         let confirmation = Task {
             try await store.verifySeed(attempt, key: a) { _ in
-                duringConfirmationRead(memory) {
-                    if closeScene { store.markClosed(scene) }
-                    else { withUnsafeCurrentTask { $0?.cancel() } }
+                let stop: @Sendable () -> Void = {
+                    if closeScene {
+                        // Start closing here. Its actor work can only run after this read.
+                        let close = Task(executorPreference: InlineTaskExecutor()) {
+                            await store.close(scene: scene)
+                        }
+                        closing.withLock { $0 = close }
+                    } else {
+                        withUnsafeCurrentTask { $0?.cancel() }
+                    }
                 }
+                if firstRead { memory.onRead.withLock { $0 = stop } }
+                else { duringConfirmationRead(memory, stop) }
                 return true
             }
         }
         let expected: TrustError = closeScene ? .stale : .cancelled
         await #expect(throws: expected) { try await confirmation.value }
+        await closing.withLock { $0 }?.value
         #expect(memory.writes == 0)
         #expect(await store.state() == .absent)
+
+        let next = try await store.open(first)
+        if firstRead {
+            await #expect(throws: TrustError.retryRequired) {
+                try await store.verifySeed(next, key: a) { _ in false }
+            }
+        }
+        await #expect(throws: TrustError.declined) {
+            try await store.verifySeed(next, key: a, retry: firstRead) { _ in false }
+        }
     }
 
     @Test func savingSeedsDuringConfirmationReadKeepsNothing() async throws {

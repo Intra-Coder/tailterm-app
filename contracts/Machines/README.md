@@ -149,6 +149,14 @@ da confiança. O adaptador em memória só existe nos testes.
    a revisão da lista de Seeds e se a consulta ainda está no prazo. Se o prazo
    venceu, devolve `cancelled` sem guardar a chave nem exigir um pedido explícito
    para perguntar de novo. O chamador conserva a causa do fim da consulta.
+   Depois do sim, a primeira releitura confere a confiança para emitir o
+   consentimento. Se a janela fechar ou a busca for cancelada durante essa
+   leitura, o consumo do consentimento recusa a operação e Machines mantém a
+   exigência de um novo pedido explícito (`retry: true`). A segunda releitura
+   acontece depois de consumir o consentimento. Se a janela fechar ou a busca
+   for cancelada nessa leitura, a conferência antes da gravação recusa a
+   operação e libera a próxima busca para perguntar de novo. Nos dois casos
+   a chave fica sem gravação.
    Uma gravação iniciada no prazo termina e a confirmação devolve sucesso quando
    o armazenamento confirma a chave, mesmo que o prazo vença nesse intervalo. O prazo da consulta
    não vale para a confirmação independente de identidade ou de Seed.

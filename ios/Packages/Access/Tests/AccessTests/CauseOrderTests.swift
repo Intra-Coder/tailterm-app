@@ -249,6 +249,24 @@ import Testing
         #expect(again.asked.count == 1)
     }
 
+    @Test func aDropBeforeTheFirstConfirmationReadLetsTheNextQueryAsk() async throws {
+        let world = World(), tap = Tap(), ui = tap.ui
+        world.answers([:])
+        let query = Task { try await world.ask("seed", ui) }
+
+        await until { !ui.asked.isEmpty }
+        // Deliver the end while the question is open, before Machines can reread after a yes.
+        world.last.end(.dropped)
+        await #expect(throws: AccessError.dropped) { try await query.value }
+        await until { world.checks.finished == 1 }
+        tap.answer.resolve(true)
+        #expect(await world.pins(World.seed) == nil)
+
+        let next = TestUI()
+        try await world.ask("seed", next)
+        #expect(next.asked.count == 1)
+    }
+
     /// The alarm is late and Machines is busy, so that the comparison comes after the end.
     @Test(arguments: [false, true]) func anotherKeyOutranksALateLimitWithABusyStore(_ seed: Bool) async throws {
         let world = World()

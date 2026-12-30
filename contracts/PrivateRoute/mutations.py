@@ -81,7 +81,7 @@ cases = [
      "try active(attempt.scene)\n                    guard !over()", "try active(attempt.scene)\n                    guard FAULT || !over()"),
     ("seedAutomatic", "Access", "anEndWhileMachinesIsBusyChangesNothing", "Machines/Sources/Machines/SeedTrust.swift",
      "guard !over() else { throw .cancelled }\n            try save", "guard FAULT || !over() else { throw .cancelled }\n            try save"),
-    ("seedOpen", "Access", "aTapAfterTheDropConfirmsNoSeed", access + "LoginAttempt.swift",
+    ("seedOpen", "Access", "aDropBeforeTheFirstConfirmationReadLetsTheNextQueryAsk", access + "LoginAttempt.swift",
      "{ $0.seedOpen = true }", "{ $0.seedOpen = !FAULT }"),
     ("lateAnswer", "Access", "anEndWhileMachinesIsBusyChangesNothing", access + "LinkCore.swift",
      "guard self.over() == nil else { return self.shut() }", "guard FAULT || self.over() == nil else { return self.shut() }"),
