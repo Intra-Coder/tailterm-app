@@ -31,6 +31,7 @@ MODULES.update({
     "SessionRowTests": APP, "SessionTableTests": APP, "SessionTests": APP, "SessionWindowsTests": APP,
     "SeedQuestionTests": APP,
     "SeedQuestionSheetTests": APP,
+    "ListAskerTests": APP,
     "WorkspaceTests": "WorkspaceLayout Machines", "publishedVectors": "Drafts",
 })
 SUPPORT = {"ios/AppTests/MachineFixture.swift", "ios/AppTests/ScriptedTerminal.swift", "ios/UITests/RenderedContrast.swift", "ios/UITests/TestSignal.swift"}
