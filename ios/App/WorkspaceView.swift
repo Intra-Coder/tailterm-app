@@ -184,7 +184,7 @@ struct WorkspaceView: View {
 
     /// Nothing connects: the owner picks the Machine there.
     private func seeMachines(_ sidebar: Placement.Sidebar) {
-        select(Page(route: workspace.list(sidebar)))
+        navigation.showChoices(Page(route: workspace.list(sidebar)))
         machinesWindow.choose()
         workspace.openSidebar()
         // In the stack the page still has to slide away.

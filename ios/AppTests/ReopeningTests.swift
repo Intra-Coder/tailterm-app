@@ -248,7 +248,8 @@ private let terminalAddress = "100.64.0.21"
         await app.services.list.refresh()
         let row = try #require(await app.services.list.state.machines.first)
         let terminal = ScriptedTerminal(), live = LiveSession(row, terminal)
-        let window = ConnectionWindow()
+        let navigation = WorkspaceNavigation(.connection)
+        let window = navigation.connection
         Sessions.shared.add(live)
         defer { window.leave(); Sessions.shared.remove(live); live.disconnect() }
 
@@ -287,7 +288,7 @@ private let terminalAddress = "100.64.0.21"
         await app.services.list.refresh()
         reconnect()
         try await wait { window.isInDoubt }
-        window.leave()
+        navigation.showChoices(.machines)
         #expect(announced().hasPrefix("Conectar a " + address))
         #expect(app.access.calls.isEmpty)
         app.access.failure = cancelled ? .cancelled : .loginRefused
@@ -306,6 +307,106 @@ private let terminalAddress = "100.64.0.21"
         reconnect()
         try await wait { app.access.calls.count == 2 }
         #expect(app.access.calls.last?.0.machine == row.id)
+    }
+
+    @MainActor @Test(arguments: [true, false])
+    func retryFromTheFailurePageAsksForAnotherTap(_ cancelled: Bool) async throws {
+        let app = Reopened(), address = cancelled ? "100.64.0.2" : "100.64.0.3"
+        app.world = World(added: [address], reported: ["aurora.exemplo.ts.net"], address: address)
+        await app.services.list.refresh()
+        let row = try #require(await app.services.list.state.machines.first { $0.id == MachineID(address) })
+        let terminal = ScriptedTerminal(), old = LiveSession(row, terminal)
+        let window = ConnectionWindow()
+        Sessions.shared.add(old)
+        defer {
+            if let next = window.session, next !== old { Sessions.shared.remove(next); next.disconnect() }
+            window.leave()
+            Sessions.shared.remove(old)
+            old.disconnect()
+        }
+        try #require(window.goBack(to: old))
+        terminal.end(.dropped)
+        let deadline = ContinuousClock.now + .seconds(8)
+        while !old.hasEnded && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(old.hasEnded)
+        let id = try #require(row.id), mark = try #require(row.mark)
+        let target = Target(machine: id, loginUser: "demo", mark: mark)
+        for attempt in 0...1 {
+            window.retry(user: app.services.user, access: app.access, reopening: app.services.reopening)
+            while !window.isInDoubt && ContinuousClock.now < deadline { await Task.yield() }
+            try #require(window.isInDoubt)
+            #expect(app.access.calls.count == attempt)
+            #expect(SessionRow(row).action(connects: true, demo: false) == "Conectar a")
+            app.access.failure = attempt == 0 ? (cancelled ? .cancelled : .loginRefused) : nil
+            window.connect(row, user: "demo", access: app.access)
+            if attempt == 0 {
+                while window.phase == .connecting && ContinuousClock.now < deadline { await Task.yield() }
+                guard case .ended(let ending) = window.phase else { Issue.record("Missing failure page"); return }
+                #expect(ending.retry == "Tentar de novo")
+                #expect(window.session == nil)
+                #expect(SessionRow(row).returnsTo === old)
+            }
+        }
+        while window.phase == .connecting && ContinuousClock.now < deadline { await Task.yield() }
+        #expect(app.access.calls.map(\.0) == [target, target])
+        let next = try #require(window.session)
+        #expect(next !== old)
+        #expect(!next.hasEnded)
+        #expect(!Sessions.shared.has(old))
+    }
+
+    @MainActor @Test func filesAskOnlyForTheEndedSessionOfThatRegistration() async throws {
+        let app = Reopened(), address = "100.64.0.5"
+        app.world = World(added: [address], reported: ["aurora.exemplo.ts.net"], address: address)
+        await app.services.list.refresh()
+        let rows = await app.services.list.state.machines
+        let row = try #require(rows.first { $0.id == MachineID(address) })
+        let named = try #require(rows.first { $0.magicDNSName != nil })
+        let terminal = ScriptedTerminal(), old = LiveSession(row, terminal)
+        let navigation = WorkspaceNavigation(.machines)
+        Sessions.shared.add(old)
+        defer {
+            navigation.closeFiles()
+            navigation.connection.leave()
+            Sessions.shared.remove(old)
+            old.disconnect()
+        }
+        terminal.end(.dropped)
+        let deadline = ContinuousClock.now + .seconds(8)
+        while !old.hasEnded && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(old.hasEnded)
+        var changed = row
+        changed.mark = IdentityMark(epoch: nil, all: 0, own: 1)
+        let files = try #require(navigation.browse(row, services: app.services))
+        while files.model.state.phase != .ended(.unreachable) && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(files.model.state.canReconnect)
+        await files.model.perform(.reconnect)
+        while !files.login.window.isInDoubt && ContinuousClock.now < deadline { await Task.yield() }
+        try #require(files.login.window.isInDoubt)
+        #expect(SessionRow(row).returnsTo == nil)
+        #expect(SessionRow(changed).returnsTo === old)
+        navigation.showChoices(.machines)
+        #expect(SessionRow(row).returnsTo == nil)
+        navigation.connection.connect(named, user: "demo", access: nil)
+        #expect(SessionRow(row).returnsTo === old)
+        #expect(app.access.calls.count == 1)
+
+        let other = FilesLogin(machine: changed, access: app.access, reopening: app.services.reopening)
+        _ = await other.open { _ in }
+        _ = await other.open { _ in }
+        #expect(other.window.isInDoubt)
+        #expect(SessionRow(row).returnsTo === old)
+        let same = FilesLogin(machine: row, access: app.access, reopening: app.services.reopening)
+        _ = await same.open { _ in }
+        _ = await same.open { _ in }
+        #expect(SessionRow(row).returnsTo == nil)
+        let second = FilesLogin(machine: row, access: app.access, reopening: app.services.reopening)
+        _ = await second.open { _ in }
+        _ = await second.open { _ in }
+        same.window.leave()
+        #expect(SessionRow(row).returnsTo == nil)
+        second.window.leave()
+        #expect(SessionRow(row).returnsTo === old)
     }
 
     @MainActor @Test(arguments: [true, false]) func aTapChoosesOnlyTheAddressRowOnce(_ inFiles: Bool) async throws {

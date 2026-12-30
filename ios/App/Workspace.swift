@@ -118,6 +118,8 @@ final class WorkspaceNavigation {
     @discardableResult
     func browse(_ machine: Machine, services: MachineServices) -> FilePresentation? {
         guard machine.mark != nil else { return nil }
+        connection.addressChoice = nil
+        SessionRow(machine).endedAddress?.addressChoices.removeAll()
         let fromSession = connection.session?.isOf(machine) == true
         if let files, files.canResume(on: machine) {
             select(.files(fromSession ? .max : 1, fromSession: fromSession))
@@ -140,6 +142,13 @@ final class WorkspaceNavigation {
         files.login.window.leave()
         files.model.close()
         self.files = nil
+    }
+
+    /// Ver máquinas keeps the request on the list even when the originating visit closes.
+    func showChoices(_ page: Page) {
+        let choice = (visibleFiles?.login.window ?? connection).addressChoice
+        select(page)
+        connection.addressChoice = choice
     }
 
     /// The caller can keep the visit when switching to the same Machine's Session.

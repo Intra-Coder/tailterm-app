@@ -8,14 +8,19 @@ import Shell
 @MainActor
 struct SessionRow {
     let live: LiveSession?
+    let endedAddress: LiveSession?
 
     init(_ machine: Machine) {
         live = machine.mark == nil ? nil : Sessions.shared[machine]
+        if let live, live.hasEnded, machine.id?.isAddress == true, live.machine.mark == machine.mark {
+            endedAddress = live
+        } else {
+            endedAddress = nil
+        }
     }
 
     var returnsTo: LiveSession? {
-        guard let live, !live.awaitingAddressChoice else { return nil }
-        return live
+        endedAddress?.addressChoices.isEmpty == false ? nil : live
     }
 
     func action(connects: Bool, demo: Bool) -> String {
@@ -23,6 +28,21 @@ struct SessionRow {
         guard connects else { return "Opções de" }
         return returnsTo == nil ? "Conectar a" : "Voltar a"
     }
+}
+
+/// The notice owns its request until it hands it to the list or leaves the screen.
+@MainActor
+final class AddressChoice {
+    private let id = UUID()
+    private weak var session: LiveSession?
+
+    init?(_ machine: Machine) {
+        guard let ended = SessionRow(machine).endedAddress else { return nil }
+        session = ended
+        ended.addressChoices.insert(id)
+    }
+
+    isolated deinit { session?.addressChoices.remove(id) }
 }
 
 /// What the page of a Machine shows in one window. Leaving it ends an attempt. An open Session
@@ -73,6 +93,7 @@ final class ConnectionWindow {
     /// Why Reconectar did not connect. The Session that ended is still on the page, with its last output.
     private(set) var refusal: ConnectionEnding?
 
+    @ObservationIgnored var addressChoice: AddressChoice?
     private var current: UUID?
     private var task: Task<Void, Never>?
     /// Takes the tap on the question in `sheet`. Nothing else ever answers.
@@ -114,14 +135,15 @@ final class ConnectionWindow {
     ///
     /// `trust` only tells whether an identity is saved. Without it, nothing says that one is not.
     func connect(_ machine: Machine, user: String, access: (any Access)?, trust: TrustStore? = nil, again: Bool = false, replacing: LiveSession? = nil) {
+        let row = SessionRow(machine)
+        let returning = row.returnsTo
         leave()
         self.machine = machine
-        let row = SessionRow(machine)
-        if let live = row.returnsTo, !(again && live.hasEnded) {
+        if let live = returning, !(again && live.hasEnded) {
             if let replacing, replacing !== live { Sessions.shared.remove(replacing) }
             return show(live)
         }
-        row.live?.awaitingAddressChoice = false
+        row.endedAddress?.addressChoices.removeAll()
         guard let access else {
             phase = .unavailable
             return
@@ -215,7 +237,7 @@ final class ConnectionWindow {
                reopening: @escaping @MainActor (Machine) async -> Reopening) {
         guard let last = session?.identity ?? machine else { return }
         let ended = session.flatMap { $0.hasEnded ? $0 : nil }
-        ended?.awaitingAddressChoice = false
+        addressChoice = nil
         if ended == nil {
             leave()
             machine = last
@@ -230,12 +252,16 @@ final class ConnectionWindow {
             switch answer {
             case .open(let now):
                 connect(now, user: user(now), access: access, trust: trust, again: true, replacing: ended)
-            case .choose:
-                ended?.awaitingAddressChoice = last.id?.isAddress == true
-                stay(.choose(last))
+            case .choose: askToChoose(last)
             case .removed: stay(.missing(last))
             }
         }
+    }
+
+    /// The failing page may be a login or Files, with no Session of its own.
+    private func askToChoose(_ machine: Machine) {
+        addressChoice = AddressChoice(machine)
+        stay(.choose(machine))
     }
 
     private func stay(_ ending: ConnectionEnding) {
@@ -245,6 +271,7 @@ final class ConnectionWindow {
     /// Leaves the page: an attempt under way ends, and nothing about it is shown. It answers no
     /// question: a refusal would count for every window that waits for the same key.
     func leave() {
+        addressChoice = nil
         current = nil
         filesCause = nil
         task?.cancel()
@@ -393,10 +420,10 @@ final class ConnectionWindow {
     /// The short name does not tell two Machines of the list apart.
     private func fail(_ cause: AccessError, _ machine: Machine, wasOpen: Bool = false, approving: Bool = false,
                       asking: ConnectionEnding.Asking? = nil) {
-        let name = cause == .chooseMachine ? machine.magicDNSName ?? machine.name : machine.name
+        if cause == .chooseMachine { return askToChoose(machine) }
         // Access also refuses a row that arrived without a mark. No change of trust is implied.
         let reason: AccessError = cause == .trustWithdrawn && machine.mark == nil ? .trust(.refreshRequired) : cause
-        end(.failed(reason, machine: name, wasOpen: wasOpen, approving: approving, asking: asking, terminal: filesCause == nil))
+        end(.failed(reason, machine: machine.name, wasOpen: wasOpen, approving: approving, asking: asking, terminal: filesCause == nil))
     }
 
     /// Access asks from its own tasks. Everything reaches the window on the main actor, in order.

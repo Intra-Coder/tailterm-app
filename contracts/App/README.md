@@ -203,10 +203,13 @@ quando a lista se atualiza com o enlace aberto.
 Pedir escolha não inicia conexão. Tocar na linha do próprio endereço já é uma escolha,
 inclusive após o aviso ou uma queda. Sessão e Arquivos usam a identidade, o usuário e a
 marca daquela linha. Se já existe uma Sessão, o toque volta a ela, mesmo encerrada,
-com a última saída à vista. Reconectar pede outra abertura. Só quando a Sessão encerrada
-pediu uma escolha é que tocar na linha do endereço inicia o login diretamente. Esse toque
-consome o pedido. Se o login falhar ou for cancelado, a mesma linha volta a mostrar a
-última saída. O VoiceOver anuncia “Voltar a” quando o toque mostra a Sessão e “Conectar a”
+com a última saída à vista. Reconectar pede outra abertura. Quando o app pede uma escolha,
+o pedido vale também para a Sessão encerrada daquele endereço e daquela marca, mesmo
+se o aviso veio de Arquivos ou de Tentar de novo na página de falha. Ver máquinas leva
+o pedido à lista. Tocar na linha do endereço inicia o login e consome o pedido. Sair da
+escolha sem conectar também encerra o pedido daquela janela. Se o login falhar ou for
+cancelado, a linha volta a mostrar a última saída até que haja outro pedido de escolha.
+O VoiceOver anuncia “Voltar a” quando o toque mostra a Sessão e “Conectar a”
 quando inicia um login. Em Arquivos, o toque mantém uma visita ativa e abre outra se a
 visita pelo endereço já terminou. O Acesso
 continua perguntando pela primeira chave e recusando uma diferente da salva.
