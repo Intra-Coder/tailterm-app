@@ -1,0 +1,82 @@
+name: Android Seeds acceptance
+
+on:
+  pull_request:
+    paths:
+      - 'app/acceptance/**'
+      - '.github/workflows/android-seeds-acceptance.yml'
+      - 'app/src/main/kotlin/tech/intrador/tailterm/machines/MachineListScreen.kt'
+      - 'app/src/main/kotlin/tech/intrador/tailterm/machines/SeedSettingsScreen.kt'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  seeds-acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install Android SDK and enable KVM
+        run: |
+          sdk_bin="$ANDROID_HOME/cmdline-tools/latest/bin"
+          (set +o pipefail; yes | "$sdk_bin/sdkmanager" --licenses >/dev/null)
+          "$sdk_bin/sdkmanager" 'platforms;android-37.1' 'build-tools;37.0.0' \
+            'emulator' 'platform-tools' 'system-images;android-31;default;x86_64'
+          test -c /dev/kvm
+          sudo chgrp "$(id -gn)" /dev/kvm
+          sudo chmod g+rw /dev/kvm
+
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb
+
+      - name: Build the trial APK
+        run: timeout 900 ./gradlew assembleTrial
+
+      - name: Verify the Seeds screens on Android
+        run: |
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/tailterm-avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          avdmanager="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          printf 'no\n' | "$avdmanager" create avd -n tailterm-seeds -d pixel_4 \
+            -k 'system-images;android-31;default;x86_64'
+          adb start-server
+          timeout 780 "$ANDROID_HOME/emulator/emulator" -avd tailterm-seeds -accel on \
+            -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim \
+            > "$RUNNER_TEMP/tailterm-emulator.log" 2>&1 &
+          trap 'timeout 10 adb -e emu kill >/dev/null 2>&1 || true' EXIT
+          if ! timeout 180 bash -c '
+            adb -e wait-for-device
+            until [[ "$(adb -e shell getprop sys.boot_completed)" == 1 ]]; do sleep 2; done
+          '; then
+            grep -Ei 'error|KVM|accel' "$RUNNER_TEMP/tailterm-emulator.log" | tail -25 || true
+            exit 1
+          fi
+          adb -e shell wm dismiss-keyguard
+          adb -e shell settings put global window_animation_scale 0
+          adb -e shell settings put global transition_animation_scale 0
+          adb -e shell settings put global animator_duration_scale 0
+          adb -e shell settings put secure show_ime_with_hard_keyboard 1
+          timeout 45 adb -e install app/build/outputs/apk/trial/app-trial.apk
+          timeout 540 python3 app/acceptance/seeds.py "$RUNNER_TEMP/tailterm-seeds"
+
+      - name: Upload Seeds screen artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: tailterm-android-seeds
+          path: ${{ runner.temp }}/tailterm-seeds
+          retention-days: 14

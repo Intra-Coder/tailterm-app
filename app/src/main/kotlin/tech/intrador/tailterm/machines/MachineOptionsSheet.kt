@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.AlertDialog
@@ -31,14 +32,22 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import java.io.IOException
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import tech.intrador.tailterm.Machine
 import tech.intrador.tailterm.MachineOptions
@@ -71,6 +80,8 @@ fun MachineOptionsSheet(
     save: (MachineOptions) -> Unit,
     onRemove: () -> Unit,
     onClose: () -> Unit,
+    defaultLoginUser: String?,
+    focusLogin: Boolean,
 ) {
     // [loaded] is what the store holds; the draft differs from it while the owner has edits. Both
     // survive a configuration change, and a restored draft is not overwritten by a fresh load.
@@ -80,6 +91,8 @@ fun MachineOptionsSheet(
     val saving = lastSave == OptionsSave.Running
     // The sheet is sliding back up after a swipe that an edit stopped from closing it.
     var restoring by remember { mutableStateOf(false) }
+    var focusedLogin by rememberSaveable { mutableStateOf(false) }
+    var loginError by rememberSaveable { mutableStateOf(false) }
     var loadFailed by remember { mutableStateOf(false) }
     var confirmingDiscard by rememberSaveable { mutableStateOf(false) }
     var confirmingRemoval by rememberSaveable { mutableStateOf(false) }
@@ -94,6 +107,18 @@ fun MachineOptionsSheet(
         } catch (_: IOException) {
             loadFailed = true
         }
+    }
+
+    val loginRequired = focusLogin || defaultLoginUser == null
+    fun submit() {
+        val options = draft ?: return
+        val saveState = saves.value
+        if (saveState == OptionsSave.Running || saveState is OptionsSave.Done) return
+        if (loginRequired && options.loginUserOverride.isNullOrBlank()) {
+            loginError = true
+            return
+        }
+        save(options)
     }
 
     fun dirty(): Boolean {
@@ -163,21 +188,43 @@ fun MachineOptionsSheet(
         }
         val options = draft
         if (options != null) {
+            val loginFocus = remember { FocusRequester() }
+            val window = LocalWindowInfo.current
+            val keyboard = LocalSoftwareKeyboardController.current
+            LaunchedEffect(focusLogin, window) {
+                if (focusLogin && !focusedLogin) {
+                    snapshotFlow { sheetState.isVisible && window.isWindowFocused }.first { it }
+                    if (loginFocus.requestFocus()) {
+                        focusedLogin = true
+                        withFrameNanos { }
+                        keyboard?.show()
+                    }
+                }
+            }
             OutlinedTextField(
                 value = options.loginUserOverride.orEmpty(),
-                onValueChange = { edit(options.copy(loginUserOverride = it)) },
+                onValueChange = {
+                    loginError = false
+                    edit(options.copy(loginUserOverride = it))
+                },
                 label = { Text(stringResource(R.string.machine_options_login)) },
                 supportingText = {
-                    Text(stringResource(R.string.machine_options_login_default, Machine.defaultLoginUser(machine.os)))
+                    Text(
+                        if (loginRequired) stringResource(R.string.machine_options_login_required)
+                        else stringResource(R.string.machine_options_login_default, defaultLoginUser),
+                    )
                 },
                 enabled = !saving,
+                isError = loginError,
                 singleLine = true,
                 shape = MaterialTheme.shapes.medium,
                 keyboardOptions = KeyboardOptions(
                     capitalization = KeyboardCapitalization.None,
                     autoCorrectEnabled = false,
+                    imeAction = if (focusLogin) ImeAction.Done else ImeAction.Default,
                 ),
-                modifier = Modifier.fillMaxWidth(),
+                keyboardActions = if (focusLogin) KeyboardActions(onDone = { submit() }) else KeyboardActions.Default,
+                modifier = Modifier.fillMaxWidth().focusRequester(loginFocus),
             )
             TmuxItem(options.autoTmux, enabled = !saving, onChange = { edit(options.copy(autoTmux = it)) })
         } else if (!loadFailed) {
@@ -211,7 +258,7 @@ fun MachineOptionsSheet(
             cancelEnabled = !saving,
             confirm = stringResource(R.string.settings_save),
             confirmEnabled = options != null && !saving,
-            onConfirm = { if (options != null) save(options) },
+            onConfirm = ::submit,
         )
     }
     // After the sheet, so their windows open over its own.

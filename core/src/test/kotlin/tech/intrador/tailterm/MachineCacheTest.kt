@@ -9,10 +9,10 @@ class MachineCacheTest {
     fun successfulRefreshReplacesCacheAndReloadPreservesEveryField() = runBlocking {
         val status = checkNotNull(javaClass.getResource("/tailscale-status.json")).readText()
         val cache = MemoryCache().apply { save(listOf(Machine("obsolete"))) }
-        val directory = MachineDirectory(seedQuery = SeedQuery { status }, cache = cache)
+        val directory = MachineDirectory(seedStore = savedSeeds("acorn"), seedQuery = SeedQuery { status }, cache = cache)
 
         val refreshed = directory.discover() as Discovery.Found
-        val restarted = MachineDirectory(seedQuery = SeedQuery { null }, cache = cache)
+        val restarted = MachineDirectory(seedStore = savedSeeds("acorn", "pine", "elm"), seedQuery = SeedQuery { null }, cache = cache)
 
         assertEquals(refreshed.machines, restarted.cachedMachines())
         assertEquals(false, restarted.cachedMachines().any { it.address == "obsolete" })
@@ -27,24 +27,24 @@ class MachineCacheTest {
             hostKeys = listOf("ssh-ed25519 dGVzdA=="), manual = true,
         )
         val cache = MemoryCache().apply { save(listOf(machine)) }
-        assertEquals(listOf(machine), MachineDirectory(seedQuery = SeedQuery { null }, cache = cache).cachedMachines())
+        assertEquals(listOf(machine), MachineDirectory(seedStore = savedSeeds("acorn", "pine", "elm"), seedQuery = SeedQuery { null }, cache = cache).cachedMachines())
     }
     @Test
     fun failedDiscoveryReturnsCachedMachines() = runBlocking {
         val machine = Machine("offline", online = false)
         val cache = MemoryCache().apply { save(listOf(machine)) }
-        val directory = MachineDirectory(seedQuery = SeedQuery { null }, cache = cache)
+        val directory = MachineDirectory(seedStore = savedSeeds("acorn", "pine", "elm"), seedQuery = SeedQuery { null }, cache = cache)
 
-        assertEquals(Discovery.Failed(MachineDirectory.DEFAULT_SEEDS, listOf(machine)), directory.discover())
+        assertEquals(Discovery.Failed(listOf("acorn", "pine", "elm"), listOf(machine)), directory.discover())
     }
 
     @Test
     fun vpnOffDiscoveryReturnsCachedMachinesWithoutOverwritingThem() = runBlocking {
         val cached = listOf(Machine("100.64.0.8"), Machine("100.64.0.9", online = false))
         val cache = MemoryCache().apply { save(cached) }
-        val directory = MachineDirectory(seedQuery = SeedQuery { throw SeedVpnOff() }, cache = cache)
+        val directory = MachineDirectory(seedStore = savedSeeds("acorn", "pine", "elm"), seedQuery = SeedQuery { throw SeedVpnOff() }, cache = cache)
 
-        assertEquals(Discovery.VpnOff(MachineDirectory.DEFAULT_SEEDS, cached), directory.discover())
+        assertEquals(Discovery.VpnOff(listOf("acorn", "pine", "elm"), cached), directory.discover())
         assertEquals(cached, directory.cachedMachines())
     }
 

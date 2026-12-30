@@ -33,6 +33,7 @@ internal fun EmptyState(
     title: String,
     modifier: Modifier = Modifier,
     line: String? = null,
+    action: (@Composable () -> Unit)? = null,
 ) {
     Layout(
         modifier = modifier.fillMaxWidth(),
@@ -43,21 +44,26 @@ internal fun EmptyState(
                 modifier = Modifier.padding(top = MaterialTheme.spacing.lg),
             )
             Column(
-                Modifier
-                    .padding(horizontal = MaterialTheme.spacing.xl, vertical = MaterialTheme.spacing.lg)
-                    .semantics(mergeDescendants = true) {},
-                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.xs),
+                Modifier.padding(horizontal = MaterialTheme.spacing.xl, vertical = MaterialTheme.spacing.lg),
+                verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.sm),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
-                line?.let {
-                    Text(
-                        it,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                    )
+                Column(
+                    Modifier.semantics(mergeDescendants = true) {},
+                    verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.xs),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
+                    line?.let {
+                        Text(
+                            it,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                        )
+                    }
                 }
+                action?.invoke()
             }
         },
     ) { (imageMeasurable, textMeasurable), constraints ->

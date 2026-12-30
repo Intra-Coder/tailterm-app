@@ -49,6 +49,7 @@ import tech.intrador.tailterm.machines.FabHeight
 import tech.intrador.tailterm.machines.MachineListScreen
 import tech.intrador.tailterm.machines.MachineListViewModel
 import tech.intrador.tailterm.machines.MachineOptionsSheet
+import tech.intrador.tailterm.machines.OptionsSave
 import tech.intrador.tailterm.machines.MachineShortcuts
 import tech.intrador.tailterm.machines.SeedSettingsScreen
 import tech.intrador.tailterm.session.ExtraKeysSettingsScreen
@@ -151,7 +152,24 @@ private fun TailtermApp(
         current?.let(sessions::touch)
     }
 
+    // Keep the open options sheet and its draft through rotation or a theme change.
+    var optionsMachine by rememberSaveable(stateSaver = savedMachine) { mutableStateOf<Machine?>(null) }
+    var requestedDestination by rememberSaveable { mutableStateOf<MachineDestination?>(null) }
+
+    fun requestLogin(machine: Machine, destination: MachineDestination) {
+        requestedDestination = destination
+        optionsMachine = machine
+    }
+
+    fun openFiles(machine: Machine) {
+        if (machine.loginUser.isBlank()) requestLogin(machine, MachineDestination.FILES) else filesNavigation.open(machine)
+    }
+
     fun newSession(machine: Machine) {
+        if (machine.loginUser.isBlank()) {
+            requestLogin(machine, MachineDestination.SESSION)
+            return
+        }
         selectedId = sessions.open(machine).id
         machines.opened(machine)
         onSessionOpened()
@@ -175,9 +193,14 @@ private fun TailtermApp(
 
     val scope = rememberCoroutineScope()
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var openedFromConfigure by rememberSaveable { mutableStateOf(false) }
+    var restoreConfigureFocus by rememberSaveable { mutableStateOf(false) }
+    fun closeSeedSettings() {
+        settingsOpen = false
+        restoreConfigureFocus = openedFromConfigure
+        openedFromConfigure = false
+    }
     var extraKeysOpen by rememberSaveable { mutableStateOf(false) }
-    // Saved with the sheet's draft, so a recreation (rotation, dark mode) keeps the owner there.
-    var optionsMachine by rememberSaveable(stateSaver = savedMachine) { mutableStateOf<Machine?>(null) }
     val editing = optionsMachine
     // The screen the state selects, in the order of precedence the screens have always had.
     // Defaults are the state as it is, so Back's destination below is this with Back's one change.
@@ -275,7 +298,7 @@ private fun TailtermApp(
         is Screen.Remote -> ScreenBack(screenFor(remote = null), remoteNavigation::close)
         is Screen.Files -> ScreenBack(screenFor(visit = null), filesNavigation::close)
         Screen.ExtraKeys -> ScreenBack(screenFor(keys = false)) { extraKeysOpen = false }
-        Screen.Seeds -> ScreenBack(screenFor(seeds = false)) { settingsOpen = false }
+        Screen.Seeds -> ScreenBack(screenFor(seeds = false), ::closeSeedSettings)
         is Screen.Session -> ScreenBack(screenFor(tab = null)) { selectedId = null }
         Screen.Machines -> null
     }
@@ -302,10 +325,13 @@ private fun TailtermApp(
                     // Back goes through the screen itself, which asks before discarding changes.
                     Screen.Seeds -> SeedSettingsScreen(
                         store = machines.seedStore,
-                        onBack = { settingsOpen = false },
+                        focusOnOpen = openedFromConfigure,
+                        onBack = ::closeSeedSettings,
                         onSaved = {
                             machines.refreshAfterSeedEdit()
                             settingsOpen = false
+                            openedFromConfigure = false
+                            restoreConfigureFocus = false
                         },
                     )
                     Screen.Machines -> MachineListScreen(
@@ -314,7 +340,13 @@ private fun TailtermApp(
                         onRetry = machines::discover,
                         onOptions = { optionsMachine = it },
                         onSettings = { settingsOpen = true },
-                        onFiles = { filesNavigation.open(it) },
+                        onConfigure = {
+                            openedFromConfigure = true
+                            settingsOpen = true
+                        },
+                        restoreConfigureFocus = restoreConfigureFocus,
+                        onConfigureFocusRestored = { restoreConfigureFocus = false },
+                        onFiles = ::openFiles,
                         onRemote = { remoteNavigation.open(it) },
                         openSessions = tabs,
                         // The Session bar shows them all; the one used last is where the owner was.
@@ -363,7 +395,11 @@ private fun TailtermApp(
         }
         // Outside ScreenTransitions: see MachineSheet.
         if (machineListShown && addSheetOpen) {
-            AddMachineSheet(onAdd = machines::addManual, onClose = { addSheetOpen = false })
+            AddMachineSheet(
+                onAdd = machines::addManual,
+                onClose = { addSheetOpen = false },
+                defaultLoginUser = machineList.loginDefaults.forOs(null),
+            )
         }
         if (machineListShown && editing != null) {
             key(editing.name) {
@@ -373,16 +409,30 @@ private fun TailtermApp(
                     load = { machines.optionsFor(editing) },
                     saves = machines.optionsSave,
                     save = { machines.saveOptions(editing, it) },
+                    defaultLoginUser = machineList.loginDefaults.forOs(editing.os),
+                    focusLogin = requestedDestination != null,
                     onRemove = { machines.removeManual(editing) },
                     onClose = {
+                        val destination = requestedDestination
+                        val saved = (machines.optionsSave.value as? OptionsSave.Done)?.machine
+                        requestedDestination = null
                         optionsMachine = null
                         machines.optionsClosed()
+                        if (saved != null && saved.loginUser.isNotBlank()) {
+                            when (destination) {
+                                MachineDestination.SESSION -> newSession(saved)
+                                MachineDestination.FILES -> openFiles(saved)
+                                null -> Unit
+                            }
+                        }
                     },
                 )
             }
         }
     }
 }
+
+private enum class MachineDestination { SESSION, FILES }
 
 /** A Machine in saved instance state, in the cached list's encoding; public data only. */
 private val savedMachine = Saver<Machine?, String>(

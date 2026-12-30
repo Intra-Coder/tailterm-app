@@ -9,7 +9,15 @@
 
     <string name="seeds_settings">Máquinas de consulta</string>
     <string name="seeds_explanation">Uma máquina de consulta informa ao Tailterm as máquinas da sua tailnet; ele pergunta na ordem abaixo até uma responder.</string>
-    <string name="seeds_name_supporting">O nome curto da máquina no MagicDNS, sem o domínio da tailnet: servidor, não servidor.exemplo.ts.net.</string>
+    <string name="seeds_name_supporting">Sem o domínio da tailnet.</string>
+    <string name="seeds_name_example">Ex.: servidor</string>
+    <string name="seeds_name_required">Informe o nome de uma máquina de consulta.</string>
+    <string name="seeds_name_invalid">Digite o nome curto no MagicDNS, sem o domínio da tailnet.</string>
+    <string name="seeds_name_duplicate">Esta máquina de consulta já está na lista.</string>
+    <string name="seeds_login">Usuário de login das máquinas de consulta</string>
+    <string name="seeds_login_supporting">Também vale para as máquinas sem usuário próprio.</string>
+    <string name="seeds_login_required">Informe o usuário de login.</string>
+    <string name="seeds_configure">Configurar</string>
     <string name="seeds_remove_action">Remover %1$s</string>
     <string name="seeds_empty">Nenhuma máquina de consulta configurada.</string>
     <string name="seeds_position">%1$d. %2$s</string>
@@ -20,6 +28,7 @@
     <string name="add_machine_title">Adicionar máquina</string>
     <string name="add_machine_label">Nome na tailnet ou endereço 100.x</string>
     <string name="add_machine_hint">Para uma máquina que nenhuma máquina de consulta lista. Entra como %1$s, sem senha nem chave.</string>
+    <string name="add_machine_hint_no_login">Adicione uma máquina pelo nome ou endereço. Para entrar, informe o usuário nas opções da máquina.</string>
     <string name="add_machine_button">Adicionar</string>
     <string name="add_machine_invalid">Digite um nome da tailnet (como homelab ou homelab.exemplo.ts.net) ou um endereço 100.x da tailnet.</string>
     <string name="add_machine_storage_error">Não foi possível salvar a máquina. Tente novamente.</string>
@@ -64,6 +73,7 @@
     <string name="reason_host_key_mismatch">a chave da máquina não confere com a esperada e a conexão foi recusada.</string>
     <string name="reason_login_refused">a máquina recusou o login sem senha. Verifique se o Tailscale SSH está ativo e permite esse usuário.</string>
     <string name="reason_policy_denied">a política da tailnet negou o login. Revise as regras de SSH para esta máquina e este usuário.</string>
+    <string name="reason_login_user_required">informe o usuário de login nas opções da máquina.</string>
     <string name="reason_unknown_login_user">o usuário de login não existe na máquina. Confira o nome ou crie a conta na máquina.</string>
     <string name="reason_approval_denied">o Tailscale negou a aprovação do login. Reconecte para pedir uma nova aprovação ou revise a regra de SSH em modo de verificação.</string>
     <string name="reason_approval_expired">a aprovação do Tailscale não chegou a tempo. Reconecte para receber um novo link de aprovação.</string>
@@ -90,6 +100,7 @@
     <string name="machine_options_title">Opções de %1$s</string>
     <string name="machine_options_login">Usuário de login</string>
     <string name="machine_options_login_default">Deixe em branco para usar o padrão: %1$s</string>
+    <string name="machine_options_login_required">Informe o usuário de login para conectar a esta máquina.</string>
     <string name="machine_options_tmux">Iniciar tmux automaticamente</string>
     <string name="machine_options_tmux_supporting">Ao conectar e ao reconectar, entra na sessão tmux “mobile” da máquina, criando-a se ainda não existir.</string>
     <string name="machine_options_load_failed">Não foi possível carregar as opções.</string>

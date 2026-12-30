@@ -1,17 +1,24 @@
 # Tailterm
 
-Os nomes das máquinas de consulta e os usuários padrão são exemplos. Configure os da sua rede antes de usar.
+Terminal SSH para Android. Em Máquinas, toque em Configurar para informar as
+máquinas de consulta da sua tailnet e o usuário de login. O app usa Tailscale SSH
+para ler a lista da primeira máquina de consulta que responder e mostra as
+máquinas Linux e macOS com SSH, conectadas primeiro. Sem máquinas de consulta
+configuradas, o app mostra o aviso e mantém as máquinas guardadas e manuais
+disponíveis.
 
-Terminal SSH para Android. Ao abrir, o app lista as máquinas da tailnet: entra
-sem senha nem chave (Tailscale SSH) na primeira máquina de consulta que
-responder (`acorn`, `pine`, `elm`), lê `tailscale status --json`
-e mostra as máquinas Linux e macOS com SSH, conectadas primeiro. Tocar numa
-máquina abre uma sessão como `macuser` no macOS e `alex` nas demais. Uma linha
-sob a barra diz de qual máquina de consulta veio a lista e há quanto tempo. O
-botão Adicionar abre o formulário para uma máquina que nenhuma máquina de consulta lista, pelo
-nome na tailnet ou pelo endereço 100.x; ela fica marcada como adicionada
-manualmente e pode ser removida. Se uma máquina de consulta passar a listá-la,
-aparece uma entrada só, com os dados dessa consulta.
+O usuário informado em Máquinas de consulta também vale para máquinas sem conta
+própria. Nas opções de uma máquina, você pode informar outra conta para ela.
+Listas antigas conservam os usuários que já usavam até você informar um usuário
+compartilhado. Esvaziar a lista de consulta conserva a conta usada pelas outras
+máquinas. Quando falta uma conta, o app pede o usuário antes de abrir a Sessão
+ou os Arquivos.
+
+Uma linha sob a barra indica de qual máquina de consulta veio a lista e há
+quanto tempo. O botão Adicionar cadastra uma máquina pelo nome na tailnet ou
+pelo endereço 100.x. Ela fica marcada como manual e pode ser removida. Se uma
+máquina de consulta passar a listá-la, aparece uma entrada só, com os dados
+dessa consulta.
 A seção Recentes, acima da lista completa, mostra as 3 máquinas abertas numa
 sessão mais recentemente, e o celular as lembra entre reinícios. Com mais de 8
 máquinas, a barra oferece uma busca pelo nome que ignora maiúsculas e acentos.

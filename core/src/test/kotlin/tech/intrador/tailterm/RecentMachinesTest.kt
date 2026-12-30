@@ -39,6 +39,7 @@ class RecentMachinesTest {
     private suspend fun directory(vararg names: String, seedReports: List<String> = emptyList()): MachineDirectory {
         if (names.isNotEmpty()) cache.save(MachineList(names.map { Machine(it) }, ListSource("acorn", 1L)))
         return MachineDirectory(
+            seedStore = savedSeeds("acorn"),
             seedQuery = SeedQuery { seedStatus(seedReports) },
             cache = cache,
             machineOptions = options,
