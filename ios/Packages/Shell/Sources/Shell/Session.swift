@@ -106,12 +106,6 @@ public protocol Session: Sendable {
     func close() async
 }
 
-public extension Session {
-    func nextTerminalDelivery() async -> TerminalDelivery? {
-        await next().map(TerminalDelivery.event)
-    }
-}
-
 enum PTYOutput: Sendable { case stdout([UInt8]), stderr([UInt8]) }
 enum PTYWrite: Sendable, Equatable { case bytes([UInt8]), resize(Grid) }
 

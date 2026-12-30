@@ -160,7 +160,8 @@ coordinates. **Real** `realSelectionReflow`, `realSelectionEviction`, `realClear
 - **P-060, Abas.** A aba mantém a instância de TerminalInput entre tentativas.
   O fim da conexão chega ao emulador antes de o app compor o aviso de perda
   de entrada. Ao reconectar, o leitor recebe uma nova tentativa com permissão
-  própria. Veja [Sessões em abas](../WorkspaceLayout/Sessions.md).
+  própria. A entrega da tentativa inclui consultas do terminal e descarta
+  eventos da conexão anterior. Veja [Sessões em abas](../WorkspaceLayout/Sessions.md).
 - **Write loss and focus.** `changed` tells the view about output, `pending`, `latched`, `back`, the
   selection and a Lease lost by a write (`aLostLeaseIsSeenByTheView`). A paste, a drop or a dictation during a question waits behind it (`aTextUnderAQuestionWaitsForTheAnswer`). Opening
   the question itself must not send `.lostFocus`. Verify UIKit focus changes on device.

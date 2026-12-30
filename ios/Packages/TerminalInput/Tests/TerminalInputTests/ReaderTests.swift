@@ -68,6 +68,10 @@ import Testing
 @MainActor private final class Handover: Session {
     var during: (@MainActor () async -> Void)?
     var events: [SessionEvent] = [.output(Array("one".utf8)), .output(Array("two".utf8)), .ended(.dropped)]
+    func nextTerminalDelivery() async -> TerminalDelivery? {
+        await next().map(TerminalDelivery.event)
+    }
+
     func next() async -> SessionEvent? {
         // The end stays, for a second reader that should not be here.
         let event = events.count > 1 ? events.removeFirst() : events[0]

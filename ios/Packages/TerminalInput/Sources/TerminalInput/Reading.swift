@@ -113,6 +113,35 @@ public final class TerminalInput {
         frame = screen.frame
     }
 
+    /// Reopen the reader without recreating the emulator. Only the alternate
+    /// buffer is discarded. The primary cursor and history belong to the tab.
+    public func beginAttempt() {
+        guard ended else { return }
+        ended = false
+        leaving.removeAll()
+        period = InputPeriod()
+        program.invalidate()
+        program = InputPeriod()
+        resetModesForAttempt()
+
+        // SwiftTerm copies the alternate cursor to the primary buffer when it
+        // changes buffers. Append below primary output even when that cursor
+        // is on an earlier line, without scrolling away a reader's bookmark.
+        let last = (frame.live...frame.last).reversed().first { row in
+            screen.row(row).cells.contains { !$0.isEmpty && $0 != " " }
+        }
+        if let last, screen.cursor.row <= last {
+            let row = last - frame.live + 1
+            receive(.output(Array("\u{1B}[\(row);1H\r\n".utf8)))
+        } else if screen.cursor.column > 0 {
+            receive(.output([13]))
+        }
+    }
+
+    func resetModesForAttempt() {
+        receive(.output(Array("\u{18}\u{1B}[?1047l\u{1B}[!p\u{1B}[?1000;1002;1003;1005;1006;1015;2004l\u{1B}[?1007h".utf8)))
+    }
+
     /// The Session owner runs one reader independently of the view. A nil
     /// result stops this reading only. Report the first end once per attempt.
     public func read(onCopy: (String, CopyOrigin?) -> Void) async -> EndReason? {

@@ -155,7 +155,11 @@ private struct FileResolver: AddressResolver {
         #expect(tabs.machines == [id])
         try await app.services.list.remove(app.services.list.removal(of: id)) { _, _ in }
         try await wait("Both links ended") { live.hasEnded && files.model.state.phase == .ended(.machineRemoved) }
+        guard case .ended(let ending) = live.state else { Issue.record("Missing removal ending"); return }
+        #expect(ending.text == "Você removeu brisa da lista.")
         #expect(tabs.machines.isEmpty)
+        #expect(tabs.tabs.isEmpty)
+        #expect(tabs.visible(in: window) == nil)
     }
 
     @MainActor @Test func aSlowLoginDoesNotMoveItsMachineAheadOfTheNextRecent() async throws {

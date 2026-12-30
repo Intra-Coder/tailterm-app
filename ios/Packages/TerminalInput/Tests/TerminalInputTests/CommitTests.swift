@@ -197,6 +197,10 @@ private final class PausedSession: Session {
         await pause(.paste)
         try await session.paste(value, lease: lease)
     }
+    func nextTerminalDelivery() async -> TerminalDelivery? {
+        await next().map(TerminalDelivery.event)
+    }
+
     func next() async -> SessionEvent? { await session.next() }
     func write(_ key: KeyStroke, lease: Lease) async throws(InputError) {
         await pause(.write)

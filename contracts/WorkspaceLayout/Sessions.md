@@ -37,7 +37,12 @@ fechar a janela, a conexão continua e a aba fica disponível para outra janela.
   prioridade, seguida da livre mais próxima para trás. Se estiver em
   Arquivos, a substituta precisa ser da mesma máquina. A visita, sua pasta
   e seu estado pertencem à composição de Arquivos. A saída zero e o
-  cancelamento da primeira Aprovação levam a Máquinas.
+  cancelamento da primeira Aprovação levam a Máquinas. Na reconexão,
+  cancelar a Aprovação também volta à lista e mantém a aba, mesmo quando
+  ainda não há saída.
+- Remover uma Máquina retira todas as abas dela, inclusive as encerradas.
+  A remoção de uma conexão viva passa pelo encerramento de Máquina removida
+  antes de liberar a aba, como o fechamento por máquina no Android.
 - `disconnection()` fornece à tela o conjunto de tentativas vivas que pode
   encerrar em grupo e informa se há comandos sujeitos à interrupção. A
   confirmação vale para essas tentativas. Uma conexão iniciada depois que

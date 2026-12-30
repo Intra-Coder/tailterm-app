@@ -349,8 +349,8 @@ TIMES = {
 UNMEASURED_UI, UNMEASURED = 5 * 60, 5
 UI.add("TerminalSelectionUITests"); MODULES["TerminalSelectionUITests"] = APP; TIMES["iPhone"]["TerminalSelectionUITests"] = TIMES["iPad"]["TerminalSelectionUITests"] = 60
 # From the start of the build step to the first test, and the share of it that only Release takes.
-# Measured on the iPhone: 20 to 25 minutes. The iPad was not measured yet.
-SETUP, RELEASE = {"iPhone": 23 * 60, "iPad": 13 * 60}, {"iPhone": 60, "iPad": 3 * 60}
+# Use the midpoint of the measured 20 to 25 minutes on iPhone. The iPad was not measured yet.
+SETUP, RELEASE = {"iPhone": 22 * 60 + 30, "iPad": 13 * 60}, {"iPhone": 60, "iPad": 3 * 60}
 # A job should end by TARGET. Another Mac that saves less than GAIN beyond that is not asked for.
 TARGET, GAIN, JOBS = 45 * 60, 5 * 60, 3
 

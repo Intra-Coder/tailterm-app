@@ -100,6 +100,10 @@ final class UnfilteredSession: Session {
     let written = Mutex(0)
     func say(_ texts: [String]) { output.withLock { $0 += texts } }
 
+    func nextTerminalDelivery() async -> TerminalDelivery? {
+        await next().map(TerminalDelivery.event)
+    }
+
     func next() async -> SessionEvent? {
         while !Task.isCancelled {
             if let text = output.withLock({ $0.isEmpty ? nil : $0.removeFirst() }) { return .output(Array(text.utf8)) }

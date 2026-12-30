@@ -119,12 +119,13 @@ final class SessionTabs {
 
     init(source: SessionTabSource) {
         self.source = source
+        away = UIApplication.shared.applicationState == .background
         for (name, back) in [(UIApplication.didEnterBackgroundNotification, false),
                              (UIApplication.willEnterForegroundNotification, true)] {
             lifecycle.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    self?.away = !back
-                    for live in self?.tabs.compactMap(\.live) ?? [] { back ? live.resume() : live.suspend() }
+                    if back { self?.willEnterForeground() }
+                    else { self?.didEnterBackground() }
                 }
             })
         }
@@ -135,6 +136,16 @@ final class SessionTabs {
     }
 
     isolated deinit { for observer in lifecycle { NotificationCenter.default.removeObserver(observer) } }
+
+    func didEnterBackground() {
+        away = true
+        for live in tabs.compactMap(\.live) { live.suspend() }
+    }
+
+    func willEnterForeground() {
+        away = false
+        for live in tabs.compactMap(\.live) { live.resume() }
+    }
 
     func window(_ id: String, preferred: SessionTabWindow? = nil) -> SessionTabWindow {
         if let preferred, let key = windows.first(where: { $0.value === preferred })?.key, key != id {
@@ -174,7 +185,7 @@ final class SessionTabs {
                 for tab in self?.tabs ?? [] where tab.machine.id == id {
                     guard let self else { return }
                     if let live = tab.live, !live.hasEnded { live.removed(id) }
-                    else if tab.status == .connecting { self.remove(tab, reason: .vanished) }
+                    self.remove(tab, reason: .vanished)
                 }
             }
         }
@@ -321,16 +332,19 @@ final class SessionTabs {
     func cancelLogin(_ tab: SessionTab, restoring refusal: ConnectionEnding? = nil) {
         guard self.tab(tab.id) === tab, tab.status == .connecting else { return }
         let approval = tab.approval != nil || tab.presentation.approval != nil
-        if let live = tab.live {
+        if approval && tab.connectionRevision > 1 {
+            cancel(tab)
+            let ending = ConnectionEnding(title: "A aprovação foi cancelada.", retry: "Reconectar")
+            tab.presentation.tabRefused(ending, live: tab.live)
+            tab.status = .ended
+            if let window = owner(of: tab) {
+                show(.machines, in: window)
+                window.focusMachine = tab.machineKey
+            }
+        } else if let live = tab.live {
             cancel(tab)
             tab.status = .ended
-            if approval {
-                tab.failure = "A aprovação foi cancelada."
-                if let window = owner(of: tab) {
-                    show(.machines, in: window)
-                    window.focusMachine = tab.machineKey
-                }
-            } else if let refusal {
+            if let refusal {
                 tab.presentation.tabRefused(refusal, live: live)
             } else {
                 tab.presentation.tabOpened(live)
@@ -359,7 +373,7 @@ final class SessionTabs {
         let live = tabs.filter { $0.status != .ended }
         guard live.count >= 2 else { return nil }
         return Disconnection(targets: live.map { ($0, $0.connectionRevision) },
-                             needsConfirmation: live.contains { !$0.machine.autoTmux })
+                             needsConfirmation: live.contains(where: \.warnsBeforeClosing))
     }
 
     func disconnect(_ request: Disconnection) {
@@ -454,9 +468,9 @@ final class SessionTabs {
                     })
                     tab.live = live
                 }
+                if self.away { live.suspend() }
                 tab.presentation.tabOpened(live)
                 tab.status = .connected
-                if self.away { live.suspend() }
                 if let window = self.owner(of: tab), window.visibleSession == tab.id {
                     live.take(window.inputScene)
                 }

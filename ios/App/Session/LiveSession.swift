@@ -105,7 +105,6 @@ final class LiveSession: Identifiable {
         self.relay = relay
         self.onEnd = onEnd
         input = TerminalInput(session: reading ?? (relay as (any Session)?) ?? owner.session)
-        relay?.ended = { [weak self] in self?.finish($0) }
         input.changed = { [weak self] in self?.refresh() }
         input.lost = { [weak self] in self?.lost($0) }
         input.received = { [weak self] in self?.output.output() }
@@ -129,6 +128,7 @@ final class LiveSession: Identifiable {
         self.terminal = terminal
         owner = SessionOwner(terminal, copies: watch)
         relay.replace(with: owner.session)
+        input.beginAttempt()
         forgetCopy()
         state = .open
         owner.start { [input] in input.bracketedPaste }
@@ -185,10 +185,7 @@ final class LiveSession: Identifiable {
         }
         if isClosed || cause == .machineRemoved || terminal.cause == .machineRemoved { forgetCopy() }
         // Nothing to come back to. A window that shows it still has it.
-        if relay != nil {
-            input.setLease(nil)
-            lease = nil
-        }
+        lease = nil
         if isClosed, onEnd == nil { Sessions.shared.remove(self) }
         canvas?.settleFocus()
         onEnd?(reason)

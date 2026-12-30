@@ -70,7 +70,7 @@ struct SessionTabsScreen: View {
                     .defaultScrollAnchor(.top)
                     .frame(maxHeight: 180)
                 }
-                if let failure = tab.failure {
+                if !product, let failure = tab.failure {
                     ScrollView {
                         Text(failure).frame(maxWidth: .infinity, alignment: .leading).padding(12)
                     }
