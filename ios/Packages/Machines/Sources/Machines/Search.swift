@@ -43,6 +43,8 @@ final class SearchProgress: Sendable {
         var wait: SearchWait?
         var delivered = false
         var approvalRequested = false
+        // The last cancellation check and the decision to start writing are one turn.
+        var writing = false
         var confirmed = false
         var resolution: SearchFailure?
         var current: String?
@@ -93,9 +95,17 @@ public struct SeedRequest: Sendable {
         return accepted
     }
 
+    func beginConfirmation() throws(TrustError) {
+        try progress.state.withLock { state throws(TrustError) in
+            guard !state.cancelled, state.current == name else { throw .cancelled }
+            state.writing = true
+        }
+    }
+
     public func answered(confirmed: Bool = false) {
         progress.state.withLock {
             $0.wait = nil
+            $0.writing = false
             $0.confirmed = $0.confirmed || confirmed
         }
         progress.changed()

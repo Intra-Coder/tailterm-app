@@ -137,10 +137,19 @@ public actor MachineList {
             // One may have come before the first event could.
             await self?.publish(unless: shown)
             for await event in events {
-                if case .replaced = event { await self?.publish() }
+                switch event {
+                case .replaced: await self?.publish()
+                case .reset:
+                    // The notice precedes the cache swap. Wait for the trust actor to finish.
+                    let revision = await trust.settledCacheRevision
+                    await self?.publish(afterReset: revision)
+                case .removed: break
+                }
             }
         }
     }
+
+    private func publish(afterReset revision: UUID) { if revision != cacheRevision { publish() } }
 
     private func publish(unless shown: MachineListState) { if state != shown { publish() } }
 
@@ -180,7 +189,7 @@ public actor MachineList {
         await refresh()
     }
 
-    /// A replacement request supersedes every earlier request, including its cache write.
+    /// Automatic searches can replace only other automatic network work.
     public func refresh() async {
         await beginRefresh().value
     }
@@ -215,18 +224,30 @@ public actor MachineList {
     public func cancel(_ id: UUID, scene: UUID? = nil) {
         guard let context, context.id == id, let progress,
               scene == nil || scene == context.scene else { return }
+        cancel(context, progress: progress)
+    }
+
+    private func cancel(_ context: SearchContext, progress: SearchProgress, removed: String? = nil) {
         let last = progress.state.withLock { state in state.cancelled = true; return state }
         request?.cancel()
+        // Once the store owns the write, only its result can say whether the key was saved.
+        if last.writing { return }
         request = nil
         self.progress = nil
-        if let name = last.current ?? context.initial {
+        if let name = last.current {
             let reason: SearchFailure
             switch last.wait {
             case .asking: reason = .interrupted
-            case .approval: needsTouch = true; reason = .cancelled
-            default: reason = .cancelled
+            case .approval:
+                needsTouch = true
+                reason = removed == nil ? .cancelled : .seedsChanged
+            default: reason = last.confirmed ? .confirmedWithoutList : .cancelled
             }
             stopped = context.stop(name, reason, last.wait)
+        } else if let name = removed ?? context.initial {
+            // No name was attempted, so there is no successor to resume from.
+            stopped = SearchStop(context: context, waitingAtEnd: last.wait, name: name,
+                                 reason: removed == nil ? .cancelled : .seedsChanged, next: nil)
         }
         phase = .failed(.trust(.cancelled), hasCache: cache != nil)
         publish()
@@ -238,10 +259,13 @@ public actor MachineList {
 
     private func beginRefresh(savedSeeds: [String]? = nil, owner: (any SearchWindow)? = nil,
                               deferred: SearchContext? = nil) -> Task<Void, Never> {
-        if owner == nil && needsTouch { return Task {} }
+        if owner == nil && (needsTouch || (request != nil && context?.origin == .touch)) {
+            publish()
+            return Task {}
+        }
         if let progress {
             let replaced = progress.state.withLock { state in
-                guard owner != nil || state.wait == nil else { return false }
+                guard owner != nil || (state.wait == nil && !state.cancelled) else { return false }
                 state.cancelled = true
                 return true
             }
@@ -257,7 +281,7 @@ public actor MachineList {
         let starting = SearchContext(id: id, origin: origin, scene: owner?.scene, seeds: names, initial: initial)
         context = starting
         if let initial, !names.contains(initial) {
-            stopped = SearchStop(context: starting, waitingAtEnd: nil, name: initial, reason: .seedsChanged, next: initial)
+            stopped = SearchStop(context: starting, waitingAtEnd: nil, name: initial, reason: .seedsChanged, next: nil)
             phase = .failed(.trust(.stale), hasCache: cache != nil)
             publish()
             return Task {}
@@ -298,8 +322,20 @@ public actor MachineList {
             let stop = await lookup.stop
             let failureDetail = await lookup.failure
             if result?.refreshed == true { await beforeCache() }
-            // No suspension between checking ownership and publishing rows with their source.
-            guard !Task.isCancelled else { return }
+            // A cancellation during a write retains its generation until the store returns.
+            guard progress === tracking else { return }
+            if Task.isCancelled {
+                let last = tracking.value
+                if let name = last.current {
+                    let reason: SearchFailure = last.confirmed ? .confirmedWithoutList : .trust(.writeFailed)
+                    stopped = search.stop(name, reason)
+                }
+                progress = nil
+                request = nil
+                phase = .failed(.trust(last.confirmed ? .cancelled : .writeFailed), hasCache: cache != nil)
+                publish()
+                return
+            }
             defer {
                 request = nil
                 progress = nil
@@ -472,20 +508,25 @@ public actor MachineList {
             try seeds.write(draft.names)
         }
         // The sheet can close immediately. The list owns the replacement request.
-        if let wait = progress?.value.wait, let context {
+        if let progress, let wait = progress.value.wait, let context {
             switch wait {
             case .asking(let name, _), .approval(let name, _):
                 if !draft.names.contains(name) {
-                    cancel(context.id)
-                    if case .approval = wait {
-                        stopped = context.stop(name, .seedsChanged, wait)
-                        publish()
-                    }
+                    cancel(context, progress: progress, removed: name)
                 }
-            case .deferred: break
+            case .deferred:
+                // No Seed has been attempted. Never take a removed name to the network.
+                if let removed = context.seeds.first(where: { !draft.names.contains($0) }) {
+                    cancel(context, progress: progress, removed: removed)
+                }
             }
         } else if stopped?.next == nil { _ = beginRefresh(savedSeeds: draft.names) }
     }
+}
+
+private extension TrustStore {
+    /// Serialized with the entire reset, including invalidation of the old rows.
+    var settledCacheRevision: UUID { cache.revision }
 }
 
 private actor ProcessOwner {
