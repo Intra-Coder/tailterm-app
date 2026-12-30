@@ -338,7 +338,7 @@ jobs:
           # Count the probe against the build budget, preserving the cleanup reserve.
           if [[ $MAC_PART == 1 ]]; then
             echo "::group::Check port 22 and simulator getaddrinfo before Prova"
-            python3 -c 'import subprocess, sys; subprocess.run(sys.argv[1:], check=True, timeout=6*60)' \
+            python3 -c 'import subprocess, sys; subprocess.run(sys.argv[1:], check=True, timeout=9*60)' \
               ios/Scripts/prova-network.sh "$FAMILY"
             echo "::endgroup::"
           fi
