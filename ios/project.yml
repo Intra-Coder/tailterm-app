@@ -168,6 +168,7 @@ schemes:
             - ConnectionUITests/testChoosingTheMachineIsLeftToTheOwner
             - ConnectionUITests/testCleanSearchOpensTheReportedMachine
             - ConnectionUITests/testDisconnectClearsTheSelectedMachineInTheSidebar
+            - ConnectionUITests/testSearchApprovalTurnedAndResizedLeavesRoomForTheNextQuestion
             - ConnectionUITests/testEachRefusalSaysWhy
             - ConnectionUITests/testLargestTextReachesEveryButton
             - ConnectionUITests/testNoRowIsTheCurrentOneWhileInDoubt
@@ -175,8 +176,10 @@ schemes:
             - ConnectionUITests/testReleaseSaysThatLoginIsNotAvailable
             - ConnectionUITests/testSeedQuestionButtonsAnswerByTouch
             - ConnectionUITests/testSeedQuestionReturnLeavesTheQuestionOpen
+            - ConnectionUITests/testTrustInAThirdOfTheWindow
             - ConnectionUITests/testTrustLoginAndDisconnect
             - FilesUITests/testApprovalResumesAndCancellationLeaves
+            - FilesUITests/testChoosingFromTheSidebarKeepsTheSession
             - FilesUITests/testChoosingTheMachineIsLeftToTheOwner
             - FilesUITests/testFilesWidths
             - FilesUITests/testJumpHiddenLinksFailuresAndReconnect
