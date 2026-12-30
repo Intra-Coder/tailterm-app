@@ -516,44 +516,53 @@ def seed_fixture(scenario):
         ])
 
 
-def wait_for_orientation(landscape):
-    until = time.monotonic() + 10
+def wait_for_orientation(landscape, rotation=None):
+    until = time.monotonic() + 20
+    attempt = 0
     while True:
         png = adb("exec-out", "screencap", "-p")
         width, height = (int.from_bytes(png[offset:offset + 4], "big") for offset in (16, 20))
         if landscape == (width > height):
             return width, height
         if time.monotonic() >= until:
-            raise AssertionError(f"Unexpected display size {width}x{height} while waiting for landscape={landscape}")
+            rot = shell("wm", "user-rotation")
+            raise AssertionError(
+                f"Unexpected display size {width}x{height} while waiting for landscape={landscape} (user-rotation={rot})"
+            )
+        attempt += 1
+        if rotation is not None and attempt % 10 == 0:
+            shell("wm", "user-rotation", "lock", str(rotation))
         time.sleep(0.2)
 
 
 def verify_extra_keys(output):
     for mode, theme in (("no", "claro"), ("yes", "escuro")):
+        # Open Teclas extras once per theme in portrait at 100% so the session menu fits without scrolling.
         shell("cmd", "uimode", "night", mode)
+        set_layout("1.0", 0)
+        reset()
+        seed_fixture("manual")
+        start()
+        shell("wm", "user-rotation", "lock", "0")
+        wait_for_orientation(landscape=False, rotation=0)
+        nodes = assert_unconfigured()
+        if not has(nodes, "homelab"):
+            scroll(down=False)
+            require("homelab")
+        press("homelab")
+        require_session()
+        press("Ações da sessão")
+        press("Teclas extras")
+        ek_100 = require("Escolha as teclas mostradas")
+        _, y1_100, x2_100, y2_100 = bounds(node_with_text(ek_100, "Escolha as teclas mostradas"))
+        h_100 = y2_100 - y1_100
         for rotation, layout in ((0, "200-em-pe"), (1, "200-deitado")):
             suffix = f"{theme}-{layout}"
             print(f"Verifying ExtraKeysSettingsScreen ({suffix})", flush=True)
-            # Open Teclas extras in portrait at 100% so the session menu fits without scrolling.
-            set_layout("1.0", 0)
-            reset()
-            seed_fixture("manual")
-            start()
-            shell("wm", "user-rotation", "lock", "0")
-            wait_for_orientation(landscape=False)
-            nodes = assert_unconfigured()
-            if not has(nodes, "homelab"):
-                scroll(down=False)
-                require("homelab")
-            press("homelab")
-            require_session()
-            press("Ações da sessão")
-            press("Teclas extras")
-            ek_100 = require("Escolha as teclas mostradas")
-            x1_100, y1_100, x2_100, y2_100 = bounds(node_with_text(ek_100, "Escolha as teclas mostradas"))
-            h_100 = y2_100 - y1_100
-            set_layout("2.0", rotation)
-            wait_for_orientation(landscape=rotation != 0)
+            if rotation != 0:
+                shell("wm", "user-rotation", "lock", str(rotation))
+                wait_for_orientation(landscape=True, rotation=rotation)
+            shell("settings", "put", "system", "font_scale", "2.0")
             ek_nodes = screen(
                 lambda nodes: has(nodes, "Escolha as teclas mostradas")
                 and (bounds(node_with_text(nodes, "Escolha as teclas mostradas"))[3]
@@ -595,7 +604,7 @@ def verify_extra_keys(output):
                     display_size,
                     f"ExtraKeysSettingsScreen ({suffix})",
                 )
-            stop()
+        stop()
 
 
 def capture_states(output):
