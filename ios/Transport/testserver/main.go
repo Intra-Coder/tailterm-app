@@ -18,15 +18,11 @@ import (
 	"net"
 	"os"
 	"sync"
-	"time"
 
 	"golang.org/x/crypto/ssh"
 )
 
-const (
-	lifetime = 40 * time.Minute // if standard input never ends
-	page     = "https://login.tailscale.com/a/exemplo"
-)
+const page = "https://login.tailscale.com/a/exemplo"
 
 // gate holds the logins that wait for an approval.
 type gate struct {
@@ -53,18 +49,21 @@ func (g *gate) wait(answer chan bool, gone <-chan struct{}) bool {
 	}
 }
 
-func (g *gate) decide(granted bool) {
+func (g *gate) decide(granted bool) bool {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	matched := len(g.waiting) != 0
 	for answer := range g.waiting {
 		answer <- granted
 		delete(g.waiting, answer)
 	}
+	return matched
 }
 
 type behaviour struct {
 	keys   []ssh.Signer // the first connection gets the first key, all others the last
 	login  func(banner func(string), gone <-chan struct{}) error
+	shell  bool // answers words, instead of an echo
 	served int
 	mu     sync.Mutex
 }
@@ -79,7 +78,6 @@ func (b *behaviour) key() ssh.Signer {
 
 func main() {
 	log.SetFlags(0)
-	time.AfterFunc(lifetime, func() { os.Exit(0) })
 	approvals := &gate{waiting: map[chan bool]bool{}}
 	home, other := newKey(), newKey()
 	refusal := errors.New("refused")
@@ -92,26 +90,35 @@ func main() {
 			return refusal
 		}
 	}
+	searches := &gate{waiting: map[chan bool]bool{}}
+	approval := func(g *gate, address string) int {
+		return listen(&behaviour{keys: []ssh.Signer{home}, login: func(banner func(string), gone <-chan struct{}) error {
+			answer := g.enter()
+			banner("# Tailscale SSH requires an additional check.\n# To authenticate, visit: " + address + "\n")
+			if !g.wait(answer, gone) {
+				return refusal
+			}
+			banner("# Authentication checked with Tailscale SSH.\n")
+			return nil
+		}})
+	}
 	ports := map[string]int{
 		"open":     listen(&behaviour{keys: []ssh.Signer{home}, login: open}),
+		"shell":    listen(&behaviour{keys: []ssh.Signer{home}, login: open, shell: true}),
 		"changing": listen(&behaviour{keys: []ssh.Signer{home, other}, login: open}),
 		"refused":  listen(&behaviour{keys: []ssh.Signer{home}, login: refuse("")}),
 		// Texts of Tailscale SSH, from its public code.
 		"policy": listen(&behaviour{keys: []ssh.Signer{home},
 			login: refuse("tailscale: tailnet policy does not permit you to SSH to this node\n")}),
-		"approval": listen(&behaviour{keys: []ssh.Signer{home}, login: func(banner func(string), gone <-chan struct{}) error {
-			answer := approvals.enter()
-			banner("# Tailscale SSH requires an additional check.\n# To authenticate, visit: " + page + "\n")
-			if !approvals.wait(answer, gone) {
-				return refusal
-			}
-			banner("# Authentication checked with Tailscale SSH.\n")
-			return nil
-		}}),
-		"grant": signal(func() { approvals.decide(true) }),
-		"deny":  signal(func() { approvals.decide(false) }),
-		"down":  down(),
+		"approval":      approval(approvals, page),
+		"list-approval": approval(searches, "https://login.tailscale.com/a/1234abcd"),
+		"list-grant":    signal(searches, true),
+		"list-deny":     signal(searches, false),
+		"grant":         signal(approvals, true),
+		"deny":          signal(approvals, false),
+		"down":          down(),
 	}
+	statusPorts(ports, home, other)
 	if err := json.NewEncoder(os.Stdout).Encode(ports); err != nil {
 		log.Fatal(err)
 	}
@@ -147,9 +154,16 @@ func accept(each func(net.Conn)) int {
 	return l.Addr().(*net.TCPAddr).Port
 }
 
-// signal acts on every connection it receives, with no protocol.
-func signal(act func()) int {
-	return accept(func(conn net.Conn) { act(); conn.Close() })
+// Acknowledge only after applying the decision. A repeated answer finds no waiting login.
+func signal(g *gate, granted bool) int {
+	return accept(func(conn net.Conn) {
+		defer conn.Close()
+		var matched byte
+		if g.decide(granted) {
+			matched = 1
+		}
+		conn.Write([]byte{matched})
+	})
 }
 
 func listen(b *behaviour) int {
@@ -185,7 +199,8 @@ func serve(raw net.Conn, b *behaviour) {
 			return nil, errors.New("refused")
 		},
 	}
-	config.AddHostKey(b.key())
+	key := b.key()
+	config.AddHostKey(key)
 	server, channels, requests, err := ssh.NewServerConn(conn, config)
 	if err != nil {
 		return
@@ -196,7 +211,7 @@ func serve(raw net.Conn, b *behaviour) {
 			r.Reply(false, nil)
 		}
 	}()
-	for offered := range channels {
+	for offered := range offers(conn, b, key, channels) {
 		if offered.ChannelType() != "session" {
 			offered.Reject(ssh.UnknownChannelType, "")
 			continue
@@ -205,17 +220,26 @@ func serve(raw net.Conn, b *behaviour) {
 		if err != nil {
 			return
 		}
-		go session(ch, asked)
+		if b.shell {
+			go words(conn, ch, asked, server)
+		} else {
+			go session(ch, asked, server)
+		}
 	}
 }
 
-// session echoes what a shell receives, until a Ctrl-D. The connection outlives the
-// shell. No command ever runs on this computer.
-func session(ch ssh.Channel, requests <-chan *ssh.Request) {
+// session echoes what a shell receives, until a Ctrl-D. The connection outlives the shell; the SFTP
+// fixture can close it during a listing. No command ever runs on this computer. The status query
+// never gets here: see status.go.
+func session(ch ssh.Channel, requests <-chan *ssh.Request, server *ssh.ServerConn) {
 	for r := range requests {
 		switch r.Type {
 		case "pty-req", "env", "window-change":
 			r.Reply(true, nil)
+		case "subsystem":
+			if fileRequest(r, ch, requests, server) {
+				return
+			}
 		case "shell":
 			r.Reply(true, nil)
 			go func() {
@@ -243,4 +267,16 @@ func echo(ch ssh.Channel) {
 			return
 		}
 	}
+}
+
+func fileRequest(r *ssh.Request, ch ssh.Channel, requests <-chan *ssh.Request, server *ssh.ServerConn) bool {
+	var request struct{ Name string }
+	if ssh.Unmarshal(r.Payload, &request) != nil || request.Name != "sftp" || server.User() == "sem-sftp" {
+		r.Reply(false, nil)
+		return false
+	}
+	r.Reply(true, nil)
+	go ssh.DiscardRequests(requests)
+	serveFiles(ch, server.Close)
+	return true
 }

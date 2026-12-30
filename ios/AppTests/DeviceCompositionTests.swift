@@ -18,8 +18,8 @@ struct DeviceCompositionTests {
         var device: DeviceStorage { composition.files.device }
     }
 
-    private func open(unlocked: Bool = true) throws -> Opened {
-        let composition = DeviceComposition(arguments: [], support: support, service: service)
+    private func open(unlocked: Bool = true, arguments: [String] = []) throws -> Opened {
+        let composition = DeviceComposition(arguments: arguments, support: support, service: service)
         composition.availability.value = unlocked
         let device = composition.files.device
         if unlocked { try device.prepare() }
@@ -384,10 +384,39 @@ struct DeviceCompositionTests {
     }
     #endif
 
+    @Test func turningLoginOffAndOnKeepsTheRegistrationAndPreferences() async throws {
+        defer { clean() }
+        let first = try open(arguments: ["-product-network"])
+        let enabled = await MachineServices.reach(first.composition, trust: first.trust)
+        #expect(enabled.access != nil && enabled.asker != nil)
+        try await first.list.addManual("birch")
+        let row = try #require(await first.list.state.machines.first)
+        let id = try #require(row.id)
+        var options = try await first.list.editOptions(for: id)
+        options.loginUser = "demo"
+        try await first.list.save(options)
+        await first.list.opened(row)
+        let epochs = await first.trust.currentEpochs()
+        let disabled = try open(arguments: ["-product-network", "-login-off"])
+        let off = await MachineServices.reach(disabled.composition, trust: disabled.trust)
+        #expect(off.access == nil && off.asker == nil)
+        var seeds = try await disabled.list.editSeeds()
+        seeds.input = "willow"
+        seeds.add()
+        try await disabled.list.save(seeds)
+        let last = try open(arguments: ["-product-network"])
+        let restored = await MachineServices.reach(last.composition, trust: last.trust)
+        #expect(restored.access != nil && restored.asker != nil)
+        #expect(await last.trust.currentEpochs() == epochs)
+        #expect(try await last.list.editSeeds().names == seeds.names)
+        #expect(try await last.list.editOptions(for: id).loginUser == "demo")
+        #expect(await last.list.state.recent.map(\.id) == [row.id])
+    }
+
     @Test func keepingIdentitiesDoesNotTurnOnTheLogin() async throws {
         defer { clean() }
-        let product = try open()
-        let reach = MachineServices.reach(product.composition, trust: product.trust)
+        let product = try open(arguments: ["-login-off"])
+        let reach = await MachineServices.reach(product.composition, trust: product.trust)
         #expect(reach.access == nil && !reach.sample)
         #expect(product.composition.example == nil)
     }

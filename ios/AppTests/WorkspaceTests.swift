@@ -25,6 +25,22 @@ final class WorkspaceTests: XCTestCase {
     }
 
     @MainActor
+    func testClosingTheSessionLeavesNothingSelected() {
+        for close in ["the end", "the list"] {
+            var workspace = Workspace(route: .machines)
+            workspace.show(.connection)
+            workspace.focus = .terminal
+            XCTAssertEqual(workspace.selection, Page.connection.machine)
+            if close == "the end" { workspace.connectionEnded() } else { workspace.show(.machines) }
+            XCTAssertNil(workspace.selection, close)
+            XCTAssertNil(workspace.focus, close)
+            XCTAssertEqual(workspace.route, close == "the end" ? Page.connection.route : .machines)
+            workspace.show(.connection)
+            XCTAssertEqual(workspace.selection, Page.connection.machine)
+        }
+    }
+
+    @MainActor
     func testCompactBackKeepsOrigin() {
         let page = Page.files(1, fromSession: true)
         XCTAssertEqual(page.path, [.session(1), page])
