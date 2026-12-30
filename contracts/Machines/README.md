@@ -11,9 +11,46 @@ janelas. Cada janela consome seu próprio `states()`. A primeira assinatura inic
 a consulta e já entrega o cache. A próxima recebe o valor atual sem reiniciar a busca.
 O fluxo guarda o valor mais novo para quem estiver atrasado. A idade é recalculada
 na virada de cada minuto desde a resposta. `refreshIfIdle()` serve para puxar ou tentar
-de novo. `refresh()` substitui a consulta em curso. Um cancelamento isolado da
-consulta permite tentar a Seed seguinte. Cancelar a descoberta inteira impede a
-publicação e a gravação da resposta anterior.
+de novo. A consulta que pode perguntar usa `touch(in:)` para um toque e `refresh()` para a
+busca automática. O app continua com a consulta sintética e o login desligado.
+
+### Origem e espera da consulta
+
+`search` acompanha a busca e seu resultado com identificador, origem, cena, ordem e nome inicial.
+Com o provedor assíncrono `window`, a automática sem dona fica em `waiting == .deferred` antes
+de resolver ou iniciar o relógio. O toque assume essa busca. Depois de iniciada a rede, outro
+toque é recusado sem alterar a dona nem autorizar uma pergunta futura. A automática nunca
+substitui uma busca tocada em curso, inclusive antes da chave. A partir do pedido de Aprovação,
+nenhuma atualização automática substitui a busca até o fim do comando, seja qual for a origem.
+Assim, a busca abre no máximo uma página. A entrega da pergunta consome a repetição da busca
+tocada. Cada consulta recebe o mesmo contexto em `SeedRequest`.
+
+`waiting` distingue pergunta e Aprovação com nome e cena. Desbloquear ou atualizar durante a
+espera preserva a busca. Salvar as mesmas Seeds, acrescentar nomes ou reordenar mantém a
+busca tocada e a ordem nova vale para a próxima. Na busca tocada ou adiada, retirar qualquer
+nome do contexto encerra a tentativa com `seedsChanged`, mesmo se ainda falta consultar esse
+nome. A janela retira a pergunta ou a Aprovação e o toque seguinte começa pelo primeiro nome
+da lista atual. Depois do sim e imediatamente antes da gravação, a Seed ainda precisa constar
+da lista. Se a escrita já começou, a lista aguarda seu resultado. A chave salva aparece como
+`confirmedWithoutList` e a remoção descarta a posição na ordem anterior.
+
+`cancel(_:scene:)` só cancela a geração indicada e, quando informada, exige a cena dona.
+Cancelar a consulta impede avançar. A janela que sai retira a pergunta sem transferi-la.
+`stopped` informa o motivo, a espera em que a busca terminou, a Seed e a próxima pelo nome.
+Um toque usa esse nome na ordem agora salva. Se ele saiu, o toque consome a indicação e avisa
+a mudança sem consultar. O toque seguinte começa pelo primeiro nome da lista atual. Cancelar
+a busca adiada ou retirar uma Seed antes da chegada da janela não avança a posição.
+Aprovação pedida e não concluída bloqueia toda busca automática até um toque, inclusive quando
+o aviso ainda estava na fila ou a conexão caiu. As causas detalhadas ficam em `SearchFailure`.
+`confirmedWithoutList` indica chave gravada e lista ausente. A redefinição da confiança retira
+as linhas do cache de todas as janelas mesmo quando a próxima consulta exige toque.
+As telas podem continuar usando `MachineListState.Failure`.
+
+A tabela executável `searchTransitions` em `SearchTransitions.swift` cruza toque, atualização
+automática, retirada da primeira ou segunda Seed, cancelamento, desbloqueio, queda e resposta
+com 15 situações da lista. Inclui a escrita em curso e o comando após Aprovação nas duas origens.
+Os limites entre a entrega, as releituras e a escrita são cobertos por `aDropAfterYesNeedsATouch`
+e `cancellationFromTheWriteReportsTheSavedKey`.
 
 Cada janela mantém seu `MachineBrowser` e chama `content(for:)` a cada valor. A origem
 também aparece na busca. Só os grupos trazem os avisos da descoberta e as recentes.
@@ -31,10 +68,14 @@ aceita espaços internos, como no Kotlin. Apenas as pontas são aparadas.
    inválido ou repetido, mantém a folha aberta com o motivo de `validation`. Um campo
    em branco pode ser ignorado. O pacote grava apenas `names` e não inclui `input`
    automaticamente.
-2. `save` grava a lista, inicia a descoberta no ator e retorna sem esperar resposta.
-   A fase passa a `loading` com as linhas anteriores. Mesmo que a Seed nunca responda,
-   a tela fecha ao receber sucesso, sem consultar `isDirty` e sem estado extra de
-   confirmação. Fechar a folha ou a janela deixa a descoberta no ator.
+2. `save` grava as Seeds e retorna sem esperar resposta de rede. Se há próxima Seed indicada,
+   exigência de toque, busca tocada ou espera em curso, salvar não inicia descoberta.
+   Na busca tocada ou adiada, retirar qualquer nome da busca a encerra. Na automática que
+   já iniciou a rede, retirar a Seed em uso interrompe a pergunta ou encerra a Aprovação.
+   A automática que já pediu Aprovação também fica protegida durante o comando, enquanto
+   a Seed em uso permanecer. Nos demais casos, salvar inicia uma automática em `loading`
+   com as linhas anteriores. A folha fecha ao receber
+   sucesso, mesmo que a Seed nunca responda.
 3. Falha de gravação mantém a folha e a edição para repetir. Não muda a fase nem
    inicia outra consulta. Nas opções, se a leitura para salvar falhar, `save` lança
    `StorageFailure.load` sem substituir as escolhas das outras Máquinas.
@@ -79,7 +120,7 @@ ainda precisa validar foco, anúncio da busca e texto grande.
 | ID | Design | Testes no Linux | Falta no Mac ou no aparelho |
 | --- | --- | --- | --- |
 | P-013 | S1, B2 | `twoWindowsShareOneStartupAndConcurrentEdits`, `latestRequestAlonePublishesAndPersists`, `failedCacheWriteKeepsFreshRowsInMemory`, `recoveredCacheAppearsWhileLoading`, `cacheRecoversDuringFailedDiscovery`, `olderCacheCannotReplaceUnsavedAnswer`, `processOwnerIsSharedAcrossCompositions` | Gesto e atalho para atualizar, início e persistência após encerrar o app |
-| P-014 | S1 | `fixtureAndFallback`, `savingSeedsRefreshesOnlyAddedNamesAndKeepsEmptyPreference`, `queryCancellationSkipsOnlyThatSeed` | Consulta real com Login user, comando sem PTY, saída e limite de 30 s |
+| P-014 | S1 | `fixtureAndFallback`, `savingSeedsRefreshesOnlyAddedNamesAndKeepsEmptyPreference`, `queryCancellationStopsDiscovery` | Consulta real com Login user, comando sem PTY, saída e limite de 30 s |
 | P-015 | S1, F3 | `fixtureAndFallback`, `onlyOfflineAndRowDestinations` e os filtros de `DirectoryTests` | Conferir dados da rota real e leitura da linha |
 | P-016 | A1, S1 | `fixtureAndFallback`, `searchAndGroupsAreLocalToEachWindow` | Ordem visual e estado por forma e texto |
 | P-017 | S1, F1, F3 | `cacheAndAgeSurviveFailure`, `legacyCacheOmitsSource`, `minuteBoundaryPublishesWithoutAnotherAction` | Título, idade ao voltar do fundo, truncamento e anúncio da origem |
@@ -144,7 +185,18 @@ da confiança. O adaptador em memória só existe nos testes.
 3. Em consulta, `verifySeed` usa a única função de pergunta da janela de origem.
    A primeira Seed requer toque mesmo com identidade manual. Após recusa,
    `retry: true` só cabe na ação explícita de tentar novamente. A consulta
-   exige que a gravação tenha terminado. Acesso conserva o bilhete na tentativa,
+   exige que a gravação tenha terminado. Depois de reler a confiança e logo antes
+   de começar a gravação da primeira Seed, Machines confere a janela, o cancelamento,
+   a presença da Seed perguntada e se a consulta ainda está no prazo.
+   A entrega à janela é o marco. Uma queda a partir daí exige novo toque, inclusive depois
+   do sim, durante qualquer releitura ou na última conferência antes de gravar. A chave
+   fica sem gravação. Antes da entrega, continua valendo a decisão anterior.
+   O cancelamento que chega depois do início da escrita aguarda o resultado. Se a chave
+   foi salva, a lista mostra a confirmação sem lista, nunca confirmação interrompida.
+   Uma gravação iniciada no prazo termina e a confirmação devolve sucesso quando
+   o armazenamento confirma a chave, mesmo que o prazo vença nesse intervalo. O prazo da consulta
+   não vale para a confirmação independente de identidade ou de Seed.
+   Acesso conserva o bilhete na tentativa,
    cria `DiscoveryCandidate` apenas com o JSON do mesmo enlace e chama `commit`.
    Em erro, cancelamento ou resposta inválida, chama `invalidate`. O pacote
    valida a estrutura, a associação com o bilhete e a Seed. Só Acesso pode
@@ -341,9 +393,8 @@ o valor. Quem extrai o UUID bruto também precisa excluí-lo dos logs.
 
 ### Observações da interface no parecer
 
-1. A consulta sintética do PR ainda recebe apenas a Seed. Acesso vai levar
-   a janela em `begin` e passar `retry: true` a `verifySeed` só na ação explícita.
-   O adaptador real ainda não existe e a lista sintética não pode autorizar login.
+1. A consulta recebe o contexto da busca e a Seed. Acesso leva a janela em `begin` e
+   passa `retry: true` a `verifySeed` no toque enquanto a repetição estiver disponível.
 2. `MachineListState.seedIssues` conserva cada nome e seu `TrustError`, inclusive
    a chave apresentada em `mismatch` e a Seed que interrompeu a sequência.
 3. `stale` invalida a operação. Reler antes de agir. Separar vencimento,
@@ -1000,13 +1051,12 @@ da composição. PP1 a PP6 são verificações das telas.
    campo digitado e oferecer Tentar de novo e Fechar. Com esse nome no campo,
    Cancelar e arrastar a folha fecham sem perguntar, porque ele pode já estar
    salvo. Com outro nome, a pergunta continua.
-   Se outra janela concluir a gravação, o aviso some da folha aberta, e fechar
-   com um nome que já está na lista não pergunta
-   (`aWriteFinishedInAnotherWindowEndsTheWarning`).
-   Se a lista passou a ser outra, sem esse nome, vale o que se vê nela. Enquanto o
-   nome puder estar lá, uma nova falha continua a dizer “Falta concluir a
-   gravação”. Cancelar a troca da lista ilegível devolve o foco ao campo. Repetir sincroniza a
-   pasta antes de confirmar o nome presente, sem duplicação. A lista lembra
+   Se outra janela concluir a gravação e o nome estiver na lista, a folha
+   mostra “{máquina} já está na lista.” no mesmo lugar do aviso e anuncia a
+   mensagem com VoiceOver. Fechar dispensa confirmação. Se a lista passar a
+   ser outra, sem esse nome, vale o que se vê nela. Se ficar ilegível antes de
+   a gravação terminar, o aviso “Falta concluir a gravação” continua. Cancelar a
+   troca da lista ilegível devolve o foco ao campo. Repetir sincroniza a pasta antes de confirmar o nome presente, sem duplicação. A lista lembra
    os nomes pendentes (`isListed`), então vale redigitar, fechar a folha ou usar
    outra janela. Se outra janela trocou a lista ilegível antes, mostrar “A lista
    mudou enquanto você editava” e “Nada foi substituído. Tente de novo para
@@ -1032,8 +1082,8 @@ da composição. PP1 a PP6 são verificações das telas.
 3. Ao adicionar com a lista ilegível, o VoiceOver lê o título do aviso depois que
    o alerta fecha, e de novo se a tentativa seguinte falhar.
 4. Com a gravação pendente, arrastar a folha para baixo fecha sem perguntar.
-5. Com VoiceOver, "Essa máquina já está na lista." é lido por inteiro, mesmo com
-   o foco voltando ao campo.
+5. Com VoiceOver, concluir a gravação em outra janela. A folha aberta mostra
+   e anuncia “{máquina} já está na lista.” e o foco fica no aviso.
 
 ### Mapa dos testes e mutações
 
@@ -1172,16 +1222,27 @@ completa, nem a que traz um `BackendState` diferente do texto `Running`. O nome 
 a marca que a folha mostrou. `remove(_:drafts:beginning:)` confere tudo, espera `drafts`, confere tudo outra vez e
 apaga Opções e Recentes. Depois marca o nome como removido, tira pins e vínculos, encerra a época e, por último, tira a
 marca manual. Conferir e apagar é um passo só, sem espera e sem gravação de outra janela no meio. A chave antiga nunca
-serve a uma época nova. Interrompida, a Máquina continua na lista e basta remover de novo. O nome fica marcado como
-removido. Até um toque ou uma Seed confirmada, chave de Seed não confirmada não é aceita nele.
+serve a uma época nova. Uma falha pode deixar a marca manual na lista até o próximo toque em Terminar remoção.
+O cadastro marca o nome como removido antes de tratar o cache. Até um toque ou uma Seed confirmada, chave de
+Seed não confirmada não é aceita nele.
 
 `TrustError.stale` diz sempre que nada além dos rascunhos foi apagado. Se `drafts` não chegou a ser chamado, nada foi.
 Se foi, vale o que `removeAll` devolveu: esses textos já saíram. `beginning` roda antes da primeira mudança do resto e sob todas as travas: só anota. Chamar dali `currentEpoch`, a
 lista ou a confiança derruba o processo.
 
 Uma gravação que ficou sem confirmação (`DurableFile.Failure.published`) se conclui de dois jeitos: Tirar repete
-`removeManualMark` com a mesma folha, e Remover pede uma `removal(of:)` nova antes de repetir. Se a última resposta não
-pôde ser gravada, Remover também tira a Máquina da anterior, que ainda está no disco.
+`removeManualMark` com a mesma folha, e Remover pede uma `removal(of:)` nova antes de repetir.
+
+**Cache durante a remoção.** Remover invalida a geração da consulta em andamento e retira a Máquina da
+resposta que será guardada. Essa troca também é necessária se a última resposta ficou só em memória,
+porque uma resposta anterior ainda pode incluir a Máquina no disco. Se o cache estiver ilegível ou não
+puder ser regravado, a remoção tenta descartá-lo por inteiro. Se o descarte falhar, tenta gravar a
+invalidação que faz o app ignorar o arquivo antigo na abertura seguinte. Se as duas operações falharem,
+`CacheRemovalFailure.invalidationPending` mantém a folha em `.cachePending` com Fechar e Terminar
+remoção. A folha informa que parte dos dados pode já ter sido apagada e falta gravar a mudança na lista.
+Mesmo nessa situação, a marca persistida da remoção impede que a linha reapareça a partir de uma
+resposta guardada ao reabrir sem rede. A marca manual só sai se Tirar da lista manual for usado
+em outra janela ou quando Remover chegar a esse passo.
 
 **Quem é a Máquina.** `standing(of:)` dá época, ID e chaves aceitas da visita, e `roster()` dá as de todas as
 cadastradas e quais a lista mostra. `nil` é desconhecido, nunca vazio. São a entrada de Drafts. `isDisputed` diz que
@@ -1223,7 +1284,7 @@ Todo ponto do pacote com essa forma, e o que o protege de uma janela atrasada.
 | `removeManualMark` | A folha aberta | Só a adição manual que a folha mostrou, na mesma identidade |
 | `requestReplacement`, `replaceIdentity` | `drafts`, `ask` | Publicação, versão, época e prévia iguais. Grava sem suspender |
 | `Settlement` durante essa gravação | A gravação, em outra thread | `writing`: quem lê não encerra a troca. Opções salvas nesse instante são da máquina antiga e saem com ela |
-| `verifySeed` | Login, pergunta | Época, geração, versão dos pins e `search`, conferido ao entrar e depois da pergunta. Já encerrada ao entrar, a busca não grava a chave da Seed. Encerrada durante a pergunta, ainda grava a chave aceita da Seed perguntada, e só dela, mas não recebe bilhete |
+| `verifySeed` | Login, pergunta | Época, geração, versão dos pins e `search`. Depois da releitura, a gravação da primeira Seed só começa se a janela estiver ativa, a tarefa não estiver cancelada, a Seed continuar na lista e a consulta ainda estiver no prazo. Um vínculo novo ainda pode retirar o bilhete sem descartar a chave aceita |
 | `commit` | Consulta | Bilhete gasto uma vez, versão da Seed, ordem da resposta. Vínculo e remoção anulam os bilhetes |
 | `requestSeedConfirmation`, `requestIdentityConfirmation`, `acceptIfUnpinned` | Pergunta | Época, versão e chave conferidas depois da resposta. A remoção cancela a pergunta |
 | `requestReset`, `reset` | Pergunta | Mesma evidência e geração, sem suspender até a troca |
@@ -1274,7 +1335,12 @@ Se a leitura nova traz a Máquina informada, vale HM31. Se ela virou Seed, HM32,
 Terminar remoção só apaga sem perguntar o que a folha já tinha mostrado (`Removal.isPart(of:)`). Fechada a folha, Opções relê
 o que está guardado, se nada estiver sendo editado (`reread`). Com a Máquina já removida, mostra Opções vazias.
 
-**Outra janela tirou a Máquina com a folha Remover aberta** (`.gone`, `afterGone(editing:)`). A folha Remover fecha antes de
+**Outra janela tirou a Máquina com a folha Remover aberta**. Depois de uma falha parcial, tirar só a
+marca manual mantém Terminar remoção se restar identidade, Opções ou uma invalidação de cache
+pendente. A folha descreve o que falta. Se Terminar remoção falhar de novo no mesmo ponto, a folha
+diz “Ainda não foi possível.” e devolve o foco do VoiceOver a essa frase.
+
+Quando a Máquina saiu e a folha já pode fechar (`.gone`, `afterGone(editing:)`), ela fecha antes de
 qualquer pergunta. Ao fechar Opções, o foco vai para a linha seguinte ou, sem ela, para o título da lista.
 
 | Edição em Opções | A outra janela | O que acontece |
@@ -1288,12 +1354,12 @@ Nos tamanhos de acessibilidade, só o botão que não muda nada (`Action.isSafe`
 "Nada foi apagado." exige prova: nenhum rascunho nem gravação começou (`beginning`).
 `DurableFile.Failure.published` diz que só falta confirmar a saída da lista, e repetir sincroniza o arquivo mesmo
 sem o nome nele. Enquanto os rascunhos não puderem ser verificados, **Remover…** não aparece.
+A contagem das sessões vem de `Sessions.shared.open(on:)`, também das que nenhuma janela mostra.
 
 **Falta ligar**
 
 - A verificação de envio (Editor sobre Access) e as telas de Rascunhos guardados e ilegíveis. Até lá, envio incerto
   ou rascunho ilegível da Máquina troca **Remover…** pelo texto de 14.2, e a folha não cita Ajustes.
-- As Sessões do PR. A contagem usa `ConnectionScenes`, que conhece uma conexão por janela.
 - Sem tela: HM15 e HM26 (`savedDrafts`, `uncertainSaves`), HM19 a HM22 (`ReplacementPrompt`, `replaceIdentity`),
   HM23 a HM25 e HM27 (`BlockingSave`), e a parte de HM33 em Rascunhos guardados.
 
@@ -1318,3 +1384,49 @@ Notas 15 a 18 do parecer do PR, sem correção aqui:
 - `chosenIn` ignora a época e pode incluir a própria Máquina. `blockedIn` ignora o destino e inclui Máquinas fora da lista.
 - Um ID do nó aprendido depois da reserva não entra na tentativa.
 - `finishSave`: uma escolha feita em outra Máquina invalida a resposta a caminho. Basta reler a tentativa e verificar de novo.
+
+## Atalhos no ícone · P-027, P-028 e P-029
+
+O ícone do app oferece até quatro atalhos, um para cada Máquina aberta por último, da mais recente
+para a mais antiga. O título é o nome curto e o subtítulo é "Abrir sessão em {nome}". Quando duas
+Máquinas da lista têm o mesmo nome curto, o subtítulo usa o nome completo. O atalho leva só o nome da
+Máquina, que numa adicionada pelo IPv4 é o próprio endereço, como no Android. Não leva usuário de
+acesso.
+
+`MachineListState.lastOpened` traz as Máquinas guardadas em Recentes que estão na lista, até quatro,
+e a lista mostra as três primeiras em `recent`. Tocar na linha e tocar no atalho gravam a Máquina em
+Recentes. Os atalhos são refeitos quando a lista de uma janela muda, inclusive por remoção e por
+redefinição. Enquanto as Máquinas adicionadas não podem ser lidas, o ícone fica como estava.
+
+Só vale o atalho do próprio app, com nome não vazio de até 253 caracteres. O toque é entregue a uma
+janela só e é executado uma vez: girar, reabrir ou recriar a janela não o repete. O nome é procurado
+na lista local quando a janela está ativa:
+
+| Situação | O que acontece |
+|---|---|
+| A Máquina está na lista | Abre ou retoma a Máquina, como o toque na linha |
+| Saiu da lista | "{nome} não está mais na lista de máquinas." |
+| Arquivos, Tela remota, ajustes, Adicionar, Opções ou um aviso aberto | "A sessão em {nome} abre quando você fechar esta tela." Nada é fechado |
+
+Só o último nome fica pendente, e é conferido de novo quando a tela sai de fato. Uma folha que
+pergunta sobre alterações continua aberta, e o pedido também.
+
+O aviso aparece embaixo do que está por cima na janela que recebeu o atalho, dentro da folha quando
+há uma, acima do teclado e das teclas extras, sem mover o conteúdo. Listas e formulários ganham
+folga para rolar além dele. Fica até "Fechar" ou até a tela sair; "Fechar" tira só o aviso. Outro
+atalho troca o nome no mesmo aviso. Ele espera sair um alerta, a página de Aprovação ou uma folha
+do sistema, e um teclado que não deixe altura. O VoiceOver o anuncia uma vez, sem mover o foco.
+A decisão está em `ios/App/Shortcuts/ShortcutDecision.swift`.
+
+| Regra | Teste |
+|---|---|
+| Até quatro, na ordem dos recentes, só os listados | `theLastOpenedMachinesAreFourAndOnlyTheListedOnes`, `testUpToFourShortcutsInTheOrderOfTheRecents` |
+| Nome curto, subtítulo e homônimas | `testMachinesThatShareAShortNameAreToldApart`, `testTheItemCarriesTheNameAndNothingElseOfTheMachine` |
+| Lista vazia e lista ilegível | `testTheShortcutsFollowTheListAndWaitWhileItCannotBeRead` |
+| Tipo e nome aceitos | `testOnlyTheShortcutOfTheAppWithAPlausibleNameCounts` |
+| Uma vez, numa janela só | `testAShortcutIsCarriedOutOnce`, `testAShortcutGoesToTheOneWindowThatGotIt` |
+| Espera, aviso e nova procura | `testAShortcutWaitsForTheList`, `testAMachineThatLeftIsSaidAndNothingOpens`, `testACoveredWindowKeepsOneNameAndLooksItUpAgain` |
+| Na tela de início, app fechado e aberto | `testAShortcutStartsTheAppOnTheMachine`, `testAShortcutTakesTheRunningAppToTheMachine`, `testAShortcutWaitsForSettingsToClose`, `testTheNoticeStaysAboveTheKeyboardOfAdding` |
+
+Ficam para o aparelho a leitura pelo VoiceOver, o atalho com duas janelas do iPad e o aviso sobre
+Arquivos.

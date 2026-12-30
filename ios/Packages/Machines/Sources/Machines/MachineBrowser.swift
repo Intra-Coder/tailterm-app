@@ -14,6 +14,9 @@ public struct MachineListState: Sendable, Equatable {
         case loading, empty, ready, failed(Failure, hasCache: Bool)
     }
 
+    public internal(set) var search: SearchContext?
+    public internal(set) var waiting: SearchWait?
+    public internal(set) var stopped: SearchStop?
     public let phase: Phase
     public let seedIssues: [SeedIssue]
     public var changedSeeds: [String] {
@@ -34,6 +37,9 @@ public struct MachineListState: Sendable, Equatable {
     public let manualCondition: RecordCondition
     /// Added names that the disk did not confirm yet. Whoever closes a sheet with one of them loses nothing.
     public let unfinished: Set<String>
+    /// The listed Machines among all the recents that are kept, newest first. `recent` is the part
+    /// that the list shows; the app icon offers these.
+    public internal(set) var lastOpened: [Machine] = []
     public var manualReadFailed: Bool { manualCondition != .intact }
     public var searchable: Bool { machines.count > 8 }
 
@@ -91,10 +97,7 @@ public struct MachineBrowser: Sendable {
     public mutating func content(for state: MachineListState) -> Content {
         if !state.searchable { closeSearch() }
         if let text = query?.trimmed, !text.isEmpty {
-            let wanted = folded(text)
-            return .matches(text, state.machines.filter {
-                wanted.isEmpty || folded($0.name).contains(wanted) || folded($0.magicDNSName ?? "").contains(wanted)
-            })
+            return .matches(text, state.machines.filter { finds($0) })
         }
         let usable = state.machines.filter { $0.problem == nil }
         let online = usable.filter { $0.status != .offline }
@@ -105,6 +108,13 @@ public struct MachineBrowser: Sendable {
             unavailable: state.machines.filter { $0.problem != nil },
             nameless: state.nameless, manualReadFailed: state.manualReadFailed
         ))
+    }
+
+    /// Whether the search under way, if any, keeps this Machine. Also for what the list shows beside its rows.
+    public func finds(_ machine: Machine) -> Bool {
+        guard let text = query?.trimmed else { return true }
+        let wanted = folded(text)
+        return wanted.isEmpty || folded(machine.name).contains(wanted) || folded(machine.magicDNSName ?? "").contains(wanted)
     }
 
     /// The row below this one, as the list shows them now. nil when there is none, or when this one is not in sight.

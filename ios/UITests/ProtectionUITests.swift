@@ -36,10 +36,7 @@ final class ProtectionUITests: XCTestCase {
     }
 
     private func mark(_ phase: String) throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("tailterm-" + phase)
-        if phase.hasSuffix("stop") { Thread.sleep(forTimeInterval: 2) }
-        try Data().write(to: file)
-        if phase.hasSuffix("start") { Thread.sleep(forTimeInterval: 3) }
+        try ClipRecording.mark(phase)
     }
 
     /// The words themselves, in either theme. Neither the green nor the color of the text passes.
@@ -114,7 +111,7 @@ final class ProtectionUITests: XCTestCase {
         tap("reset-trust")
         let alert = app.alerts["Redefinir a confiança?"]
         XCTAssertTrue(alert.waitForExistence(timeout: 5))
-        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS 'rascunhos continuam'")).firstMatch.exists)
+        XCTAssertTrue(alert.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Se houver textos não salvos, eles continuam neste aparelho.'")).firstMatch.exists)
         shot("question")
         alert.buttons["Cancelar"].tap()
         XCTAssertTrue(alert.waitForNonExistence(timeout: 5))

@@ -39,7 +39,7 @@ private let six = "a\nb\nc\nd\ne\nf"
                         #expect(await session.takeWrite() == nil)
                         let approved = try await session.decide(request, allow: true, lease: lease)
                         value = try #require(approved)
-                        await #expect(throws: InputError.stale) {
+                        await #expect(throws: InputError.spent) {
                             _ = try await session.decide(request, allow: true, lease: lease)
                         }
                     case .ready(let safe):
@@ -50,7 +50,7 @@ private let six = "a\nb\nc\nd\ne\nf"
                         return
                     }
                     try await session.paste(value, lease: lease)
-                    await #expect(throws: InputError.stale) { try await session.paste(value, lease: lease) }
+                    await #expect(throws: InputError.spent) { try await session.paste(value, lease: lease) }
                     #expect(await session.takeWrite(bracketed: bracketed) == .bytes(bytes(expected)))
                     #expect(await session.takeWrite() == nil)
                 }
@@ -67,7 +67,7 @@ private let six = "a\nb\nc\nd\ne\nf"
           case .ignored = try await session.preparePaste("other", lease: lease)
     else { Issue.record("unexpected prompt"); return }
     #expect(try await session.decide(request, allow: false, lease: lease) == nil)
-    await #expect(throws: InputError.stale) { _ = try await session.decide(request, allow: true, lease: lease) }
+    await #expect(throws: InputError.spent) { _ = try await session.decide(request, allow: true, lease: lease) }
     let text = "\0a\u{4}b\u{5}c\u{8}d\u{1b}[201~e\u{7f}\t"
     guard case .ready(let value) = try await session.preparePaste(text, lease: lease)
     else { Issue.record("missing paste"); return }
@@ -106,14 +106,14 @@ private let six = "a\nb\nc\nd\ne\nf"
     let current = await session.move(to: SceneID())
     await #expect(throws: InputError.stale) { try await session.write(.enter, lease: old) }
     await #expect(throws: InputError.stale) { try await session.resize(Grid(), lease: old) }
-    await #expect(throws: InputError.stale) { try await session.paste(ready, lease: current) }
-    await #expect(throws: InputError.stale) { _ = try await session.decide(request, allow: true, lease: current) }
+    await #expect(throws: InputError.spent) { try await session.paste(ready, lease: current) }
+    await #expect(throws: InputError.spent) { _ = try await session.decide(request, allow: true, lease: current) }
     #expect(await session.takeWrite() == nil)
     for target in [TerminalSession(id: id), TerminalSession()] {
         let other = await target.move(to: scene)
         await #expect(throws: InputError.stale) { try await target.write(.enter, lease: old) }
-        await #expect(throws: InputError.stale) { try await target.paste(ready, lease: other) }
-        await #expect(throws: InputError.stale) { _ = try await target.decide(request, allow: true, lease: other) }
+        await #expect(throws: InputError.spent) { try await target.paste(ready, lease: other) }
+        await #expect(throws: InputError.spent) { _ = try await target.decide(request, allow: true, lease: other) }
         #expect(await target.takeWrite() == nil)
     }
     try await session.write(.escape, lease: current)
@@ -170,7 +170,11 @@ private let six = "a\nb\nc\nd\ne\nf"
         let events = block.count == 4096 ? accepted : accepted * 32
         var valid = 0
         for _ in 0..<events {
-            if await session.next() == (block.count == 4096 ? .output(block) : .copy("")) { valid += 1 }
+            switch await session.next() {
+            case .output(block)? where block.count == 4096: valid += 1
+            case .copy("", _)? where block.count != 4096: valid += 1
+            default: break
+            }
         }
         #expect(valid == events)
         #expect(await session.offer(.stderr(bytes("end"))))

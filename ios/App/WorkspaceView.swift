@@ -4,17 +4,24 @@ import WorkspaceLayout
 
 struct WorkspaceView: View {
     @State private var machinesWindow = MachinesWindow()
-    @State private var connection = ConnectionWindow()
+    @State private var navigation: WorkspaceNavigation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dynamicTypeSize) private var typeSize
-    @State private var workspace: Workspace
+    private var workspace: Workspace {
+        get { navigation.workspace }
+        nonmutating set { navigation.workspace = newValue }
+    }
+    private var connection: ConnectionWindow { navigation.connection }
+    private var files: FilePresentation? { navigation.files }
     let compact: Bool
     let theme: ColorScheme?
 
     init(page: Page, compact: Bool, theme: ColorScheme? = nil) {
-        var initial = Workspace(route: page.route)
-        initial.selection = page.machine
-        _workspace = State(initialValue: initial)
+        self.init(navigation: WorkspaceNavigation(page), compact: compact, theme: theme)
+    }
+
+    init(navigation: WorkspaceNavigation, compact: Bool, theme: ColorScheme? = nil) {
+        _navigation = State(initialValue: navigation)
         self.compact = compact
         self.theme = theme
     }
@@ -24,17 +31,16 @@ struct WorkspaceView: View {
             let metrics = Page.metrics(size: geometry.size, compact: compact)
             let layout = workspace.placement(metrics)
             let page = Page(route: workspace.route)
-            // Only a terminal on its own overrides the window's normal appearance.
-            let darkTop = page != .connection && WorkspacePalette.light.lightSystemIcons(
-                on: workspace.route, sidebar: layout.sidebar, fullScreenImage: false
-            )
+            let darkTop = navigation.darkTop(sidebar: layout.sidebar)
             Group {
                 if layout.sidebar == .stack {
                     NavigationStack(path: Binding(
-                        get: { page.path }, set: { select($0.last ?? .machines) }
+                        get: { page.path }, set: { backFromStack(to: $0.last ?? .machines) }
                     )) {
                         machines.navigationDestination(for: Page.self) { destination in
-                            content(destination, sidebar: .stack, beside: false)
+                            // The stack outlives the content, which changes as soon as the visit closes.
+                            ZStack { content(destination, sidebar: .stack, beside: false) }
+                                .onDisappear { machinesWindow.arrive() }
                         }
                     }
                 } else {
@@ -42,20 +48,56 @@ struct WorkspaceView: View {
                 }
             }
             .preferredColorScheme(darkTop ? .dark : theme)
+            .onChange(of: connection.phase) { _, phase in
+                if case .ended = phase { navigation.connectionEnded() }
+            }
             .onChange(of: geometry.size, initial: true) { _, _ in
                 // Commit the new window size so Workspace resets an explicit overlay choice.
                 _ = workspace.arrange(metrics)
             }
-        }
-        .background {
-            // Above both arrangements, so that turning the device keeps the sheet and the connection.
-            Color.clear.modifier(ConnectionSheets(window: connection, compact: compact, typeSize: typeSize,
-                                                  names: machinesWindow.names(open: connection.machine?.rowID),
-                                                  list: machinesWindow.state, removable: { await machinesWindow.services?.canRemove($0) ?? false },
-                                                  backToList: { select(.machines) }))
+            .background {
+                // Both panes share the presenter. A warning from the visible terminal takes priority.
+                let terminalBesideFiles = layout.files == .besideTerminal && page.back == .connection
+                let showingTerminalSheet = terminalBesideFiles && connection.sheet != nil
+                let showingHiddenFileSheet = page == .connection && connection.sheet == nil &&
+                    files?.login.window.sheet != nil
+                let presenter = showingTerminalSheet ? connection :
+                    showingHiddenFileSheet ? (files?.login.window ?? connection) : openWindow
+                Color.clear.modifier(ConnectionSheets(window: presenter,
+                                                      compact: compact, typeSize: typeSize,
+                                                      files: presenter === visibleFiles?.login.window ? visibleFiles?.model : nil,
+                                                      names: machinesWindow.names(open: openRow),
+                                                      list: machinesWindow.state,
+                                                      removable: { await machinesWindow.services?.canRemove($0) ?? false },
+                                                      dismissMismatch: { mismatch in
+                                                          if let row = navigation.dismissMismatch(mismatch, in: presenter,
+                                                                                                  terminalBesideFiles: terminalBesideFiles) {
+                                                              machinesWindow.returningFromFiles = row
+                                                          }
+                                                      }))
+            }
         }
         .background { SceneReader { ConnectionScenes.shared.keep($0, for: connection) } }
+        .background {
+            if let files {
+                SceneReader { ConnectionScenes.shared.keep($0, for: files.login.window, files: files.model) }
+                    .id(files.model.id)
+            }
+        }
+        .modifier(ShortcutLink(state: machinesWindow.state, route: workspace.route,
+                               covered: isCovered || visibleFiles != nil, open: openOrResume))
         .task { await machinesWindow.observe() }
+        .onChange(of: machinesWindow.state, initial: true) { _, state in
+            guard let state else { return }
+            Sessions.shared.follow(state.machines)
+            if files?.model.state.folder != nil { files?.login.follow(state.machines) }
+        }
+        .onChange(of: connection.session) { _, live in
+            if let rows = machinesWindow.state?.machines { live?.follow(rows) }
+        }
+        .onChange(of: files?.model.state.phase) { _, phase in
+            if phase == .ready, let rows = machinesWindow.state?.machines { files?.login.follow(rows) }
+        }
         .sheet(item: $machinesWindow.sheet, onDismiss: machinesWindow.land) { destination in
             if let services = machinesWindow.services {
                 PreferenceSheet(destination: destination, services: services, window: machinesWindow)
@@ -64,10 +106,20 @@ struct WorkspaceView: View {
         }
     }
 
+    /// The Machine that this window has open, in Files or in the connection page.
+    private var visibleFiles: FilePresentation? { navigation.visibleFiles }
+    private var openRow: String? { visibleFiles?.row ?? connection.session?.identity.rowID ?? connection.machine?.rowID }
+    private var openWindow: ConnectionWindow { navigation.listWindow }
+
+    private func notice(_ window: ConnectionWindow) -> AddressNotice? {
+        guard let services = machinesWindow.services, let rows = machinesWindow.state?.machines else { return nil }
+        return navigation.notice(in: window, rows: rows, services: services)
+    }
+
     private func retry() {
         guard let services = machinesWindow.services else { return }
-        connection.retry(in: machinesWindow.state?.machines ?? [], user: services.user, access: services.access,
-                         trust: services.trust)
+        connection.retry(user: services.user, access: services.access, trust: services.trust,
+                         reopening: services.reopening)
     }
 
     private func panels(_ page: Page, layout: Placement) -> some View {
@@ -93,6 +145,7 @@ struct WorkspaceView: View {
             if beside {
                 NavigationStack { content(page, sidebar: layout.sidebar, beside: true) }
                     .frame(width: Page.panel)
+                    .overlay(alignment: .leading) { Divider() }
             }
         }
         .accessibilityHidden(showing)
@@ -123,22 +176,74 @@ struct WorkspaceView: View {
         .animation(reduceMotion ? nil : .default, value: showing)
     }
 
-    private func select(_ page: Page) {
-        if page != .connection { connection.leave() }
-        workspace.route = page.route
-        workspace.selection = page.machine
-        if page != .machines { workspace.closeSidebar() }
+    private func backFromStack(to page: Page) {
+        if let model = visibleFiles?.model, !model.state.backLeavesVisit {
+            model.send(.back)
+        } else {
+            select(page)
+        }
+    }
+
+    private func select(_ page: Page, keepingFiles: Bool = false) {
+        if let returning = navigation.select(page, keepingFiles: keepingFiles) {
+            machinesWindow.returningFromFiles = returning
+        }
+    }
+
+    /// Nothing connects: the owner picks the Machine there.
+    private func seeMachines(_ sidebar: Placement.Sidebar, from window: ConnectionWindow) {
+        navigation.seeMachines(from: window, sidebar: sidebar)
+        machinesWindow.choose()
+        // In the stack the page still has to slide away.
+        if sidebar != .stack { machinesWindow.arrive() }
     }
 
     private var machines: some View {
         MachinesView(window: machinesWindow, selected: workspace.selection,
-                     connected: connection.machine?.rowID, open: select, connect: connect)
+                     connected: visibleFiles == nil ? connection.selectedMachine : openWindow.machine,
+                     shown: visibleFiles == nil ? connection.session : nil,
+                     inDoubt: openWindow.isInDoubt, open: { select($0) },
+                     connect: openOrResume, files: browse, goBack: {
+                         endSearch()
+                         if connection.goBack(to: $0) { select(.connection, keepingFiles: files?.isFor($0.identity) == true) }
+                     })
     }
 
-    private func connect(_ machine: Machine) {
+    private func browse(_ machine: Machine) {
         guard let services = machinesWindow.services else { return }
-        connection.connect(machine, user: services.user(machine), access: services.access, trust: services.trust)
-        select(.connection)
+        navigation.browse(machine, services: services)
+    }
+
+    /// A sheet of the app, or the alert about the trust.
+    private var isCovered: Bool {
+        machinesWindow.sheet != nil || machinesWindow.reset.question.asking ||
+            connection.sheet != nil || files?.login.window.sheet != nil || visibleFiles?.model.details != nil
+    }
+
+    /// The Machine of a Session outside the list has no options to show.
+    private var hasOptions: Bool {
+        guard let live = connection.session, let state = machinesWindow.state else { return true }
+        return !Sessions.shared.outside(state).contains(live)
+    }
+
+    /// The search did its work. If somebody goes back to it meanwhile, the terminal leaves the keyboard there.
+    private func endSearch() {
+        guard machinesWindow.browser.query != nil else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    /// What a tap on a row and a shortcut of the icon do. It makes the Machine the most recent one.
+    private func openOrResume(_ machine: Machine) {
+        connect(machine, again: false)
+        guard let list = machinesWindow.services?.list else { return }
+        Task { await list.opened(machine) }
+    }
+
+    private func connect(_ machine: Machine, again: Bool) {
+        guard let services = machinesWindow.services else { return }
+        endSearch()
+        connection.connect(machine, user: services.user(machine), access: services.access, trust: services.trust, again: again)
+        select(.connection, keepingFiles: files?.isFor(machine) == true)
     }
 
     @ViewBuilder
@@ -149,13 +254,22 @@ struct WorkspaceView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color("Surface"))
         case .connection:
-            ConnectionView(window: connection, retry: retry,
-                           back: { select(.machines) },
-                           options: { machinesWindow.sheet = connection.machine.map(PreferencePage.options) },
-                           show: { ConnectionScenes.shared.showAsker(of: connection) })
+            let machines = { seeMachines(sidebar, from: connection) }
+            let options = { machinesWindow.sheet = connection.machine.map(PreferencePage.options) }
+            if let live = connection.displayedSession {
+                SessionScreen(live: live, window: connection, keys: machinesWindow.services?.keys,
+                              covered: isCovered, retry: retry, closeTab: { navigation.closeTab(live) },
+                              machines: machines, options: hasOptions ? options : nil,
+                              disconnect: { navigation.disconnect(live) }, address: notice(connection))
+                    .id(live.id)
+            } else {
+                ConnectionView(window: connection, retry: retry, back: { select(.machines) }, options: options,
+                               machines: machines,
+                               show: { ConnectionScenes.shared.showAsker(of: connection) }, address: notice(connection))
+            }
         #if DEBUG
         case .session(let id):
-            TerminalExample(id: id)
+            TerminalExample(id: id, machineName: files?.model.target.machine.label)
                 .toolbar {
                     if !beside {
                         ToolbarItem(placement: .topBarTrailing) {
@@ -164,8 +278,19 @@ struct WorkspaceView: View {
                         }
                     }
                 }
+        #else
+        case .session: EmptyView()
+        #endif
         case .files(let id, _):
-            FileExamples(id: id)
+            if let files {
+                FilesView(model: files.model, login: files.login.window, stack: sidebar == .stack,
+                          close: {
+                              if navigation.files?.model === files.model { select(destination.back) }
+                          }, machines: { seeMachines(sidebar, from: files.login.window) }, address: notice(files.login.window))
+                    .id(files.model.id)
+            } else {
+                #if DEBUG
+                FileExamples(id: id)
                 .toolbar {
                     if sidebar != .stack {
                         ToolbarItem(placement: .topBarTrailing) {
@@ -174,10 +299,8 @@ struct WorkspaceView: View {
                         }
                     }
                 }
-        #else
-        case .session, .files:
-            EmptyView()
-        #endif
+                #endif
+            }
         }
     }
 }
@@ -193,20 +316,23 @@ private struct ConnectionSheets: ViewModifier {
     let window: ConnectionWindow
     let compact: Bool
     let typeSize: DynamicTypeSize
+    let files: FilesModel?
     let names: MachineNames?
     let list: MachineListState?
     let removable: (Machine) async -> Bool
-    let backToList: () -> Void
+    let dismissMismatch: (ConnectionWindow.Mismatch) -> Void
 
     private func sheet(fullScreen: Bool) -> Binding<ConnectionWindow.Sheet?> {
-        let shown = window.sheet
+        let shown = window.presentedSheet(files: files)
         return Binding {
-            guard let sheet = window.sheet else { return nil }
+            guard let sheet = window.presentedSheet(files: files) else { return nil }
             // The approval page covers the iPhone. On the iPad it stays centred over the panel.
             if case .approval = sheet { return compact == fullScreen ? sheet : nil }
             return fullScreen ? nil : sheet
         } set: { value in
-            if value == nil, case .approval(let page) = shown { window.close(page) }
+            guard value == nil else { return }
+            if case .approval(let page) = shown { window.close(page) }
+            if case .details(let old) = shown, files?.details?.id == old.id { files?.details = nil }
         }
     }
 
@@ -218,11 +344,14 @@ private struct ConnectionSheets: ViewModifier {
 
     @ViewBuilder private func page(_ sheet: ConnectionWindow.Sheet) -> some View {
         switch sheet {
+        case .details(let details): FileDetails(intent: details.intent)
         case .question(let question):
             IdentityQuestionSheet(question: question, names: names, trust: { window.trust(question) }, refuse: { window.refuse(question) })
         case .mismatch(let mismatch):
+            // After an open Session, its last output is under this sheet.
             IdentityMismatchSheet(mismatch: mismatch, names: names, list: list,
-                                  removable: { await removable(mismatch.machine) }, close: backToList)
+                                  removable: { await removable(mismatch.machine) },
+                                  close: { dismissMismatch(mismatch) })
         case .approval(let page):
             ApprovalPage(url: page.url) { window.close(page, failed: $0) }
         }

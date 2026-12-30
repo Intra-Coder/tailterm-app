@@ -48,7 +48,7 @@ func filtered(_ parts: [[UInt8]]) -> (output: [UInt8], copies: [String], chunks:
         case .output(let data):
             result.output += data
             result.chunks.append(data)
-        case .copy(let text): result.copies.append(text)
+        case .copy(let text, _): result.copies.append(text)
         case .ended: break
         }
     }

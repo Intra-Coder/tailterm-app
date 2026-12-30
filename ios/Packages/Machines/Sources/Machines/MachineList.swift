@@ -5,18 +5,24 @@ public enum SeedQueryFailure: Error { case vpnOff }
 
 /// Create once in the app composition root. Each window subscribes to this same actor.
 public actor MachineList {
-    private let queue = DiskQueue("tailterm.machines")
+    private let queue: DiskQueue
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
-    public typealias Query = @Sendable (Seed) async throws -> String?
+    public typealias Query = @Sendable (SeedRequest) async throws -> String?
     private typealias Observer = AsyncStream<MachineListState>.Continuation
 
     let stores: MachineStores
     private let clock: @Sendable () -> Date
     private let query: Query
+    public typealias Window = @Sendable () async -> any SearchWindow
+    private let window: Window?
+    private var context: SearchContext?
+    private var progress: SearchProgress?
+    private var stopped: SearchStop?
+    private var needsTouch = false
     /// Read from the disk in the first turn of the actor. Whoever creates the list does not wait for it.
     private lazy var cacheRevision = stores.cache.revision
-    private lazy var rows = stores.cache.read(cacheRevision)
+    private lazy var rows = loadCache()
     private var cache: MachineCache? {
         get { cacheRevision == stores.cache.revision ? rows : nil }
         set { rows = newValue }
@@ -33,16 +39,18 @@ public actor MachineList {
 
     /// The first call supplies the process dependencies. Opening another scene only joins it.
     public static func shared(
-        stores: MachineStores, clock: @escaping @Sendable () -> Date = Date.init, query: @escaping Query
+        stores: MachineStores, clock: @escaping @Sendable () -> Date = Date.init, window: Window? = nil, query: @escaping Query
     ) async -> MachineList {
-        await process.list(stores: stores, clock: clock, query: query)
+        await process.list(stores: stores, clock: clock, window: window, query: query)
     }
 
     // Package tests can model a fresh process over the same in-memory stores.
-    package init(stores: MachineStores, clock: @escaping @Sendable () -> Date, query: @escaping Query,
-                 beforeCache: @escaping @Sendable () async -> Void = {}) {
+    package init(stores: MachineStores, clock: @escaping @Sendable () -> Date, window: Window? = nil, query: @escaping Query,
+                 queue: DiskQueue = DiskQueue("tailterm.machines"), beforeCache: @escaping @Sendable () async -> Void = {}) {
+        self.queue = queue
         self.stores = stores
         self.clock = clock
+        self.window = window
         self.query = query
         self.beforeCache = beforeCache
     }
@@ -96,13 +104,15 @@ public actor MachineList {
             complete(&machine)
             return machine
         }
-        let visible = recent.compactMap { id in rows.first { $0.id == id } }.prefix(3)
+        let listed = recent.compactMap { id in rows.first { $0.id == id } }
         let empty = phase == .ready && cache?.source != nil && rows.isEmpty && manual != nil && cache?.nameless == 0
         return MachineListState(
+            search: context, waiting: progress?.value.wait, stopped: stopped,
             phase: empty ? .empty : phase, seedIssues: seedIssues,
             source: cache?.source, age: cache?.source?.age(at: clock()),
-            machines: rows, added: added, recent: Array(visible), nameless: cache?.nameless ?? 0, manualCondition: condition,
-            unfinished: condition == .unavailableNow ? unfinished : unfinished.intersection((manual ?? []).map(\.name))
+            machines: rows, added: added, recent: Array(listed.prefix(3)), nameless: cache?.nameless ?? 0, manualCondition: condition,
+            unfinished: manual.map { unfinished.intersection($0.map(\.name)) } ?? unfinished,
+            lastOpened: listed
         )
     }
 
@@ -129,10 +139,24 @@ public actor MachineList {
             // One may have come before the first event could.
             await self?.publish(unless: shown)
             for await event in events {
-                if case .replaced = event { await self?.publish() }
+                switch event {
+                case .replaced: await self?.publish()
+                case .reset:
+                    // The notice precedes the cache swap. Wait for the trust actor to finish.
+                    let revision = await trust.settledCacheRevision
+                    await self?.publish(afterReset: revision)
+                case .removed: break
+                }
             }
         }
     }
+
+    #if DEBUG
+    // Once the test store finishes its stream, all pending events must reach the windows.
+    func finishFollowingTrustEvents() async { await replacements?.value }
+    #endif
+
+    private func publish(afterReset revision: UUID) { if revision != cacheRevision { publish() } }
 
     private func publish(unless shown: MachineListState) { if state != shown { publish() } }
 
@@ -172,43 +196,178 @@ public actor MachineList {
         await refresh()
     }
 
-    /// A replacement request supersedes every earlier request, including its cache write.
+    /// Automatic searches can replace only other automatic network work.
     public func refresh() async {
         await beginRefresh().value
+    }
+
+    private func loadCache() -> MachineCache? {
+        guard let answer = stores.cache.read(cacheRevision) else { return nil }
+        // A removal can have marked the name before the old archive could be replaced or invalidated.
+        guard !answer.machines.isEmpty, let ledger = try? stores.registrations.read(),
+              !ledger.removed.isEmpty else { return answer }
+        let machines = answer.machines.filter { row in
+            row.id.map { !ledger.removed.contains($0.name) } ?? true
+        }
+        return MachineCache(machines: machines, source: answer.source, nameless: answer.nameless)
     }
 
     private func recoverCacheIfNeeded() {
         // A previous write may have failed. Never replace a live answer with an older one.
         if cache == nil {
             cacheRevision = stores.cache.revision
-            rows = stores.cache.read(cacheRevision)
+            rows = loadCache()
         }
     }
 
-    private func beginRefresh(savedSeeds: [String]? = nil) -> Task<Void, Never> {
+    @discardableResult
+    public func touch(in owner: any SearchWindow) -> UUID? {
+        guard request == nil || progress?.value.wait == .deferred else { return nil }
+        let deferred = progress?.value.wait == .deferred ? context : nil
+        _ = beginRefresh(savedSeeds: deferred?.seeds, owner: owner, deferred: deferred)
+        return context?.id
+    }
+
+    public func cancel(_ id: UUID, scene: UUID? = nil) {
+        guard let context, context.id == id, let progress,
+              scene == nil || scene == context.scene else { return }
+        cancel(context, progress: progress)
+    }
+
+    private func cancel(_ context: SearchContext, progress: SearchProgress, removed: String? = nil) {
+        let last = progress.state.withLock { state in
+            state.cancelled = true
+            if removed != nil { state.seedsChanged = true }
+            return state
+        }
+        request?.cancel()
+        // Once the store owns the write, only its result can say whether the key was saved.
+        if last.writing { return }
+        request = nil
+        self.progress = nil
+        if case .approval = last.wait { needsTouch = true }
+        if let removed, context.origin == .touch {
+            stopped = SearchStop(context: context, waitingAtEnd: last.wait, name: removed,
+                                 reason: .seedsChanged, next: nil)
+        } else if let name = last.current {
+            let reason: SearchFailure
+            switch last.wait {
+            case .asking: reason = .interrupted
+            case .approval: reason = removed == nil ? .cancelled : .seedsChanged
+            case nil where removed != nil: reason = .seedsChanged
+            default: reason = last.confirmed ? .confirmedWithoutList : .cancelled
+            }
+            stopped = context.stop(name, reason, last.wait)
+        } else if let name = removed ?? context.initial {
+            // No name was attempted, so there is no successor to resume from.
+            stopped = SearchStop(context: context, waitingAtEnd: last.wait, name: name,
+                                 reason: removed == nil ? .cancelled : .seedsChanged, next: nil)
+        }
+        phase = .failed(.trust(.cancelled), hasCache: cache != nil)
+        publish()
+    }
+
+    private func changed(_ id: UUID) {
+        if context?.id == id { publish() }
+    }
+
+    private func beginRefresh(savedSeeds: [String]? = nil, owner: (any SearchWindow)? = nil,
+                              deferred: SearchContext? = nil) -> Task<Void, Never> {
+        if owner == nil && (needsTouch || (request != nil && context?.origin == .touch)) {
+            publish()
+            return Task {}
+        }
+        if let progress {
+            let replaced = progress.state.withLock { state in
+                guard owner != nil || (state.wait == nil && !state.approvalRequested && !state.cancelled) else { return false }
+                state.cancelled = true
+                return true
+            }
+            guard replaced else { return Task {} }
+        }
         request?.cancel()
         recoverCacheIfNeeded()
+        let seeds = savedSeeds ?? (try? editSeeds().names)
+        let names = seeds ?? []
+        let initial = deferred?.initial ?? (owner == nil ? nil : stopped?.next) ?? names.first
+        let id = deferred?.id ?? UUID()
+        let origin: SearchContext.Origin = owner == nil ? .automatic : .touch
+        let starting = SearchContext(id: id, origin: origin, scene: owner?.scene, seeds: names, initial: initial)
+        context = starting
+        if let initial, !names.contains(initial) {
+            stopped = SearchStop(context: starting, waitingAtEnd: nil, name: initial, reason: .seedsChanged, next: nil)
+            phase = .failed(.trust(.stale), hasCache: cache != nil)
+            publish()
+            return Task {}
+        }
+        needsTouch = false
+        let tracking = SearchProgress { [weak self] in Task { await self?.changed(id) } }
+        if owner == nil && window != nil && !names.isEmpty { tracking.state.withLock { $0.wait = .deferred } }
+        progress = tracking
+        stopped = nil
         phase = .loading
         seedIssues = []
         publish()
-        let seeds = savedSeeds ?? (try? editSeeds().names)
         let revision = cacheRevision
         let task = Task {
-            let lookup = SeedLookup(query: query)
+            guard !Task.isCancelled else { return }
+            var selected = owner
+            if tracking.value.wait == .deferred, let window {
+                // A composition waiting for an active scene may ignore task cancellation.
+                let (stream, arrival) = AsyncStream<any SearchWindow>.makeStream()
+                let pending = Task {
+                    arrival.yield(await window())
+                    arrival.finish()
+                }
+                var iterator = stream.makeAsyncIterator()
+                selected = await iterator.next()
+                pending.cancel()
+            }
+            guard !Task.isCancelled, progress === tracking else { return }
+            let search = SearchContext(id: id, origin: origin, scene: selected?.scene, seeds: names, initial: initial)
+            context = search
+            tracking.state.withLock { $0.wait = nil }
+            publish()
+            let lookup = SeedLookup(query: query, context: search, window: selected, progress: tracking)
             let directory = MachineDirectory(clock: clock, query: lookup.ask)
-            let result = try? await directory.discover(seeds: seeds ?? [])
+            let result = try? await directory.discover(seeds: Array(names.drop(while: { $0 != initial })))
             let vpnOff = await lookup.vpnOff
             let issues = await lookup.seedIssues
             let stop = await lookup.stop
+            let failureDetail = await lookup.failure
             if result?.refreshed == true { await beforeCache() }
-            // No suspension between checking ownership and publishing rows with their source.
-            guard !Task.isCancelled else { return }
+            // A cancellation during a write retains its generation until the store returns.
+            guard progress === tracking else { return }
+            if Task.isCancelled {
+                let last = tracking.value
+                if let name = last.current {
+                    let reason: SearchFailure = last.confirmed ? .confirmedWithoutList : .trust(.writeFailed)
+                    stopped = last.seedsChanged
+                        ? SearchStop(context: search, waitingAtEnd: nil, name: name, reason: reason, next: nil)
+                        : search.stop(name, reason)
+                }
+                progress = nil
+                request = nil
+                phase = .failed(.trust(last.confirmed ? .cancelled : .writeFailed), hasCache: cache != nil)
+                publish()
+                return
+            }
             defer {
                 request = nil
+                progress = nil
                 if stores.cache.revision != revision && !observers.isEmpty { _ = beginRefresh() }
             }
+            let last = tracking.value
+            if case .approval = last.wait { needsTouch = true }
+            if failureDetail?.reason == .approvalDenied || failureDetail?.reason == .approvalExpired
+                || failureDetail?.reason == .approvalDropped { needsTouch = true }
+            progress = nil
+            if result?.refreshed != true { stopped = failureDetail }
             guard stores.cache.revision == revision else {
-                if observers.isEmpty { phase = .ready }
+                if needsTouch {
+                    phase = .failed(.trust(.cancelled), hasCache: false)
+                    publish()
+                } else if observers.isEmpty { phase = .ready }
                 return
             }
             seedIssues = issues
@@ -233,6 +392,7 @@ public actor MachineList {
                 let failure: MachineListState.Failure
                 if seeds == nil { failure = .seedsUnreadable }
                 else if seeds?.isEmpty == true { failure = .noSeeds }
+                else if stopped?.reason == .confirmedWithoutList { failure = .trust(.cancelled) }
                 else if vpnOff { failure = .vpnOff(tried) }
                 else if issues.contains(where: { $0.cause == .refreshRequired }) {
                     failure = .trust(.refreshRequired)
@@ -287,7 +447,8 @@ public actor MachineList {
     }
 
     /// The confirmation belongs to this one normalized name and this original.
-    public func addManual(_ entry: String, confirm: @Sendable (String) async -> Bool) async throws {
+    public func addManual(_ entry: String, requireReplacement: Bool = false,
+                          confirm: @Sendable (String) async -> Bool) async throws {
         let name = try ManualAddress(entry).name
         guard let id = MachineID(name) else { throw ManualAddress.Failure.invalidLabel }
         do { _ = try stores.manual.load() }
@@ -298,6 +459,8 @@ public actor MachineList {
             try await stores.trust.replaceManual(evidence, name: name, id: id)
             return
         }
+        // The confirmation to replace a damaged list cannot authorize an ordinary addition.
+        guard !requireReplacement else { throw TrustError.stale }
         try addManual(name)
     }
 
@@ -316,6 +479,11 @@ public actor MachineList {
         } catch {
             // The Session opens even if the recent list cannot be updated.
         }
+    }
+
+    /// nil when they cannot be read, which is not the same as having none.
+    func savedOptions() -> [MachineID: MachineOptions]? {
+        try? stores.preferences { stores throws(StorageFailure) in try stores.options.read() ?? [:] }
     }
 
     /// `removed`: nothing is chosen for a Machine that left. Taking just the manual entry out is not leaving.
@@ -348,26 +516,50 @@ public actor MachineList {
     }
 
     public func save(_ draft: SeedDraft) async throws(StorageFailure) {
-        try stores.trust.settlement.alone { [seeds = stores.seeds] () throws(StorageFailure) in
+        try saveSeeds(draft)
+    }
+
+    func saveSeeds(_ draft: SeedDraft) throws(StorageFailure) {
+        try stores.trust.settlement.savingSeeds { [seeds = stores.seeds] () throws(StorageFailure) in
             // What cannot be read may be what another window saved. A list whose replacement was
             // confirmed reads as empty.
             let saved = try seeds.read() ?? SeedDraft.defaults
             guard saved == draft.original || saved == draft.names else { throw .stale }
             try seeds.write(draft.names)
         }
-        // The sheet can close immediately. The list owns the replacement request.
-        _ = beginRefresh(savedSeeds: draft.names)
+        if let progress, let context {
+            let last = progress.value
+            if context.origin == .touch || last.wait == .deferred {
+                // A fixed search cannot skip a withdrawn name or resume from its old order.
+                if let removed = context.seeds.first(where: { !draft.names.contains($0) }) {
+                    cancel(context, progress: progress, removed: removed)
+                }
+                return
+            }
+            if last.wait != nil || last.approvalRequested {
+                if let name = last.current, !draft.names.contains(name) {
+                    cancel(context, progress: progress, removed: name)
+                }
+                return
+            }
+        }
+        if stopped?.next == nil { _ = beginRefresh(savedSeeds: draft.names) }
     }
+}
+
+private extension TrustStore {
+    /// Serialized with the entire reset, including invalidation of the old rows.
+    var settledCacheRevision: UUID { cache.revision }
 }
 
 private actor ProcessOwner {
     private var current: MachineList?
 
     func list(
-        stores: MachineStores, clock: @escaping @Sendable () -> Date, query: @escaping MachineList.Query
+        stores: MachineStores, clock: @escaping @Sendable () -> Date, window: MachineList.Window?, query: @escaping MachineList.Query
     ) -> MachineList {
         if let current { return current }
-        let list = MachineList(stores: stores, clock: clock, query: query)
+        let list = MachineList(stores: stores, clock: clock, window: window, query: query)
         current = list
         return list
     }
@@ -381,26 +573,59 @@ private actor SeedLookup {
     private(set) var stop: TrustError?
     private(set) var seedIssues: [MachineListState.SeedIssue] = []
 
-    init(query: @escaping MachineList.Query) { self.query = query }
+    let context: SearchContext
+    let window: (any SearchWindow)?
+    let progress: SearchProgress
+    private(set) var failure: SearchStop?
+
+    init(query: @escaping MachineList.Query, context: SearchContext, window: (any SearchWindow)?, progress: SearchProgress) {
+        self.query = query
+        self.context = context
+        self.window = window
+        self.progress = progress
+    }
 
     func ask(_ seed: Seed) async throws -> String? {
-        guard stop == nil else { throw CancellationError() }
-        do { return try await query(seed) }
-        catch let failure as TrustError {
-            seedIssues.append(.init(name: seed.name, cause: failure))
-            switch failure {
-            case .mismatch, .blocked, .invalidAnswer, .refreshRequired: break
-            default:
-                stop = failure
-                throw CancellationError()
+        try Task.checkCancellation()
+        try progress.state.withLock { state in
+            guard !state.cancelled else { throw CancellationError() }
+            state.current = seed.name
+            state.resolution = nil
+        }
+        let request = SeedRequest(seed: seed, context: context, window: window, progress: progress)
+        do {
+            let answer = try await query(request)
+            failure = context.stop(seed.name, answer == nil ? .noAnswer : .trust(.invalidAnswer))
+            return answer
+        } catch {
+            let reason: SearchFailure
+            switch error {
+            case let cause as TrustError: reason = .trust(cause)
+            case let cause as SearchFailure: reason = cause
+            case SeedQueryFailure.vpnOff: reason = .vpnOff
+            case is CancellationError: reason = .cancelled
+            default: reason = .noAnswer
             }
-            return nil
-        } catch SeedQueryFailure.vpnOff {
-            vpnOff = true
-            return nil
-        } catch is CancellationError where !Task.isCancelled {
-            // The individual query was cancelled, but discovery can still try the next Seed.
+            failure = context.stop(seed.name, reason, request.waiting)
+            switch reason {
+            case .trust(let cause):
+                seedIssues.append(.init(name: seed.name, cause: cause))
+                switch cause {
+                case .mismatch, .blocked, .invalidAnswer, .refreshRequired: break
+                default: stop = cause
+                }
+            case .vpnOff: vpnOff = true
+            case .noAnswer, .unresolved, .resolutionFailed, .outsideTailnet: break
+            default: throw CancellationError()
+            }
+            if stop != nil || progress.value.approvalRequested || progress.value.delivered { throw CancellationError() }
             return nil
         }
+    }
+}
+
+private extension SearchContext {
+    func stop(_ name: String, _ reason: SearchFailure, _ wait: SearchWait? = nil) -> SearchStop {
+        SearchStop(context: self, waitingAtEnd: wait, name: name, reason: reason, next: seeds.drop(while: { $0 != name }).dropFirst().first)
     }
 }

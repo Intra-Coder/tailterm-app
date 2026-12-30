@@ -16,7 +16,9 @@ from ui_selection import ALL, RECORDINGS, clips
 mode, folder = sys.argv[1], Path(sys.argv[2])
 selections = {name: [name] for name in ALL if name in MEDIA} | {"all": ALL}
 selections["asymmetric"] = ["ConnectionGalleryTests"]
+selections["asymmetric-files"] = ["FilesGalleryTests"]
 selections["phone"] = ["ManualNoticeUITests"]
+selections["session"] = ["SessionUITests", "SessionGalleryTests", "ListGalleryTests"]
 gallery = Path(__file__).parents[1] / "AppTests/ConnectionGalleryTests.swift"
 endings = set(re.findall(r'^ +\("([a-z-]+)", \.', gallery.read_text(), re.M))
 extract = runpy.run_path(str(Path(__file__).with_name("extract-sheets.py")))["extract"]
@@ -24,23 +26,27 @@ for selection, classes in selections.items():
     results = folder / selection
     if mode == "prepare":
         results.mkdir(parents=True)
-        if selection in ("asymmetric", "phone"):
+        if selection in ("phone", "session") or selection.startswith("asymmetric"):
             groups = {"iPhone": ("first", classes)}
-            if selection == "asymmetric":
-                groups["iPad"] = ("rest", ["ConnectionUITests"])
+            if selection.startswith("asymmetric"):
+                groups["iPad"] = ("rest", [classes[0].replace("Gallery", "UI")])
+            elif selection == "session":
+                groups["iPad"] = ("first", classes)
             for family, (phase, names) in groups.items():
                 root = results / phase
                 batch(root, family, set(names), False)
                 (root / family).mkdir()
                 (root / family / "manifest.json").write_text("[]")
-                (root / "iPad-connect.mp4").touch()
+                for clip in ("connect", "files", "files-retry"):
+                    (root / f"iPad-{clip}.mp4").touch()
+                (root / (family + "-session.mp4")).touch()
             (results / "ui-classes").write_text(";".join(f + ":" + ",".join(ns) for f, (_, ns) in groups.items()))
             continue
         (results / "ui-classes").write_text(selection)
         for family in RECORDINGS:
             (results / family).mkdir()
-            if family != "iPhone" or selection != "WorkspaceWindowUITests":
-                (results / family / "manifest.json").write_text("[]")
+            # The hosted tests draw on both, also when a class of the choice runs on one.
+            (results / family / "manifest.json").write_text("[]")
             chosen = clips(classes, family)
             (results / ("ui-clips-" + family)).write_text(",".join(chosen))
             for clip in chosen:
