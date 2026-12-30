@@ -256,6 +256,23 @@ final class ConnectionUITests: XCTestCase {
             .allElementsBoundByIndex.filter(\.isSelected).map(\.identifier)
     }
 
+    @MainActor
+    func testDisconnectClearsTheSelectedMachineInTheSidebar() throws {
+        try XCTSkipUnless(pad)
+        launch(stillness: 0)
+        turn(.landscapeLeft)
+        tap("row-aurora")
+        expectSheet("Confirmar a identidade de aurora")
+        tap("identity-trust")
+        expectTerminal()
+        XCTAssertTrue(app.staticTexts["sheet-title"].firstMatch.waitForNonExistence(timeout: 5))
+        XCTAssertEqual(Set(current), ["row-aurora"])
+        disconnect()
+        expect("Desconectado de aurora")
+        XCTAssertTrue(app.buttons["row-aurora"].firstMatch.isHittable)
+        XCTAssertEqual(current, [])
+    }
+
     /// Beside the notice, the list has the Machine that was open and its homonym, and marks neither.
     @MainActor
     func testNoRowIsTheCurrentOneWhileInDoubt() throws {

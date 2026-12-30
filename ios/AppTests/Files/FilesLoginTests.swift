@@ -7,7 +7,8 @@ import Testing
 
 @Suite struct FilesLoginTests {
     @MainActor @Test func loginReportsTheExactEndToTheWindow() async throws {
-        let machine = Machine(manual: "aurora")
+        var machine = Machine(manual: "aurora")
+        machine.mark = IdentityMark(epoch: nil, all: 0, own: 0)
         let access = TestAccess()
         access.transport.script.files = FakeFiles(home: "/demo")
         let login = FilesLogin(machine: machine, access: access)
