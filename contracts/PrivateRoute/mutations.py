@@ -78,7 +78,7 @@ cases = [
     ("queuedChannel", "Access", "aChannelThatWaitsPastTheLimitNeverOpens", access + "LinkCore.swift",
      "guard record.check() == nil else { return nil }", "guard FAULT || record.check() == nil else { return nil }"),
     ("seedPin", "Access", "aTapAfterTheDropConfirmsNoSeed", "Machines/Sources/Machines/SeedTrust.swift",
-     "guard !over() else { throw .cancelled }\n            try confirmSeed", "guard FAULT || !over() else { throw .cancelled }\n            try confirmSeed"),
+     "try active(attempt.scene)\n                    guard !over()", "try active(attempt.scene)\n                    guard FAULT || !over()"),
     ("seedAutomatic", "Access", "anEndWhileMachinesIsBusyChangesNothing", "Machines/Sources/Machines/SeedTrust.swift",
      "guard !over() else { throw .cancelled }\n            try save", "guard FAULT || !over() else { throw .cancelled }\n            try save"),
     ("seedOpen", "Access", "aTapAfterTheDropConfirmsNoSeed", access + "LoginAttempt.swift",

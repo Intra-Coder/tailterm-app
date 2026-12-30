@@ -348,7 +348,7 @@ public actor MachineList {
     }
 
     public func save(_ draft: SeedDraft) async throws(StorageFailure) {
-        try stores.trust.settlement.alone { [seeds = stores.seeds] () throws(StorageFailure) in
+        try stores.trust.settlement.savingSeeds { [seeds = stores.seeds] () throws(StorageFailure) in
             // What cannot be read may be what another window saved. A list whose replacement was
             // confirmed reads as empty.
             let saved = try seeds.read() ?? SeedDraft.defaults
