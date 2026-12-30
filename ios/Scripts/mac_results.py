@@ -341,7 +341,7 @@ TIMES = {
         "WorkspaceUITests": 300, "WorkspaceWindowUITests": 300,
         # Estimated from the number of tests, not yet measured.
         "FilesUITests": 540, "SessionUITests": 360, "SessionTests": 40, "SessionRowTests": 30,
-        "FilesWindowsTests": 20, "ReopeningTests": 15, "PlatformUITests": 180,
+        "FilesWindowsTests": 20, "ReopeningTests": 15, "PlatformUITests": 240,
     },
 }
 # The other hosted classes take about a second each. A UI class without a number counts as a middling one.
