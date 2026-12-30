@@ -1,6 +1,7 @@
 import Darwin
 import Dispatch
 import Foundation
+import notify
 import XCTest
 
 /// Advances a held login through the test server or an example through its launch-specific channel.
