@@ -86,6 +86,16 @@ for family in "${families[@]}"; do
     TEST_RUNNER_TAILTERM_TEST_PORTS=$(cat "$work/ports")
     [[ -n $TEST_RUNNER_TAILTERM_TEST_PORTS ]] || { echo "The test server did not start" >&2; exit 1; }
     export TEST_RUNNER_TAILTERM_TEST_PORTS
+    if [[ $family == iPhone ]]; then
+        "$ios/Scripts/terminal.sh" "$simulator" "$work" 9>&- || {
+            status=$?
+            if (( status > 128 )); then exit "$status"; fi
+            # No class of this device runs, so none can be reused and the next run comes back here.
+            broke "the terminal tests ended with status $status" "$status"
+            clean || clean
+            continue
+        }
+    fi
     for folder in "$output/first" "$output/rest" "$output"; do
         if [[ $folder == "$output" ]]; then
             [[ -z ${MAC_RESULTS:-} ]] || continue
@@ -106,6 +116,7 @@ for family in "${families[@]}"; do
         fi
         while IFS= read -r arg; do test_command+=("$arg"); done < "$args"
         "${test_command[@]}" -configuration Debug -destination "platform=iOS Simulator,id=$simulator" \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
             -parallel-testing-enabled NO -resultBundlePath "$bundle" test 9>&- 2>&1 | tee "$folder/$family.log" 9>&- || {
             status=$?
             # Killed by a signal: someone is cancelling the run.
@@ -118,8 +129,10 @@ for family in "${families[@]}"; do
             fi
         }
         if [[ -n $selected ]]; then
-            # Both families record this one.
-            if [[ -f "$folder/connect.mp4" ]]; then mv "$folder/connect.mp4" "$folder/$family-connect.mp4"; fi
+            # Both families record these.
+            for clip in connect session; do
+                if [[ -f "$folder/$clip.mp4" ]]; then mv "$folder/$clip.mp4" "$folder/$family-$clip.mp4"; fi
+            done
             xcrun xcresulttool export attachments --path "$bundle" --output-path "$folder/$family" || {
                 status=$?
                 if (( status > 128 )); then exit "$status"; fi

@@ -12,8 +12,8 @@ Tocar na linha abre a página da conexão, descrita em [Conexão](#conexão). O 
 e o menu de contexto abrem Opções. Não há consulta real, Sessão, Arquivos
 nem Tela remota. Tirar da lista manual e Remover ficam em Opções, conforme
 [Machines](../Machines/README.md#homônimas-retirar-e-remover-na-tela).
-O cache serve à apresentação da lista. Não autoriza conexão.
-A lista de Recentes só muda ao abrir uma Sessão, nunca ao abrir Opções.
+O cache serve à apresentação da lista. Não autoriza conexão. Abrir Opções nunca muda Recentes.
+Abrir uma Sessão ainda não grava em Recentes: P-025 continua pendente, e falta só ligar `MachineList.opened`.
 
 ### Composição e persistência
 
@@ -126,8 +126,8 @@ erro. Um sinal, como o do cancelamento, encerra na hora. Para o log de uma falha
 
 ## Conexão
 
-Fatia Ponte, de alto risco. Todos os IDs continuam com aceite pendente. A Sessão vai
-ocupar esta página: por enquanto, a conexão aberta só oferece Desconectar.
+Fatia Ponte, de alto risco. Todos os IDs continuam com aceite pendente. Quando
+a conexão abre, a [Sessão](#sessão) ocupa esta página.
 
 **Release não entra em nenhuma Máquina.** O app já guarda identidades em
 `DeviceStorage`, mas `MachineServices.access` continua nulo até a consulta real. A página
@@ -175,12 +175,176 @@ A ponte com o framework é provada em `BridgeTests`, também nos dois aparelhos:
 dois sentidos, fim retido, canais recusados, aviso antes da recusa, espera por
 Aprovação e 100 ciclos de abrir e cancelar.
 
+## Sessão
+
+A página da Máquina mostra o terminal enquanto há Sessão, no lugar da página de conexão. O código está em
+[ios/App/Session](../../ios/App/Session).
+
+| Peça | Dono | Papel |
+| --- | --- | --- |
+| `Sessions` | app | Uma Sessão por Máquina, até a fatia Abas. Avisa todas quando o app vai ao fundo e volta |
+| `LiveSession` | `Sessions` | Conexão, leitor único, emulador, Lease, cópia e motivo do fim. Nenhuma vista a possui |
+| `AccessPTY` | `LiveSession` | Liga o `PTYChannel` de Access ao `PTY` de Shell e guarda a causa que Access deu, com a chave apresentada |
+| `ConnectionWindow` | janela | Tentativa de conexão, folhas e qual Sessão a janela mostra. Sair da página cancela a tentativa, mas não encerra a Sessão |
+| `TerminalCanvas` | vista | Desenha, recebe teclas e gestos. Pode sumir e voltar sem perder nada |
+
+Regras:
+
+- A Sessão guarda a identidade da Máquina com que abriu e nunca a troca. Só `Machine.isSame`, em `SameMachine.swift`, diz
+  qual linha é a dela, com a regra e a interface de `MachineList.reopening`, do PR, que a substitui na junção. O nome
+  completo é a identidade. Um nome curto só vale para uma linha que também não tem nome completo. Uma Sessão aberta por
+  IP fica com o primeiro nome completo que veio com ele: o endereço pode passar a outra Máquina com a conexão viva
+  (`testAnAddressKeepsTheFirstNameThatCameWithIt`). O usuário e as opções vêm sempre da própria linha
+  (`testEachRowHasItsOwnSession`, `testReconnectingFollowsTheIdentity`).
+- "Sessões fora da lista", no alto da lista, tem as Sessões a que nenhuma linha leva, abertas ou encerradas: a Máquina saiu
+  da lista, o nome curto passou a ter homônimas, ou a linha já leva a outra Sessão da mesma Máquina. O toque só volta à
+  Sessão, nunca conecta. Fechar a aba tira a linha. Quando o aviso de proteção ocupa o lugar da lista, ficam só as Máquinas
+  adicionadas à mão, e a seção tem as Sessões de todas as outras (`testSessionsOutsideTheListAreInSight`). A busca filtra a
+  seção, e antes de a lista chegar ela não existe
+  (`testAShortNameNeverBecomesOneOfTwoMachines`, `testARowWithAProblemHidesNoSession`, `testASessionOutsideTheListStaysWithinReachUntilItCloses`,
+  `testTwoSessionsOfOneRowAreBothWithinReach`, `testNothingIsOutsideAListThatHasNotCome`).
+- Reconectar só tira a Sessão encerrada quando outra a substitui. Se a Máquina saiu da lista ou há homônimas, a última saída
+  continua à vista, com o motivo e Ver máquinas (`testReconnectingToARemovedMachineOpensNothing`).
+- O que a pessoa digita chega na ordem, uma vez, só à Máquina e pela janela em que ela digitou, e só depois de a conexão
+  responder. `InputPromiseTests` gera sequências de digitar, Enter, ditar, colar pouco e muito, soltar texto que chega ou
+  falha, perder o foco, sair, voltar, resposta atrasada, trocar entre três janelas, falta de espaço, queda e reconexão, com
+  homônimas. Um modelo decide só pelos gestos o que chega, o que é descartado e que aviso aparece.
+- Uma regra vale para tudo o que reserva lugar na fila: colagem, texto solto, ditado, texto de várias linhas e a resposta à
+  pergunta da colagem. Se o texto não entra, nada do que foi digitado depois dele sai, porque um Enter executaria outra linha.
+  Isso inclui o texto provisório e Ctrl ou Alt. A regra está em `TerminalInput.giveUp`, e a pessoa é sempre avisada
+  (`aPlaceThatStaysEmptyTakesWhatCameAfterIt`, `aPlaceThatStaysEmptyTakesTheCompositionToo`).
+  **Limite decidido:** ela alcança o que foi digitado até o aviso. O descarte e o aviso acontecem no mesmo passo, e o aviso fica
+  5 s e é falado pelo VoiceOver. O que se digita depois dele é entrada nova e sai: quem continua a mesma linha sem olhar envia
+  só o resto dela. Está na tabela, em "Texto arrastado pendente".
+- Durante a verificação e enquanto a Sessão não chega a esta janela, nada é guardado para depois. A faixa diz por quê na hora, e
+  um aviso repete a perda assim que dá para escrever, mesmo que a faixa tenha durado um instante.
+- Uma perda só é avisada com a página à vista. Com a janela fora de vista, ou sob o alerta de uma colagem ou uma folha do
+  app, ela espera, e a que ainda estava na tela é avisada de novo na volta (`testALossIsToldInSight`,
+  `testALossWaitsBehindAQuestionAndASheet`). Vale também para a Sessão que chega com a folha já aberta
+  (`testASessionThatComesUnderASheetIsCovered`). Entre duas perguntas, sem alerta na tela, o aviso sai na hora
+  (`testALossBetweenTwoQuestionsIsToldAtOnce`). Se outra perda vem antes de o aviso sair da tela, ele diz a primeira e que o
+  digitado depois também se foi (`testALaterLossIsToldWithTheFirst`, `testASecondLossSaysAllOfIt`). O aviso de uma cópia aparece junto com o da perda
+  (`testACopyDoesNotHideALoss`).
+- Ctrl e Alt da faixa valem para a próxima tecla: tocados durante uma composição, o texto provisório sai antes, sem eles
+  (`ctrlIsNotForTheTextBeforeIt`). A tecla que só move a seleção ou apaga a composição também os gasta
+  (`aKeyThatStaysHereTakesCtrl`, `aCompositionErasedByTheKeyboardTakesCtrl`).
+- Com uma seleção, as setas, Esc e os dois Enter agem nela e não soltam a composição
+  (`testAKeyOfTheSelectionSendsNoComposition`, `theEnterOfTheKeypadFinishesASelection`). Durante a verificação elas também agem na
+  seleção, e isso não é perda (`testAKeyOfTheSelectionDuringACheckIsNoLoss`).
+- Tecla segurada para de repetir quando muda aquilo para que foi apertada: a seleção começa ou acaba, ou algo se perde. Assim
+  não passa da seleção à Máquina, nem executa a linha que perdeu o texto (`testAHeldKeyStopsWithWhatItWasFor`). Também
+  para quando começa um texto provisório, que um Esc repetido apagaria.
+- O giro da roda é só para o programa que estava na tela. O que ele não chegou a receber some com ele, na fila do app e na do
+  Shell, também se outro programa vem em seguida ou se o mesmo muda o modo do mouse (`theWheelOfAProgramThatEndedGoesNowhere`,
+  `theWheelInTheShellGoesWithItsProgram`, `theWheelIsNotForTheNextProgram`).
+- O ditado substitui só o texto provisório dele. O que o teclado compunha antes sai primeiro, quando o sistema diz que o
+  modo é ditado (`testDictationKeepsWhatWasComposedBeforeIt`). Entre o fim da gravação e o resultado, o que se
+  digita é digitado: um Enter ali é Enter, e o que o teclado compõe também sai antes do resultado
+  (`testKeysBetweenARecordingAndItsResultAreKeys`), também com o modo ainda em ditado. Se um Enter já mandou o que o ditado
+  mostrava, o resultado igual não entra de novo na linha seguinte (`testKeysAfterARecordingAreKeysInEveryMode`).
+- Um ditado ou uma colagem que chega à janela que acabou de perder a Sessão não vai a lugar nenhum, e quem tem a Sessão é
+  avisado (`testATextThatComesToTheWindowThatLostTheSessionIsTold`).
+- O teclado abre com a Sessão uma vez, mas não por baixo de uma folha ou de um alerta, onde espera, nem com outro campo da
+  janela em uso, como a busca da lista: o resto da palavra não é para a Máquina. Aí ele abre com um toque no terminal
+  (`testTheKeyboardWaitsForWhatIsOverThePage`, `testTheTerminalLeavesTheKeyboardToAFieldInUse`). Escolher uma
+  Máquina encerra a digitação na busca.
+- No iPad, depois de girar, o sistema informa o teclado 17 pt abaixo de onde o desenha, e ele cobriria parte da faixa de teclas.
+  O terminal então pede a vista do teclado de novo, o que corrige a medida sem fechá-lo, sem tirar o foco e sem soltar Ctrl ou
+  Alt. Durante uma composição ou um ditado, só depois que acabam; pelo resultado de uma gravação, que o sistema às vezes não
+  diz que não vem, espera até 10 s (`testATurnAsksForTheKeyboardAgain`,
+  `testTheKeyboardOfTheIPadLeavesTheExtraKeysWhole`).
+- "Ocultar teclado" tira o foco só do terminal. Um toque nele traz o teclado de volta, também quando o foco já estava ali com o
+  teclado fechado ou quando o sistema recusou o primeiro pedido (`testATapBringsTheKeyboardThatIsClosed`).
+- O alerta da colagem toma o foco, e o texto provisório digitado depois dela entra atrás dela na fila
+  (`testACompositionUnderAQuestionComesAfterThePaste`). Recusado durante a verificação, o teclado o esquece
+  (`testTheKeyboardHearsThatACompositionWasRefused`).
+- O texto provisório do teclado sai antes da tecla, da colagem ou do texto solto seguinte. Se a janela, o foco ou a Sessão
+  acabam antes, a perda dele também é avisada (`aCompositionLeavesOrIsMissed`). Quando o app encerra a composição, o teclado
+  fica sabendo (`testTheKeyboardHearsThatACompositionEnded`).
+- Perguntas de colagem aparecem uma por vez, na ordem (`eachQuestionHasItsTurn`; o alerta, em `testEachQuestionIsShown`).
+  Com uma folha por cima, a pergunta espera a folha sair (`testAQuestionWaitsForTheSheetOverIt`).
+- Texto solto guarda o lugar e a janela no momento em que é solto. As teclas seguintes esperam que ele carregue, até 5 s.
+  Prazo, falha, perda de foco ou troca de janela o cancelam. Outros textos e colagens entram na fila, na ordem, também
+  atrás da pergunta de uma colagem: quem recusa a primeira desiste do que veio depois, com aviso.
+- Se a Sessão acaba com algo que ainda não tinha saído, também a escrita que a conexão segurava sem espaço, o painel do fim também diz: "O que você digitou ou colou por
+  último pode não ter chegado." Desconectar e a saída com código zero fecham a página, sem esse aviso.
+- [Estados e saídas](estados.md) diz, para cada estado e cada evento, o que sai, o que se descarta, o que a tela mostra e o
+  que o VoiceOver fala, com um teste por célula (`SessionTableTests`).
+- Ao trocar de janela, a conexão pode ainda ter a última escrita da janela anterior. Ela não volta atrás e sai antes de a nova
+  escrever. **Uma escrita pode ser uma colagem inteira, sem teto**, e não só uma tecla. A janela nova mostra "Trazendo a
+  sessão para esta janela…" em 0,5 s ou na primeira tecla e, depois de 10 s, oferece Desconectar. O app não encerra
+  sozinho (`testTheWaitForTheSessionShows`).
+- Uma janela por vez tem a Lease. Abrir uma Máquina cuja Sessão está em outra janela mostra "Sessão aberta em outra
+  janela", com Mostrar e Trazer para cá. Se a janela que a tinha fecha, quem estiver esperando a recebe. Mostrar usa a
+  regra de `ConnectionScenes`: nunca cria janela, e a página diz se o sistema recusar.
+- Duas janelas que esperam a mesma identidade recebem uma resposta e uma Sessão só. A segunda conexão fecha antes de
+  aparecer (`SessionWindowsTests`). Reconectar a uma Máquina que saiu da lista não abre nada.
+- A vista nunca troca o foco durante uma atualização do SwiftUI: isso prendia o app em Reconectar. O teclado abre com a
+  Sessão e fecha no fim dela, e a última saída continua à vista (`testReconnectAgainAndAgain`,
+  `testEveryPanelDrawsUnderReadableOutput`).
+- O tamanho vai ao emulador e à Máquina juntos, 250 ms depois da última mudança. O primeiro vai na hora.
+- As faixas de verificação e de cópia não mudam esse tamanho: as linhas ficam e sobem por baixo delas
+  (`testABannerDoesNotChangeTheSize`).
+- A letra começa em 12 pt no tamanho de texto do sistema, até 20, e o acompanha. Depois que a pessoa escolhe, de 6 a 30,
+  vale a escolha, e ⌘0 volta ao tamanho do sistema (`testTheLetterFollowsTheSystemUntilTheOwnerChooses`).
+- A seleção tem duas alças, que andam letra por letra e atendem ao dedo em 44 pt (`testTheHandlesAnswerTheFinger`,
+  `testKeysCopyPasteAndReturn`). Rolar na borda, escolher linhas inteiras e Compartilhar são da fatia Seleção longa.
+- Copiar diz o que fez por 2 s, por cima do terminal (`testCopyingSaysWhatWasCopied`). Falha e descarte ficam 5 s. O que se
+  perdeu ao sair do app ou da janela é dito a quem escreve em seguida (`testALossWaitsForTheReturn`).
+- Com VoiceOver ligado, a janela que tem a Sessão e está à frente fala a saída em blocos, no máximo um por segundo e
+  nunca por cima do anterior. O texto vem só da tela: o que se digita sem eco não é falado. A linha em que se digita
+  espera o Return, e lendo para trás só se ouve "Nova saída", uma vez. Programas de tela inteira, como vim e tmux, não
+  são falados: ali se lê a tela com o dedo (`testOutputIsSpokenOnlyToWhoListens`).
+- iPhone deitado com o teclado na tela: a barra do topo some, e "Ocultar teclado", fixo no fim da faixa, a traz de volta.
+- A Sessão cujo login termina com o app fora passa pela mesma verificação na volta (`testASessionThatOpensWhileOutIsCheckedToo`).
+- A cada volta do fundo, nada do que se digita depois dela sai antes de a conexão responder àquela volta. O que a conexão já
+  tinha ao sair do app, até uma colagem inteira, pode ter saído antes da resposta. Sair de novo cancela a verificação,
+  e a resposta dela não vale mais (`testEachReturnHasItsOwnCheck`). O aviso aparece em 0,5 s ou na primeira tecla.
+  Sem resposta em 10 s, é queda.
+- A cópia da Máquina segue as [condições do Shell](../Shell/README.md#conditions-for-the-integration). O texto que espera
+  um toque fica só em memória e não expira: some ao copiar, ao descartar, ao fechar a Sessão, ao remover a Máquina ou
+  quando o app encerra. Só a mais recente de cada Sessão espera (`testALateCopyWaitsForATap`,
+  `testALateCopyGoesWithTheSession`, `testACopyInSightIsWrittenAtOnce`).
+- Colar usa o botão do sistema na faixa de teclas, o menu do toque longo, ⌘V e soltar texto. O menu ⋯ não tem Colar:
+  falta provar num aparelho que ele não abriria o pedido de permissão.
+- Tecla e giro que chegam depois de o shell terminar não prendem nada nem mudam o motivo do fim
+  (`SessionLoginTests`, sobre o `SSHAccess` de produção).
+- Cancelar a Aprovação volta a Máquinas, mesmo com outra Sessão aberta. Ao fechar a Sessão, a janela limpa a seleção e o
+  foco. A aba que entra no lugar é da fatia Abas (`testApprovalIsGrantedOrCancelled`,
+  `testClosingTheSessionLeavesNothingSelected`).
+- Saída zero e Desconectar fecham a Sessão. Os outros fins deixam a saída na tela, com o motivo embaixo.
+- Terminal que não abriu tem página própria, com Tentar de novo e Voltar, e o app não repete sozinho: o comando pode ter sido
+  executado. O que já estava aberto continua "Sessão encerrada".
+- Se a Máquina encerra só o terminal, sem código (`eof` em `read()`, `channelEnded` ao abrir), a conexão continuava viva.
+  Nenhum texto diz então que ela caiu (`testEachEndHasItsOwnWords`, `testEndingsSayWhatHappenedAndWhatToDo`).
+
+Diferenças do Android que o proprietário vai homologar: a cópia da Máquina que chega com a Sessão fora da tela espera um
+toque; identidade trocada não oferece Reconectar; a escolha de tmux nas opções ainda não tem efeito.
+
+Título, aviso e campainha vindos da Máquina não aparecem em lugar nenhum: a página mostra só o nome da Máquina. Se um dia
+aparecerem, serão texto simples, curto, de uma linha, sem controle nem troca de direção, e nunca link ou ação.
+
+Ainda faltam: respostas do emulador a DA, DSR, CPR e DECRQM (P-175, fatia Respostas), com
+[efeito em vim e tmux](../TerminalInput/README.md#open-integration-work); histórico depois de Reconectar
+(P-060, Abas); tamanho em pixels no PTY, que Access não transporta; o resto de P-077, na fatia Seleção longa;
+silenciar a saída falada e a ação Colar no terminal, na fatia "VoiceOver da Sessão: silenciar a saída e ação Colar".
+
+Só o aparelho prova: que o UIKit entregue a rolagem do VoiceOver à página que está de saída, e com que frequência um teclado
+real informa uma seleção dentro da composição. A proteção dos dois casos está no código (`testOnlyTheWindowWithTheSessionScrolls`,
+`backspaceRespectsTheChoiceInAComposition`).
+
+No simulador, `gaivota` responde a poucas palavras de um terminal inventado: `ola`, `linhas`, `aviso`, `tamanho`, `copiar`,
+`ler`, `sair N` e `cair`. Nenhum comando roda. Ali a faixa de teclas ignora o teclado do Mac.
+
+`ios/Scripts/project.sh` passa `-skipPackagePluginValidation`: SwiftTerm, fixado por revisão, usa um plugin de build que
+grava a própria versão e gera uma tabela do terminal, e sem interface ninguém pode aprová-lo.
+
 ## Build boundary
 
 Run `ios/Scripts/check.sh` from the checkout on a Mac with Xcode 26+, Python 3
 and an installed iOS 26+ simulator runtime. Both scripts check the SHA-256 of
 [the XcodeGen 2.49.1 archive](https://github.com/yonaskolb/XcodeGen/releases/tag/2.49.1)
-before extraction. Project, plist and DerivedData are temporary. Seven local
+before extraction. Project, plist and DerivedData are temporary. Nine local
 products link into the same iOS app, including Directory from TailtermKit.
 Keep both the local package list and the app dependencies in `ios/project.yml`
 in sync when adding packages. No signing team, extension or entitlement is
@@ -201,7 +365,7 @@ variants. The app reads the same JetBrains Mono font and OFL as Android.
   even if it cancels the preceding run. A documentation-only PR may skip it.
 - Generate with XcodeGen 2.49.1 in a disposable copy using
   `xcodegen generate --no-env --spec ios/project.yml`. Check the generated
-  plist, application target, seven linked products and two test bundles in
+  plist, application target, nine linked products and two test bundles in
   the shared scheme. This step does not use Apple's SDK.
 - The offline Linux job compares each evaluated SwiftPM iOS platform with
   the deployment target in `ios/project.yml`. To reproduce, pipe
@@ -257,10 +421,11 @@ temporary directory. The Mac records this interval on the disposable simulator,
 then compresses it with `avconvert`. No physical device or desktop is recorded.
 
 The log holds 14 JPEG sheets (180 KiB each at most), individual PNGs
-(320 KiB each at most) and ten MP4 recordings (3.9 MB each at most) in
+(320 KiB each at most) and twelve MP4 recordings (3.9 MB each at most) in
 collapsed groups. The recordings cover the sidebar, adding a Machine,
-saving Seeds, moving a key, connecting on each device, two windows at the same question,
-leaving the manual list, removing a Machine, and a removal in the window beside an edit. The allowlist in `extract-sheets.py`
+saving Seeds, moving a key, connecting and using a Session on each device, two windows at the same question,
+leaving the manual list, removing a Machine, and a removal in the window beside an edit.
+A draft that runs only some classes prints only what those left. The allowlist in `extract-sheets.py`
 enumerates the expected names.
 Each file uses 4096-character base64 chunks and its own SHA-256 digest. To extract them, use the numeric job IDs for both simulator jobs and a new directory.
 

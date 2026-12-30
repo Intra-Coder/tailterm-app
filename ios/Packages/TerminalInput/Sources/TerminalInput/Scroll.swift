@@ -8,13 +8,20 @@ struct Modes {
     private var parameters: [Int] = []
     private var question = false
     private var soft = false
-    private var mouse = false
-    private var format = KeyStroke.WheelFormat.x10
-    private var alternateScroll = true
+    private var mouse = false { didSet { note(mouse != oldValue) } }
+    private var format = KeyStroke.WheelFormat.x10 { didSet { note(format != oldValue) } }
+    private var alternateScroll = true { didSet { note(alternateScroll != oldValue) } }
+    private var alternate = false { didSet { note(alternate != oldValue) } }
+    /// Counts each change of who takes the wheel and how, also those that one chunk makes and undoes.
+    private(set) var programs = 0
+    private mutating func note(_ changed: Bool) { if changed { programs += 1 } }
     private var pendingRows = 0
     private(set) var cursor = false
     private(set) var keypad = false
     private(set) var newline = false
+    private(set) var showsCursor = true
+    /// The program emptied the screen since somebody last asked.
+    var cleared = false
 
     mutating func feed(_ bytes: [UInt8]) {
         for byte in bytes {
@@ -37,7 +44,10 @@ struct Modes {
                     soft = false
                     parameters.removeAll(keepingCapacity: true)
                 case 93, 80, 88, 94, 95: state = .string
-                case 99: self = Modes()
+                case 99:
+                    let count = programs + 1
+                    self = Modes()
+                    programs = count
                 case 61, 62: keypad = byte == 61
                 default: break
                 }
@@ -53,6 +63,7 @@ struct Modes {
                 cursor = false
                 keypad = false
                 newline = false
+                showsCursor = true
                 pendingRows = 0
             }
             state = .ground
@@ -73,6 +84,7 @@ struct Modes {
             for mode in parameters.prefix(15) { apply(mode, set: byte == 104) }
             state = .ground
         } else {
+            if byte == 74, !question, parameters.first ?? 0 > 1 { cleared = true }
             state = byte < 64 ? .ignore : .ground
         }
     }
@@ -84,6 +96,7 @@ struct Modes {
         }
         switch mode {
         case 1: cursor = set
+        case 25: showsCursor = set
         case 1000, 1002, 1003:
             if mouse != set { pendingRows = 0 }
             mouse = set
@@ -91,9 +104,13 @@ struct Modes {
         case 1006: format = set ? .sgr : .x10
         case 1015: format = set ? .rxvt : .x10
         case 1007: alternateScroll = set
+        case 47, 1047, 1049: alternate = set
         default: break
         }
     }
+
+    /// The program takes the wheel, so nothing here scrolls.
+    func takesScroll(alternate: Bool) -> Bool { mouse || (alternate && alternateScroll) }
 
     mutating func discardTravel() { pendingRows = 0 }
 
@@ -131,7 +148,7 @@ extension TerminalInput {
             scrollLocally(step)
             return
         }
-        if count > 0 { enqueue(.keys([key], repeats: count, follow: false)) }
+        if count > 0 { enqueueWheel(key, times: count) }
     }
 
     /// The recognizer supplies total travel through the first threshold crossing,
@@ -144,6 +161,8 @@ extension TerminalInput {
             guard dragState.active, selection == nil, grid.columns > 0, grid.rows > 0,
                   grid.widthPixels > 0, grid.heightPixels > 0,
                   x.isFinite, y.isFinite, dx.isFinite, dy.isFinite else { return }
+            // UIKit may begin a drag with no travel at all, which says nothing about its direction.
+            guard dx != 0 || dy != 0 else { return }
             guard dragState.started || abs(dy) > abs(dx) else { dragState = DragState(); return }
             dragState.started = true
             let height = Double(grid.heightPixels) / Double(grid.rows)

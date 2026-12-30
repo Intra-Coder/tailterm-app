@@ -2,14 +2,16 @@ import Access
 import Foundation
 import Machines
 import Observation
+import Shell
 
-/// The one connection of a window, until Session brings tabs. Leaving its page ends it.
+/// What the page of a Machine shows in one window. Leaving it ends an attempt. An open Session
+/// belongs to the app and goes on.
 @Observable @MainActor
 final class ConnectionWindow {
     enum Phase: Equatable {
         /// This build has no Access: the real state of Release.
         case unavailable
-        case connecting, open
+        case connecting, open(LiveSession)
         case ended(ConnectionEnding)
     }
 
@@ -29,6 +31,8 @@ final class ConnectionWindow {
 
     /// A new one for each window, as Access asks.
     let scene = UUID()
+    /// The same window, as Shell knows it.
+    let id = SceneID()
     private(set) var machine: Machine?
     private(set) var phase = Phase.connecting
     /// Set while the login waits for the owner's approval.
@@ -38,10 +42,11 @@ final class ConnectionWindow {
     private(set) var elsewhere: UUID?
     private(set) var showFailed = false
     private(set) var sheet: Sheet?
+    /// Why Reconectar did not connect. The Session that ended is still on the page, with its last output.
+    private(set) var refusal: ConnectionEnding?
 
     private var current: UUID?
     private var task: Task<Void, Never>?
-    private var link: AuthenticatedLink?
     /// Takes the tap on the question in `sheet`. Nothing else ever answers.
     private var reply: AsyncStream<Bool>.Continuation?
     /// The question was shown and got no tap, even if Access took it back.
@@ -59,14 +64,27 @@ final class ConnectionWindow {
     init() {}
     #endif
 
-    /// A window that goes away takes its connection with it. A question that waits holds no window,
-    /// or this would never run.
-    isolated deinit { task?.cancel() }
+    /// A window that goes away takes its attempt with it, and leaves the Session to the others. A
+    /// question that waits holds no window, or this would never run.
+    isolated deinit {
+        task?.cancel()
+        session?.release(id)
+    }
 
+    /// The Session on this page, ended or not.
+    var session: LiveSession? { if case .open(let live) = phase { live } else { nil } }
+
+    /// Shows the Session that the app already has with this Machine, or opens one. `again` replaces
+    /// one that ended, and what was on its screen.
+    ///
     /// `trust` only tells whether an identity is saved. Without it, nothing says that one is not.
-    func connect(_ machine: Machine, user: String, access: (any Access)?, trust: TrustStore? = nil) {
+    func connect(_ machine: Machine, user: String, access: (any Access)?, trust: TrustStore? = nil, again: Bool = false) {
         leave()
         self.machine = machine
+        if let live = Sessions.shared[machine] {
+            if !(again && live.hasEnded) { return show(live) }
+            Sessions.shared.remove(live)
+        }
         guard let access else {
             phase = .unavailable
             return
@@ -84,23 +102,35 @@ final class ConnectionWindow {
             for await item in news { self?.heed(item, attempt) }
         }
         task = Task { [weak self] in
-            var link: AuthenticatedLink?
+            var terminal: AccessPTY?
             var failure: AccessError?
-            do throws(AccessError) { link = try await access.connect(target, purpose: .session, ui: window) }
+            do throws(AccessError) { terminal = try await Self.open(target, access, window) }
             catch { failure = error }
             sink.finish()
             await watching.value
-            if let link {
-                self?.opened(link, attempt)
-                switch await link.end() {
-                case .failed(let error): failure = error
-                case .closed: failure = nil
-                case nil: await link.close()
-                }
+            guard let self, attempt == self.current else {
+                await terminal?.close()
+                return
             }
-            // A list or another window may have saved it while this one asked.
-            let unsaved = failure == .dropped && link == nil ? await Self.hasNoIdentity(id, in: trust) : false
-            self?.finished(failure, wasOpen: link != nil, unsaved: unsaved, attempt)
+            guard let terminal else {
+                // A list or another window may have saved it while this one asked.
+                let unsaved = failure == .dropped ? await Self.hasNoIdentity(id, in: trust) : false
+                guard attempt == self.current else { return }
+                return self.finished(failure ?? .dropped, unsaved: unsaved)
+            }
+            self.approval = nil
+            self.pageFailed = false
+            self.wait(for: nil)
+            self.closePage()
+            // Another window may have opened this Machine meanwhile.
+            if let other = Sessions.shared[machine], !other.hasEnded {
+                self.show(other)
+                await terminal.close()
+                return
+            }
+            let live = LiveSession(machine, terminal)
+            Sessions.shared.add(live)
+            self.show(live)
         }
     }
 
@@ -112,37 +142,98 @@ final class ConnectionWindow {
         }
     }
 
-    /// With the login user as the options have it now. A Machine that left the list is not connected to.
-    func retry(in machines: [Machine], user: (Machine) -> String, access: (any Access)?, trust: TrustStore? = nil) {
-        guard let machine else { return }
-        if let listed = machines.first(where: { $0.name == machine.name }) {
-            return connect(listed, user: user(listed), access: access, trust: trust)
+    private static func open(_ target: Target, _ access: any Access, _ ui: Window) async throws(AccessError) -> AccessPTY {
+        let link = try await access.connect(target, purpose: .session, ui: ui)
+        do throws(AccessError) { return AccessPTY(try await link.openPTY(), link: link) }
+        catch {
+            await link.close()
+            throw error
         }
-        leave()
-        self.machine = machine
-        end(.failed(.machineRemoved, machine: machine.name))
     }
 
-    /// Leaves the page: whatever is under way ends, and nothing about it is shown. It answers no
+    /// Another window keeps the Session until someone asks for it here.
+    private func show(_ live: LiveSession) {
+        phase = .open(live)
+        if live.holder == nil { live.take(id) }
+    }
+
+    /// From a row that stands only for the Session: it shows that one, or nothing if it has just closed.
+    func goBack(to live: LiveSession) -> Bool {
+        guard Sessions.shared.has(live) else { return false }
+        if session !== live {
+            leave()
+            machine = live.machine
+            show(live)
+        }
+        return true
+    }
+
+    /// As the list and the options are now. A Machine that left the list is not connected to, and a Session
+    /// that ended goes only when another one takes its place.
+    func retry(user: @escaping @MainActor (Machine) -> String, access: (any Access)?, trust: TrustStore? = nil,
+               reopening: @escaping @MainActor (Machine) async -> Reopening) {
+        guard let last = session?.identity ?? machine else { return }
+        let ended = session.flatMap { $0.hasEnded ? $0 : nil }
+        if ended == nil {
+            leave()
+            machine = last
+        }
+        refusal = nil
+        task?.cancel()
+        let attempt = UUID()
+        current = attempt
+        task = Task { [weak self] in
+            let answer = await reopening(last)
+            guard let self, attempt == current else { return }
+            switch answer {
+            case .open(let now):
+                if let ended { Sessions.shared.remove(ended) }
+                connect(now, user: user(now), access: access, trust: trust, again: true)
+            case .choose: stay(.choose(last))
+            case .removed: stay(.missing(last))
+            }
+        }
+    }
+
+    private func stay(_ ending: ConnectionEnding) {
+        if session == nil { end(ending) } else { refusal = ending }
+    }
+
+    /// Leaves the page: an attempt under way ends, and nothing about it is shown. It answers no
     /// question: a refusal would count for every window that waits for the same key.
     func leave() {
         current = nil
         task?.cancel()
         task = nil
-        link = nil
+        session?.release(id)
         reply = nil
         unanswered = false
         approval = nil
         pageFailed = false
         wait(for: nil)
         sheet = nil
+        refusal = nil
         machine = nil
         phase = .connecting
     }
 
-    func disconnect() {
-        guard let link else { return }
-        Task { await link.close() }
+    /// The Session on this page closed, from here or from another window.
+    func closed() {
+        guard let session, session.isClosed, let machine else { return }
+        Sessions.shared.remove(session)
+        current = nil
+        refusal = nil
+        end(.disconnected(machine.name))
+    }
+
+    /// The received identity, over the output that came before it.
+    func showIdentity() {
+        guard let session, let machine, case .ended(let ending) = session.state, let identity = ending.identity else { return }
+        sheet = .mismatch(Mismatch(machine: machine, key: identity.key, wasOpen: true))
+    }
+
+    func closeIdentity() {
+        if case .mismatch = sheet { sheet = nil }
     }
 
     // MARK: What Access tells
@@ -227,34 +318,23 @@ final class ConnectionWindow {
 
     // MARK: End
 
-    private func opened(_ link: AuthenticatedLink, _ attempt: UUID) {
-        guard attempt == current else { return }
-        self.link = link
-        approval = nil
-        wait(for: nil)
-        closePage()
-        phase = .open
-    }
-
-    private func finished(_ failure: AccessError?, wasOpen: Bool, unsaved: Bool, _ attempt: UUID) {
-        guard attempt == current, let machine else { return }
+    private func finished(_ failure: AccessError, unsaved: Bool) {
+        guard let machine else { return }
         let approving = approval != nil
         // The question was open here, or in the window that this one waits for.
         let asking: ConnectionEnding.Asking? = (unanswered || elsewhere != nil) && unsaved ? .session : nil
         // Access has already given up on a question that is still here.
         closeQuestion()
         wait(for: nil)
-        link = nil
         approval = nil
         pageFailed = false
         closePage()
-        guard let failure else { return end(.disconnected(machine.name)) }
-        end(.failed(failure, machine: machine.name, wasOpen: wasOpen, approving: approving, asking: asking))
+        end(.failed(failure, machine: machine.name, approving: approving, asking: asking))
         switch failure {
         case .hostKeyMismatch(let key):
-            sheet = .mismatch(Mismatch(machine: machine, key: key, wasOpen: wasOpen))
+            sheet = .mismatch(Mismatch(machine: machine, key: key, wasOpen: false))
         case .trust(.mismatch(let key)):
-            sheet = .mismatch(Mismatch(machine: machine, key: key, wasOpen: wasOpen))
+            sheet = .mismatch(Mismatch(machine: machine, key: key, wasOpen: false))
         default: break
         }
     }

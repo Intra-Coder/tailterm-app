@@ -33,6 +33,9 @@ escolhe, com chaves que só existem na memória. O shell repete o que recebe, e 
 a conexão. Não roda comando algum nem usa o SSH do computador. Imprime
 as portas em JSON e termina quando sua entrada termina, ou em 40 min.
 
+A porta `shell` tem um terminal inventado, em `testserver/shell.go`, que responde a poucas palavras. As outras
+devolvem o que recebem.
+
 `NewTestConnection`, em `testserver.go`, leva a uma dessas portas. Só existe com a marca `tailtermtest`.
 `NewConnection` não muda: continua só com IP literal e porta 22.
 

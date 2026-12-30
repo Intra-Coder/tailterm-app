@@ -62,6 +62,46 @@ func TestTestServer(t *testing.T) {
 		fails(t, ch.Resize(100, 30), EndEOF)
 		check(t, c.Probe())
 	})
+	t.Run("shell", func(t *testing.T) {
+		c, _ := begin(t, "shell")
+		equal(t, next(t, c).Kind, EventLoggedIn)
+		ch, err := c.OpenTerminal(nil, 80, 24)
+		check(t, err)
+		// It answers in pieces, so read until the text is there.
+		says := func(wanted string) string {
+			t.Helper()
+			var all string
+			for !strings.Contains(all, wanted) {
+				output := soon(t, "Read", ch.Read)
+				if output.Ended {
+					t.Fatalf("ended with %q before %q in %q", output.End, wanted, all)
+				}
+				all += string(output.Data)
+			}
+			return all
+		}
+		says(":~$ ")
+		check(t, ch.Resize(100, 40))
+		// The server takes the size and the text on different goroutines.
+		for size := ""; !strings.Contains(size, "xterm-256color truecolor 100x40"); {
+			check(t, ch.Write([]byte("tamanho\r")))
+			size = says(":~$ ")
+		}
+		check(t, ch.Write([]byte("aviso\r")))
+		says("disco quase cheio")
+		check(t, ch.Write([]byte("\x1b[200~um\rdois\x1b[201~")))
+		says("[colado: 2 linhas]")
+		check(t, ch.Write([]byte("sair 7\r")))
+		stdout, stderr, last := collect(t, ch)
+		equal(t, strings.HasSuffix(stdout, "última saída\r\n"), true)
+		equal(t, stderr, "último erro\r\n")
+		equal(t, last.Status, 7)
+		dropped, err := c.OpenTerminal(nil, 80, 24)
+		check(t, err)
+		check(t, dropped.Write([]byte("cair\r")))
+		_, _, last = collect(t, dropped)
+		equal(t, last.End, CodeDropped)
+	})
 	t.Run("changing", func(t *testing.T) {
 		_, first := begin(t, "changing")
 		_, second := begin(t, "changing")

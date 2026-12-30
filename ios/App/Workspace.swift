@@ -77,3 +77,19 @@ enum Page: Hashable {
         )
     }
 }
+
+extension Workspace {
+    /// The only way a window changes page. Machines keeps nothing of the page before it.
+    mutating func show(_ page: Page) {
+        route = page.route
+        selection = page.machine
+        if page == .machines { focus = nil } else { closeSidebar() }
+    }
+
+    /// The page stays to say how it ended, but no Session is there any more to be selected or to
+    /// have the keyboard. Which tab comes next is for the Tabs slice.
+    mutating func connectionEnded() {
+        selection = nil
+        focus = nil
+    }
+}

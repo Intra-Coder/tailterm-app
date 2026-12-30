@@ -114,6 +114,13 @@ struct MachineServices: Sendable {
     }
 }
 
+extension MachineServices {
+    /// What a window that had this Machine open may do now.
+    func reopening(_ last: Machine) async -> Reopening {
+        last.reopening(in: await list.state)
+    }
+}
+
 #if DEBUG
 /// Machines typed by hand in each situation that Remover tells apart: one that the last search left
 /// out, one that it names, one that it names without an identity, a short name and the only Seed.

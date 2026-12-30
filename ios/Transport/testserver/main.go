@@ -65,6 +65,7 @@ func (g *gate) decide(granted bool) {
 type behaviour struct {
 	keys   []ssh.Signer // the first connection gets the first key, all others the last
 	login  func(banner func(string), gone <-chan struct{}) error
+	shell  bool // answers words, instead of an echo
 	served int
 	mu     sync.Mutex
 }
@@ -94,6 +95,7 @@ func main() {
 	}
 	ports := map[string]int{
 		"open":     listen(&behaviour{keys: []ssh.Signer{home}, login: open}),
+		"shell":    listen(&behaviour{keys: []ssh.Signer{home}, login: open, shell: true}),
 		"changing": listen(&behaviour{keys: []ssh.Signer{home, other}, login: open}),
 		"refused":  listen(&behaviour{keys: []ssh.Signer{home}, login: refuse("")}),
 		// Texts of Tailscale SSH, from its public code.
@@ -205,7 +207,11 @@ func serve(raw net.Conn, b *behaviour) {
 		if err != nil {
 			return
 		}
-		go session(ch, asked)
+		if b.shell {
+			go words(conn, ch, asked)
+		} else {
+			go session(ch, asked)
+		}
 	}
 }
 

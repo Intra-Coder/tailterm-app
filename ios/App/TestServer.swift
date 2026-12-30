@@ -11,6 +11,7 @@ import TransportBridge
 enum TestServer {
     static let machines = [
         "aurora": "open", "brisa": "changing", "cedro": "refused", "duna": "policy", "eco": "approval", "fiorde": "down",
+        "gaivota": "shell",
     ]
 
     static let ports: [String: Int32] = {

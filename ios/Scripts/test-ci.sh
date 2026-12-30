@@ -1,6 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")"
+python3 -B ../../contracts/App/estados.py --check
 diff -u <(printf '%s\n' regular inlineTest annotated) <(
     awk -f directory-tests.awk <<'KT'
     @Test
@@ -54,8 +55,8 @@ assert "seleção parcial" in summary([])
 assert "seleção parcial" not in summary(ALL)
 
 recorded = {
-    "iPhone": ["add", "connect", "reset", "unmark", "remove"],
-    "iPad": ["navigation", "keys", "seeds", "connect", "windows", "taken"],
+    "iPhone": ["add", "connect", "session", "reset", "unmark", "remove"],
+    "iPad": ["navigation", "keys", "seeds", "connect", "session", "windows", "taken"],
 }
 by_class = {
     "MachineUITests": {"iPhone": ["add"], "iPad": ["keys", "seeds"]},
@@ -65,6 +66,7 @@ by_class = {
     "PreferenceFailureUITests": {"iPhone": [], "iPad": []},
     "ProtectionUITests": {"iPhone": ["reset"], "iPad": []},
     "ConnectionUITests": {"iPhone": ["connect"], "iPad": ["connect"]},
+    "SessionUITests": {"iPhone": ["session"], "iPad": ["session"]},
     "WorkspaceWindowUITests": {"iPhone": [], "iPad": ["windows", "taken"]},
     "HomonymUITests": {"iPhone": [], "iPad": []},
     "RemovalUITests": {"iPhone": ["unmark", "remove"], "iPad": []},
@@ -104,7 +106,7 @@ for name in by_class:
     try:
         media["extract"](["log TAILTERM-UI " + name])
     except ValueError as error:
-        assert str(error) == f"Missing sheets: {sorted(media['BY_CLASS'][name])}"
+        assert str(error) == f"Missing sheets: {sorted(media['BY_CLASS'][name] | media['HOSTED'])}"
     else:
         raise AssertionError("Accepted a log without media")
 print("Draft, ready, main, shared support, missing classes and diff failure passed")
@@ -126,8 +128,8 @@ for manifest in ../Packages/*/Package.swift ../Packages/Drafts/Tests/DraftsTests
     cp "$manifest" "$sandbox/ios/${manifest#../}"
 done
 cd "$sandbox/ios/Scripts"
-printf '#!/bin/bash\nexit 0\n' > test-ci.sh
-printf '#!/bin/bash\nexit 0\n' > test-code.sh
+for script in test-ci.sh test-code.sh; do printf '#!/bin/bash\nexit 0\n' > "$script"; done
+printf '#!/bin/bash\necho "$1" >> "$TAILTERM_WORK_ROOT/terminal"\nif [[ $scenario == terminal-iPhone ]]; then exit 65; fi\n' > terminal.sh
 cat > transport.sh <<'SH'
 #!/bin/bash
 [[ $2 == test ]] || exit 0
@@ -191,8 +193,9 @@ if [[ -z $runs || $runs == */MachineUITests* ]]; then
     if [[ $family == iPad ]]; then marks+=" seeds keys"; else marks+=" add"; fi
 fi
 if [[ $family == iPad && ( -z $runs || $runs == */WorkspaceUITests* ) ]]; then marks+=" navigation"; fi
-if [[ $family == iPad && ( -z $runs || $runs == */WorkspaceWindowUITests* ) ]]; then marks+=" windows taken"; fi
 if [[ -z $runs || $runs == */ConnectionUITests* ]]; then marks+=" connect"; fi
+if [[ -z $runs || $runs == */SessionUITests* ]]; then marks+=" session"; fi
+if [[ $family == iPad && ( -z $runs || $runs == */WorkspaceWindowUITests* ) ]]; then marks+=" windows taken"; fi
 if [[ $family == iPhone && ( -z $runs || $runs == */ProtectionUITests* ) ]]; then marks+=" reset"; fi
 if [[ $family == iPhone && ( -z $runs || $runs == */RemovalUITests* ) ]]; then marks+=" unmark remove"; fi
 runner="$TAILTERM_WORK_ROOT/runner-$family/tmp"
@@ -282,17 +285,18 @@ hosted=TailtermTests
 workspace="$hosted TailtermUITests/WorkspaceUITests"
 machine="$hosted TailtermUITests/MachineUITests"
 both="$machine TailtermUITests/WorkspaceUITests"
+session="$hosted TailtermUITests/ConnectionUITests TailtermUITests/SessionUITests TailtermUITests/WorkspaceWindowUITests"
 connection="$hosted TailtermUITests/ConnectionUITests"
 windows="$hosted TailtermUITests/WorkspaceWindowUITests"
 protection="$hosted TailtermUITests/ProtectionUITests"
-phone_videos="iPhone-connect add remove reset unmark" pad_videos="iPad-connect keys navigation seeds taken windows"
-phone_clips=add,connect,reset,unmark,remove
-complete="iPhone all | $phone_clips"$'\n'"iPad all | navigation,keys,seeds,connect,windows,taken"
-for scenario in testStorage-{TrustMemory,DiskTrustFixture,SimulatorProbe,TAILTERM_PROTECTION_TEST,test.tailterm.fixture.} draft draft-workspace draft-machine draft-both draft-connection draft-windows draft-protection draft-shared success unmarked few-iPhone few-iPad fails-iPhone fails-iPad lost-iPhone export-iPhone draft-count-iPhone signal-export failure cancelled killed creating retry; do
+phone_videos="iPhone-connect iPhone-session add remove reset unmark" pad_videos="iPad-connect iPad-session keys navigation seeds taken windows"
+phone_clips=add,connect,session,reset,unmark,remove
+complete="iPhone all | $phone_clips"$'\n'"iPad all | navigation,keys,seeds,connect,session,windows,taken"
+for scenario in testStorage-{TrustMemory,DiskTrustFixture,SimulatorProbe,TAILTERM_PROTECTION_TEST,test.tailterm.fixture.} draft draft-workspace draft-machine draft-both draft-connection draft-windows draft-session draft-protection draft-shared success unmarked few-iPhone few-iPad terminal-iPhone fails-iPhone fails-iPad lost-iPhone export-iPhone draft-count-iPhone signal-export failure cancelled killed creating retry; do
     UI_DRAFT=false
     if [[ $scenario == draft* ]]; then UI_DRAFT=true; fi
     changed=WorkspaceUITests
-    tests=$complete videos="add iPad-connect iPhone-connect keys navigation remove reset seeds taken unmark windows"
+    tests=$complete videos="add iPad-connect iPad-session iPhone-connect iPhone-session keys navigation remove reset seeds taken unmark windows"
     case $scenario in
         draft) changed="" videos=""
             tests="iPhone $hosted | direct"$'\n'"iPad $hosted | direct" ;;
@@ -300,6 +304,9 @@ for scenario in testStorage-{TrustMemory,DiskTrustFixture,SimulatorProbe,TAILTER
             tests="iPhone $workspace | direct"$'\n'"iPad $workspace | navigation" ;;
         draft-machine) changed=MachineUITests videos="add keys seeds"
             tests="iPhone $machine | add"$'\n'"iPad $machine | keys,seeds" ;;
+        draft-session) changed="ConnectionUITests SessionUITests WorkspaceWindowUITests"
+            videos="iPad-connect iPad-session iPhone-connect iPhone-session taken windows"
+            tests="iPhone $session | connect,session"$'\n'"iPad $session | connect,session,windows,taken" ;;
         draft-both) changed="WorkspaceUITests MachineUITests" videos="add keys navigation seeds"
             tests="iPhone $both | add"$'\n'"iPad $both | navigation,keys,seeds" ;;
         draft-connection) changed=ConnectionUITests videos="iPad-connect iPhone-connect"
@@ -311,6 +318,7 @@ for scenario in testStorage-{TrustMemory,DiskTrustFixture,SimulatorProbe,TAILTER
         draft-shared) changed=ListStateUITests ;;
         fails-iPhone|lost-iPhone) videos=$pad_videos ;;
         fails-iPad) videos=$phone_videos ;;
+        terminal-iPhone) tests=${complete#*$'\n'} videos=$pad_videos ;;
         failure|retry|unmarked) videos="" ;;
         signal-export) tests="iPhone all | $phone_clips" videos=$phone_videos ;;
         killed|cancelled) tests="iPhone all | $phone_clips" videos="" ;;
@@ -333,7 +341,7 @@ for scenario in testStorage-{TrustMemory,DiskTrustFixture,SimulatorProbe,TAILTER
         draft*|success) expected=0 ;;
         killed|creating) expected=137 ;;
         unmarked|few-*) expected=1 ;;
-        fails-*|lost-*) expected=65 ;;
+        fails-*|lost-*|terminal-*) expected=65 ;;
         cancelled) expected=143 ;;
         *) expected=42 ;;
     esac
@@ -362,7 +370,7 @@ for scenario in testStorage-{TrustMemory,DiskTrustFixture,SimulatorProbe,TAILTER
     case $scenario in
         draft-count-iPhone) grep -q 'iPhone: could not count' "$sandbox/log" ;;
         lost-iPhone|export-iPhone) grep -q 'iPhone: the attachments were not exported' "$sandbox/log" ;;
-        unmarked) grep -q "Missing recordings: \['add', 'connect', 'remove', 'reset', 'unmark'\]" "$sandbox/log" ;;
+        unmarked) grep -q "Missing recordings: \['add', 'connect', 'remove', 'reset', 'session', 'unmark'\]" "$sandbox/log" ;;
         few-iPhone) grep -q 'Expected at least 29 screenshots for iPhone, exported 28' "$sandbox/log" ;;
         few-iPad) grep -q 'Expected at least 51 screenshots for iPad, exported 50' "$sandbox/log" ;;
     esac
