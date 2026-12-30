@@ -1,6 +1,7 @@
 """Run on Linux with real Git trees, independent of the current PR and package list."""
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -11,7 +12,7 @@ import yaml
 
 import mac_selection as history
 from mac_selection import decide, selection
-from ui_selection import RECORDINGS
+from ui_selection import CLASS, RECORDINGS
 
 
 class MacWorkflow(unittest.TestCase):
@@ -23,6 +24,49 @@ class MacWorkflow(unittest.TestCase):
         self.assertEqual(build["timeout-minutes"], 70)
         before = sum(step["timeout-minutes"] for step in steps[:steps.index(build)])
         self.assertGreaterEqual(job["timeout-minutes"] - before - build["timeout-minutes"], 7)
+
+
+def prova_examples(sources):
+    """XCTest methods in the top-level classes and extensions of the UI bundle."""
+    classes = {name for source in sources for name in CLASS.findall(source)}
+    bodies = re.compile(r"^(?:[\w@()]+ +)*(?:class|extension) +(\w+)\b[^\n]*\{[ \t]*\n(.*?)^}", re.M | re.S)
+    methods = re.compile(r"^[ \t]+(?:@\w+ +)*func +(test\w+)\s*\(", re.M)
+    return {f"{name}/{method}" for source in sources for name, body in bodies.findall(source)
+            if name in classes for method in methods.findall(body) if not re.search(r"_P\d{3}$", method)}
+
+
+class ProvaSelection(unittest.TestCase):
+    def test_project_skips_exactly_the_examples_in_the_ui_bundle(self):
+        ios = Path(__file__).resolve().parents[1]
+        project = yaml.safe_load((ios / "project.yml").read_text())
+        paths = []
+        for source in project["targets"]["TailtermUITests"]["sources"]:
+            path = ios / (source if isinstance(source, str) else source["path"])
+            paths.extend(sorted(path.rglob("*.swift")) if path.is_dir() else [path])
+        targets = project["schemes"]["TailtermProva"]["test"]["targets"]
+        target = next(item for item in targets if isinstance(item, dict) and item["name"] == "TailtermUITests")
+        self.assertCountEqual(target["skippedTests"], prova_examples([path.read_text() for path in paths]))
+
+    def test_example_inventory_includes_extensions_and_new_classes_but_not_numbered_tests(self):
+        sources = ["""class MachinesUITests: XCTestCase {
+    func testExample() {}
+    @MainActor func testSave_P030() {}
+}
+""", """extension MachinesUITests {
+    func testAnotherExample() {}
+    func testReopen_P031() {}
+}
+final class WorkspaceExampleTests: XCTestCase {
+    func testWorkspaceExample() {}
+}
+"""]
+        expected = ["MachinesUITests/testExample", "MachinesUITests/testAnotherExample",
+                    "WorkspaceExampleTests/testWorkspaceExample"]
+        self.assertCountEqual(expected, prova_examples(sources))
+        for stale in (expected[:-1], [*expected, "MachinesUITests/testRemoved"],
+                      [*expected, "MachinesUITests/testSave_P030"], [*expected, expected[0]]):
+            with self.subTest(stale=stale), self.assertRaises(AssertionError):
+                self.assertCountEqual(stale, prova_examples(sources))
 
 
 class MacSelection(unittest.TestCase):
