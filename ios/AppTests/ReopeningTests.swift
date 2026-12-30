@@ -107,9 +107,15 @@ private struct Outcome: Equatable, CustomStringConvertible {
     var window: ConnectionWindow { files.login.window }
     init(_ machine: Machine, _ app: Reopened) async throws {
         var machine = machine
-        machine.mark = try app.previousRegistrations.mark(of: #require(machine.id))
+        if machine.mark == nil {
+            machine.mark = try app.previousRegistrations.mark(of: #require(machine.id))
+        }
         let files = FilePresentation(machine, services: app.services)
         self.files = try #require(files)
+        if machine.id?.isAddress == true {
+            let first = try await again()
+            #expect(first == .vpnOff)
+        }
     }
     func again() async throws -> AccessError {
         guard case .failure(let end) = await files.login.open(report: { _ in }) else { throw StorageFailure.load }
@@ -170,9 +176,13 @@ private func opened(_ dns: String) throws -> Machine {
 
 private enum Row: CaseIterable { case same, withoutFullName, renamed, otherTailnet, absent }
 
+// These pages can be open together in Sessions.shared during parallel runs.
+private let retryAddress = "100.64.0.1"
+private let terminalAddress = "100.64.0.21"
+
 @Suite struct ReopeningTests {
     @MainActor @Test(arguments: [true, false]) func anAddressNeedsAChoiceBeforeDialling(_ inFiles: Bool) async throws {
-        let address = "100.64.0.1", first = "aurora.exemplo.ts.net", second = "brisa.exemplo.ts.net"
+        let address = retryAddress, first = "aurora.exemplo.ts.net", second = "brisa.exemplo.ts.net"
         for names in [[first], [first, second], [second, first]] {
             let app = Reopened()
             app.world = World(added: [address])
@@ -190,7 +200,7 @@ private enum Row: CaseIterable { case same, withoutFullName, renamed, otherTailn
     }
 
     @MainActor @Test func aDroppedTerminalCannotReconnectToTheNewName() async throws {
-        let app = Reopened(), address = "100.64.0.1"
+        let app = Reopened(), address = terminalAddress
         app.world = World(added: [address])
         await app.services.list.refresh()
         let row = try #require(await app.services.list.state.machines.first)
@@ -199,6 +209,13 @@ private enum Row: CaseIterable { case same, withoutFullName, renamed, otherTailn
         Sessions.shared.add(live)
         defer { window.leave(); Sessions.shared.remove(live); live.disconnect() }
         try #require(window.goBack(to: live))
+        let parallel = ConnectionWindow()
+        defer { parallel.leave() }
+        var independent = Machine(manual: retryAddress)
+        independent.mark = row.mark
+        parallel.connect(independent, user: "demo", access: nil)
+        #expect(parallel.session == nil)
+        #expect(live.holder == window.id)
         app.world = World(reported: ["aurora.exemplo.ts.net"], address: address)
         await app.services.list.refresh()
         live.follow(await app.services.list.state.machines)
@@ -211,6 +228,34 @@ private enum Row: CaseIterable { case same, withoutFullName, renamed, otherTailn
         #expect(window.isInDoubt)
         #expect(window.session === live)
         #expect(app.access.calls.isEmpty)
+
+        app.world.added = [address]
+        await app.services.list.refresh()
+        let picked = try #require(await app.services.list.state.machines.first { $0.id == row.id })
+        window.connect(picked, user: "demo", access: app.access)
+        while app.access.calls.isEmpty && ContinuousClock.now < deadline { await Task.yield() }
+        let id = try #require(picked.id)
+        let mark = try #require(picked.mark)
+        #expect(app.access.calls.map(\.0) == [Target(machine: id, loginUser: "demo", mark: mark)])
+        #expect(window.session == nil)
+        #expect(Sessions.shared.has(live))
+    }
+
+    @MainActor @Test(arguments: [true, false]) func aTapChoosesOnlyTheAddressRowOnce(_ inFiles: Bool) async throws {
+        let app = Reopened(), address = "100.64.0.22"
+        let id = try #require(MachineID(address))
+        let name = "aurora.exemplo.ts.net"
+        app.world = World(added: [address], reported: [name], address: address, options: [id: MachineOptions(loginUser: "demo")])
+        await app.services.list.refresh()
+        let row = try #require(await app.services.list.state.machines.first { $0.id == id })
+        let mark = try #require(row.mark)
+        for attempt in 1...2 {
+            let caller: any Caller = inFiles ? try await FilesCaller(row, app) : try await ConnectionCaller(row, app)
+            #expect(app.access.calls.count == attempt)
+            #expect(app.access.calls.last?.0 == Target(machine: id, loginUser: "demo", mark: mark))
+            #expect(try await ask(caller, app) == .choose)
+            #expect(caller.window.isInDoubt)
+        }
     }
 
     @MainActor @Test(arguments: [true, false]) func everyTargetUsesTheCurrentRow(_ inFiles: Bool) async throws {
@@ -362,7 +407,9 @@ private enum Row: CaseIterable { case same, withoutFullName, renamed, otherTailn
         let deadline = ContinuousClock.now + .seconds(8)
         while window.phase == .connecting, ContinuousClock.now < deadline { await Task.yield() }
         guard case .ended(let ending) = window.phase else { throw StorageFailure.load }
-        let text = "O Tailterm não conseguiu confirmar qual delas é \(shown) e não se conectou."
+        let text = added == "100.64.0.1"
+            ? "Para conectar a 100.64.0.1, toque na linha desse endereço, se disponível. Para conectar pelo nome, toque na linha com o nome completo."
+            : "O Tailterm não conseguiu confirmar qual delas é \(shown) e não se conectou."
         #expect(ending == ConnectionEnding(title: "Escolha a máquina na lista", text: text, retry: nil, second: .machines))
         #expect(ending.spoken == "Escolha a máquina na lista. " + text)
         // The list beside it marks no row.

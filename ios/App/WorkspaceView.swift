@@ -205,8 +205,7 @@ struct WorkspaceView: View {
     private func browse(_ machine: Machine) {
         guard machine.mark != nil, let services = machinesWindow.services else { return }
         let fromSession = connection.session?.isOf(machine) == true
-        if let files, files.isFor(machine),
-           ![.closed, .ended(.chooseMachine), .ended(.machineRemoved)].contains(files.model.state.phase) {
+        if let files, files.canResume(on: machine) {
             select(.files(fromSession ? .max : 1, fromSession: fromSession))
             return
         }

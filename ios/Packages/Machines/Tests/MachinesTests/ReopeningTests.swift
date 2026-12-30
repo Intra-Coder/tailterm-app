@@ -270,3 +270,38 @@ private func answeredList(_ rows: [Machine]) -> MachineListState {
     #expect(now.loginUser == row.defaultLoginUser)
     #expect(!now.autoTmux)
 }
+
+@Test func onlyTheLastReadableOptionsOfThisRegistrationFollowTheConnection() async throws {
+    var row = try await discovered()
+    let mark = try #require(row.mark)
+    var identity = ConnectionIdentity(row)
+    row.options = MachineOptions(loginUser: "agora", autoTmux: true)
+    identity.follow([row])
+    row.knowsOptions = false
+    row.options = MachineOptions()
+    identity.follow([row])
+    let now = MachineList.reopening(identity.machine, in: answeredList([row]), trusted: true, options: nil)
+    guard case .open(let kept) = now else { Issue.record("Lost full name"); return }
+    #expect(kept.loginUser == "agora" && kept.autoTmux && kept.knowsOptions)
+
+    row.knowsOptions = true
+    for other in [IdentityMark(epoch: mark.epoch, all: mark.all, own: mark.own + 1), nil] {
+        row.mark = other
+        identity.follow([row])
+        #expect(identity.machine == kept)
+    }
+    row.mark = mark
+    identity.follow([row])
+    #expect(identity.machine.loginUser == row.defaultLoginUser)
+    #expect(!identity.machine.autoTmux)
+}
+
+@Test func twoMissingMarksDoNotAuthorizeAnOptionsUpdate() async throws {
+    var last = try await discovered()
+    last.mark = nil
+    var identity = ConnectionIdentity(last)
+    var row = last
+    row.options = MachineOptions(loginUser: "agora")
+    identity.follow([row])
+    #expect(identity.machine == last)
+}

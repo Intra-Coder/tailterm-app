@@ -54,6 +54,11 @@ struct ConnectionEnding: Equatable {
             return Self(title: "A identidade de \(machine) precisa ser conferida",
                         text: "Atualize a lista de máquinas antes de conectar.")
         case .chooseMachine:
+            if MachineID(machine)?.isAddress == true {
+                return Self(title: "Escolha a máquina na lista",
+                            text: "Para conectar a \(machine), toque na linha desse endereço, se disponível. Para conectar pelo nome, toque na linha com o nome completo.",
+                            retry: nil, second: .machines)
+            }
             return Self(title: "Escolha a máquina na lista",
                         text: "O Tailterm não conseguiu confirmar qual delas é \(machine) e não se conectou.",
                         retry: nil, second: .machines)

@@ -88,13 +88,14 @@ final class ConnectionWindow {
     var session: LiveSession? { if case .open(let live) = phase { live } else { nil } }
 
     /// Shows the Session that the app already has with this Machine, or opens one. `again` replaces
-    /// one that ended, and what was on its screen.
+    /// one that ended, and what was on its screen. Tapping an address also chooses it again:
+    /// the ended Session may be asking for that very choice.
     ///
     /// `trust` only tells whether an identity is saved. Without it, nothing says that one is not.
     func connect(_ machine: Machine, user: String, access: (any Access)?, trust: TrustStore? = nil, again: Bool = false, replacing: LiveSession? = nil) {
         leave()
         self.machine = machine
-        if machine.mark != nil, let live = Sessions.shared[machine], !(again && live.hasEnded) {
+        if machine.mark != nil, let live = Sessions.shared[machine], !(live.hasEnded && (again || machine.id?.isAddress == true)) {
             if let replacing, replacing !== live { Sessions.shared.remove(replacing) }
             return show(live)
         }

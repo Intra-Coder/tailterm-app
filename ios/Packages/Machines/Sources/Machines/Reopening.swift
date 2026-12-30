@@ -49,11 +49,18 @@ public struct ConnectionIdentity {
 
     public mutating func follow(_ rows: [Machine]) {
         guard let row = rows.first(where: matches), row.mark != nil, row.mark == opened.mark else { return }
-        machine = Machine(row, keeping: machine, options: nil)
+        guard let id = row.id else { return }
+        machine = Machine(row, keeping: machine, options: row.knowsOptions ? [id: row.options] : nil)
     }
 }
 
+extension MachineID {
+    public var isAddress: Bool { !isFullName && !isShortName }
+}
+
 private extension Machine {
+    var isAddress: Bool { id?.isAddress == true }
+
     func resembles(_ row: Machine) -> Bool {
         shortName != nil && row.shortName == shortName || !addresses.isDisjoint(with: row.addresses)
     }
@@ -61,7 +68,6 @@ private extension Machine {
     /// The resemblance is to a Machine that the list knows by another full name, or cannot connect to.
     func conflicts(_ row: Machine) -> Bool { row.magicDNSName != nil && resembles(row) }
 
-    var isAddress: Bool { id.map { !$0.isFullName && !$0.isShortName } ?? false }
     /// Written in one way, whoever reported them.
     private var addresses: Set<String> {
         Set(tailnetAddresses.map { MachineID($0)?.name ?? $0 } + (isAddress ? [id?.name].compactMap(\.self) : []))

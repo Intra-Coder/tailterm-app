@@ -197,12 +197,24 @@ o cadastro e a confiança puderam ser lidos. Uma Máquina adicionada pelo nome
 curto e depois descoberta também pede escolha, porque a tailnet dela nunca foi
 vista. Com Opções ilegíveis, só uma marca presente e igual conserva as últimas
 Opções. Sem ela, o usuário volta ao padrão e a Máquina indica que desconhece as Opções.
-A primeira abertura de Arquivos também passa pela regra. Pedir escolha não inicia conexão.
+Sessão e Arquivos conservam a última edição legível das Opções da mesma marca, inclusive
+quando a lista se atualiza com o enlace aberto.
+
+Pedir escolha não inicia conexão. Tocar na linha do próprio endereço já é uma escolha,
+inclusive após o aviso ou uma queda. Sessão e Arquivos usam a identidade, o usuário e a
+marca daquela linha. Uma Sessão viva continua acessível. Uma encerrada não impede novo
+login pelo endereço. Uma visita encerrada não substitui a nova tentativa. O Acesso
+continua perguntando pela primeira chave e recusando uma diferente da salva.
+A escolha vale só para a tentativa daquele toque. Reconectar, reabrir após o bloqueio
+e qualquer nova tentativa sem tocar na linha seguem a tabela. Atualizar a lista nunca
+transfere uma conexão para outra identidade.
 
 “Pede para escolher” tem causa própria, `AccessError.chooseMachine`, que só o app
 produz. Em Arquivos e na conexão o aviso é o mesmo: “Escolha a máquina na lista”
 e “O Tailterm não conseguiu confirmar qual delas é {máquina} e não se conectou.”,
-com o nome completo na tailnet ou, sem ele, o nome curto ou endereço. A única ação
+com o nome completo na tailnet ou, sem ele, o nome curto. Para endereço, o texto é
+“Para conectar a {endereço}, toque na linha desse endereço, se disponível. Para conectar
+pelo nome, toque na linha com o nome completo.” A única ação
 é Ver máquinas, que leva à lista e abre a lateral recolhida do iPad. Se Arquivos
 veio de uma Sessão, ela continua aberta: ao lado da lista no iPad e fora da vista
 na pilha, onde a lista é outra página. Nada conecta antes de a pessoa tocar numa
