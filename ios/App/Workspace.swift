@@ -197,25 +197,26 @@ final class WorkspaceNavigation {
         return returning
     }
 
-    /// Both panes can stay open after the warning. A hidden visit whose warning
-    /// is closed has no page to return to.
+    /// Both panes can stay open after the warning. A hidden visit keeps its open folder
+    /// behind the Session; without one it has no page to return to.
     func dismissMismatch(_ mismatch: ConnectionWindow.Mismatch, in window: ConnectionWindow,
                          terminalBesideFiles: Bool) -> String? {
         guard window.dismissMismatch(mismatch) else { return nil }
         if window === connection {
-            if window.isInDoubt || mismatch.wasOpen || terminalBesideFiles { return nil }
+            if window.isInDoubt || mismatch.wasOpen || terminalBesideFiles || files != nil { return nil }
         } else if visibleFiles?.login.window === window {
             if window.isInDoubt || visibleFiles?.model.state.folder != nil { return nil }
         } else {
-            if files?.login.window === window { closeFiles() }
+            if let files, files.login.window === window, files.model.state.folder == nil { closeFiles() }
             return nil
         }
         return select(Page(route: workspace.route).back)
     }
 
+    /// A hidden visit has its own link, so a Session that did not connect leaves it. Desconectar ends both.
     func connectionEnded() {
         guard Page(route: workspace.route) == .connection else { return }
-        closeFiles()
+        if case .ended(.disconnected) = connection.phase { closeFiles() }
         workspace.connectionEnded()
     }
 

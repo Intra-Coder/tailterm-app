@@ -17,7 +17,11 @@ struct WorkspaceView: View {
     let theme: ColorScheme?
 
     init(page: Page, compact: Bool, theme: ColorScheme? = nil) {
-        _navigation = State(initialValue: WorkspaceNavigation(page))
+        self.init(navigation: WorkspaceNavigation(page), compact: compact, theme: theme)
+    }
+
+    init(navigation: WorkspaceNavigation, compact: Bool, theme: ColorScheme? = nil) {
+        _navigation = State(initialValue: navigation)
         self.compact = compact
         self.theme = theme
     }

@@ -102,18 +102,11 @@ final class FilesUITests: XCTestCase {
         from.press(forDuration: 0.1, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: fraction, dy: 0.55)))
     }
 
-    private func mark(_ phase: String, clip: String = "files") throws {
-        let marker = FileManager.default.temporaryDirectory.appendingPathComponent("tailterm-" + clip + "-" + phase)
-        if phase == "stop" { Thread.sleep(forTimeInterval: 1) }
-        try Data().write(to: marker)
-        if phase == "start" { Thread.sleep(forTimeInterval: 2) }
-    }
-
     @MainActor func testVisitAndBack() throws {
         open()
         let folder = row("Documentos")
         shot("home")
-        try mark("start")
+        try ClipRecording.mark("files-start")
         folder.tap()
         row("Projetos").tap()
         row("Notas.txt").tap()
@@ -124,7 +117,7 @@ final class FilesUITests: XCTestCase {
         _ = row("Projetos")
         tap("close-files")
         XCTAssertTrue(app.buttons["actions-aurora"].waitForExistence(timeout: 5))
-        try mark("stop")
+        try ClipRecording.mark("files-stop")
     }
 
     @MainActor func testJumpHiddenLinksFailuresAndReconnect() throws {
@@ -179,7 +172,7 @@ final class FilesUITests: XCTestCase {
         field.typeText("/Documentos")
         XCTAssertTrue(field.value as? String == "~/Documentos", "Typing must replace the selected path after reopening")
         // The recorder gives up at 25 seconds. The error above has its own capture.
-        try mark("start", clip: "files-retry")
+        try ClipRecording.mark("files-retry-start")
         field.typeText("\n")
         _ = row("Projetos")
         tap("current-folder")
@@ -210,7 +203,7 @@ final class FilesUITests: XCTestCase {
         _ = row("Completo.txt")
         // The compressed video keeps the end only if it lasts.
         Thread.sleep(forTimeInterval: 1.5)
-        try mark("stop", clip: "files-retry")
+        try ClipRecording.mark("files-retry-stop")
         tap("close-files")
     }
 
@@ -368,9 +361,23 @@ final class FilesUITests: XCTestCase {
         tap("close-files")
     }
 
+    /// A tap on a page that is still coming in is lost, so this one waits for it to stop and sees it go.
+    @MainActor private func closeApprovalPage(line: UInt = #line) {
+        let close = app.buttons["approval-page-close"].firstMatch
+        XCTAssertTrue(close.waitForExistence(timeout: 8), "Missing page", line: line)
+        let deadline = Date().addingTimeInterval(8)
+        var place = CGRect.null
+        while place != close.frame && Date() < deadline {
+            place = close.frame
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        close.tap()
+        XCTAssertTrue(close.waitForNonExistence(timeout: 5), "The page stayed open", line: line)
+    }
+
     @MainActor func testApprovalResumesAndCancellationLeaves() throws {
         open("eco")
-        tap("approval-page-close")
+        closeApprovalPage()
         XCTAssertTrue(app.buttons["files-cancel"].waitForExistence(timeout: 5))
         // The visit has no listing until Approval. Neither empty state applies.
         XCTAssertFalse(app.staticTexts["Pasta vazia."].exists)
@@ -382,7 +389,7 @@ final class FilesUITests: XCTestCase {
         tap("close-files")
         tap("actions-eco")
         tap("browse-files")
-        tap("approval-page-close")
+        closeApprovalPage()
         tap("files-cancel")
         XCTAssertTrue(app.buttons["actions-eco"].waitForExistence(timeout: 5))
         XCTAssertFalse(app.buttons["close-files"].exists)
@@ -391,7 +398,7 @@ final class FilesUITests: XCTestCase {
     /// Only the text scrolls, above two buttons that stay. It says that there is more until its end.
     @MainActor func testLargestApprovalShowsThatTheTextContinues() {
         open("eco", flags: ["-large-sample"])
-        tap("approval-page-close")
+        closeApprovalPage()
         let page = app.buttons["approval-open"]
         XCTAssertTrue(page.waitForExistence(timeout: 5))
         let more = app.scrollViews["text-continues"], end = app.scrollViews["text-end"]

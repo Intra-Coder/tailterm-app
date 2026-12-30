@@ -891,6 +891,8 @@ struct RecoveryScreenTests {
             #expect(removal.outcome == .removed)
             let cacheURL = app.device.url("cache")
             #expect(await disk.run { FileManager.default.fileExists(atPath: cacheURL.path) })
+            // The list would hide the row by its mark alone: the cache itself no longer gives it back.
+            #expect(try await disk.run { try cache.load()?.machines.contains { $0.id == machine } } != true)
 
             let reopened = try await openOnDisk()
             #expect(await !reopened.list.state.machines.contains { $0.id == machine })

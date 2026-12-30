@@ -687,14 +687,20 @@ final class SessionTests: XCTestCase {
         keyboard(UIResponder.keyboardDidHideNotification)
         keyboard(UIResponder.keyboardDidHideNotification)
         XCTAssertEqual(touches(), 1)
+        /// Forgetting the touch is not enough: the view must let go of it.
+        func isHung(_ touch: any UIInteraction) -> Bool { canvas.interactions.contains { $0 === touch } }
+        let first = try XCTUnwrap(canvas.systemTouch)
         keyboard(UIResponder.keyboardDidShowNotification)
+        XCTAssertFalse(isHung(first))
         XCTAssertEqual(touches(), 0)
         hardware = true
         keyboard(UIResponder.keyboardDidHideNotification)
         XCTAssertEqual(touches(), 0, "With a physical keyboard")
         hardware = false
         keyboard(UIResponder.keyboardDidHideNotification)
+        let last = try XCTUnwrap(canvas.systemTouch)
         XCTAssertTrue(canvas.resignFirstResponder())
+        XCTAssertFalse(isHung(last))
         XCTAssertEqual(touches(), 0)
     }
 

@@ -4,6 +4,7 @@ import FileBrowser
 import Foundation
 import KeySettings
 @testable import Machines
+import SwiftUI
 import Synchronization
 import Testing
 import UIKit
@@ -241,19 +242,76 @@ private struct FileWindowResolver: AddressResolver {
         #expect(await app.services.trust.state() == before)
     }
 
-    @MainActor @Test func aFailedSessionLoginReleasesHiddenFiles() async throws {
+    /// The visit has its own link, so the Session that does not come back takes nothing from it.
+    @MainActor @Test func aFailedSessionReconnectKeepsHiddenFiles() async throws {
         let app = FileWorkspace()
         defer { app.navigation.closeFiles(); app.navigation.connection.leave() }
         let machine = try await app.machine("maple")
-        _ = try await app.open(machine)
-        app.transport.script.trusted = { $0.end(.loginRefused) }
+        let files = try await app.open(machine)
+        let folder = try #require(files.model.state.folder)
         app.connect(machine)
+        try await app.until("Open Session") { app.navigation.connection.session != nil }
+        let live = try #require(app.navigation.connection.session)
+        defer { live.disconnect(); Sessions.shared.remove(live) }
+        try #require(app.transport.connections.last).end(.dropped)
+        try await app.until("Session ended") { live.hasEnded }
+        app.transport.script.trusted = { $0.end(.loginRefused) }
+        app.navigation.connection.retry(user: app.services.user, access: app.services.access,
+                                        trust: app.services.trust, reopening: app.services.reopening)
         try await app.until("Refused Session") {
             app.navigation.connection.phase == .ended(.failed(.loginRefused, machine: machine.name))
         }
         app.navigation.connectionEnded()
-        try await app.until("No live SSH links") { app.liveLinks == 0 }
-        #expect(app.navigation.files == nil)
+        #expect(app.liveLinks == 1)
+        app.navigation.select(.files(.max, fromSession: true))
+        #expect(app.navigation.visibleFiles?.model === files.model)
+        #expect(files.model.state.folder == folder)
+        #expect(files.model.state.phase == .ready)
+    }
+
+    @MainActor @Test(arguments: [false, true])
+    func dismissingAMismatchKeepsTheHiddenFolder(ofFiles: Bool) async throws {
+        let app = FileWorkspace()
+        defer { app.navigation.closeFiles(); app.navigation.connection.leave() }
+        let machine = try await app.machine(ofFiles ? "cedar" : "birch")
+        let files = try await app.open(machine)
+        let folder = try #require(files.model.state.folder)
+        let fileLink = try #require(app.transport.connections.first)
+        app.navigation.select(.connection, keepingFiles: true)
+        app.transport.script.login = { $0.present(FakeKey.b) }
+        let presenter = ofFiles ? files.login.window : app.navigation.connection
+        if ofFiles {
+            fileLink.end(.dropped)
+            try await app.until("Files can reconnect") { files.model.state.canReconnect }
+            await files.model.perform(.reconnect)
+        } else {
+            app.connect(machine)
+        }
+        try await app.until("Changed identity") { presenter.sheet != nil }
+        guard case .mismatch(let mismatch) = presenter.sheet else { Issue.record("Missing warning"); return }
+
+        _ = app.navigation.dismissMismatch(mismatch, in: presenter, terminalBesideFiles: false)
+
+        #expect(presenter.sheet == nil)
+        #expect(app.navigation.workspace.route == Page.connection.route)
+        #expect(app.navigation.files?.model === files.model)
+        #expect(files.model.state.folder == folder)
+    }
+
+    /// The window itself tells the navigation that the login ended.
+    @MainActor @Test func theWindowHeedsASessionThatDidNotConnect() async throws {
+        let app = FileWorkspace()
+        let machine = try await app.machine("elm")
+        app.transport.script.login = { $0.end(.loginRefused) }
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: WorkspaceView(navigation: app.navigation, compact: false))
+        window.isHidden = false
+        defer { window.isHidden = true; app.navigation.connection.leave() }
+        window.layoutIfNeeded()
+        app.connect(machine)
+        #expect(app.navigation.workspace.selection == Page.connection.machine)
+        try await app.until("Nothing selected") { app.navigation.workspace.selection == nil }
     }
 
     @MainActor @Test func choosingAnotherMachineReleasesThePreviousVisit() async throws {

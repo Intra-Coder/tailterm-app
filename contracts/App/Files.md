@@ -53,7 +53,9 @@ histórico. É a regra do iOS para que o gesto não mude de sentido com a fase.
 A posição por pasta é guardada como índice e deslocamento. Ao sair, a janela
 abandona a visita e suas posições, inclusive com o login ainda pendente.
 Voltar à lista, escolher outra Máquina e Desconectar encerram também a visita
-que ficou escondida atrás da Sessão. Sair durante a confirmação de identidade
+que ficou escondida atrás da Sessão. Uma Sessão que não conecta, ou não reconecta,
+não a encerra: o enlace dela está vivo. Fechar o aviso de identidade, da Sessão ou
+da própria visita, também conserva a pasta escondida. Sair durante a confirmação de identidade
 ou a Aprovação cancela o login e dispensa a folha sem responder à pergunta.
 
 Antes da primeira lista, FileListing recebe nil. Não há mensagem de pasta
