@@ -25,6 +25,19 @@ final class MachinesWindow {
     var state: MachineListState?
     var browser = MachineBrowser()
     var sheet: PreferencePage?
+    var questions: ListAsker.Window?
+
+    var canRefresh: Bool { services?.asker != nil || services?.sample == true }
+
+    func refresh() async {
+        guard let services else { return }
+        if let asker = services.asker {
+            guard let questions else { return }
+            await asker.touch(in: questions, list: services.list)
+        } else {
+            await services.list.refreshIfIdle()
+        }
+    }
     let reset = TrustReset()
     var seedDamage = false
     var position: String?
@@ -218,8 +231,8 @@ struct MachinesView: View {
     }
 
     @ViewBuilder private var refreshableDirectory: some View {
-        if window.services?.sample == true {
-            directory.refreshable { await list?.refreshIfIdle() }
+        if window.canRefresh {
+            directory.refreshable { await window.refresh() }
                 .background { Button("Atualizar") { refresh() }.keyboardShortcut("r").hidden() }
         } else { directory }
     }
@@ -378,7 +391,7 @@ struct MachinesView: View {
                     Text(groups.total > 0 ? "Nada foi apagado. A lista anterior continua aqui." : "Nada foi apagado.")
                 } else if cache && groups.total > 0 { Text("A lista anterior continua aqui.") }
                 if reason == .noSeeds { action("Configurar") { window.sheet = .seeds } }
-                if reason != .noSeeds && (window.services?.sample == true || reason == .seedsUnreadable) { retry }
+                if reason != .noSeeds && (window.canRefresh || reason == .seedsUnreadable) { retry }
                 if reason == .seedsUnreadable && window.seedDamage {
                     action("Máquinas de consulta…") { window.sheet = .seeds }
                 }
@@ -497,7 +510,7 @@ struct MachinesView: View {
     }
 
     private var retry: some View { action("Tentar de novo") { refresh() } }
-    private func refresh() { Task { await list?.refreshIfIdle() } }
+    private func refresh() { Task { await window.refresh() } }
 
     private func failure(_ reason: MachineListState.Failure) -> String {
         switch reason {

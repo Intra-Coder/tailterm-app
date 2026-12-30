@@ -21,9 +21,11 @@ final class ConnectionScenes {
         })
     }
 
-    func showSearch(_ id: UUID) {
-        guard let entry = searches[id] else { return }
-        Self.show(UIApplication.shared.connectedScenes.first { ObjectIdentifier($0) == entry.scene } as? UIWindowScene) {}
+    func showSearch(_ id: UUID, failed: @escaping @MainActor () -> Void) {
+        guard let entry = searches[id],
+              let scene = UIApplication.shared.connectedScenes.first(where: { ObjectIdentifier($0) == entry.scene }) as? UIWindowScene
+        else { return failed() }
+        Self.show(scene, failed: failed)
     }
 
     private var entries: [UUID: Entry] = [:]
@@ -62,7 +64,9 @@ final class ConnectionScenes {
     /// until Access says who asks next.
     func showAsker(of connection: ConnectionWindow) {
         guard let asker = connection.elsewhere else { return }
-        if searches[asker] != nil { return showSearch(asker) }
+        if searches[asker] != nil {
+            return showSearch(asker) { [weak connection] in connection?.failedToShow(asker) }
+        }
         Self.show(entries[asker]?.scene) { [weak connection] in connection?.failedToShow(asker) }
     }
 

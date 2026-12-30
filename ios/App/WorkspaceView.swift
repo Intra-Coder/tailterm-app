@@ -2,10 +2,22 @@ import Machines
 import SwiftUI
 import WorkspaceLayout
 
+extension Page {
+    func showsList(in sidebar: Placement.Sidebar) -> Bool {
+        switch sidebar {
+        case .stack: self == .machines
+        case .fixed: true
+        case .overlay(let open): open
+        }
+    }
+}
+
 struct WorkspaceView: View {
     @State private var machinesWindow = MachinesWindow()
     @Environment(\.scenePhase) private var phase
-    @State private var questions: ListAsker.Window?
+    private var questions: ListAsker.Window? { machinesWindow.questions }
+    @Environment(\.colorScheme) private var scheme
+    @State private var failedSearch: UUID?
     @State private var slots = PresentationSlots()
     @State private var navigation: WorkspaceNavigation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -51,6 +63,17 @@ struct WorkspaceView: View {
                 }
             }
             .preferredColorScheme(darkTop ? .dark : theme)
+            .background {
+                if let questions, let asker = machinesWindow.services?.asker {
+                    let active = phase == .active && !DeviceEvents.shared.locked
+                    let visible = page.showsList(in: layout.sidebar)
+                    Color.clear
+                        .id(questions.scene)
+                        .onChange(of: [active, visible], initial: true) { _, _ in
+                            asker.update(questions, active: active, showsList: visible)
+                        }
+                }
+            }
             .onChange(of: connection.phase) { _, phase in
                 if case .ended = phase { navigation.connectionEnded() }
             }
@@ -64,6 +87,8 @@ struct WorkspaceView: View {
                                                 fallback: openWindow, in: questions)
                 let slot: PresentationSlots.Source = presenter === connection ? .session : .files
                 Color.clear.modifier(ConnectionSheets(window: presenter, allowed: slots.owns(slot, in: questions),
+                                                      appeared: { slots.appeared(slot, in: questions) },
+                                                      dismissed: { slots.dismissedConnection(in: questions) },
                                                       compact: compact, typeSize: typeSize,
                                                       files: presenter === visibleFiles?.login.window ? visibleFiles?.model : nil,
                                                       names: machinesWindow.names(open: openRow),
@@ -88,17 +113,17 @@ struct WorkspaceView: View {
         .onChange(of: machinesWindow.services.map { ObjectIdentifier($0.list) }, initial: true) { _, _ in
             guard let services = machinesWindow.services else { return }
             connection.recentList = services.list
-            questions = services.asker?.register()
+            machinesWindow.questions = services.asker?.register()
         }
         .background {
             if let questions, let services = machinesWindow.services {
                 SceneReader { ConnectionScenes.shared.keep($0, for: questions, services: services) }
                     .id(questions.scene)
-                    .onChange(of: phase == .active && !DeviceEvents.shared.locked, initial: true) { _, value in
-                        services.asker?.update(questions, active: value, showsList: true)
-                    }
                     .onChange(of: machinesWindow.sheet?.id, initial: true) { _, value in
-                        slots.update(.preferences, requested: value != nil, in: questions)
+                        // A visible sheet keeps its place through the dismissal animation.
+                        if value != nil || !slots.owns(.preferences, in: questions) {
+                            slots.update(.preferences, requested: value != nil, in: questions)
+                        }
                     }
                     .onChange(of: connection.sheet?.id, initial: true) { _, value in
                         slots.update(.session, requested: value != nil, in: questions)
@@ -109,29 +134,6 @@ struct WorkspaceView: View {
                     .sheet(item: searchSheet(questions)) { item in
                         ListPresentation(window: questions, item: item) { _ in EmptyView() }
                     }
-            }
-        }
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            if let questions {
-                switch machinesWindow.state?.waiting {
-                case .asking(_, let id), .approval(_, let id):
-                    if id != questions.scene {
-                        Button("Mostrar pergunta") { ConnectionScenes.shared.showSearch(id) }.buttonStyle(.borderedProminent)
-                    } else if case .approval = machinesWindow.state?.waiting, questions.presentation == nil {
-                        if let search = machinesWindow.state?.search, let list = machinesWindow.services?.list {
-                            HStack {
-                                Button("Mostrar aprovação") { questions.reopenApproval() }
-                                    .accessibilityIdentifier("search-approval-open")
-                                Button("Cancelar consulta") {
-                                    Task { await list.cancel(search.id, scene: id) }
-                                }
-                                .accessibilityIdentifier("search-approval-cancel")
-                            }
-                            .buttonStyle(.borderedProminent)
-                        }
-                    }
-                default: EmptyView()
-                }
             }
         }
         .onChange(of: machinesWindow.state, initial: true) { _, state in
@@ -145,7 +147,13 @@ struct WorkspaceView: View {
         .onChange(of: files?.model.state.phase) { _, phase in
             if phase == .ready, let rows = machinesWindow.state?.machines { files?.login.follow(rows) }
         }
-        .sheet(item: preferenceSheet, onDismiss: machinesWindow.land) { destination in
+        .sheet(item: preferenceSheet, onDismiss: {
+            machinesWindow.land()
+            if let questions {
+                slots.update(.preferences, requested: false, in: questions)
+                if machinesWindow.sheet != nil { slots.update(.preferences, requested: true, in: questions) }
+            }
+        }) { destination in
             if let services = machinesWindow.services {
                 PreferenceSheet(destination: destination, services: services, window: machinesWindow)
                     .environment(\.dynamicTypeSize, typeSize)
@@ -271,6 +279,49 @@ struct WorkspaceView: View {
                          endSearch()
                          if connection.goBack(to: $0) { select(.connection, keepingFiles: files?.isFor($0.identity) == true) }
                      })
+            .safeAreaInset(edge: .bottom, spacing: 0) { searchActions }
+    }
+
+    @ViewBuilder private var searchActions: some View {
+        if let questions, let state = machinesWindow.state, let search = state.search {
+            let palette: WorkspacePalette = scheme == .dark ? .dark : .light
+            switch state.waiting {
+            case .asking(_, let id), .approval(_, let id):
+                if id != questions.scene {
+                    VStack {
+                        if failedSearch == search.id {
+                            Text(ConnectionView.showFailed).foregroundStyle(palette.color(.onSurface))
+                        }
+                        WideButton(title: "Responder na outra janela") {
+                            failedSearch = nil
+                            ConnectionScenes.shared.showSearch(id) {
+                                guard machinesWindow.state?.search?.id == search.id else { return }
+                                failedSearch = search.id
+                                AccessibilityNotification.Announcement(ConnectionView.showFailed).post()
+                            }
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .foregroundStyle(palette.color(.onPrimary))
+                    }
+                    .padding().background(palette.color(.surface))
+                } else if case .approval = state.waiting, questions.presentation == nil,
+                          let list = machinesWindow.services?.list {
+                    VStack {
+                        WideButton(title: "Abrir página de aprovação") { questions.reopenApproval() }
+                            .buttonStyle(.borderedProminent)
+                            .foregroundStyle(palette.color(.onPrimary))
+                            .accessibilityIdentifier("search-approval-open")
+                        WideButton(title: "Cancelar consulta") {
+                            Task { await list.cancel(search.id, scene: id) }
+                        }
+                        .buttonStyle(.bordered)
+                        .accessibilityIdentifier("search-approval-cancel")
+                    }
+                    .padding().background(palette.color(.surface))
+                }
+            default: EmptyView()
+            }
+        }
     }
 
     private func browse(_ machine: Machine) {
@@ -372,6 +423,8 @@ private extension Workspace {
 private struct ConnectionSheets: ViewModifier {
     let window: ConnectionWindow
     let allowed: Bool
+    let appeared: () -> Void
+    let dismissed: () -> Void
     let compact: Bool
     let typeSize: DynamicTypeSize
     let files: FilesModel?
@@ -396,8 +449,14 @@ private struct ConnectionSheets: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .sheet(item: sheet(fullScreen: false)) { page($0).environment(\.dynamicTypeSize, typeSize) }
-            .background { Color.clear.fullScreenCover(item: sheet(fullScreen: true)) { page($0).environment(\.dynamicTypeSize, typeSize) } }
+            .sheet(item: sheet(fullScreen: false), onDismiss: dismissed) {
+                page($0).environment(\.dynamicTypeSize, typeSize).onAppear(perform: appeared)
+            }
+            .background {
+                Color.clear.fullScreenCover(item: sheet(fullScreen: true), onDismiss: dismissed) {
+                    page($0).environment(\.dynamicTypeSize, typeSize).onAppear(perform: appeared)
+                }
+            }
     }
 
     @ViewBuilder private func page(_ sheet: ConnectionWindow.Sheet) -> some View {
@@ -420,10 +479,27 @@ private struct ConnectionSheets: ViewModifier {
 final class PresentationSlots {
     enum Source { case preferences, session, files }
     private var tickets: [Source: UUID] = [:]
+    private var shownConnection: Source?
+    private var retiring: Source?
+
+    func appeared(_ source: Source, in window: ListAsker.Window?) {
+        if window != nil && owns(source, in: window) { shownConnection = source }
+    }
+
+    func dismissedConnection(in window: ListAsker.Window?) {
+        shownConnection = nil
+        if let source = retiring, let window {
+            retiring = nil
+            update(source, requested: false, in: window)
+        }
+    }
 
     func update(_ source: Source, requested: Bool, in window: ListAsker.Window) {
         if requested {
+            if retiring == source { retiring = nil }
             if tickets[source] == nil { tickets[source] = window.enqueuePresentation() }
+        } else if shownConnection == source {
+            retiring = source
         } else if let id = tickets.removeValue(forKey: source) {
             window.dismiss(id)
         }

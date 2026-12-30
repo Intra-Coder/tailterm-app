@@ -111,6 +111,17 @@ class ProvaChecks(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.compare()
 
+    def test_archive_rejects_bypassing_the_switch(self):
+        import shutil
+        if not shutil.which("swift"):
+            self.skipTest("The script-only container has no Swift compiler")
+        from archive_login import check
+        source = (IOS / "App/MachineServices.swift").read_text()
+        check(source, [])
+        for old, new in [("let enabled = false", "let enabled = true"), ("if enabled && product", "if product")]:
+            with self.assertRaisesRegex(SystemExit, "SSH login enabled in archived Release"):
+                check(source.replace(old, new), [])
+
     def test_network_refuses_a_local_mac(self):
         import prova_network
         from unittest.mock import patch

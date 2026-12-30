@@ -13,6 +13,12 @@ final class TestEvents {
     static let holdsIdentity = ProcessInfo.processInfo.environment["TAILTERM_STILLNESS"] == "manual"
     private static let channel = ProcessInfo.processInfo.environment["TAILTERM_SAMPLE_EVENTS"]
     private(set) var identityIsStill = false
+    private static let resolution = AsyncStream<Void>.makeStream()
+
+    static func waitForSettings() async {
+        guard ProcessInfo.processInfo.arguments.contains("-sample-held-query") else { return }
+        for await _ in resolution.stream { return }
+    }
 
     static func start(_ services: MachineServices) {
         guard let channel else { return }
@@ -29,12 +35,20 @@ final class TestEvents {
             if holdsIdentity { shared.identityIsStill = true }
         }
         listen("query-again", on: channel) {
-            guard services.sample, args.contains("-sample-approvals") else { return }
-            await services.list.refresh()
+            guard services.sample, args.contains("-sample-query") else { return }
+            if args.contains("-sample-held-query") {
+                resolution.continuation.finish()
+            } else {
+                await services.list.refresh()
+            }
         }
         listen("open-window", on: channel) { TestWindows.open() }
         listen("close-asker", on: channel) { TestWindows.closeAsker() }
         listen("close-extra-window", on: channel) { TestWindows.closeExtra() }
+    }
+
+    static func reportQueuedQuestion() {
+        if let channel { _ = notify_post(address("seed-question-queued", on: channel)) }
     }
 
     static func reportWindowClosed() {

@@ -272,15 +272,6 @@ jobs:
           path: ${{ env.JOB_FOLDER }}/source
           fetch-depth: 0
           persist-credentials: false
-      - name: Check port 22 and simulator getaddrinfo before Prova
-        if: matrix.part == 1
-        timeout-minutes: 2
-        env:
-          PROVA_RUNNER: ${{ runner.environment }}
-        run: |
-          cd "$JOB_FOLDER/source"
-          export TAILTERM_WORK_ROOT="$GITHUB_WORKSPACE/$JOB_FOLDER"
-          ios/Scripts/prova-network.sh "$FAMILY"
       # Stable relative path for the cache version, never use files left by the runner.
       - name: Check prior attempts and failed daily runs after leaving the queue
         id: history
@@ -344,6 +335,13 @@ jobs:
           rm -f -- "$MAC_RESULTS"
           cd "$GITHUB_WORKSPACE/$JOB_FOLDER/source"
           export TAILTERM_WORK_ROOT="$GITHUB_WORKSPACE/$JOB_FOLDER"
+          # Count the probe against the build budget, preserving the cleanup reserve.
+          if [[ $MAC_PART == 1 ]]; then
+            echo "::group::Check port 22 and simulator getaddrinfo before Prova"
+            python3 -c 'import subprocess, sys; subprocess.run(sys.argv[1:], check=True, timeout=6*60)' \
+              ios/Scripts/prova-network.sh "$FAMILY"
+            echo "::endgroup::"
+          fi
           ios/Scripts/check.sh "$TAILTERM_WORK_ROOT/results" "$FAMILY"
       - name: Remove the reserved simulator and the test server even after cancellation
         if: always()

@@ -9,8 +9,16 @@ from prova import APP, app_settings, driver_settings, flags, require
 
 def evaluate(source, conditions):
     start = source.index("        #if DEBUG", source.index("static func reach("))
-    end = source.index("        #endif", start) + len("        #endif")
-    program = source[start:end] + "\nprint(enabled)\n"
+    declarations = source.index("        var sample =", start)
+    policy = source.index("        #if DEBUG", declarations)
+    end = source.index("        if let network {", policy)
+    # Execute both the switch and the actual product branch. Replace only the
+    # SSH constructor, so evaluating an unsafe build never starts a connection.
+    constructor = "network = SSHAccess(trust: trust, resolver: resolver, dialer: dialer, networks: { nil })"
+    branch = source[policy:end]
+    require(branch.count(constructor) == 1, "Expected a single product SSH constructor")
+    program = source[start:declarations] + "var connected = false\n"
+    program += branch.replace(constructor, "connected = true") + "\nprint(connected)\n"
     command = ["swift", *["-D" + flag for flag in conditions], "-"]
     return subprocess.check_output(command, input=program, text=True, timeout=60).strip()
 
@@ -28,12 +36,17 @@ if __name__ == "__main__":
     conditions = driver_settings(Path(sys.argv[3]))[APP]["conditions"]
     require(set(flags(settings)) <= set(conditions), "Archive settings absent from compiled app")
     source = (Path(__file__).resolve().parents[1] / "App/MachineServices.swift").read_text()
-    inverted = source.replace("let enabled = false", "let enabled = true")
-    try:
-        check(inverted, conditions)
-    except SystemExit as error:
-        print(f"Inverted Release rejected: {error}")
-    else:
-        sys.exit("Release mutation was not detected")
+    for name, old, new in [
+        ("Inverted Release", "let enabled = false", "let enabled = true"),
+        ("Bypassed switch", "if enabled && product", "if product"),
+    ]:
+        require(source.count(old) == 1, f"Missing mutation site: {name}")
+        try:
+            check(source.replace(old, new), conditions)
+        except SystemExit as error:
+            require(str(error) == "SSH login enabled in archived Release", str(error))
+            print(f"{name} rejected: {error}")
+        else:
+            sys.exit(f"{name} mutation was not detected")
     check(source, conditions)
     print("Tailterm Release: SSH login disabled")

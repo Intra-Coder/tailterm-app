@@ -48,6 +48,7 @@ private struct Safari: UIViewControllerRepresentable {
 private struct TestApprovalPage: View {
     let url: URL
     @State private var waiting = false
+    @State private var deferred = false
     private var both: Bool { ProcessInfo.processInfo.arguments.contains("-sample-approvals") }
     let close: (_ failed: Bool) -> Void
 
@@ -63,6 +64,7 @@ private struct TestApprovalPage: View {
                         } else {
                             VStack {
                                 Text("Aprovação da sessão").accessibilityIdentifier("approval-session")
+                                if deferred { Text("Consulta adiada").accessibilityIdentifier("search-deferred") }
                                 if waiting { Text("Consulta pendente").accessibilityIdentifier("search-waiting") }
                             }
                         }
@@ -78,6 +80,7 @@ private struct TestApprovalPage: View {
             guard both, url.lastPathComponent != "1234abcd" else { return }
             let services = await MachineServices.process.value
             for await state in await services.list.states() {
+                deferred = state.waiting == .deferred
                 if case .approval = state.waiting { waiting = true } else { waiting = false }
             }
         }

@@ -202,6 +202,9 @@ final class ListAsker {
                     guard !closed, !Task.isCancelled else { return continuation.resume(returning: false) }
                     answers[item.id] = Answer(continuation, cancellation: cancellation)
                     _ = enqueue(item, while: { !cancellation.flag.withLock { $0 } })
+                    #if DEBUG && TAILTERMTEST && targetEnvironment(simulator)
+                    if case .other = presentation?.content { TestEvents.reportQueuedQuestion() }
+                    #endif
                 }
             } onCancel: {
                 cancellation.flag.withLock { $0 = true }

@@ -77,6 +77,7 @@ enum TestServer {
 enum TestComposition {
     private struct QueryResolver: AddressResolver {
         func addresses(for name: String) async throws -> [IPAddress] {
+            await TestEvents.waitForSettings()
             let address = name == "birch.example.ts.net" ? "100.64.0.5" : "100.64.0.1"
             return [IPAddress(literal: address)!]
         }

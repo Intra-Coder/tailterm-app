@@ -30,6 +30,18 @@ final class ConnectionScenesTests: XCTestCase {
         XCTAssertEqual(UIApplication.shared.openSessions, before)
     }
 
+    func testFailedSearchActivationReportsOnlyTheCurrentQuestion() throws {
+        let scenes = ConnectionScenes()
+        let waiting = ConnectionWindow(example: Machine(manual: "aurora"), phase: .connecting, elsewhere: true)
+        let asker = try XCTUnwrap(waiting.elsewhere)
+        let old = UUID()
+        scenes.showSearch(old) { waiting.failedToShow(old) }
+        XCTAssertFalse(waiting.showFailed)
+        scenes.showSearch(asker) { waiting.failedToShow(asker) }
+        XCTAssertTrue(waiting.showFailed)
+        XCTAssertEqual(ConnectionView.showFailed, "Não foi possível mostrar a outra janela.")
+    }
+
     func testAClosedWindowLeavesItsPage() throws {
         let scenes = ConnectionScenes()
         let window = ConnectionWindow(example: Machine(manual: "aurora"), phase: .connecting)

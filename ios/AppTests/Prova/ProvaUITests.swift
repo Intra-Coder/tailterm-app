@@ -19,6 +19,16 @@ final class ProvaUITests: XCTestCase {
         app.launch()
         refuseSearch(app)
 
+        // The product has no sample flags. Pulling must still request a fresh decision.
+        let list = app.collectionViews.firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 8))
+        let top = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3))
+        top.press(forDuration: 0.05, thenDragTo: list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)))
+        let title = app.staticTexts["sheet-title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 15))
+        XCTAssertEqual(title.label, "Confirmar a identidade de pine")
+        refuseSearch(app)
+
         let add = app.buttons["add-machine"]
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: add)
         XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 15), .completed)

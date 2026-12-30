@@ -22,7 +22,7 @@ final class ConnectionUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         app.launchArguments = ["-sample-connections"] + (reset ? ["-reset-sample"] : []) + flags
         app.launchEnvironment = ["TAILTERM_THEME": theme, "TAILTERM_TEST_PORTS": TestSignal.ports]
-        if flags.contains("-sample-approvals") { events = TestSignal.channel(for: app) }
+        if flags.contains("-sample-query") { events = TestSignal.channel(for: app) }
         if holdIdentity {
             app.launchEnvironment["TAILTERM_STILLNESS"] = "manual"
             events = TestSignal.channel(for: app)
@@ -125,6 +125,34 @@ final class ConnectionUITests: XCTestCase {
         expectTerminal()
         XCTAssertFalse(app.buttons["identity-trust"].exists)
         disconnect()
+    }
+
+    @MainActor
+    func testSettingsDismissalPresentsTheQueuedQuestion() {
+        launch(flags: ["-sample-query", "-sample-held-query"])
+        tap("settings")
+        let seeds = app.buttons["edit-seeds"].firstMatch
+        XCTAssertTrue(seeds.waitForExistence(timeout: 8))
+        TestSignal.queueQuestion(on: events)
+        XCTAssertTrue(seeds.isHittable)
+        XCTAssertFalse(app.buttons["seed-trust"].exists)
+        tap("Fechar")
+        expectSheet("Confirmar a identidade de acorn")
+        XCTAssertFalse(seeds.exists)
+        tap("seed-refuse")
+    }
+
+    @MainActor
+    func testRefuseThenPullToAskAgain() {
+        launch(flags: ["-sample-query"])
+        expectSheet("Confirmar a identidade de acorn")
+        tap("seed-refuse")
+        let refuse = app.buttons["seed-refuse"].firstMatch
+        XCTAssertTrue(refuse.waitForNonExistence(timeout: 8))
+        pullList(until: refuse)
+        // An explicit retry resumes at the next Seed in the original order.
+        expectSheet("Confirmar a identidade de pine")
+        tap("seed-refuse")
     }
 
     @MainActor
@@ -437,7 +465,14 @@ final class ConnectionUITests: XCTestCase {
     }
 
     @MainActor
-    func testSessionAndSearchApprovalsSurviveBackgroundAndCancelIndependently() throws {
+    private func expectAvailable(_ action: String) {
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"),
+                                               object: app.buttons[action].firstMatch)
+        XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed, action)
+    }
+
+    @MainActor
+    func testSessionAndSearchApprovalsSurviveBackgroundAndCancelIndependently() async throws {
         let session = app.staticTexts["approval-session"].firstMatch
         let search = app.staticTexts["approval-search"].firstMatch
         let close = app.buttons.matching(identifier: "approval-page-close")
@@ -449,7 +484,7 @@ final class ConnectionUITests: XCTestCase {
             XCTAssertEqual(close.count, 1)
         }
 
-        for cancel in ["neither", "session", "search"] {
+        for cancel in (pad ? ["neither", "session", "search"] : ["deferred"]) {
             launch(flags: ["-sample-query", "-sample-approvals"])
             expectSheet("Confirmar a identidade de acorn")
             let fingerprint = app.descendants(matching: .any)["fingerprint"].firstMatch
@@ -458,9 +493,31 @@ final class ConnectionUITests: XCTestCase {
             tap("seed-trust")
             only(search, session)
             try TestSignal.send("list-grant")
+            XCTAssertTrue(search.waitForNonExistence(timeout: 10))
+            if pad {
+                XCUIDevice.shared.orientation = .landscapeLeft
+                let window = app.windows.firstMatch
+                let deadline = ContinuousClock.now + .seconds(8)
+                while window.frame.width < window.frame.height && ContinuousClock.now < deadline {
+                    await Task.yield()
+                }
+                XCTAssertGreaterThan(window.frame.width, window.frame.height)
+            }
             tap("row-birch")
             only(session, search)
             TestSignal.post("query-again", on: events)
+            if !pad {
+                XCTAssertTrue(app.staticTexts["search-deferred"].firstMatch.waitForExistence(timeout: 10))
+                only(session, search)
+                close.firstMatch.tap()
+                expect("birch pede sua aprovação")
+                tap("connection-cancel")
+                only(search, session)
+                try TestSignal.send("list-grant")
+                XCTAssertTrue(search.waitForNonExistence(timeout: 10))
+                XCTAssertTrue(app.buttons["row-birch"].waitForExistence(timeout: 8))
+                continue
+            }
             XCTAssertTrue(pending.waitForExistence(timeout: 10))
             only(session, search)
             XCUIDevice.shared.press(.home)
@@ -473,10 +530,10 @@ final class ConnectionUITests: XCTestCase {
             close.firstMatch.tap()
             XCTAssertTrue(reopen.waitForExistence(timeout: 8))
             expect("birch pede sua aprovação")
+            XCTAssertEqual(reopen.label, "Abrir página de aprovação")
+            XCTAssertLessThanOrEqual(reopen.frame.maxX, app.collectionViews.firstMatch.frame.maxX)
             for action in ["connection-cancel", "search-approval-cancel", "search-approval-open"] {
-                let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "hittable == true"),
-                                                       object: app.buttons[action].firstMatch)
-                XCTAssertEqual(XCTWaiter.wait(for: [ready], timeout: 8), .completed, action)
+                expectAvailable(action)
             }
             if cancel == "session" {
                 tap("connection-cancel")
