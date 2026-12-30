@@ -188,7 +188,8 @@ def keys(files, xcode, family, runtime):
         else:
             common.append(entry)
     base = digest(common)
-    result = {"Release": digest([base, modules])}
+    # The tests of TerminalInput run on the iPhone simulator. Its sources are in `base`.
+    result = {"Release": digest([base, modules]), "Terminal": digest([base, family, runtime, "Terminal"])}
     for name, closure in dependency_closures(files).items():
         result[name] = digest([base, family, runtime, name, tests.get(name), [modules.get(m) for m in closure]])
     return result
@@ -197,6 +198,7 @@ def keys(files, xcode, family, runtime):
 def device_keys(hashes, family):
     release = hashes["Release"]
     return {"Release": release, "Debug": digest([release, "Debug"]),
+            **({"Terminal": hashes["Terminal"]} if family == "iPhone" else {}),
             **{family + "/" + name: hashes[name] for name in MODULES}}
 
 
@@ -382,8 +384,10 @@ SessionWindowsTests SlowDeviceTests SystemResolverTests WorkspaceTests published
 # A class without a number is new: it counts as a long one, and the summary names it.
 UNMEASURED_UI, UNMEASURED = 10 * 60, 90
 # From the start of the build step to the first test, and the share of it that only Release takes.
-# Measured on the iPhone: 20 to 25 minutes. The iPad was not measured yet.
-SETUP, RELEASE = {"iPhone": 23 * 60, "iPad": 13 * 60}, {"iPhone": 60, "iPad": 3 * 60}
+# Measured on the iPhone: 12 to 14 minutes, without the tests of TerminalInput. The iPad was not measured yet.
+SETUP, RELEASE = {"iPhone": 14 * 60, "iPad": 13 * 60}, {"iPhone": 60, "iPad": 3 * 60}
+# Building and running the tests of TerminalInput, on the iPhone only: 8.5 to 11.5 minutes measured.
+TERMINAL_SECONDS = 10 * 60
 # A job should end by TARGET. CAP limits the Macs of each device: `ios.yml` declares that many outputs and
 # receipts, and `mac_selection.py` looks for as many. When nothing fits TARGET, another Mac that saves less
 # than GAIN is not asked for.
@@ -392,8 +396,15 @@ CAP = {"iPhone": 6, "iPad": 6}
 
 
 # What only the first job of a device does and proves, such as a build that is the same in every job.
-# `macos` asks for each of them on both devices. A workflow step for one of them runs if matrix.part == 1.
-ONCE = frozenset({"Release", "Debug", "Prova"})
+# `macos` asks for each of them, on both devices but for Terminal, the tests of TerminalInput, which only
+# the iPhone runs. A workflow step for one of them runs if matrix.part == 1.
+ONCE = frozenset({"Release", "Debug", "Prova", "Terminal"})
+
+
+def once(family):
+    return ONCE if family == "iPhone" else ONCE - {"Terminal"}
+
+
 # Prova installs and tests the app on both devices. The first iPhone job also
 # builds the configurations whose Swift compiler settings are compared.
 PROVA_SECONDS = {"iPhone": 2 * 60, "iPad": 6 * 60}
@@ -411,12 +422,13 @@ def estimate(family, pending):
     names = pending - ONCE
     return ((SETUP[family] if "Release" in pending else SETUP[family] - RELEASE[family])
             + (PROVA_SECONDS[family] if "Prova" in pending else 0)
+            + (TERMINAL_SECONDS if "Terminal" in pending else 0)
             + sum(seconds(family, n) for n in names))
 
 
 def share(family, pending, modules, jobs):
     """Longest first to the lighter job, then the classes without a number, then those not pending."""
-    parts = [set(ONCE), *(set() for _ in range(jobs - 1))]
+    parts = [set(once(family)), *(set() for _ in range(jobs - 1))]
     cost = [SETUP[family] - RELEASE[family]] * jobs
     cost[0] = estimate(family, pending & ONCE) or cost[0]
     measured = TIMES[family]
@@ -476,7 +488,7 @@ def too_long(family, pending):
 
 def pending_on_linux(files, family, records, full):
     """What a Mac is expected to run. Keys use the Xcode and simulator that the receipts name."""
-    everything = {*ONCE, *MODULES}
+    everything = {*once(family), *MODULES}
     if full:
         return everything
     reused = set()
@@ -504,7 +516,7 @@ def matrix(files, records, full):
                 print(f"::warning::{family}: {len(parts)} Macs do not keep every part within {TARGET // 60} minutes")
         else:
             # The unfiltered scheme cannot be divided.
-            pending, parts = {*ONCE, *MODULES}, [{*ONCE, *MODULES}]
+            pending, parts = {*once(family), *MODULES}, [{*once(family), *MODULES}]
         entries += [{"family": family, "part": part, "classes": ",".join(sorted(names)),
                      "pending": ",".join(sorted(names & pending))}
                     for part, names in enumerate(parts, 1)]
@@ -538,7 +550,7 @@ def verify(files, planned, proofs, sha):
         seen = []
         for entry in jobs:
             label = f"{family}_{entry['part']}"
-            expected_once = ONCE if entry["part"] == 1 else frozenset()
+            expected_once = once(family) if entry["part"] == 1 else frozenset()
             try:
                 proof = json.loads(proofs[label])
                 assigned, proven = set(proof["assigned"]), set(proof["proven"])
@@ -562,7 +574,7 @@ def verify(files, planned, proofs, sha):
             elif not assigned or assigned - proven:
                 problems.append(f"{label}: without proof " + ", ".join(sorted(assigned - proven)))
             seen += assigned
-        everything = {*ONCE, *MODULES}
+        everything = {*once(family), *MODULES}
         if missing := everything - set(seen):
             problems.append(f"{family}: in no job " + ", ".join(sorted(missing)))
         if twice := {name for name in seen if seen.count(name) > 1}:
@@ -586,7 +598,7 @@ def plan(output, files, xcode, inventory, previous, full, selected=None, assigne
         simulator = [kind, runtime, system["version"], system.get("buildversion")]
         environment[family] = [xcode, simulator]
         hashes = (keys(files, xcode, family, simulator) if supported
-                  else dict.fromkeys([*MODULES, "Release"], None))
+                  else dict.fromkeys([*MODULES, "Release", "Terminal"], None))
         current.update(device_keys(hashes, family))
     current["Prova"] = digest([current["Release"], "Prova", environment])
     mine = {name for name in current if not assigned or not supported or name.split("/")[-1] in assigned}
@@ -597,6 +609,9 @@ def plan(output, files, xcode, inventory, previous, full, selected=None, assigne
     if "Prova" in pending:
         (output / "prova-ok").unlink(missing_ok=True)
         (output / "prova").touch()
+    if "Terminal" in pending:
+        (output / "terminal-ok").unlink(missing_ok=True)
+        (output / "terminal").touch()
     if "Debug" in pending:
         (output / "debug").touch()
     if "Release" in pending:
@@ -651,7 +666,7 @@ def failed_batch(folder, family):
 
 def collect(output, plan, run):
     passes = dict(plan["reused"])
-    for check in ("Release", "Prova"):
+    for check in ("Release", "Prova", "Terminal"):
         if (output / (check.lower() + "-ok")).exists():
             passes[check] = [plan["keys"][check], run]
     # A reused pass had exactly the declared skips.
@@ -696,7 +711,7 @@ def finish(output, cache, ref):
     run = os.environ["GITHUB_RUN_ID"]
     family = os.environ.get("FAMILY")
     if family and (family not in RECORDINGS or
-                   set(plan["keys"]) != {*ONCE, *(family + "/" + n for n in MODULES)}):
+                   set(plan["keys"]) != {*once(family), *(family + "/" + n for n in MODULES)}):
         sys.exit("Incomplete device plan")
     result, failed_tests = collect(output, plan, run)
     fresh_passes = result["passes"].keys()
@@ -715,7 +730,7 @@ def finish(output, cache, ref):
             print(f"{family}_{os.environ['MAC_PART']}=" + json.dumps(proof, separators=(",", ":")), file=out)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         print("### iOS · resultados por aparelho", file=summary)
-        for group in ("Release", "Debug", "Prova", *RECORDINGS):
+        for group in ("Release", "Debug", "Prova", "Terminal", *RECORDINGS):
             grouped = {}
             for name in sorted(mine | plan["reused"].keys()):
                 if name.split("/")[0] == group and name not in result["failures"]:

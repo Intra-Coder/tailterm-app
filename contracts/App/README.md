@@ -532,7 +532,9 @@ otherwise, and the summary of `directory` names it. As few jobs are asked for as
 each one, build included, within 45 minutes, up to the `CAP` of the device. A class
 that alone passes that, or a suite that the cap cannot keep within it, is a warning.
 Every class belongs to exactly one job, and the first one also proves Release and the
-Debug build. A Mac runs the missing classes of its own share and stores its own
+Debug build. On the iPhone that first job alone compiles and runs the tests of
+`TerminalInput`, and `macos` fails when they did not run; their pass is reused while
+nothing they read changes. A Mac runs the missing classes of its own share and stores its own
 results. A class with tests skipped on a device (`NOT_APPLICABLE`) stores a pass that
 names them, and it is reused only while they are the ones declared. A skip that was not
 declared, an absent test or a failure leaves no pass. A class that Linux did not expect to run, after a change of Xcode or of
