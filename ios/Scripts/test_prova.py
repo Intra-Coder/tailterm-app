@@ -49,6 +49,31 @@ class ProvaChecks(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(SystemExit):
                 self.compare(**{key: value})
 
+    def test_network_refuses_a_local_mac(self):
+        import prova_network
+        from unittest.mock import patch
+        local = {"RUNNER_OS": "macOS", "GITHUB_ACTIONS": "true", "GITHUB_REPOSITORY": "Intra-Coder/tailterm-app",
+                 "PROVA_RUNNER": "self-hosted"}
+        with patch.object(prova_network.sys, "platform", "darwin"), patch.dict(prova_network.os.environ, local, clear=True):
+            with self.assertRaises(SystemExit):
+                prova_network.guard()
+
+    def test_network_restores_hosts_and_alias_on_failure(self):
+        import prova_network as network
+        from unittest.mock import patch, call
+        hosts = self.release.parent / "hosts"
+        hosts.write_bytes(b"")
+        with patch.object(network, "guard"), patch.object(network, "HOSTS", hosts), \
+                patch.object(network, "admin") as admin, patch.object(network.socket, "socket") as socket:
+            with self.assertRaisesRegex(RuntimeError, "lookup failed"):
+                with network.network():
+                    raise RuntimeError("lookup failed")
+            socket.return_value.__enter__.return_value.bind.assert_called_once_with((network.ADDRESS, 22))
+            self.assertEqual(admin.call_args_list[-2:], [
+                call("/usr/bin/tee", str(hosts), data=b""),
+                call("/sbin/ifconfig", "lo0", "-alias", network.ADDRESS),
+            ])
+
     def test_device_protection_probe_uses_both_source_guards(self):
         source = protection_source()
         self.assertIn("requireDurableProtection()", source.split("enum DurableFile", 1)[1])

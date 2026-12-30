@@ -164,6 +164,14 @@ jobs:
           path: ${{ env.JOB_FOLDER }}/source
           fetch-depth: 0
           persist-credentials: false
+      - name: Check port 22 and simulator getaddrinfo before Prova
+        timeout-minutes: 2
+        env:
+          PROVA_RUNNER: ${{ runner.environment }}
+        run: |
+          cd "$JOB_FOLDER/source"
+          export TAILTERM_WORK_ROOT="$GITHUB_WORKSPACE/$JOB_FOLDER"
+          ios/Scripts/prova-network.sh "$FAMILY"
       # Stable relative path for the cache version, never use files left by the runner.
       - name: Check prior attempts and failed daily runs after leaving the queue
         id: history

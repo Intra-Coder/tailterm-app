@@ -112,8 +112,13 @@ final class ConnectionUITests: XCTestCase {
     func testCleanSearchOpensTheReportedMachine() {
         launch(flags: ["-sample-query"])
         expectSheet("Confirmar a identidade de acorn")
-        let trust = revealSeedTrust()
-        XCTAssertTrue(app.buttons["seed-refuse"].isHittable)
+        let fingerprint = app.descendants(matching: .any)["fingerprint"].firstMatch
+        XCTAssertTrue(fingerprint.waitForExistence(timeout: 5))
+        XCTAssertFalse((fingerprint.value as? String ?? "").isEmpty)
+        let trust = app.buttons["seed-trust"].firstMatch
+        XCTAssertTrue(app.buttons["seed-refuse"].firstMatch.isHittable)
+        XCTAssertTrue(trust.isHittable)
+        XCTAssertEqual(trust.label, "Confiar e buscar a lista")
         trust.tap()
         tap("row-birch")
         expectTerminal()
