@@ -40,7 +40,7 @@ struct FilesNotice: Equatable {
         } else if let ending {
             title = ending.title
             text = ending.text
-            if ending.second == .machines { action = .machines } else { target = folder }
+            if ending.second == .machines || ending.second == .list { action = .machines } else { target = folder }
         } else {
             title = reason == .cancelled ? "Conexão cancelada." : "A conexão caiu."
         }

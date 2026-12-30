@@ -4,6 +4,22 @@ import Machines
 import Observation
 import Shell
 
+/// The Session shown in a row and what a tap on that row will do.
+@MainActor
+struct SessionRow {
+    let live: LiveSession?
+
+    init(_ machine: Machine) {
+        live = machine.mark == nil ? nil : Sessions.shared[machine]
+    }
+
+    func action(connects: Bool, demo: Bool) -> String {
+        if demo { return "Conectar a" }
+        guard connects else { return "Opções de" }
+        return live == nil ? "Conectar a" : "Voltar a"
+    }
+}
+
 /// What the page of a Machine shows in one window. Leaving it ends an attempt. An open Session
 /// belongs to the app and goes on.
 @Observable @MainActor
@@ -52,6 +68,10 @@ final class ConnectionWindow {
     /// Why Reconectar did not connect. The Session that ended is still on the page, with its last output.
     private(set) var refusal: ConnectionEnding?
 
+    /// Output stays on screen until the new terminal is ready.
+    private(set) var previousOutput: LiveSession?
+    private(set) var connectingAddress = false
+    var attemptID: UUID? { current }
     private var current: UUID?
     private var task: Task<Void, Never>?
     /// Takes the tap on the question in `sheet`. Nothing else ever answers.
@@ -75,6 +95,7 @@ final class ConnectionWindow {
     /// question that waits holds no window, or this would never run.
     isolated deinit {
         task?.cancel()
+        previousOutput?.release(id)
         session?.release(id)
     }
 
@@ -87,14 +108,30 @@ final class ConnectionWindow {
     /// The Session on this page, ended or not.
     var session: LiveSession? { if case .open(let live) = phase { live } else { nil } }
 
+    /// During login the terminal shares this page only while this window holds its output.
+    /// If another window takes it, the login page keeps its own controls.
+    var displayedSession: LiveSession? {
+        if let session { return session }
+        return previousOutput?.holder == id ? previousOutput : nil
+    }
+
     /// Shows the Session that the app already has with this Machine, or opens one. `again` replaces
-    /// one that ended, and what was on its screen.
+    /// one that ended, and what was on its screen, only on success.
     ///
     /// `trust` only tells whether an identity is saved. Without it, nothing says that one is not.
-    func connect(_ machine: Machine, user: String, access: (any Access)?, trust: TrustStore? = nil, again: Bool = false, replacing: LiveSession? = nil) {
-        leave()
+    func connect(_ machine: Machine, user: String, access: (any Access)?, trust: TrustStore? = nil, again: Bool = false,
+                 replacing: LiveSession? = nil, fromNotice: Bool = false) {
+        let returning = SessionRow(machine).live
+        if fromNotice {
+            task?.cancel()
+            previousOutput = session
+            connectingAddress = true
+            refusal = nil
+        } else {
+            leave()
+        }
         self.machine = machine
-        if machine.mark != nil, let live = Sessions.shared[machine], !(again && live.hasEnded) {
+        if let live = returning, !(again && live.hasEnded) {
             if let replacing, replacing !== live { Sessions.shared.remove(replacing) }
             return show(live)
         }
@@ -170,6 +207,9 @@ final class ConnectionWindow {
 
     /// Another window keeps the Session until someone asks for it here.
     private func show(_ live: LiveSession) {
+        if previousOutput !== live { previousOutput?.release(id) }
+        previousOutput = nil
+        connectingAddress = false
         phase = .open(live)
         if live.holder == nil { live.take(id) }
     }
@@ -211,6 +251,23 @@ final class ConnectionWindow {
         }
     }
 
+    func cancelAddressLogin() {
+        guard connectingAddress, let machine else { return }
+        let output = previousOutput
+        previousOutput = nil
+        leave()
+        current = UUID()
+        self.machine = machine
+        if let output, Sessions.shared.has(output) { show(output) } else { output?.release(id) }
+        stay(.choose(machine))
+    }
+
+    /// The list changed before the button was pressed.
+    func updateNotice(_ ending: ConnectionEnding) {
+        guard isInDoubt else { return }
+        stay(ending)
+    }
+
     private func stay(_ ending: ConnectionEnding) {
         if session == nil { end(ending) } else { refusal = ending }
     }
@@ -218,6 +275,9 @@ final class ConnectionWindow {
     /// Leaves the page: an attempt under way ends, and nothing about it is shown. It answers no
     /// question: a refusal would count for every window that waits for the same key.
     func leave() {
+        previousOutput?.release(id)
+        previousOutput = nil
+        connectingAddress = false
         current = nil
         filesCause = nil
         task?.cancel()
@@ -366,10 +426,17 @@ final class ConnectionWindow {
     /// The short name does not tell two Machines of the list apart.
     private func fail(_ cause: AccessError, _ machine: Machine, wasOpen: Bool = false, approving: Bool = false,
                       asking: ConnectionEnding.Asking? = nil) {
-        let name = cause == .chooseMachine ? machine.magicDNSName ?? machine.name : machine.name
+        if connectingAddress {
+            connectingAddress = false
+            if let output = previousOutput, Sessions.shared.has(output) { show(output) }
+            else { previousOutput?.release(id) }
+            previousOutput = nil
+            return stay(.choose(machine))
+        }
+        if cause == .chooseMachine { return stay(.choose(machine)) }
         // Access also refuses a row that arrived without a mark. No change of trust is implied.
         let reason: AccessError = cause == .trustWithdrawn && machine.mark == nil ? .trust(.refreshRequired) : cause
-        end(.failed(reason, machine: name, wasOpen: wasOpen, approving: approving, asking: asking, terminal: filesCause == nil))
+        end(.failed(reason, machine: machine.name, wasOpen: wasOpen, approving: approving, asking: asking, terminal: filesCause == nil))
     }
 
     /// Access asks from its own tasks. Everything reaches the window on the main actor, in order.
@@ -423,6 +490,12 @@ extension ConnectionWindow {
     }
 
     func isCurrent(_ attempt: UUID) -> Bool { current == attempt }
+
+    func restoreFilesNotice() {
+        guard let machine else { return }
+        filesCause = .chooseMachine
+        end(.choose(machine))
+    }
 
     func filesOpened(_ attempt: UUID) {
         guard current == attempt else { return }

@@ -181,12 +181,12 @@ Aprovação e 100 ciclos de abrir e cancelar.
 
 Reconectar em Arquivos e na Sessão e Tentar de novo na conexão perguntam a uma só regra,
 `MachineList.reopening`, em `Reopening.swift`. A janela guarda a Máquina da
-última resposta, que nunca sabe menos que a anterior, a não ser a marca.
+última abertura. A lista pode atualizar os endereços sem mudar a identidade.
 
 | O que a lista tem agora | Resposta |
 | --- | --- |
-| A mesma identidade (`MachineID`), ou uma única Máquina descoberta no endereço com que a aberta foi adicionada | Abre como está na lista, com o usuário das Opções atuais e a marca do cadastro atual. Sem marca na linha, o login é recusado. |
-| Uma parecida com outro nome completo, ou duas Máquinas no mesmo endereço da entrada manual | Pede para escolher. |
+| A mesma identidade (`MachineID`), sem conflito de endereço manual | Abre como está na lista, com o usuário das Opções atuais e a marca do cadastro atual. Sem marca na linha, o login é recusado. |
+| Uma parecida com outro nome completo, ou qualquer nome completo no endereço manual, mesmo com a linha manual presente, lista incompleta ou só cache | Pede para escolher. |
 | A mesma, mas repetida na consulta e por isso sem identidade | Pede para escolher. |
 | Só uma linha adicionada, sem nome completo, com toda a lista legível | Pede para escolher. |
 | Nada dela, e alguma fonte não respondeu, está bloqueada ou danificada | Abre com o último estado conhecido. O Acesso ainda confere a confiança. |
@@ -195,27 +195,66 @@ Reconectar em Arquivos e na Sessão e Tentar de novo na conexão perguntam a uma
 A lista é legível quando a última consulta respondeu e as Máquinas adicionadas,
 o cadastro e a confiança puderam ser lidos. Uma Máquina adicionada pelo nome
 curto e depois descoberta também pede escolha, porque a tailnet dela nunca foi
-vista. Opções ilegíveis conservam o último usuário.
+vista. Com Opções ilegíveis, só uma marca presente e igual conserva as últimas
+Opções. Sem ela, o usuário volta ao padrão e a Máquina indica que desconhece as Opções.
+Sessão e Arquivos conservam a última edição legível das Opções da mesma marca, inclusive
+quando a lista se atualiza com o enlace aberto.
 
-Limite conhecido: a Máquina reaberta é a certa, mas o usuário de login pode estar errado. O usuário salvo sob o endereço
-de uma entrada manual pode se perder da segunda reabertura em diante, quando ela já
-foi descoberta. As Opções por `MachineID` tiraram o alcance dos outros casos: uma
-homônima não empresta mais as dela, e o nome completo é a mesma chave antes e depois
-da descoberta. Para contornar, volte à lista, confira o usuário em Opções e abra pela
-linha.
+Pedir escolha não inicia conexão. Tocar na linha de uma Sessão volta sempre a ela,
+mesmo encerrada, com a última saída à vista. O VoiceOver anuncia “Voltar a”. Sem
+Sessão, a linha do endereço inicia um login e anuncia “Conectar a”. Em Arquivos,
+o toque mantém uma visita ativa e abre outra se a visita pelo endereço já terminou.
+Nenhuma linha guarda um pedido. Sair pela barra, pelo gesto ou por Ver máquinas
+não muda o efeito do próximo toque.
 
-“Pede para escolher” tem causa própria, `AccessError.chooseMachine`, que só o app
-produz. Em Arquivos e na conexão o aviso é o mesmo: “Escolha a máquina na lista”
+Reconectar, Tentar de novo, reabrir após o bloqueio e qualquer reabertura sem
+escolha explícita seguem a tabela. Atualizar a lista nunca transfere uma conexão
+para outra identidade. “Pede para escolher” tem causa própria, `AccessError.chooseMachine`,
+que só o app produz. Para nomes, a página e a faixa dizem “Escolha a máquina na lista”
 e “O Tailterm não conseguiu confirmar qual delas é {máquina} e não se conectou.”,
-com o nome completo na tailnet ou, sem ele, o nome curto ou endereço. A única ação
-é Ver máquinas, que leva à lista e abre a lateral recolhida do iPad. Se Arquivos
-veio de uma Sessão, ela continua aberta: ao lado da lista no iPad e fora da vista
-na pilha, onde a lista é outra página. Nada conecta antes de a pessoa tocar numa
-Máquina. Se o aviso de proteção ocupa o lugar da lista, Ver máquinas leva a ele. Enquanto o
-aviso de escolha está na janela, nenhuma linha da lista aparece como atual. Ver máquinas fecha
-a busca, que poderia esconder uma homônima, e pede o foco do VoiceOver para o título da lista ou
-do aviso de proteção, nunca para uma linha: qual delas é a certa só a pessoa sabe. O
-VoiceOver lê título e texto de uma vez. `trust(.refreshRequired)` continua com o
+com o nome completo na tailnet ou, sem ele, o nome curto.
+
+Quando um nome completo aparece no endereço, a página de falha dá lugar ao aviso,
+sem Tentar de novo. Na Sessão encerrada ele fica sob a saída. Em Arquivos, na faixa
+sobre a pasta. Cada painel do iPad atua só na própria conexão.
+
+- Com a linha do endereço, o título é “Escolha como conectar”. O texto é “Um nome da
+  lista tem agora o endereço {endereço}. Pode ser outra máquina, e o Tailterm não se
+  conectou.” Só a Sessão encerrada acrescenta “Conectar abre um terminal novo e apaga
+  a saída desta tela.” A ação principal é “Conectar a {endereço}”, seguida de
+  “Ver máquinas” com contorno. Em Arquivos o VoiceOver acrescenta “em Arquivos”
+  ao nome da primeira ação. Nem ⌘R nem Return acionam Conectar.
+- Sem a linha do endereço, mas com o nome, o título é “Escolha a máquina na lista”.
+  O texto é “O endereço {endereço} não aparece mais na lista. Para conectar, escolha
+  pelo nome.” Só há Ver máquinas, como ação principal. Sem os dois, vale o aviso de
+  máquina ausente.
+
+Conectar confere a linha de novo. Se ela saiu, o aviso muda e é anunciado sem
+conectar. A tentativa usa a identidade, o usuário e a marca atuais da linha do
+endereço. O Acesso pergunta pela primeira chave e recusa uma diferente da salva.
+Falhar ou cancelar devolve o mesmo aviso, quantas vezes for preciso. A última
+saída só sai quando o terminal novo abre. Só uma Sessão fica viva para a linha.
+
+Com letra maior, os botões ficam empilhados à vista e o texto rola. O endereço
+pode mudar de linha nos separadores. Na página, o foco vai ao título com o texto.
+Na Sessão e em Arquivos, o aviso é anunciado uma vez, sem mover o foco.
+Ver máquinas leva à lista e abre a lateral recolhida do iPad. Se Arquivos veio
+de uma Sessão, ela continua aberta ao lado da lista no iPad e fora da vista
+na pilha, onde a lista é outra página. Ver máquinas não fecha a Sessão.
+Fechar aba retira o terminal e seu aviso da tela. Se Arquivos estiver ao lado,
+a visita continua aberta e Voltar leva à lista sem passar pela aba fechada.
+
+Na página do terminal, a janela continua escura enquanto exibe a última saída
+durante o login. Se outra janela trouxer essa saída para si, a página de login
+continua oferecendo Cancelar na janela que iniciou a tentativa.
+
+Se o aviso de proteção ocupa o lugar da lista, Ver máquinas leva a ele.
+A lista acompanha Arquivos enquanto a visita está visível. Com os dois painéis
+lado a lado, só o aviso de escolha de Arquivos tira a indicação de linha atual.
+Sem Arquivos à vista, o aviso de escolha da conexão ou da Sessão tira essa indicação.
+Ver máquinas fecha a busca, que poderia esconder uma homônima, e pede o foco
+do VoiceOver para o título da lista ou do aviso de proteção. Só a pessoa sabe
+qual linha escolher. O VoiceOver lê título e texto de uma vez. `trust(.refreshRequired)` continua com o
 texto e as ações dele.
 
 Sem consulta real não há prova de remoção. Quem fizer Remover precisa encerrar
@@ -253,10 +292,10 @@ A página da Máquina mostra o terminal enquanto há Sessão, no lugar da págin
 Regras:
 
 - A Sessão guarda a identidade da Máquina com que abriu. Máquinas, Arquivos e Sessão usam o mesmo `MachineID`.
-  `ConnectionIdentity` acompanha a primeira associação inequívoca na lista, e `MachineList.reopening` decide se cabe outro login. O nome
-  completo é a identidade. Um nome curto só vale para uma linha que também não tem nome completo. Uma Sessão aberta por
-  IP fica com o primeiro nome completo que veio com ele: o endereço pode passar a outra Máquina com a conexão viva
-  (`testAnAddressKeepsTheFirstNameThatCameWithIt`). O usuário e as opções vêm sempre da própria linha
+  `ConnectionIdentity` reconhece só a identidade de abertura. Uma Sessão por endereço nunca
+  pertence ao nome completo que aparecer ali, mesmo que seja o único. Tocar nesse nome em outra
+  janela não transfere a escrita (`testAnAddressNeverAdoptsAFullName`). Uma Sessão por nome
+  completo acompanha a mudança de endereço. O usuário e as opções vêm da própria linha
   (`testEachRowHasItsOwnSession`, `testReconnectingFollowsTheIdentity`).
 - "Sessões fora da lista", no alto da lista, tem as Sessões a que nenhuma linha leva, abertas ou encerradas: a Máquina saiu
   da lista, o nome curto passou a ter homônimas, ou a linha já leva a outra Sessão da mesma Máquina. O toque só volta à
@@ -267,8 +306,7 @@ Regras:
   `testTwoSessionsOfOneRowAreBothWithinReach`, `testNothingIsOutsideAListThatHasNotCome`).
 - Sessão e Arquivos usam enlaces distintos. No iPad, alternar entre Arquivos e a Sessão da mesma Máquina mantém a pasta aberta.
   No iPhone, voltar de Arquivos à lista encerra a visita.
-  Remover encerra os enlaces daquela identidade. Para uma Sessão aberta por endereço e depois associada a um nome completo,
-  Remover conta e encerra a Sessão também pelo primeiro nome completo associado.
+  Remover encerra os enlaces daquela identidade. Só conta e encerra uma Sessão por endereço ao remover o próprio endereço.
 - Reconectar só tira a Sessão encerrada quando outra a substitui. Se a Máquina saiu da lista ou há homônimas, a última saída
   continua à vista, com o motivo e Ver máquinas (`testReconnectingToARemovedMachineOpensNothing`).
 - O que a pessoa digita chega na ordem, uma vez, só à Máquina e pela janela em que ela digitou, e só depois de a conexão

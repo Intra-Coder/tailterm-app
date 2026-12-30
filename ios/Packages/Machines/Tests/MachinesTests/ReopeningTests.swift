@@ -58,11 +58,12 @@ private func discovered() async throws -> Machine {
 @Test func theSameMachineUnderAnotherName() async throws {
     let rows = Stores().list(query: { _ in answer((full, "100.64.0.1"), ("aurora.outra.ts.net", "100.64.0.9")) })
     await rows.refresh()
-    // Added by full name or by address, and then discovered.
-    for name in [full, "100.64.0.1"] {
-        guard case .open(let now) = await rows.reopening(Machine(manual: id(name)), trusted: true) else { Issue.record("Lost \(name)"); return }
-        #expect(now.name == "aurora" && now.magicDNSName == full)
+    guard case .open(let now) = await rows.reopening(Machine(manual: id(full)), trusted: true) else {
+        Issue.record("Lost full name")
+        return
     }
+    #expect(now.name == "aurora" && now.magicDNSName == full)
+    #expect(await rows.reopening(Machine(manual: id("100.64.0.1")), trusted: true) == .choose)
     // A short name says too little to choose between tailnets, even with a single row.
     #expect(await rows.reopening(Machine(manual: id("aurora")), trusted: true) == .choose)
     let one = Stores().list(query: { _ in answer(("aurora.outra.ts.net", "100.64.0.9")) })
@@ -165,8 +166,7 @@ private func discovered() async throws -> Machine {
                            manual: stores.manual, cache: stores.cache)
     let blind = MachineList(stores: MachineStores(trust: trust, recent: stores.recent, options: stores.options, seeds: stores.seeds),
                             clock: Date.init, query: { _ in nil })
-    guard case .open(let found) = await blind.reopening(typed, trusted: false) else { Issue.record("Lost"); return }
-    #expect(found.id == id(full) && found.mark == nil)
+    #expect(await blind.reopening(typed, trusted: false) == .choose)
     // Neither does a row of the same Machine lend itself the old mark.
     guard case .open(let same) = await blind.reopening(last, trusted: false) else { Issue.record("Lost"); return }
     #expect(same.id == last.id && same.mark == nil)
@@ -199,6 +199,109 @@ private func discovered() async throws -> Machine {
 
     // Chosen under the address, and then found there under its name.
     try stores.options.save([id("100.64.0.1"): MachineOptions(loginUser: "endereço")])
-    guard case .open(let found) = await rows.reopening(Machine(manual: id("100.64.0.1")), trusted: true) else { Issue.record("Lost"); return }
-    #expect(found.id == id(full) && found.loginUser == "endereço")
+    #expect(await rows.reopening(Machine(manual: id("100.64.0.1")), trusted: true) == .choose)
+}
+
+@Test func anAddressNeverSelectsANameEvenFromCache() async throws {
+    let last = Machine(manual: id("100.64.0.1"))
+    let named = try await discovered()
+    let stores = Stores()
+    try stores.cache.save(MachineCache(machines: [named], source: MachineSource(seed: "a", answeredAt: Date())))
+    try stores.manual.save(["100.64.0.1"])
+    let list = stores.list(query: { _ in nil })
+    await list.refresh()
+    #expect(await list.reopening(last, trusted: true) == .choose)
+    for rows in [[last, named], [named, last], [named]] {
+        let state = answeredList(rows)
+        for trusted in [true, false] {
+            #expect(MachineList.reopening(last, in: state, trusted: trusted, options: nil) == .choose)
+        }
+    }
+    stores.manual.failReads.withLock { $0 = true }
+    let blind = stores.list(query: { _ in nil })
+    await blind.refresh()
+    #expect(await blind.state.manualReadFailed)
+    #expect(await blind.reopening(last, trusted: true) == .choose)
+}
+
+@Test func unreadableOptionsBelongToOneRegistration() async throws {
+    var last = try await discovered()
+    last.options = MachineOptions(loginUser: "antes")
+    let epoch = MachineEpoch(persistentID: UUID())
+    last.mark = IdentityMark(epoch: epoch, all: 0, own: 0)
+    for mark in [last.mark, IdentityMark(epoch: epoch, all: 0, own: 1),
+                 IdentityMark(epoch: MachineEpoch(persistentID: UUID()), all: 0, own: 0), nil] {
+        var row = last
+        row.mark = mark
+        let state = answeredList([row])
+        guard case .open(let now) = MachineList.reopening(last, in: state, trusted: true, options: nil) else {
+            Issue.record("Lost full name")
+            return
+        }
+        #expect(now.mark == mark)
+        #expect(now.knowsOptions == (mark == last.mark))
+        #expect(now.loginUser == (mark == last.mark ? "antes" : row.defaultLoginUser))
+    }
+}
+
+private func answeredList(_ rows: [Machine]) -> MachineListState {
+    MachineListState(phase: .ready, seedIssues: [], source: MachineSource(seed: "a", answeredAt: Date()),
+                     age: nil, machines: rows, added: [], recent: [], nameless: 0, manualCondition: .intact, unfinished: [])
+}
+
+@Test func addingTheSameNameAgainDoesNotRestoreItsLogin() async throws {
+    let stores = Stores()
+    let list = stores.list()
+    try await list.addManual(full)
+    try stores.options.save([id(full): MachineOptions(loginUser: "antes", autoTmux: true)])
+    let last = try #require(await list.state.machines.first)
+    try #require(last.loginUser == "antes")
+    try await list.remove(list.removal(of: id(full))) { _, _ in }
+    try await list.addManual(full)
+    stores.options.failReads.withLock { $0 = true }
+    let row = try #require(await list.state.machines.first)
+    try #require(row.mark != nil && row.mark != last.mark)
+    guard case .open(let now) = await list.reopening(last, trusted: true) else {
+        Issue.record("Lost full name")
+        return
+    }
+    #expect(now.mark == row.mark)
+    #expect(!now.knowsOptions)
+    #expect(now.loginUser == row.defaultLoginUser)
+    #expect(!now.autoTmux)
+}
+
+@Test func onlyTheLastReadableOptionsOfThisRegistrationFollowTheConnection() async throws {
+    var row = try await discovered()
+    let mark = try #require(row.mark)
+    var identity = ConnectionIdentity(row)
+    row.options = MachineOptions(loginUser: "agora", autoTmux: true)
+    identity.follow([row])
+    row.knowsOptions = false
+    row.options = MachineOptions()
+    identity.follow([row])
+    let now = MachineList.reopening(identity.machine, in: answeredList([row]), trusted: true, options: nil)
+    guard case .open(let kept) = now else { Issue.record("Lost full name"); return }
+    #expect(kept.loginUser == "agora" && kept.autoTmux && kept.knowsOptions)
+
+    row.knowsOptions = true
+    for other in [IdentityMark(epoch: mark.epoch, all: mark.all, own: mark.own + 1), nil] {
+        row.mark = other
+        identity.follow([row])
+        #expect(identity.machine == kept)
+    }
+    row.mark = mark
+    identity.follow([row])
+    #expect(identity.machine.loginUser == row.defaultLoginUser)
+    #expect(!identity.machine.autoTmux)
+}
+
+@Test func twoMissingMarksDoNotAuthorizeAnOptionsUpdate() async throws {
+    var last = try await discovered()
+    last.mark = nil
+    var identity = ConnectionIdentity(last)
+    var row = last
+    row.options = MachineOptions(loginUser: "agora")
+    identity.follow([row])
+    #expect(identity.machine == last)
 }

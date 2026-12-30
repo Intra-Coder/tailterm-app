@@ -23,7 +23,7 @@ final class FilesModel: Identifiable {
     private var observing: Task<Void, Never>?
     private var revision = 0
 
-    init(target: Target, open: @escaping FileBrowser<Target>.Open) {
+    init(target: Target, onChoice: @escaping @MainActor () -> Void = {}, open: @escaping FileBrowser<Target>.Open) {
         self.target = target
         let (updates, sink) = AsyncStream<BrowserState>.makeStream()
         browser = FileBrowser(machine: target, changed: { sink.yield($0) }, open: open)
@@ -39,6 +39,7 @@ final class FilesModel: Identifiable {
                                           omittedHidden: next.hasOmittedHidden, zone: .current)
                 }
                 if case .ended = next.phase { details = nil }
+                if next.phase == .ended(.chooseMachine) { onChoice() }
                 state = next
                 if next.phase == .closed { break }
             }
@@ -56,6 +57,11 @@ final class FilesModel: Identifiable {
         observing = nil
         details = nil
         Task { [browser] in await browser.send(.close) }
+    }
+
+    func reopen(using open: @escaping FileBrowser<Target>.Open) {
+        guard observing != nil else { return }
+        Task { [browser] in await browser.reopen(using: open) }
     }
 
     func send(_ event: BrowserEvent) { _ = submit(event) }

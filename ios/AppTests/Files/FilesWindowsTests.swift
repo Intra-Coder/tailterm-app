@@ -25,12 +25,14 @@ private struct FileWindowResolver: AddressResolver {
     let transport = FakeTransport()
     let navigation = WorkspaceNavigation(.machines)
 
-    init() {
+    init(answer: String? = nil) {
         let trust = TrustStore(testing: TestTrustStorage(), registrations: MachineRegistrations(store: FileWindowStore<Data>()),
                                manual: FileWindowStore<[String]>())
+        let seeds = FileWindowStore<[String]>()
+        if answer != nil { seeds.save(["semente"]) }
         let stores = MachineStores(trust: trust, recent: FileWindowStore<[MachineID]>(),
-                                   options: FileWindowStore<[MachineID: MachineOptions]>(), seeds: FileWindowStore<[String]>())
-        let list = MachineList(stores: stores, clock: Date.init, query: { _ in nil })
+                                   options: FileWindowStore<[MachineID: MachineOptions]>(), seeds: seeds)
+        let list = MachineList(stores: stores, clock: Date.init, query: { _ in answer })
         let access = SSHAccess(trust: trust, resolver: FileWindowResolver(), dialer: transport,
                                networks: { [ObservedNetwork(vpn: true, routes: [IPRoute("100.64.0.0", prefix: 10)!])] })
         let tree = FakeFiles(home: "/demo")
@@ -49,16 +51,8 @@ private struct FileWindowResolver: AddressResolver {
         return try #require(await services.list.state.machines.first { $0.id == MachineID(name) })
     }
 
-    func browse(_ machine: Machine) throws -> FilePresentation {
-        let files = try #require(FilePresentation(machine, services: services))
-        navigation.replaceFiles(with: files)
-        navigation.select(.files(1, fromSession: false))
-        files.model.send(.start)
-        return files
-    }
-
     func open(_ machine: Machine) async throws -> FilePresentation {
-        let files = try browse(machine)
+        let files = try #require(navigation.browse(machine, services: services))
         try await until("Identity question") { files.login.window.sheet != nil }
         guard case .question(let question) = files.login.window.sheet else {
             throw AccessError.cancelled
@@ -178,7 +172,7 @@ private struct FileWindowResolver: AddressResolver {
         defer { app.navigation.closeFiles() }
         let machine = try await app.machine("cedar")
         let before = await app.services.trust.state()
-        let files = try app.browse(machine)
+        let files = try #require(app.navigation.browse(machine, services: app.services))
         if hidden { app.navigation.select(.connection, keepingFiles: true) }
         try await app.until("Identity question") { files.login.window.sheet != nil }
         guard case .question(let question) = files.login.window.sheet else { Issue.record("Missing question"); return }
@@ -203,7 +197,7 @@ private struct FileWindowResolver: AddressResolver {
         app.transport.script.trusted = {
             $0.banner("# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/exemplo\n")
         }
-        let files = try app.browse(machine)
+        let files = try #require(app.navigation.browse(machine, services: app.services))
         app.navigation.select(.connection, keepingFiles: true)
         try await app.until("Approval page") { files.login.window.approval != nil }
         guard case .approval = files.login.window.sheet else { Issue.record("Missing Approval page"); return }
@@ -235,7 +229,7 @@ private struct FileWindowResolver: AddressResolver {
         let before = await app.services.trust.state()
         // The transport can accept the TCP connection without having sent a host key.
         app.transport.script.login = { _ in }
-        let files = try app.browse(machine)
+        let files = try #require(app.navigation.browse(machine, services: app.services))
         app.navigation.select(.connection, keepingFiles: true)
         try await app.until("SSH handshake") { app.transport.connections.first?.loginUsers.isEmpty == false }
         let link = try #require(app.transport.connections.first)
@@ -314,7 +308,100 @@ private struct FileWindowResolver: AddressResolver {
         #expect(app.liveLinks == 1)
     }
 
-    @MainActor @Test func removalByALaterFullNameClosesTheLinkOpenedByAddress() async throws {
+    @MainActor @Test func tappingTheAddressAfterAChoiceOrDropChecksItsOwnKey() async throws {
+        let answer = #"{"Self":{},"Peer":{"a":{"OS":"linux","DNSName":"acorn.example.ts.net.","TailscaleIPs":["100.64.0.7"],"Online":true,"sshHostKeys":["x"]}}}"#
+        let app = FileWorkspace(answer: answer)
+        defer { app.navigation.closeFiles() }
+        _ = try await app.machine("100.64.0.7")
+        await app.services.list.refresh()
+        let rows = await app.services.list.state.machines
+        let address = try #require(rows.first { $0.id == MachineID("100.64.0.7") })
+        let named = try #require(rows.first { $0.id == MachineID("acorn.example.ts.net") })
+        let files = try await app.open(address)
+        let same = try #require(app.navigation.browse(address, services: app.services))
+        #expect(same.model === files.model)
+        #expect(!files.isFor(named))
+        #expect(app.transport.connections.last?.address == "100.64.0.7")
+        app.transport.connections.last?.end(.dropped)
+        try await app.until("Dropped") { files.model.state.phase == .ended(.dropped) }
+        await files.model.perform(.reconnect)
+        try await app.until("Choice") { files.model.state.phase == .ended(.chooseMachine) }
+        #expect(app.transport.connections.count == 1)
+        #expect(files.login.window.isInDoubt)
+        let connect = try #require(app.navigation.notice(in: files.login.window, rows: rows, services: app.services)?.connect)
+        let folder = files.model.state.folder
+        app.transport.script.login = { $0.present(FakeKey.b) }
+        connect()
+        try await app.until("Refused on this visit") { files.login.window.sheet != nil && files.login.window.isInDoubt }
+        guard case .mismatch(let mismatch) = files.login.window.sheet else { throw AccessError.cancelled }
+        _ = app.navigation.dismissMismatch(mismatch, in: files.login.window, terminalBesideFiles: false)
+        #expect(app.navigation.visibleFiles?.model === files.model)
+        #expect(files.model.state.folder == folder)
+        #expect(app.liveLinks == 0)
+        app.transport.script.login = { $0.present(FakeKey.a) }
+        let retry = try #require(app.navigation.notice(in: files.login.window, rows: rows, services: app.services)?.connect)
+        retry()
+        try await app.until("Same visit") { files.model.state.phase == .ready }
+        #expect(files.model.state.folder == folder)
+        app.transport.connections.last?.end(.dropped)
+        try await app.until("Another drop") { files.model.state.phase == .ended(.dropped) }
+        await files.model.perform(.reconnect)
+        try await app.until("Choose again") { files.model.state.phase == .ended(.chooseMachine) }
+        let before = app.transport.connections.count
+        #expect(before == 3)
+        let chosen = try #require(app.navigation.browse(address, services: app.services))
+        #expect(chosen.model !== files.model)
+        try await app.until("Address login") { chosen.model.state.phase == .ready }
+        #expect(chosen.model.target.machine == address.id)
+        #expect(app.transport.connections.count == before + 1)
+        app.transport.connections.last?.end(.dropped)
+        try await app.until("Dropped again") { chosen.model.state.phase == .ended(.dropped) }
+        app.transport.script.login = { $0.present(FakeKey.b) }
+        let changed = try #require(app.navigation.browse(address, services: app.services))
+        #expect(changed.model !== chosen.model)
+        try await app.until("Changed key refused") { changed.model.state.phase == .ended(.identityMismatch) }
+        #expect(app.liveLinks == 0)
+    }
+
+    @MainActor @Test func addressButtonAsksAboutAnUnsavedKey() async throws {
+        let answer = #"{"Self":{},"Peer":{"a":{"OS":"linux","DNSName":"birch.example.ts.net.","TailscaleIPs":["100.64.0.11"],"Online":true,"sshHostKeys":["x"]}}}"#
+        let app = FileWorkspace(answer: answer)
+        let row = try await app.machine("100.64.0.11")
+        await app.services.list.refresh()
+        let rows = await app.services.list.state.machines
+        let window = app.navigation.connection
+        defer { window.leave(); app.navigation.closeFiles() }
+        window.connect(row, user: "demo", access: nil)
+        window.retry(user: app.services.user, access: app.services.access, reopening: app.services.reopening)
+        try await app.until("Choice") { window.isInDoubt }
+        #expect(app.transport.connections.isEmpty)
+        let connect = try #require(app.navigation.notice(in: window, rows: rows, services: app.services)?.connect)
+        connect()
+        try await app.until("First key") { window.sheet != nil }
+        guard case .question(let question) = window.sheet else { throw AccessError.cancelled }
+        #expect(question.machine == row.name)
+        window.refuse(question)
+        try await app.until("Declined") { window.isInDoubt }
+        #expect(window.session == nil)
+        #expect(app.liveLinks == 0)
+    }
+
+    /// This Access double does not observe trust. Only the visit can react to removal.
+    @MainActor @Test func filesObserveRemovalEvenWhenTheTransportStaysUp() async throws {
+        let app = FileWorkspace()
+        let address = try await app.machine("100.64.0.8")
+        let access = TestAccess()
+        access.transport.script.files = FakeFiles(home: "/demo")
+        let login = FilesLogin(machine: address, access: access, trust: app.services.trust)
+        let remote = try await login.open { _ in }.get()
+        let id = try #require(address.id)
+        try await app.services.list.remove(app.services.list.removal(of: id)) { _, _ in }
+        try await app.until("Removal observed") { login.window.filesCause == .machineRemoved }
+        #expect(await remote.end() == .machineRemoved)
+        await remote.close()
+    }
+
+    @MainActor @Test func onlyRemovingTheAddressClosesItsFiles() async throws {
         let app = FileWorkspace()
         defer { app.navigation.closeFiles() }
         let address = try await app.machine("100.64.0.1")
@@ -324,10 +411,14 @@ private struct FileWindowResolver: AddressResolver {
         var discovered = Machine(reported: id.name, [address.name])
         discovered.mark = full.mark
         files.login.follow([discovered])
-        try #require(files.login.isFor(discovered))
+        try #require(!files.login.isFor(discovered))
         #expect(app.liveLinks == 1)
         let removal = try await app.services.list.removal(of: id)
         try await app.services.list.remove(removal) { _, _ in }
+        #expect(files.model.state.phase == .ready)
+        #expect(app.liveLinks == 1)
+        let addressID = try #require(address.id)
+        try await app.services.list.remove(app.services.list.removal(of: addressID)) { _, _ in }
         try await app.until("Files ended on removal") { files.model.state.phase == .ended(.machineRemoved) }
         #expect(app.liveLinks == 0)
     }

@@ -1,6 +1,7 @@
 #if TAILTERMTEST && targetEnvironment(simulator)
 @testable import Access
 @testable import Machines
+import FileBrowser
 import SwiftUI
 import WorkspaceLayout
 import XCTest
@@ -81,6 +82,80 @@ final class ConnectionGalleryTests: XCTestCase {
             .environment(\.dynamicTypeSize, .accessibility5))
     }
 
+    func testAddressNoticesAfterDrop() async throws {
+        let services = await addressGallery()
+        let rows = await services.list.state.machines
+        let machine = try XCTUnwrap(rows.first { $0.id == MachineID("100.64.0.1") })
+        let navigation = WorkspaceNavigation(.connection)
+        let terminal = ScriptedTerminal(), live = LiveSession(machine, terminal)
+        let window = navigation.connection
+        Sessions.shared.add(live)
+        defer {
+            navigation.closeFiles()
+            if let next = window.session { Sessions.shared.remove(next); next.disconnect() }
+            window.leave()
+            Sessions.shared.remove(live)
+        }
+        func wait(_ done: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(8)
+            while !done(), ContinuousClock.now < deadline { await Task.yield() }
+            _ = try XCTUnwrap(done() ? true : nil)
+        }
+        XCTAssertTrue(window.goBack(to: live))
+        terminal.say("demo\r\núltima saída\r\n")
+        try await wait { live.input.visibleLine(0)?.text.contains("demo") == true }
+        let files = try XCTUnwrap(navigation.browse(machine, services: services))
+        try await wait { files.model.state.phase == .ready }
+        let login = files.login.window
+        let access = try XCTUnwrap(services.access as? TestAccess)
+        access.transport.connections.last?.end(.dropped)
+        terminal.end(.dropped, cause: .dropped)
+        try await wait { live.hasEnded && files.model.state.phase == .ended(.dropped) }
+        let reconnect = {
+            window.retry(user: services.user, access: services.access, trust: services.trust, reopening: services.reopening)
+        }
+        reconnect()
+        await files.model.perform(.reconnect)
+        try await wait { window.isInDoubt && login.isInDoubt && files.model.state.phase == .ended(.chooseMachine) }
+        let failure = ConnectionWindow(example: machine, phase: .ended(.choose(machine)))
+        let tablet = UIDevice.current.userInterfaceIdiom == .pad
+        for (theme, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
+            let variants = [("regular", DynamicTypeSize.large, true), ("largest", DynamicTypeSize.accessibility5, true),
+                            ("missing", DynamicTypeSize.accessibility5, false)]
+            for (variant, size, present) in variants {
+                let shown = present ? rows : rows.filter { $0.id != machine.id }
+                let sessionAction = try XCTUnwrap(navigation.notice(in: window, rows: shown, services: services))
+                let filesAction = try XCTUnwrap(navigation.notice(in: login, rows: shown, services: services))
+                XCTAssertEqual(sessionAction.connect != nil, present)
+                XCTAssertEqual(filesAction.connect != nil, present)
+                let prefix = "address-\(theme)-\(variant)"
+                let page = NavigationStack {
+                    ConnectionView(window: failure, retry: {}, back: {}, options: {}, machines: {}, show: {}, address: sessionAction)
+                }
+                let session = NavigationStack {
+                    SessionScreen(live: live, window: window, keys: nil, covered: false, retry: reconnect, closeTab: {}, machines: {},
+                                  options: nil, address: sessionAction)
+                }
+                let visit = NavigationStack {
+                    FilesView(model: files.model, login: login, stack: !tablet, close: {}, machines: {}, address: filesAction)
+                }
+                try await draw(prefix + "-failure", style, page.environment(\.dynamicTypeSize, size))
+                if tablet {
+                    let panes = HStack(spacing: 0) { session; Divider(); visit.frame(width: Page.panel) }
+                    try await draw(prefix + "-beside", style, panes.environment(\.dynamicTypeSize, size))
+                } else {
+                    try await draw(prefix + "-session", style, session.environment(\.dynamicTypeSize, size))
+                    try await draw(prefix + "-files", style, visit.environment(\.dynamicTypeSize, size))
+                }
+            }
+        }
+        let connect = try XCTUnwrap(navigation.notice(in: window, rows: rows, services: services)?.connect)
+        connect()
+        try await wait { window.session != nil && window.session !== live }
+        XCTAssertFalse(Sessions.shared.has(live))
+        XCTAssertTrue(login.isInDoubt)
+    }
+
     /// What only a failing disk or a search in the middle shows.
     private func removal(_ step: MachineRemoval.Step, changed: MachineRemoval.Change? = nil, _ presence: Removal.Presence = .omitted) -> some View {
         let answer = MachineSource(seed: "atlas", answeredAt: Date(timeIntervalSinceNow: -200))
@@ -117,7 +192,9 @@ final class ConnectionGalleryTests: XCTestCase {
         window.rootViewController = UIHostingController(rootView: view.background(Color("Surface"))
             .tint((style == .dark ? WorkspacePalette.dark : .light).color(.primary)))
         window.isHidden = false
-        try await Task.sleep(for: .milliseconds(150))
+        window.layoutIfNeeded()
+        await Task.yield()
+        window.layoutIfNeeded()
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             XCTAssertTrue(window.drawHierarchy(in: window.bounds, afterScreenUpdates: true), name)
         }

@@ -162,9 +162,8 @@ final class LiveSession: Identifiable {
         Task { await session.close() }
     }
 
-    /// Access watches the name it actually dialled. Only the app knows the full name first seen later.
-    func removedByFullName(_ id: MachineID) {
-        guard identity.id == id, machine.id != id else { return }
+    func removed(_ id: MachineID) {
+        guard machine.id == id, !hasEnded else { return }
         forgetCopy()
         finish(.dropped, cause: .machineRemoved)
         disconnect()
@@ -594,13 +593,13 @@ final class Sessions {
         removalObserver = trust.observe { [weak self] event in
             guard case .removed(let id) = event else { return }
             Task { @MainActor in
-                for live in self?.all ?? [] { live.removedByFullName(id) }
+                for live in self?.all ?? [] { live.removed(id) }
             }
         }
     }
 
     /// Open on this Machine now, in sight or not. Removing the Machine ends them.
-    func open(on id: MachineID) -> Int { all.count { ($0.identity.id == id || $0.machine.id == id) && !$0.hasEnded } }
+    func open(on id: MachineID) -> Int { all.count { $0.machine.id == id && !$0.hasEnded } }
 
     /// Whether there is still something to go back to.
     func has(_ live: LiveSession) -> Bool { !live.isClosed && all.contains { $0 === live } }

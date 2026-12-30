@@ -52,30 +52,45 @@ final class SessionRowTests: XCTestCase {
         for live in [live, other] { Sessions.shared.remove(live); live.disconnect() }
     }
 
-    /// Opened by an address, it stays with the first full name that comes with it. The address may go to another
-    /// Machine while the connection is still up.
-    func testAnAddressKeepsTheFirstNameThatCameWithIt() {
-        let address = Machines.Machine(manual: "100.64.0.1")
+    func testAnAddressNeverAdoptsAFullName() throws {
+        let address = marked(Machine(manual: "100.64.0.1"))
         let first = reported("aurora.exemplo.ts.net", ["100.64.0.1"]), second = reported("brisa.exemplo.ts.net", ["100.64.0.1"])
         let live = LiveSession(address, ScriptedTerminal())
+        let a = ConnectionWindow(), b = ConnectionWindow()
         Sessions.shared.add(live)
-        XCTAssertTrue(Sessions.shared[address] === live)
-        Sessions.shared.follow([first, second])
-        XCTAssertNil(Sessions.shared[first])
-        XCTAssertNil(Sessions.shared[second])
-        XCTAssertEqual(live.identity, address)
-        Sessions.shared.follow([first])
-        XCTAssertEqual(Sessions.shared.outside([first]), [])
-        XCTAssertNil(Sessions.shared[second], "Another Machine has the address now, and the row shows this Session")
-        XCTAssertEqual(Sessions.shared.outside([second]), [live])
-        XCTAssertTrue(Sessions.shared[first] === live && Sessions.shared[address] === live)
-        // Reconectar looks for that Machine, and asks when only its address is there.
-        XCTAssertEqual(live.identity, first)
-        Sessions.shared.remove(live)
-        live.disconnect()
+        defer { a.leave(); b.leave(); Sessions.shared.remove(live); live.disconnect() }
+        XCTAssertTrue(a.goBack(to: live))
+        live.suspend()
+        live.resume()
+        for rows in [[first, second], [first], [second], [second, first]] {
+            Sessions.shared.follow(rows)
+            XCTAssertNil(Sessions.shared[first])
+            XCTAssertNil(Sessions.shared[second])
+            XCTAssertEqual(Sessions.shared.outside(rows), [live])
+            XCTAssertTrue(Sessions.shared[address] === live)
+            XCTAssertEqual(live.identity, address)
+            b.connect(rows[0], user: "demo", access: nil)
+            XCTAssertNil(b.session)
+            XCTAssertEqual(live.holder, a.id)
+        }
     }
 
-    /// One opened by the address and one by the full name, and then one row that stands for both.
+    func testFullNameSurvivesReorderingAndAddressChanges() {
+        let original = reported("aurora.exemplo.ts.net", ["100.64.0.1"])
+        let moved = reported("aurora.exemplo.ts.net", ["100.64.0.2"])
+        let other = reported("brisa.exemplo.ts.net", ["100.64.0.1"])
+        let live = LiveSession(original, ScriptedTerminal())
+        Sessions.shared.add(live)
+        defer { Sessions.shared.remove(live); live.disconnect() }
+        for rows in [[original, other], [other, moved], [moved, other]] {
+            Sessions.shared.follow(rows)
+            XCTAssertTrue(Sessions.shared[moved] === live)
+            XCTAssertNil(Sessions.shared[other])
+            XCTAssertEqual(Sessions.shared.outside(rows), [])
+        }
+        XCTAssertEqual(live.identity.tailnetAddresses, moved.tailnetAddresses)
+    }
+
     func testTwoSessionsOfOneRowAreBothWithinReach() async throws {
         let row = reported("aurora.exemplo.ts.net", ["100.64.0.1"])
         let named = LiveSession(reported("aurora.exemplo.ts.net"), ScriptedTerminal()), terminal = ScriptedTerminal()
@@ -527,9 +542,9 @@ final class SessionRowTests: XCTestCase {
         XCTAssertEqual(MachineList.reopening(short, in: list([short]), trusted: true, options: nil), .open(short))
         XCTAssertEqual(MachineList.reopening(short, in: list([Machines.Machine(manual: "brisa")]), trusted: true, options: nil), .removed)
         XCTAssertEqual(MachineList.reopening(short, in: list([], answered: false), trusted: true, options: nil), .open(short))
-        XCTAssertEqual(MachineList.reopening(Machines.Machine(manual: "aurora.exemplo.ts.net"), in: list([other, one]), trusted: true, options: nil), .open(one))
+        XCTAssertEqual(MachineList.reopening(marked(Machines.Machine(manual: "aurora.exemplo.ts.net")), in: list([other, one]), trusted: true, options: nil), .open(one))
         let address = reported("aurora.exemplo.ts.net", ["100.64.0.1"])
-        XCTAssertEqual(MachineList.reopening(Machines.Machine(manual: "100.64.0.1"), in: list([other, address]), trusted: true, options: nil), .open(address))
+        XCTAssertEqual(MachineList.reopening(Machines.Machine(manual: "100.64.0.1"), in: list([other, address]), trusted: true, options: nil), .choose)
         // Reported twice: nothing tells which of the two is it, and neither row connects.
         let twice = Machines.Machine(reported: "aurora.exemplo.ts.net", problem: .repeated)
         XCTAssertEqual(MachineList.reopening(one, in: list([twice, twice]), trusted: true, options: nil), .choose)
@@ -549,7 +564,7 @@ final class SessionRowTests: XCTestCase {
         live.disconnect()
     }
 
-    func testRemovalOfTheFirstFullNameAlsoEndsAnAddressSession() async throws {
+    func testOnlyRemovalOfTheAddressEndsItsSession() async throws {
         let machine = Machine(manual: "100.64.0.1")
         let first = reported("aurora.exemplo.ts.net", ["100.64.0.1"])
         let later = reported("brisa.exemplo.ts.net", ["100.64.0.1"])
@@ -558,14 +573,19 @@ final class SessionRowTests: XCTestCase {
         defer { Sessions.shared.remove(live); live.disconnect() }
 
         live.follow([first])
-        XCTAssertTrue(live.isOf(first))
+        XCTAssertFalse(live.isOf(first))
         XCTAssertFalse(live.isOf(later))
         let firstID = try XCTUnwrap(first.id), laterID = try XCTUnwrap(later.id)
-        XCTAssertEqual(Sessions.shared.open(on: firstID), 1)
+        let addressID = try XCTUnwrap(machine.id)
+        XCTAssertEqual(Sessions.shared.open(on: addressID), 1)
+        XCTAssertEqual(Sessions.shared.open(on: firstID), 0)
         XCTAssertEqual(Sessions.shared.open(on: laterID), 0)
-        live.removedByFullName(laterID)
+        live.removed(laterID)
         XCTAssertFalse(live.hasEnded)
-        live.removedByFullName(firstID)
+        live.removed(firstID)
+        XCTAssertFalse(live.hasEnded)
+        live.removed(addressID)
+        XCTAssertEqual(Sessions.shared.open(on: addressID), 0)
         guard case .ended(let ending) = live.state else { return XCTFail("No removal ending") }
         XCTAssertEqual(ending.text, "Você removeu 100.64.0.1 da lista.")
         XCTAssertFalse(ending.reconnects)

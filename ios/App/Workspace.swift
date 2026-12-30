@@ -1,4 +1,5 @@
 import CoreText
+import Machines
 import Observation
 import UIKit
 import WorkspaceLayout
@@ -114,9 +115,32 @@ final class WorkspaceNavigation {
 
     var visibleFiles: FilePresentation? { Page(route: workspace.route).showsFiles ? files : nil }
 
-    func replaceFiles(with next: FilePresentation) {
+    /// Files owns the list selection whenever its visit is visible, including beside the terminal.
+    var listWindow: ConnectionWindow { visibleFiles?.login.window ?? connection }
+
+    func darkTop(sidebar: Placement.Sidebar) -> Bool {
+        if Page(route: workspace.route) == .connection && connection.displayedSession == nil { return false }
+        return WorkspacePalette.light.lightSystemIcons(on: workspace.route, sidebar: sidebar, fullScreenImage: false)
+    }
+
+    @discardableResult
+    func browse(_ machine: Machine, services: MachineServices) -> FilePresentation? {
+        guard machine.mark != nil else { return nil }
+        let fromSession = connection.session?.isOf(machine) == true
+        if let files, files.canResume(on: machine) {
+            select(.files(fromSession ? .max : 1, fromSession: fromSession))
+            return files
+        }
+        guard let next = FilePresentation(machine, services: services) else { return nil }
         closeFiles()
         files = next
+        var example = false
+        #if TAILTERMTEST && targetEnvironment(simulator)
+        example = ProcessInfo.processInfo.arguments.contains("-sample-files-panel")
+        #endif
+        select(.files(fromSession ? .max : 1, fromSession: fromSession || example))
+        next.model.send(.start)
+        return next
     }
 
     func closeFiles() {
@@ -124,6 +148,43 @@ final class WorkspaceNavigation {
         files.login.window.leave()
         files.model.close()
         self.files = nil
+    }
+
+    /// Closing the tab removes the terminal from the return path of the visible visit.
+    func closeTab(_ live: LiveSession) {
+        guard live.hasEnded, connection.displayedSession === live else { return }
+        Sessions.shared.remove(live)
+        if visibleFiles == nil { closeFiles() }
+        connection.leave()
+        workspace.sessionClosed(.max, next: nil, nextOnSameMachine: nil)
+    }
+
+    /// Opening the sidebar from the terminal leaves the adjacent visit where it is.
+    func seeMachines(from window: ConnectionWindow, sidebar: Placement.Sidebar) {
+        if sidebar == .stack || window !== connection || visibleFiles == nil {
+            select(Page(route: workspace.list(sidebar)))
+        }
+        workspace.openSidebar()
+    }
+
+    func notice(in window: ConnectionWindow, rows: [Machine], services: MachineServices) -> AddressNotice? {
+        guard services.access != nil, window.isInDoubt, let machine = window.machine, let attempt = window.attemptID else { return nil }
+        return AddressNotice(machine, rows: rows) { [weak self, weak window] in
+            Task { @MainActor in
+                let current = await services.list.state.machines
+                guard let self, let window, window.isCurrent(attempt), window.isInDoubt else { return }
+                guard let row = current.first(where: { $0.id == machine.id && $0.mark != nil }) else {
+                    if let notice = AddressNotice(machine, rows: current, connect: {}) { window.updateNotice(notice.ending) }
+                    return
+                }
+                if window === self.connection {
+                    window.connect(row, user: services.user(row), access: services.access, trust: services.trust,
+                                   again: true, replacing: window.session, fromNotice: true)
+                } else if let files = self.visibleFiles, window === files.login.window {
+                    files.reopen(row)
+                }
+            }
+        }
     }
 
     /// The caller can keep the visit when switching to the same Machine's Session.
@@ -142,9 +203,9 @@ final class WorkspaceNavigation {
                          terminalBesideFiles: Bool) -> String? {
         guard window.dismissMismatch(mismatch) else { return nil }
         if window === connection {
-            if mismatch.wasOpen || terminalBesideFiles { return nil }
+            if window.isInDoubt || mismatch.wasOpen || terminalBesideFiles { return nil }
         } else if visibleFiles?.login.window === window {
-            if visibleFiles?.model.state.folder != nil { return nil }
+            if window.isInDoubt || visibleFiles?.model.state.folder != nil { return nil }
         } else {
             if files?.login.window === window { closeFiles() }
             return nil

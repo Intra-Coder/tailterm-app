@@ -14,7 +14,7 @@ final class FilesLogin {
     private var removalObserver: TrustObservation?
     private let access: any Access
     private let user: @MainActor (Machine) -> String
-    /// Asked before every attempt: the list and the options may have changed since the last one.
+    /// Recheck the list and options whenever there is no explicit address choice.
     private let reopening: @MainActor (Machine) async -> Reopening
 
     init(machine: Machine, access: any Access, user: @escaping @MainActor (Machine) -> String = { $0.loginUser },
@@ -26,7 +26,7 @@ final class FilesLogin {
         removalObserver = trust?.observe { [weak self] event in
             guard case .removed(let id) = event else { return }
             Task { @MainActor in
-                guard let self, self.location.discovered?.id == id else { return }
+                guard let self, self.location.opened.id == id else { return }
                 await self.visit?.removed()
             }
         }
@@ -38,10 +38,14 @@ final class FilesLogin {
 
     func isFor(_ row: Machine) -> Bool { location.matches(row) }
 
-    func open(report: @escaping @Sendable (VisitWait?) async -> Void) async -> Result<any RemoteFiles, VisitEnd> {
+    func open(address: Machine? = nil, report: @escaping @Sendable (VisitWait?) async -> Void) async -> Result<any RemoteFiles, VisitEnd> {
         let attempt = UUID()
+        // Only the first attempt belongs to the tap. Access checks the mark of that exact row.
+        let chosen = opening == nil && location.opened.id?.isAddress == true && location.opened.mark != nil
         opening = attempt
-        let answer = await reopening(location.machine)
+        let answer: Reopening
+        if let address { answer = .open(address) }
+        else { answer = chosen ? .open(location.opened) : await reopening(location.machine) }
         guard !Task.isCancelled, opening == attempt else { return .failure(.cancelled) }
         func refuse(_ cause: AccessError) async -> Result<any RemoteFiles, VisitEnd> {
             await window.fileLogin(location.machine, attempt: attempt) {}.finish()
@@ -102,11 +106,26 @@ struct FilePresentation {
               let target = Target(machine, user: services.user(machine)) else { return nil }
         let login = FilesLogin(machine: machine, access: access, user: services.user, reopening: services.reopening, trust: services.trust)
         self.login = login
-        model = FilesModel(target: target) { _, report in await login.open(report: report) }
+        model = FilesModel(target: target, onChoice: { login.window.restoreFilesNotice() }) { _, report in
+            await login.open(report: report)
+        }
+    }
+
+    func reopen(_ row: Machine) {
+        model.reopen { [login] _, report in await login.open(address: row, report: report) }
     }
 
     func isFor(_ machine: Machine) -> Bool {
         login.isFor(machine)
+    }
+
+    func canResume(on row: Machine) -> Bool {
+        guard isFor(row) else { return false }
+        switch model.state.phase {
+        case .closed, .ended(.chooseMachine), .ended(.machineRemoved): return false
+        case .ended: return row.id?.isAddress != true
+        default: return true
+        }
     }
 
     /// The row of the Machine that this visit has open, which a reconnection may have updated.

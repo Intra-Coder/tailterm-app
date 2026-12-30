@@ -1,10 +1,11 @@
 import Access
+import Foundation
 import Machines
 
 /// What the page says when a connection is over. The texts carry the Machine's name and nothing else
 /// about it.
 struct ConnectionEnding: Equatable {
-    /// `machines` is the only action of its page, and the prominent one.
+    /// `machines` asks the owner to choose how to proceed.
     enum Second { case back, options, machines, list }
     /// The question of the identity was open, nobody answered it, and the identity is not saved.
     /// Nothing else may say so.
@@ -54,6 +55,11 @@ struct ConnectionEnding: Equatable {
             return Self(title: "A identidade de \(machine) precisa ser conferida",
                         text: "Atualize a lista de máquinas antes de conectar.")
         case .chooseMachine:
+            if MachineID(machine)?.isAddress == true {
+                return Self(title: "Escolha como conectar",
+                            text: "Um nome da lista tem agora o endereço \(machine). Pode ser outra máquina, e o Tailterm não se conectou.",
+                            retry: nil, second: .machines)
+            }
             return Self(title: "Escolha a máquina na lista",
                         text: "O Tailterm não conseguiu confirmar qual delas é \(machine) e não se conectou.",
                         retry: nil, second: .machines)
@@ -129,5 +135,42 @@ extension HostKey {
         let digits = Array(fingerprint.drop { $0 != ":" }.dropFirst())
         return stride(from: 0, to: digits.count, by: 4)
             .map { String(digits[$0..<min($0 + 4, digits.count)]) }.joined(separator: " ")
+    }
+}
+
+/// The actions are derived from the rows displayed in this window. A tap reads the list again.
+@MainActor
+struct AddressNotice {
+    static let output = "Conectar abre um terminal novo e apaga a saída desta tela."
+    let ending: ConnectionEnding
+    let title: String
+    let connect: (() -> Void)?
+    private let address: String
+
+    /// A narrow column can wrap at separators, even at the largest text size.
+    /// Speech always uses the original address.
+    func display(_ text: String) -> String {
+        let wrapped = address.replacingOccurrences(of: ".", with: ".\u{200B}")
+            .replacingOccurrences(of: ":", with: ":\u{200B}")
+        return text.replacingOccurrences(of: address, with: wrapped)
+    }
+
+    init?(_ machine: Machine, rows: [Machine], connect: @escaping () -> Void) {
+        guard let id = machine.id, id.isAddress else { return nil }
+        address = id.name
+        title = "Conectar a \(id.name)"
+        if rows.contains(where: { $0.id == id && $0.mark != nil }) {
+            ending = .choose(machine)
+            self.connect = connect
+        } else {
+            self.connect = nil
+            if rows.contains(where: { $0.magicDNSName != nil && $0.tailnetAddresses.contains { MachineID($0) == id } }) {
+                ending = ConnectionEnding(title: "Escolha a máquina na lista",
+                                          text: "O endereço \(id.name) não aparece mais na lista. Para conectar, escolha pelo nome.",
+                                          retry: nil, second: .machines)
+            } else {
+                ending = .missing(machine)
+            }
+        }
     }
 }
