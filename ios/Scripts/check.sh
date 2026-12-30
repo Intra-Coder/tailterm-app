@@ -14,7 +14,7 @@ else
     touch "$output/release"
 fi
 selection=$(cat "$output/ui-classes")
-env -u FAMILY -u MAC_SCOPE "$ios/Scripts/test-ci.sh"
+env -u FAMILY -u MAC_SCOPE -u MAC_CLASSES -u MAC_PART "$ios/Scripts/test-ci.sh"
 python3 "$ios/Scripts/simulator-owner.py" list
 if [[ ! -e $output/release && ! -e $output/debug && ! -d $output/first && ! -d $output/rest ]]; then exit 0; fi
 generate
