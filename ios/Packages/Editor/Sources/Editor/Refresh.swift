@@ -124,8 +124,10 @@ extension TextEditor {
             edit = machine
             updateStatus()
         }
+        // With a send of another opening on its way, even a difference of
+        // format alone waits: the draft keeps every byte.
         let reconciledClean = !view.needsDraftRetry && !view.dirty
-            && view.copies.isEmpty && view.pending.isEmpty
+            && view.copies.isEmpty && view.pending.isEmpty && !claim.besideASend
         if settled, !published, view.dirty, let base = edit?.base, base != machine.base,
            base.size == machine.base.size && base.sha256 == machine.base.sha256 {
             adopt(machine.base)

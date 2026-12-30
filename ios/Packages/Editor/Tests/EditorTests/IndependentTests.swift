@@ -1008,6 +1008,30 @@ func unreadableCopyBeingSentIsNotPromised(sending: Bool) async throws {
     await saving.value
 }
 
+/// The opened file had a final line break and someone else removed it. While the
+/// send of another opening is on its way, checking changes no byte of the draft.
+@Test(.timeLimit(.minutes(1))) func readFormatWaitsForAnotherSend() async throws {
+    let lab = try await Lab(), sending = Gate()
+    await lab.machine.reading(Data("original\n".utf8), tag: 1)
+    let saving = try await answerStillToCome(lab, sending)
+    await lab.machine.reading(Data("original\n".utf8), tag: 1)
+    let second = try await lab.open(alias, target: path)
+    await second.type("other")
+    await second.type("original")
+    await lab.machine.reading(Data("original".utf8), tag: 5)
+    await second.retryDraft()
+    try #require(await second.state.text == "original")
+    #expect(try await lab.draft(alias)?.edit.fileBytes == Data("original\n".utf8))
+    await sending.resume()
+    await saving.value
+    // With the send over, the format of the next reading applies.
+    await lab.machine.reading(Data("original".utf8), tag: 5)
+    await second.retryDraft()
+    await second.type("mine")
+    await second.save()
+    #expect(await lab.machine.saves.last?.edit.fileBytes == Data("mine".utf8))
+}
+
 /// A Save was already on its way, so the answer comes back at once. The request
 /// lasts until the second send ends, and only then may the screen ask again.
 @Test(.timeLimit(.minutes(1)), arguments: ["closes", "stays"])
