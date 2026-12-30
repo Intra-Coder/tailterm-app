@@ -323,7 +323,8 @@ jobs:
 
   # Compile once what the Mac jobs test. They compile by themselves when this gives them nothing usable,
   # so its failure costs time and is not a failure of the run.
-  build:
+  ios-package:
+    name: ios-package
     needs: directory
     if: >-
       needs.directory.result == 'success' && needs.directory.outputs.macs == 'true' &&
@@ -369,7 +370,7 @@ jobs:
           rm -rf -- "$folder"
 
   simulator:
-    needs: [directory, build]
+    needs: [directory, ios-package]
     if: >-
       !cancelled() && needs.directory.result == 'success' && needs.directory.outputs.macs == 'true' &&
       (github.event_name != 'schedule' || needs.directory.outputs.mac == 'true')
@@ -498,7 +499,7 @@ jobs:
         shell: bash
         run: mv -- .mac-results.json ".mac-results-$FAMILY-6.json"
       - name: Fetch the test products that were compiled once
-        if: needs.build.outputs.hash != ''
+        if: needs.ios-package.outputs.hash != ''
         continue-on-error: true
         timeout-minutes: 5
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -508,7 +509,7 @@ jobs:
       - name: Build unsigned and run simulator tests
         env:
           PACKAGE_DIR: ${{ github.workspace }}/${{ env.JOB_FOLDER }}/package
-          PACKAGE_HASH: ${{ needs.build.outputs.hash }}
+          PACKAGE_HASH: ${{ needs.ios-package.outputs.hash }}
           FULL: ${{ needs.directory.outputs.full }}
           MAC_SCOPE: ${{ steps.history.outputs.scope }}
           MAC_CLASSES: ${{ matrix.classes }}
@@ -597,7 +598,7 @@ jobs:
           rm -rf -- "$folder"
 
   macos:
-    needs: [directory, build, simulator]
+    needs: [directory, ios-package, simulator]
     name: >-
       ${{ github.event.action == 'labeled' && github.event.label.name != 'ios-full' && 'Mac (etiqueta ignorada)' ||
       github.event_name == 'schedule' && needs.directory.result == 'success' && needs.directory.outputs.mac != 'true' && 'Mac (sem alterações)' || 'macos' }}
@@ -620,5 +621,5 @@ jobs:
         env:
           MATRIX: ${{ needs.directory.outputs.matrix }}
           PROOFS: ${{ toJSON(needs.simulator.outputs) }}
-          PACKAGE_HASH: ${{ needs.build.outputs.hash }}
+          PACKAGE_HASH: ${{ needs.ios-package.outputs.hash }}
         run: python3 -B ios/Scripts/mac_results.py verify

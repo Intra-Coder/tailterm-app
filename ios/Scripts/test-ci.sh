@@ -1020,9 +1020,11 @@ for case in good bad foreign; do
         MAC_PART=2 MAC_CLASSES=EndedShellTests ./check.sh "$TAILTERM_WORK_ROOT/results" iPhone \
         > "$sandbox/log" 2>&1 || status=$?
     case $case in
-        good) grep -q -- '-xctestrun .*a.xctestrun .*test-without-building$' "$TAILTERM_WORK_ROOT/invocations"
+        good) [[ $status == 0 ]]
+            grep -q -- '-xctestrun .*a.xctestrun .*test-without-building$' "$TAILTERM_WORK_ROOT/invocations"
             test -f "$TAILTERM_WORK_ROOT/results/package.json" ;;
-        bad) grep -q -- ' test$' "$TAILTERM_WORK_ROOT/invocations"
+        bad) [[ $status == 0 ]]
+            grep -q -- ' test$' "$TAILTERM_WORK_ROOT/invocations"
             test ! -e "$TAILTERM_WORK_ROOT/results/package.json"
             grep -q "Este job compila sozinho" "$sandbox/log" ;;
         foreign) [[ $status == 3 ]]

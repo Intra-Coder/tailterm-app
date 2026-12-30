@@ -371,30 +371,49 @@ targets:
             self.assertNotEqual(result.returncode, 0, failed)
             self.assertNotIn("Macs não pedidos", result.stdout)
 
+    def test_no_job_of_ios_repeats_the_name_of_a_job_of_another_workflow(self):
+        # The merge queue requires success of every check with a required name, and a skipped one is not that.
+        def names(path):
+            found = set()
+            for key, job in yaml.safe_load(path.read_text())["jobs"].items():
+                name = job.get("name", key)
+                # A name written as an expression is one of the texts in it.
+                found |= set(re.findall(r"'([^']*)'", name)) if "${{" in name else {name}
+                found.add(key)
+            return found
+
+        workflows = Path(__file__).resolve().parents[2] / ".github/workflows"
+        others = set().union(*(names(p) for p in workflows.glob("*.yml") if p.name != "ios.yml"))
+        self.assertIn("build", others)
+        self.assertEqual(names(workflows / "ios.yml") & others, set())
+
     def test_one_job_compiles_for_the_others_and_its_failure_stops_nothing(self):
         jobs = yaml.safe_load((Path(__file__).resolve().parents[2] / ".github/workflows/ios.yml").read_text())["jobs"]
-        build, simulator, macos = jobs["build"], jobs["simulator"], jobs["macos"]
+        build, simulator, macos = jobs["ios-package"], jobs["simulator"], jobs["macos"]
         self.assertTrue(build["continue-on-error"])
-        self.assertIn("needs.directory.outputs.macs == 'true'", build["if"])
-        self.assertIn("needs.directory.outputs.package == 'true'", build["if"])
+        self.assertEqual(" ".join(build["if"].split()),
+                         "needs.directory.result == 'success' && needs.directory.outputs.macs == 'true' && "
+                         "needs.directory.outputs.package == 'true' && "
+                         "(github.event_name != 'schedule' || needs.directory.outputs.mac == 'true')")
         limits = sum(step.get("timeout-minutes", 0) for step in build["steps"])
         self.assertGreater(build["timeout-minutes"], limits)
         upload, = [s for s in build["steps"] if s.get("uses", "").startswith("actions/upload-artifact@")]
         self.assertEqual((upload["with"]["name"], upload["with"]["retention-days"]), ("test-products", 1))
         self.assertEqual(build["outputs"]["hash"], "${{ steps.pack.outputs.hash }}")
         # A build that failed or was skipped still lets every job test.
-        self.assertEqual(simulator["needs"], ["directory", "build"])
-        self.assertIn("!cancelled()", simulator["if"])
-        self.assertNotIn("needs.build", simulator["if"])
+        self.assertEqual(simulator["needs"], ["directory", "ios-package"])
+        self.assertEqual(" ".join(simulator["if"].split()),
+                         "!cancelled() && needs.directory.result == 'success' && needs.directory.outputs.macs == 'true' && "
+                         "(github.event_name != 'schedule' || needs.directory.outputs.mac == 'true')")
         fetch, = [s for s in simulator["steps"] if s.get("uses", "").startswith("actions/download-artifact@")]
         self.assertTrue(fetch["continue-on-error"])
         self.assertEqual(fetch["with"]["name"], "test-products")
         run = next(s for s in simulator["steps"] if s.get("name") == "Build unsigned and run simulator tests")
-        self.assertEqual(run["env"]["PACKAGE_HASH"], "${{ needs.build.outputs.hash }}")
+        self.assertEqual(run["env"]["PACKAGE_HASH"], "${{ needs.ios-package.outputs.hash }}")
         self.assertIn(fetch["with"]["path"], run["env"]["PACKAGE_DIR"])
-        self.assertIn("build", macos["needs"])
-        self.assertNotIn("needs.build.result", macos["steps"][0]["run"])
-        self.assertEqual(macos["steps"][-1]["env"]["PACKAGE_HASH"], "${{ needs.build.outputs.hash }}")
+        self.assertIn("ios-package", macos["needs"])
+        self.assertNotIn("needs.ios-package.result", macos["steps"][0]["run"])
+        self.assertEqual(macos["steps"][-1]["env"]["PACKAGE_HASH"], "${{ needs.ios-package.outputs.hash }}")
 
     def test_the_checks_of_the_scripts_do_not_see_the_package_of_the_job(self):
         check = Path(__file__).with_name("check.sh").read_text()

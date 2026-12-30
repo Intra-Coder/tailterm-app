@@ -606,6 +606,9 @@ Test Suite 'EndedShellTests' passed at 12."""
                 [*mac.once("iPhone"), *("iPhone/" + n for n in mac.MODULES)], "key"),
                 reused={}, supported=True, expected={})))
             (out / "package.json").write_text(json.dumps({"sha": "head", "hash": "h"}))
+            (out / "rest").mkdir()
+            (out / "rest/classes-iPhone").write_text("Sample")
+            (out / "rest/iPhone.log").write_text("Test Case '-[TailtermTests.Sample testOne]' passed (0.1 seconds).\n")
             with patch.dict(os.environ, GITHUB_RUN_ID="456", GITHUB_STEP_SUMMARY=str(out / "summary"), FAMILY="iPhone",
                             MAC_PART="1", GITHUB_OUTPUT=str(out / "github"), GITHUB_SHA="head", MAC_PLAN="p",
                             GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="sample/repo"):
@@ -614,6 +617,35 @@ Test Suite 'EndedShellTests' passed at 12."""
             self.assertEqual(mac.read(out / "receipt", "ref")["package"], {"sha": "head", "hash": "h"})
             proof = json.loads((out / "github").read_text().partition("=")[2])
             self.assertEqual(proof["package"], {"sha": "head", "hash": "h"})
+
+    def test_a_package_that_ran_no_test_is_not_named_in_the_receipt_or_the_proof(self):
+        # The tests of TerminalInput and the simulator come before the first batch, and either can end the job.
+        for case, log in [("no batch", None),
+                          ("a batch that stopped before its tests", "xcodebuild: error: Unable to find a destination\n"),
+                          ("a batch that only started", "Test Case '-[TailtermTests.Sample testOne]' started.\n"
+                                                        "✘ Test run with 0 tests failed after 0.1 seconds.\n")]:
+            with self.subTest(case), tempfile.TemporaryDirectory() as temp:
+                out = Path(temp)
+                (out / "plan.json").write_text(json.dumps(dict(keys=dict.fromkeys(
+                    [*mac.once("iPhone"), *("iPhone/" + n for n in mac.MODULES)], "key"),
+                    reused={}, supported=True, expected={})))
+                (out / "package.json").write_text(json.dumps({"sha": "head", "hash": "h"}))
+                if log:
+                    (out / "rest").mkdir()
+                    (out / "rest/classes-iPhone").write_text("Sample")
+                    (out / "rest/iPhone.log").write_text(log)
+                with patch.dict(os.environ, GITHUB_RUN_ID="456", GITHUB_STEP_SUMMARY=str(out / "summary"),
+                                FAMILY="iPhone", MAC_PART="1", GITHUB_OUTPUT=str(out / "github"), GITHUB_SHA="head",
+                                MAC_PLAN="p", GITHUB_SERVER_URL="https://github.com",
+                                GITHUB_REPOSITORY="sample/repo"), redirect_stdout(io.StringIO()):
+                    with self.assertRaises(SystemExit):
+                        mac.finish(out, out / "receipt", "ref")
+                self.assertNotIn("package", mac.read(out / "receipt", "ref"))
+                self.assertNotIn("package", json.loads((out / "github").read_text().partition("=")[2]))
+
+    def test_a_swift_testing_result_counts_as_a_test_that_ran(self):
+        self.assertTrue(mac.ran_a_test('\u200b✔ Test publishedVectors() passed after 0.01 seconds.'))
+        self.assertTrue(mac.ran_a_test('✘ Test "a name" failed after 0.01 seconds with 1 issue.'))
 
     def test_a_package_is_compiled_only_for_two_or_more_jobs(self):
         def planned(*pending):

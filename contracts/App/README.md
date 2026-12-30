@@ -546,14 +546,14 @@ required check `macos` asks each planned job for its proof, by name, and fails w
 job is cancelled or absent, proves another commit, another division or another list of
 classes, or when a class of either device lacks its result or media.
 
-When two or more jobs would compile the app to test it, the job `build` compiles it and
-its tests once (`ios/Scripts/package.sh`) and uploads the products and the test server for
+When two or more jobs would compile the app to test it, the job `ios-package` compiles it
+and its tests once (`ios/Scripts/package.sh`) and uploads the products and the test server for
 one day, with their size and times in its summary. Each job checks the commit, the version
 of Xcode and the hash before it runs `test-without-building`. Without a package, or with
 one of another Xcode or that does not match its hash, the job compiles by itself, as
-alone, and says so in its summary; a failed `build` does not fail the run. A package of
-another commit fails the job. The receipt and the proof name the commit and the hash of
-the package that was tested, and `macos` refuses one of another build. Release, Prova and
+alone, and says so in its summary; a failed `ios-package` does not fail the run. A package of
+another commit fails the job. Once a batch of the package ran a test, the receipt and
+the proof name its commit and hash, and `macos` refuses one of another build. Release, Prova and
 the tests of `TerminalInput` are still compiled by the first job.
 
 The check builds Release for generic iOS with signing disabled. It creates

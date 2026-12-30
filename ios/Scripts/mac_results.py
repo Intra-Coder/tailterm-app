@@ -752,6 +752,12 @@ def failed_classes(text):
     return set(failed) | swift_failures(text.replace("\u200b", ""))
 
 
+def ran_a_test(log):
+    """Whether the log of a batch has a test that ran to its end, of XCTest or of Swift Testing."""
+    return bool(re.search(r"^(?:Test Case '-\[[^\n]*\]' (?:passed|failed)\b|[✔✘] Test (?!run\b)[^\n]*\b(?:passed|failed) after )",
+                          log.replace("\u200b", ""), re.M))
+
+
 def executed_tests(summary):
     """Tests that ran, by the summary of a result bundle. Xcode may leave out the counts that are zero."""
     result = json.loads(summary)
@@ -836,9 +842,12 @@ def finish(output, cache, ref):
         # Keep the named checks in this job's proof even when the class
         # inventory cannot certify a receipt for later reuse.
         result = {"passes": {}, "skips": {}, "failures": sorted(ONCE & set(plan["assigned"]) - fresh_passes)}
-    # Written by `use_package` when this job tested products that another one compiled.
+    # `use_package` writes it when the products that another job compiled check out. It counts as tested only
+    # when a batch of them ran a test: the job can fail before the first one.
     used = output / MANIFEST
-    package = {"package": json.loads(used.read_text())} if used.is_file() else {}
+    ran = any(ran_a_test(log.read_text(errors="replace"))
+              for family in RECORDINGS for log in output.glob("*/" + family + ".log"))
+    package = {"package": json.loads(used.read_text())} if used.is_file() and ran else {}
     save(cache, ref, dict(result, failures=failed_tests or result["failures"],
                           environment=plan.get("environment", {}), **package))
     mine = set(plan.get("assigned", plan["keys"]))
