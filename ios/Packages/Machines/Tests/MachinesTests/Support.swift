@@ -29,14 +29,14 @@ final class Memory<Value: Sendable>: MachineStore {
         if failWrites.withLock({ $0 }) { throw StorageFailure.save }
         value.withLock { $0 = newValue }
     }
-}
 
-extension Memory: MachineCacheStorage where Value == MachineCache {
     func remove() throws {
         if failWrites.withLock({ $0 }) { throw StorageFailure.save }
         value.withLock { $0 = nil }
     }
 }
+
+extension Memory: MachineCacheStorage where Value == MachineCache {}
 
 struct Stores: Sendable {
     let cache = Memory<MachineCache>()
