@@ -352,11 +352,12 @@ func staleReconnect() async throws {
         await visit.send(.open(a))
         let retry = Task { await visit.send(.retry) }
         try await eventually { await gate.count == 1 }
+        defer { Task { await gate.release() } }
         let replace = Task { await visit.send(.open(b)) }
-        try await eventually { await visit.state.phase == .cancelling }
+        try await eventually { await visit.state.phase == .failed(.missing) }
+        await replace.value
         await gate.release()
         await retry.value
-        await replace.value
         #expect(await visit.state.name == "b.pdf")
         #expect(await visit.state.phase == .failed(.missing))
         await visit.send(.retry)

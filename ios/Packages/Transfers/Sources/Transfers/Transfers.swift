@@ -213,7 +213,7 @@ public actor Transfers {
     }
 
     private func waitForReconnect(id: Int) async -> Result<Void, VisitEnd>? {
-        let (results, reply) = AsyncStream<Result<Void, VisitEnd>>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let (results, reply) = AsyncStream<Result<Void, VisitEnd>>.makeStream()
         let work = Task { [weak self, reconnect] in
             let result = await reconnect { [weak self] wait in await self?.waiting(wait, id: id) }
             if case .failure(.identityMismatch) = result {
