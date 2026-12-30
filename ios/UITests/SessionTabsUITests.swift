@@ -178,6 +178,27 @@ final class SessionTabsUITests: XCTestCase {
         XCTAssertFalse(app.alerts["Fechar aba?"].exists)
     }
 
+    @MainActor func testFilesKeepTheFolderWhenTheTerminalCloses() {
+        launch()
+        XCUIDevice.shared.orientation = .landscapeLeft
+        open("oficina")
+        expect("oficina")
+        action("Arquivos")
+        tap("Documentos")
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            expect("oficina")
+            action("Fechar aba")
+            app.alerts.buttons["Fechar aba"].tap()
+            XCTAssertFalse(terminal.exists)
+            XCTAssertTrue(button("Documentos").isSelected)
+        } else {
+            tap("Voltar")
+            expect("oficina")
+            XCTAssertFalse(button("Documentos").exists)
+        }
+        screenshot("arquivos e terminal")
+    }
+
     @MainActor func testFailedLoginRetainsTabAndResumesFromRecent() {
         launch()
         simulate("Falhar próxima conexão")

@@ -215,6 +215,7 @@ schemes:
             - SessionTabsUITests/testApprovalCancellationAndSuccessfulExitReturnToMachines
             - SessionTabsUITests/testCloseGivesWayToTheNextTab
             - SessionTabsUITests/testFailedLoginRetainsTabAndResumesFromRecent
+            - SessionTabsUITests/testFilesKeepTheFolderWhenTheTerminalCloses
             - SessionTabsUITests/testHiddenDropAndDisconnectAllPreserveTheFailure
             - SessionTabsUITests/testNewTabsAndAccessibleNamesInBothThemes
             - SessionTabsUITests/testSlowPasteStaysWithItsTerminal

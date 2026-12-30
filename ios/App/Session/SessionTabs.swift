@@ -74,6 +74,7 @@ final class SessionTabWindow {
     fileprivate(set) var focusMachine: String?
     fileprivate(set) var focusFiles = false
     fileprivate var terminalBesideFiles = false
+    @ObservationIgnored fileprivate var metrics: WindowMetrics?
 
     var route: Route { workspace.route }
     var session: UInt64? { workspace.session }
@@ -194,30 +195,41 @@ final class SessionTabs {
         window.closeSidebar()
     }
 
-    func show(_ route: Route, in window: SessionTabWindow, terminalBesideFiles: Bool = false) {
+    func show(_ route: Route, in window: SessionTabWindow) {
         guard contains(window) else { return }
         if case .session(let id) = route, let tab = tab(id),
            let other = owner(of: tab), other !== window { return }
         if case .files(_, .session(let id)) = route, let tab = tab(id),
            let other = owner(of: tab), other !== window { return }
         let before = visible(in: window)
+        let previous = window.route
         window.workspace.route = route
-        window.terminalBesideFiles = terminalBesideFiles
+        if let metrics = window.metrics {
+            window.terminalBesideFiles = window.workspace.arrange(metrics).files == .besideTerminal
+        }
         window.workspace.selection = window.session
-        if before?.id != window.visibleSession { window.workspace.focus = window.visibleSession == nil ? nil : .terminal }
+        if previous != route {
+            switch route {
+            case .machines: window.workspace.focus = .machines
+            case .session: window.workspace.focus = .terminal
+            case .files where window.visibleSession == nil: window.workspace.focus = .files
+            case .files, .remoteScreen: break
+            }
+        }
         refresh(window, leaving: before)
     }
 
     func arrange(_ metrics: WindowMetrics, in window: SessionTabWindow) {
         let before = visible(in: window)
+        window.metrics = metrics
         let layout = window.workspace.arrange(metrics)
         window.terminalBesideFiles = layout.files == .besideTerminal
         refresh(window, leaving: before)
     }
 
-    func back(in window: SessionTabWindow, terminalBesideFiles: Bool = false) {
+    func back(in window: SessionTabWindow) {
         if case .route(let route) = window.workspace.back() {
-            show(route, in: window, terminalBesideFiles: terminalBesideFiles)
+            show(route, in: window)
         }
     }
 
