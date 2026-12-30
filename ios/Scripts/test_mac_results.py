@@ -414,6 +414,14 @@ Test Suite 'EndedShellTests' passed at 12."""
     def family_keys(self, family):
         return {*mac.once(family), *mac.MODULES}
 
+    def limit(self, family):
+        """What no division can better: TARGET, or the fixed steps of the first job when they pass it."""
+        fixed = mac.estimate(family, mac.once(family))
+        return mac.TARGET if fixed <= mac.TARGET else fixed + mac.GAIN
+
+    def test_the_first_job_is_expected_to_take_what_it_took(self):
+        self.assertEqual({f: mac.estimate(f, mac.once(f)) / 60 for f in mac.RECORDINGS}, {"iPhone": 51, "iPad": 28})
+
     def entries(self, planned, family):
         return [set(e["classes"].split(",")) for e in planned["include"] if e["family"] == family]
 
@@ -429,9 +437,11 @@ Test Suite 'EndedShellTests' passed at 12."""
             self.assertEqual(sum(map(len, parts)), len(self.family_keys(family)))
             self.assertLessEqual(mac.once(family), parts[0])
             for part in parts:
-                self.assertLessEqual(mac.estimate(family, part), mac.TARGET, (family, sorted(part)))
+                self.assertLessEqual(mac.estimate(family, part), self.limit(family), (family, sorted(part)))
+            if mac.estimate(family, mac.once(family)) > mac.TARGET:
+                self.assertEqual(parts[0], mac.once(family))
             fewer = mac.share(family, self.family_keys(family), set(mac.MODULES), len(parts) - 1)
-            self.assertGreater(max(mac.estimate(family, part) for part in fewer), mac.TARGET)
+            self.assertGreater(max(mac.estimate(family, part) for part in fewer), self.limit(family))
 
     def test_connection_estimate_and_network_reserve(self):
         count = len(mac.methods(self.files)["ConnectionUITests"])
@@ -447,9 +457,9 @@ Test Suite 'EndedShellTests' passed at 12."""
             self.assertIn("Prova", first)
             self.assertFalse(any("Prova" in part for part in others))
             normal = mac.estimate(family, first - {"Prova"}) + mac.PROVA_SECONDS[family]
-            self.assertEqual(mac.estimate(family, first), normal + mac.NETWORK_SECONDS)
+            self.assertEqual(mac.estimate(family, first), normal)
             self.assertLessEqual(normal + probe * 60, (build - 10) * 60)
-            self.assertLessEqual(mac.TARGET - mac.NETWORK_SECONDS + probe * 60, (build - 10) * 60)
+            self.assertLessEqual(self.limit(family) + probe * 60, (build - 10) * 60)
 
     def test_prova_leaves_less_debug_work_in_the_first_part(self):
         for family in mac.RECORDINGS:
@@ -510,10 +520,11 @@ Test Suite 'EndedShellTests' passed at 12."""
             _, parts, estimates, fewer, warnings = self.divide([f"New{n}Tests" for n in range(size)])
             counts.append(len(parts["iPhone"]))
             for family in mac.RECORDINGS:
-                self.assertLessEqual(max(estimates[family]), mac.TARGET, (size, family))
+                self.assertLessEqual(max(estimates[family]), self.limit(family), (size, family))
                 if family in fewer:
-                    self.assertGreater(fewer[family], mac.TARGET, (size, family))
-            self.assertEqual(warnings, "", size)
+                    self.assertGreater(fewer[family], self.limit(family), (size, family))
+            # The fixed steps of the first iPhone job pass the target by themselves, and the summary says so.
+            self.assertEqual([w for w in warnings.splitlines() if "iPhone:" not in w], [], size)
         self.assertEqual(counts[0], 1)
         self.assertTrue(1 < counts[1] < counts[2] <= mac.CAP["iPhone"], counts)
 

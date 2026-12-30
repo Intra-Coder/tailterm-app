@@ -47,7 +47,32 @@ enum TestSignal {
         "tech.intrador.tailterm.tests.\(channel).\(event)"
     }
 
+    /// Wait for the server to apply the decision before inspecting the next page.
+    static func answer(_ name: String, matched: Bool, line: UInt = #line) async throws {
+        let reply: UInt8 = try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global().async {
+                continuation.resume(with: Result {
+                    try signal(name) { socket in
+                        var descriptor = pollfd(fd: socket, events: Int16(POLLIN), revents: 0)
+                        var byte: UInt8 = 0
+                        guard poll(&descriptor, 1, 5000) == 1, recv(socket, &byte, 1, 0) == 1 else {
+                            throw TestSignalError.noReply
+                        }
+                        return byte
+                    }
+                })
+            }
+        }
+        XCTAssertEqual(reply, matched ? 1 : 0, name, line: line)
+    }
+
+    private enum TestSignalError: Error { case noReply }
+
     static func send(_ name: String) throws {
+        try signal(name) { _ in }
+    }
+
+    private static func signal<T>(_ name: String, connected: (Int32) throws -> T) throws -> T {
         let all = try JSONDecoder().decode([String: UInt16].self, from: Data(ports.utf8))
         let port = try XCTUnwrap(all[name])
         let socket = socket(AF_INET, SOCK_STREAM, 0)
@@ -63,5 +88,6 @@ enum TestSignal {
             }
         }
         XCTAssertEqual(result, 0)
+        return try connected(socket)
     }
 }
