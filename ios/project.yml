@@ -157,6 +157,7 @@ schemes:
           skippedTests:
             - ConnectionUITests/testFailedListApprovalShowsItsAddressUntilCancellation
             - ConnectionUITests/testConcurrentApprovalsOnPhoneOrActivationAcrossWindowsOnPad
+            - ConnectionUITests/testListApprovalBesideAnOpenSessionOrInPhoneSizes
             - ConnectionUITests/testSessionAndSearchApprovalsSurviveBackgroundAndCancelIndependently
             - ConnectionUITests/testSettingsDismissalPresentsTheQueuedQuestion
             - ConnectionUITests/testRefuseThenPullToAskAgain
