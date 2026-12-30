@@ -153,9 +153,20 @@ final class SessionUITests: XCTestCase {
     @MainActor
     private func menu(_ action: String) {
         tap("session-actions")
-        let button = app.buttons[action].firstMatch
+        // The keyboard of an iPad has a key with the name of an item of this menu. Only the menu is meant.
+        let button = app.collectionViews.buttons[action].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 5), "Missing \(action)")
         button.tap()
+        XCTAssertTrue(button.waitForNonExistence(timeout: 5), "The menu stayed open")
+    }
+
+    /// A keyboard that was put away may stay in the tree, with no height.
+    @MainActor
+    private func expectKeyboard(out: Bool, line: UInt = #line) {
+        let keyboard = app.keyboards.firstMatch, limit = Date().addingTimeInterval(5)
+        func isOut() -> Bool { keyboard.exists && keyboard.frame.height > 0 }
+        while isOut() != out && Date() < limit { Thread.sleep(forTimeInterval: 0.1) }
+        XCTAssertEqual(isOut(), out, out ? "No keyboard" : "The keyboard stayed", line: line)
     }
 
     @MainActor
@@ -167,22 +178,12 @@ final class SessionUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["ending-text"].firstMatch.label.contains(text))
     }
 
-    private static func marker(_ phase: String) -> URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("tailterm-session-" + phase)
-    }
-
-    private func mark(_ phase: String) throws {
-        if phase == "stop" { Thread.sleep(forTimeInterval: 1) }
-        try Data().write(to: Self.marker(phase))
-        if phase == "start" { Thread.sleep(forTimeInterval: 2) }
-    }
-
     @MainActor
     func testCommandHistoryTurnAndEnds() throws {
-        // A failure in the middle must not leave the recording open, which would end the whole run.
-        addTeardownBlock { try? Data().write(to: Self.marker("stop")) }
+        // Close the recording even if the test fails before it reaches the stop marker.
+        addTeardownBlock { try? ClipRecording.mark("session-stop") }
         launch()
-        try mark("start")
+        try ClipRecording.mark("session-start")
         open()
         shot("open")
         app.typeText("ola\n")
@@ -196,7 +197,7 @@ final class SessionUITests: XCTestCase {
         shot("history")
         tap("scroll-end")
         expect("linha 200")
-        try mark("stop")
+        try ClipRecording.mark("session-stop")
 
         // The size and the kind of terminal, as the Machine got them. Turning loses nothing.
         turn(.landscapeLeft)
@@ -275,8 +276,36 @@ final class SessionUITests: XCTestCase {
         tapForKeyboard()
         expectWholeKeys()
         shot("reopened-landscape")
+        // The key of the system puts the keyboard away and leaves the focus in the terminal. One tap brings it
+        // back, with Ctrl still latched and nothing sent to the Machine.
+        tap("extra-ctrl")
+        let before = screen
+        app.keyboards.buttons["Ocultar teclado"].firstMatch.tap()
+        expectKeyboard(out: false)
+        expectWholeKeys()
+        tapTerminal()
+        expectKeyboard(out: true)
+        expectWholeKeys()
+        XCTAssertEqual(app.buttons["extra-ctrl"].firstMatch.value as? String, "Travada para a próxima tecla")
+        XCTAssertEqual(screen, before)
+        shot("back-after-the-key")
+        tap("extra-ctrl")
         app.typeText("ola\n")
         expect("Olá do servidor de teste.")
+        // Put away by the key again, the touch of a word still chooses it. The first tap only puts the selection
+        // away, and the one after it brings the keyboard.
+        app.keyboards.buttons["Ocultar teclado"].firstMatch.tap()
+        expectKeyboard(out: false)
+        terminal.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 20, dy: 10)).press(forDuration: 1)
+        XCTAssertTrue(app.menuItems["Copiar"].waitForExistence(timeout: 5), "The press chose nothing")
+        expectKeyboard(out: false)
+        tapTerminal()
+        XCTAssertTrue(app.menuItems["Copiar"].waitForNonExistence(timeout: 5))
+        // A fixed window on purpose: nothing announces that the keyboard will not come, and it is already away.
+        Thread.sleep(forTimeInterval: 1)
+        expectKeyboard(out: false)
+        tapTerminal()
+        expectKeyboard(out: true)
     }
 
     /// Each new terminal replaces the page that asked for it. The third time, with two taps in a row.

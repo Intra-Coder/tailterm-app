@@ -671,6 +671,33 @@ final class SessionTests: XCTestCase {
         try await until("the question again") { isAsking() }
     }
 
+    /// The system's own touch is here only while the keyboard is away with the focus in the terminal, and never
+    /// with a physical keyboard, where a tap stays as it is.
+    func testTheTouchOfTheSystemIsHereOnlyWhileTheKeyboardIsAway() async throws {
+        let (_, live, window) = open()
+        let canvas = try await show(live, window)
+        var hardware = false
+        canvas.hasHardwareKeyboard = { hardware }
+        func keyboard(_ name: Notification.Name) { NotificationCenter.default.post(name: name, object: nil) }
+        /// The one that the terminal added. The system hangs others of the same class beside it.
+        func touches() -> Int { canvas.interactions.filter { $0 === canvas.systemTouch }.count }
+        XCTAssertTrue(canvas.accessibilityActivate())
+        keyboard(UIResponder.keyboardDidShowNotification)
+        XCTAssertEqual(touches(), 0)
+        keyboard(UIResponder.keyboardDidHideNotification)
+        keyboard(UIResponder.keyboardDidHideNotification)
+        XCTAssertEqual(touches(), 1)
+        keyboard(UIResponder.keyboardDidShowNotification)
+        XCTAssertEqual(touches(), 0)
+        hardware = true
+        keyboard(UIResponder.keyboardDidHideNotification)
+        XCTAssertEqual(touches(), 0, "With a physical keyboard")
+        hardware = false
+        keyboard(UIResponder.keyboardDidHideNotification)
+        XCTAssertTrue(canvas.resignFirstResponder())
+        XCTAssertEqual(touches(), 0)
+    }
+
     /// A tap asks for the keyboard also when the focus is here and the keyboard went away. Not while a word is being
     /// composed or dictated, and for nothing when the keyboard is out.
     func testATapBringsTheKeyboardThatIsClosed() async throws {

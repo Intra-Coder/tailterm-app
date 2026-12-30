@@ -57,6 +57,7 @@ broke() {
 clean() { python3 "$ios/Scripts/simulator-owner.py" clean "$work"; }
 
 families=(iPhone iPad)
+shared_clips=(connect files files-retry session)
 case ${2:-} in
     iPhone|iPad) families=("$2") ;;
     "") ;;
@@ -102,6 +103,7 @@ for family in "${families[@]}"; do
             if (( status > 128 )); then exit "$status"; fi
             # No class of this device runs, so none can be reused and the next run comes back here.
             broke "the terminal tests ended with status $status" "$status"
+            debug_ready=false
             clean || clean
             continue
         }
@@ -125,7 +127,11 @@ for family in "${families[@]}"; do
         if [[ -n $clips ]]; then
             incomplete="$folder/incomplete-recordings-$family"
             rm -f "$incomplete"
-            if [[ ,$clips, == *,connect,* ]]; then rm -f "$folder/$family-connect.mp4"; fi
+            IFS=, read -r -a batch_clips <<< "$clips"
+            for clip in "${batch_clips[@]}"; do rm -f "$folder/$clip.mp4"; done
+            for clip in "${shared_clips[@]}"; do
+                if [[ ,$clips, == *",$clip,"* ]]; then rm -f "$folder/$family-$clip.mp4"; fi
+            done
             test_command=(env "TAILTERM_CLIPS=$clips" "TAILTERM_INCOMPLETE_RECORDINGS=$incomplete"
                           python3 -B "$ios/Scripts/record-ipad.py" "$simulator" "$folder" "${build[@]}")
         fi
@@ -152,8 +158,8 @@ for family in "${families[@]}"; do
             fi
         }
         if [[ -n $selected ]]; then
-            # Keep both families' recordings in the same output directory.
-            for clip in connect files files-retry session; do
+            # Both families record these; the recordings share one output directory.
+            for clip in "${shared_clips[@]}"; do
                 if [[ -f "$folder/$clip.mp4" ]]; then mv "$folder/$clip.mp4" "$folder/$family-$clip.mp4"; fi
             done
             xcrun xcresulttool export attachments --path "$bundle" --output-path "$folder/$family" || {
