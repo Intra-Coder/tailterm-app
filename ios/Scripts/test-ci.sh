@@ -223,6 +223,18 @@ SWIFT
     "$sandbox/drag/check"
 }
 
+# The Options and the seeds focus a field by themselves. The UI tests only run on a Mac: this keeps, on any system,
+# the wait for that keyboard before a test scrolls the sheet.
+test_sheet_keyboard_wait() {
+    sed -n '/func waitForFocused(/,/^    }/p' ../UITests/SheetScroll.swift | grep -q 'keyboards\.firstMatch\.waitForExistence'
+    grep -q 'app\.waitForFocused(field, within: 5)' ../UITests/PreferenceFailureUITests.swift
+    if grep -n 'textFields\["login-user"\]\.firstMatch\.waitForExistence' ../UITests/RemovalUITests.swift; then
+        echo "Wait for the Options with waitForFocused, which also waits for the keyboard." >&2
+        return 1
+    fi
+}
+
+test_sheet_keyboard_wait
 # Run the real check and EXIT trap in isolation. No Apple tools, network or signing.
 if [[ $(uname) != Linux ]]; then
     # Linux runs this script without AppKit, see test_sheets.py.
@@ -822,6 +834,7 @@ for name in ("ManualNoticeUITests", "MachineUITests", "mixed", "recordings", "se
         omit = {"Debug", "iPad/ManualNoticeUITests", "iPad/SessionUITests"}
     mac.save(out / name, os.environ["GITHUB_REF"], {
         "passes": {n: [key, "123"] for n, key in plan["keys"].items() if n not in omit},
+        "skips": {n: mac.declared_skips(n) for n in plan["keys"] if n not in omit and mac.declared_skips(n)},
         "failures": [],
     })
 PYTEST
@@ -947,10 +960,11 @@ for family in iPhone iPad; do
     rm -rf -- "$TAILTERM_WORK_ROOT"
     mkdir "$TAILTERM_WORK_ROOT"
     results="$TAILTERM_WORK_ROOT/results"
-    MAC_PART=1 MAC_CLASSES=Debug,Prova,Release ./check.sh "$results" "$family" > "$sandbox/log" 2>&1 ||
+    MAC_PART=1 MAC_CLASSES=Debug,Prova,Release,Terminal ./check.sh "$results" "$family" > "$sandbox/log" 2>&1 ||
         { cat "$sandbox/log"; exit 1; }
     test -f "$results/prova-ok"
     [[ ! -e $results/first && ! -e $results/rest && ! -e $TAILTERM_WORK_ROOT/tests ]]
+    test ! -e "$TAILTERM_WORK_ROOT/terminal"
     if [[ $family == iPhone ]]; then
         printf '%s\n' device-settings iPhone shared-checks | diff -u - "$TAILTERM_WORK_ROOT/prova"
     else
@@ -960,4 +974,24 @@ for family in iPhone iPad; do
     MAC_PART=2 MAC_CLASSES=ManualNoticeUITests ./check.sh "$TAILTERM_WORK_ROOT/part-two" "$family" \
         > "$sandbox/log" 2>&1 || { cat "$sandbox/log"; exit 1; }
     test ! -e "$TAILTERM_WORK_ROOT/prova"
+    test ! -e "$TAILTERM_WORK_ROOT/terminal"
+done
+# Without a receipt, the tests of TerminalInput run in the iPhone job that was given them, and in no other.
+for case in iPhone:Terminal iPhone:Debug,Terminal iPhone:Debug iPad:Debug; do
+    family=${case%:*} classes=${case#*:}
+    rm -rf -- "$TAILTERM_WORK_ROOT"
+    mkdir "$TAILTERM_WORK_ROOT"
+    results="$TAILTERM_WORK_ROOT/results"
+    MAC_RESULTS="$TAILTERM_WORK_ROOT/cold.json" MAC_PART=1 MAC_CLASSES=$classes ./check.sh "$results" "$family" \
+        > "$sandbox/log" 2>&1 || { cat "$sandbox/log"; exit 1; }
+    if [[ $classes == *Terminal* ]]; then
+        [[ $(cat "$TAILTERM_WORK_ROOT/terminal" | wc -l) == 1 ]]
+        test -f "$results/terminal-ok"
+    else
+        test ! -e "$TAILTERM_WORK_ROOT/terminal"
+        test ! -e "$results/terminal-ok"
+    fi
+    # The app is built for Debug only when that check is pending.
+    if [[ $classes == *Debug* ]]; then test -f "$results/debug-ok"; else test ! -e "$results/debug-ok"; fi
+    echo "Terminal tests passed: $case"
 done

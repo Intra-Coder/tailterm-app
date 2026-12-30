@@ -174,32 +174,16 @@ final class PlatformUITests: XCTestCase {
         }
     }
 
-    /// On iPhone, catches a back gesture that does not leave the page, one that leaves it when it is
-    /// given up and a page stuck with Reduce Motion. On a wide iPad it only shows that the page is
-    /// beside the list and has no way back. A narrow iPad window is not covered.
+    /// Catches a back gesture that does not leave the page, one that leaves it when it is given up
+    /// and a page stuck with Reduce Motion. A narrow iPad window is not covered.
     @MainActor
     func testBackGestureFromAManualMachine() throws {
+        try XCTSkipIf(UIDevice.current.userInterfaceIdiom == .pad)
         executionTimeAllowance = 600
         continueAfterFailure = false
         addTeardownBlock { @MainActor in Self.remove(["cedar"]) }
         let app = launch()
         add("cedar", to: app)
-        if UIDevice.current.userInterfaceIdiom == .pad {
-            addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
-            XCUIDevice.shared.orientation = .landscapeLeft
-            let machine = row("cedar", in: app)
-            reach(machine, in: app)
-            machine.tap()
-            let title = app.staticTexts["connection-title"].firstMatch
-            XCTAssertTrue(title.waitForExistence(timeout: 5))
-            XCTAssertTrue(machine.isHittable)
-            XCTAssertFalse(app.navigationBars.buttons["BackButton"].exists)
-            let start = title.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
-            start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 400, dy: 0)))
-            XCTAssertTrue(title.exists)
-            XCTAssertTrue(machine.isHittable)
-            return
-        }
         XCTAssertFalse(UIAccessibility.isReduceMotionEnabled, "Reduce Motion was already on")
         goBackByGesture(app, "motion")
 
@@ -212,6 +196,28 @@ final class PlatformUITests: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [reduced], timeout: 10), .completed)
         app.launch()
         goBackByGesture(app, "reduced")
+    }
+
+    /// On a wide iPad the page is beside the list and has no way back, and a drag changes nothing.
+    @MainActor
+    func testNoWayBackBesideTheListOnAWideIPad() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
+        addTeardownBlock { @MainActor in Self.remove(["cedar"]) }
+        let app = launch()
+        add("cedar", to: app)
+        addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        let machine = row("cedar", in: app)
+        reach(machine, in: app)
+        machine.tap()
+        let title = app.staticTexts["connection-title"].firstMatch
+        XCTAssertTrue(title.waitForExistence(timeout: 5))
+        XCTAssertTrue(machine.isHittable)
+        XCTAssertFalse(app.navigationBars.buttons["BackButton"].exists)
+        let start = title.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+        start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 400, dy: 0)))
+        XCTAssertTrue(title.exists)
+        XCTAssertTrue(machine.isHittable)
     }
 
     @MainActor
@@ -346,6 +352,7 @@ final class PlatformUITests: XCTestCase {
             for _ in 0..<12 where !(options.exists && options.isHittable) { app.swipeDown() }
             guard options.exists else { continue }
             options.tap()
+            app.waitForFocused(app.textFields["login-user"].firstMatch)
             let remove = app.buttons["remove"].firstMatch
             for _ in 0..<6 where !(remove.exists && remove.isHittable) { app.swipeUp() }
             remove.tap()

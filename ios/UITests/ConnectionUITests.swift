@@ -146,8 +146,12 @@ final class ConnectionUITests: XCTestCase {
             expectList()
             XCTAssertTrue(app.buttons["row-aurora"].firstMatch.label.contains("sessão aberta"))
         }
-        guard pad else { return }
-        // A third of the window: one page at a time, as on an iPhone.
+    }
+
+    /// A third of the window: one page at a time, as on an iPhone.
+    @MainActor
+    func testTrustInAThirdOfTheWindow() throws {
+        try XCTSkipUnless(pad)
         launch(width: 375)
         tap("row-aurora")
         expectSheet("Confirmar a identidade de aurora")

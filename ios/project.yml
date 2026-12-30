@@ -165,8 +165,10 @@ schemes:
             - ConnectionUITests/testReleaseSaysThatLoginIsNotAvailable
             - ConnectionUITests/testSeedQuestionButtonsAnswerByTouch
             - ConnectionUITests/testSeedQuestionReturnLeavesTheQuestionOpen
+            - ConnectionUITests/testTrustInAThirdOfTheWindow
             - ConnectionUITests/testTrustLoginAndDisconnect
             - FilesUITests/testApprovalResumesAndCancellationLeaves
+            - FilesUITests/testChoosingFromTheSidebarKeepsTheSession
             - FilesUITests/testChoosingTheMachineIsLeftToTheOwner
             - FilesUITests/testFilesWidths
             - FilesUITests/testJumpHiddenLinksFailuresAndReconnect
@@ -191,6 +193,7 @@ schemes:
             - ManualNoticeUITests/testAddingIsOfferedOnlyWhenItWorks
             - PlatformUITests/testBackGestureFromAManualMachine
             - PlatformUITests/testIconAndLaunchScreenAssets
+            - PlatformUITests/testNoWayBackBesideTheListOnAWideIPad
             - PreferenceFailureUITests/testANameOfDigitsNeedsTheRest
             - PreferenceFailureUITests/testOptionsOfAMachineThatLeftSaveNothing
             - PreferenceFailureUITests/testRejectedOptionsKeepTheDraft

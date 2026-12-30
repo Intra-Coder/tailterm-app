@@ -23,7 +23,7 @@ case ${2:-} in
     "") ;;
     *) exit 2 ;;
 esac
-if [[ ! -e $output/release && ! -e $output/debug && ! -e $output/prova &&
+if [[ ! -e $output/release && ! -e $output/debug && ! -e $output/prova && ! -e $output/terminal &&
       ! -d $output/first && ! -d $output/rest ]]; then exit 0; fi
 generate
 if [[ -e $output/release ]]; then
@@ -70,10 +70,16 @@ if [[ -e $output/prova && ${MAC_PART:-1} == 1 ]]; then
     fi
     if (( !prova_status )); then touch "$output/prova-ok"; fi
 fi
+# Without a batch of tests, the app is only built for Debug when that check is pending.
+app_built=true
 if [[ -n ${MAC_RESULTS:-} && ! -d $output/first && ! -d $output/rest ]]; then
-    [[ -e $output/debug ]] || exit "$prova_status"
+    [[ -e $output/debug || -e $output/terminal ]] || exit "$prova_status"
     "$ios/Scripts/transport.sh" "$work" test
-    "${build[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' build
+    if [[ -e $output/debug ]]; then
+        "${build[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' build
+    else
+        app_built=false
+    fi
 else
     "$ios/Scripts/transport.sh" "$work" test
 fi
@@ -87,8 +93,11 @@ broke() {
     (( code )) || code=$2
 }
 for family in "${families[@]}"; do
+    # The tests of TerminalInput run once, on the iPhone: in one job of a divided run.
+    terminal=false
+    if [[ $family == iPhone && ( -z ${MAC_RESULTS:-} || -e $output/terminal ) ]]; then terminal=true; fi
     if [[ -n ${MAC_RESULTS:-} ]]; then
-        [[ -e $output/first/arguments-$family || -e $output/rest/arguments-$family ]] || continue
+        [[ $terminal == true || -e $output/first/arguments-$family || -e $output/rest/arguments-$family ]] || continue
         choice=$(cat "$output/device-$family")
     else
         choice=$(xcrun simctl list -j | python3 "$ios/Scripts/simulator.py" "$family")
@@ -120,8 +129,8 @@ for family in "${families[@]}"; do
     TEST_RUNNER_TAILTERM_TEST_PORTS=$(cat "$work/ports")
     [[ -n $TEST_RUNNER_TAILTERM_TEST_PORTS ]] || { echo "The test server did not start" >&2; exit 1; }
     export TEST_RUNNER_TAILTERM_TEST_PORTS
-    if [[ $family == iPhone ]]; then
-        "$ios/Scripts/terminal.sh" "$simulator" "$work" 9>&- || {
+    if [[ $terminal == true ]]; then
+        "$ios/Scripts/terminal.sh" "$simulator" "$work" 9>&- && touch "$output/terminal-ok" || {
             status=$?
             if (( status > 128 )); then exit "$status"; fi
             # No class of this device runs, so none can be reused and the next run comes back here.
@@ -227,7 +236,7 @@ if [[ -n $failed ]]; then
     fi
     echo "::error::Failed on: $failed"
 fi
-if [[ $debug_ready == true ]]; then
+if [[ $debug_ready == true && $app_built == true ]]; then
     touch "$output/debug-started"
     "$ios/Scripts/test-code.sh" "$work/DerivedData/Build/Products/Debug-iphonesimulator/Tailterm.app" present
     touch "$output/debug-ok"
