@@ -160,8 +160,7 @@ struct OutputFilter {
             // A program status keeps the control, and so nothing after it is special.
             if isStrict { owed = 0; return }
         }
-        // TAB inside a title is payload after which C1 bytes still belong to the title.
-        if byte != 9 || !isTitle || !titleUsesSevenBitST { afterControl = true }
+        afterControl = true
     }
 
     private var isTitle: Bool {
@@ -173,12 +172,14 @@ struct OutputFilter {
         let first = afterControl
         afterControl = false
         let c1 = (0x80...0x9f).contains(byte) && byte != 0x9c
-        if c1 && first {
+        // In a PTY title, a C1 after TAB (or another C0) can still be a legacy character.
+        let legacyTitle = titleUsesSevenBitST && (c1 && first || byte == 0x9c) && isTitle
+        if c1 && first && !legacyTitle {
             introduce(byte)
         } else if owed > 0 && Self.isContinuation(byte) {
             owed -= 1
             hold(byte)
-        } else if byte == 0x9c && state == .osc && !(titleUsesSevenBitST && isTitle) {
+        } else if byte == 0x9c && state == .osc && !legacyTitle {
             complete([27, 92])
         } else {
             // Any other C1 is payload here, which makes the command invalid.
