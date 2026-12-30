@@ -26,7 +26,11 @@ struct MachineServices: Sendable {
         // Learn first whether the device is unlocked. Until then the storage only says that it is unavailable.
         await DeviceEvents.shared.start()
         let services = await compose(composition, trust: composition.trust())
+        #if DEBUG && TAILTERMTEST && targetEnvironment(simulator)
+        await TestEvents.start(services)
+        #endif
         await DeviceEvents.shared.attach(services.list)
+        await Sessions.shared.observeRemoval(in: services.trust)
         return services
     }
 
@@ -89,10 +93,10 @@ struct MachineServices: Sendable {
         }
     }
 
-    /// Another window takes the Machine out while the sheet of Remover is open here.
-    func simulateMachineTakenOut() async {
-        guard sample else { return }
-        await RemovalSample.takeOut(ProcessInfo.processInfo.arguments, list: list)
+    /// The other window removes the Machine when the conflict alert asks to read Options again.
+    func simulateRemovalBeforeReadingOptions() async {
+        guard sample, ProcessInfo.processInfo.arguments.contains("-sample-removed-later") else { return }
+        await RemovalSample.removeFromOptions(list)
     }
 
     /// The same for the added Machines, after the owner agreed to replace the list.
@@ -107,6 +111,12 @@ struct MachineServices: Sendable {
     func defaultUser(_ machine: Machine? = nil) -> String {
         if fictional { return "demo" }
         return machine?.defaultLoginUser ?? "alex"
+    }
+
+    /// What a window that had this Machine open may do now. Files and the connection page both ask here.
+    func reopening(_ machine: Machine) async -> Reopening {
+        let problem = await trust.recoveryStatus().problem
+        return await list.reopening(machine, trusted: problem == nil)
     }
 
     func user(_ machine: Machine) -> String {
@@ -142,14 +152,13 @@ enum RemovalSample {
         try? files.write(Data("{\(saved)}".utf8), to: .options)
         await publish(answer(with: true), trust)
         await publish(answer(with: false), trust)
-        guard args.contains("-sample-removal-returns") else { return }
-        Task {
-            // Long enough for the test to open the question.
-            try? await Task.sleep(for: .seconds(30))
-            hasReturned.value = true
-            await publish(answer, trust)
-            await list.refresh()
-        }
+    }
+
+    /// The test has opened the question. A confirmed Seed names the Machine.
+    static func reportAgain(trust: TrustStore, list: MachineList) async {
+        hasReturned.value = true
+        await publish(answer, trust)
+        await list.refresh()
     }
 
     /// Another window removes the Machine while its Options are open here: before the save, or only
@@ -159,19 +168,18 @@ enum RemovalSample {
         if args.contains("-sample-removed-race") { return try await list.remove(list.removal(of: id)) { _, _ in } }
         guard args.contains("-sample-removed-later") else { return }
         try files.write(Data(#"{"\#(gone)":{"user":"outra","tmux":false}}"#.utf8), to: .options)
-        Task {
-            try? await Task.sleep(for: .milliseconds(500))
-            try? await list.remove(list.removal(of: id)) { _, _ in }
-        }
+    }
+
+    static func removeFromOptions(_ list: MachineList) async {
+        guard let id = MachineID(gone) else { return }
+        try? await list.remove(list.removal(of: id)) { _, _ in }
     }
 
     /// `-sample-taken-removed` really removes it. `-sample-taken-unmarked` only takes the manual entry.
-    static func takeOut(_ args: [String], list: MachineList) async {
+    static func takeOut(_ args: Set<String>, list: MachineList) async {
         let removes = args.contains("-sample-taken-removed")
-        guard removes || args.contains("-sample-taken-unmarked"), let id = MachineID(gone) else { return }
-        // Long enough for the test to see the question, also on a slow Mac.
-        try? await Task.sleep(for: .seconds(6))
-        guard let shown = try? await list.removal(of: id) else { return }
+        guard removes || args.contains("-sample-taken-unmarked"), let id = MachineID(gone),
+              let shown = try? await list.removal(of: id) else { return }
         if removes { try? await list.remove(shown) { _, _ in } } else { try? await list.removeManualMark(shown) }
     }
 
@@ -190,7 +198,14 @@ private enum SampleMachines {
         { _ in
             if args.contains("-sample-machines") { try await Task.sleep(for: .milliseconds(650)) }
             if args.contains("-sample-failure") { return nil }
-            if args.contains("-sample-loading") { try await Task.sleep(for: .seconds(60)) }
+            if args.contains("-sample-loading") {
+                let (pending, source) = AsyncStream<Never>.makeStream()
+                defer { source.finish() }
+                var iterator = pending.makeAsyncIterator()
+                _ = await iterator.next()
+                try Task.checkCancellation()
+                return nil
+            }
             if args.contains("-sample-empty") { return #"{"Self":{}}"# }
             if args.contains("-sample-removal") { return RemovalSample.answer }
             if args.contains("-sample-homonyms") { return homonyms }

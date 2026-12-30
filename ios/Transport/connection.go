@@ -117,6 +117,16 @@ func newConnection(address netip.AddrPort, forward uint16, limits limits) *Conne
 	return c
 }
 
+// SeedQuery allows the longer first confirmation of a list search.
+// Access counts the wait from delivery to the window.
+func (c *Connection) SeedQuery() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state == stateNew {
+		c.limits.answer = 31 * time.Minute
+	}
+}
+
 // PreferHostKey moves the algorithms that produce this key blob to the front of
 // the offer. It only orders: trust is asked for in EventHostKey all the same.
 func (c *Connection) PreferHostKey(blob []byte) error {

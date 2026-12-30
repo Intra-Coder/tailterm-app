@@ -37,6 +37,12 @@ struct Row: CustomStringConvertible, CustomReflectable {
         return column
     }
 
+    /// The last column of the letter that is there.
+    func trailing(_ column: Int) -> Int {
+        let first = leading(column)
+        return widths.indices.contains(first) && widths[first] == 2 ? min(first + 1, cells.count - 1) : column
+    }
+
     func word(_ column: Int) -> ClosedRange<Int> {
         guard !cells.isEmpty else { return column...column }
         func isWord(_ index: Int) -> Bool {
@@ -64,11 +70,35 @@ struct Row: CustomStringConvertible, CustomReflectable {
 }
 
 extension TerminalInput {
+    private func absolute(_ cell: Cell) -> Cell {
+        Cell(max(0, min(frame.columns - 1, cell.column)), top + max(0, min(frame.rows - 1, cell.row)))
+    }
+
     public func select(_ mode: SelectionMode, at start: Cell = Cell(0, 0), through end: Cell? = nil) {
-        func absolute(_ cell: Cell) -> Cell {
-            Cell(max(0, min(frame.columns - 1, cell.column)), top + max(0, min(frame.rows - 1, cell.row)))
-        }
         select(mode, anchor: absolute(start), focus: absolute(end ?? start))
+    }
+
+    /// A handle is about to move one end, letter by letter. The other one stays in its text.
+    public func grab(_ end: SelectionEnd) {
+        guard let range = selection?.range else { return }
+        let (fixed, moving) = end == .start ? (range.upperBound, range.lowerBound) : (range.lowerBound, range.upperBound)
+        select(.character, anchor: fixed, focus: moving)
+    }
+
+    /// The finger, the pointer or a handle moved. The other end stays in its text, whatever the Machine
+    /// sent meanwhile. Nothing if that text is gone.
+    public func extendSelection(to cell: Cell, scrolling rows: Int = 0) {
+        guard let current = selection, current.mode != .all, current.mode != .visible else { return }
+        if rows != 0 { scrollLocally(rows) }
+        select(current.mode, anchor: current.anchor, focus: absolute(cell))
+    }
+
+    public func select(_ mode: SelectionMode, around cell: Cell) {
+        if let current = selection, current.mode != .all, current.mode != .visible {
+            select(mode, anchor: current.anchor, focus: current.focus)
+        } else {
+            select(mode, at: cell)
+        }
     }
 
     private func select(_ mode: SelectionMode, anchor: Cell, focus: Cell) {
@@ -84,13 +114,21 @@ extension TerminalInput {
         case .word:
             low = Cell(screen.row(low.row).word(low.column).lowerBound, low.row)
             high = Cell(screen.row(high.row).word(high.column).upperBound, high.row)
-        case .character: break
+        case .character:
+            // Never half of a wide letter: an end that moves by a column would then copy the same text.
+            low = Cell(screen.row(low.row).leading(low.column), low.row)
+            high = Cell(screen.row(high.row).trailing(high.column), high.row)
         }
         selection = Selection(range: low...high, anchor: anchor, focus: focus, mode: mode)
         dragState = DragState()
     }
 
     public func clearSelection() { selection = nil }
+
+    /// With a selection, these work on it and send nothing.
+    public func selectionTakes(_ key: KeyStroke.Key) -> Bool {
+        selection != nil && [.up, .down, .left, .right, .enter, .pad(.enter), .escape].contains(key)
+    }
 
     func consumeSelectionKey(_ key: KeyStroke.Key) -> Bool {
         guard let current = selection else { return false }
@@ -100,11 +138,15 @@ extension TerminalInput {
         case .down: (dx, dy) = (0, 1)
         case .left: (dx, dy) = (-1, 0)
         case .right: (dx, dy) = (1, 0)
-        case .enter: selection?.finished = true; return true
+        case .enter, .pad(.enter): selection?.finished = true; return true
         case .escape: clearSelection(); return true
         default: clearSelection(); return false
         }
-        func moved(_ cell: Cell) -> Cell { Cell(cell.column + dx, cell.row + dy) }
+        func moved(_ cell: Cell) -> Cell {
+            let row = screen.row(cell.row)
+            let column = dx > 0 ? row.trailing(cell.column) + 1 : dx < 0 ? row.leading(cell.column) - 1 : cell.column
+            return Cell(column, cell.row + dy)
+        }
         if current.finished {
             guard current.mode != .all, current.mode != .visible,
                   current.mode != .line || dx == 0 else { return true }
@@ -112,7 +154,8 @@ extension TerminalInput {
             let high = moved(current.range.upperBound)
             guard low.column >= 0, high.column < frame.columns,
                   low.row >= frame.first, high.row <= frame.last else { return true }
-            selection = current.remapped(low, high)
+            selection = current.remapped(Cell(screen.row(low.row).leading(low.column), low.row),
+                                         Cell(screen.row(high.row).trailing(high.column), high.row))
         } else {
             let next = moved(current.focus)
             let target = Cell(max(0, min(frame.columns - 1, next.column)), max(frame.first, min(frame.last, next.row)))
@@ -128,7 +171,7 @@ extension TerminalInput {
         return copy(Cell(0, top)...Cell(frame.columns - 1, top + frame.rows - 1))
     }
 
-    private func copy(_ range: ClosedRange<Cell>) -> CopyResult {
+    func copy(_ range: ClosedRange<Cell>) -> CopyResult {
         let start = range.lowerBound
         let end = range.upperBound
         var result = ""

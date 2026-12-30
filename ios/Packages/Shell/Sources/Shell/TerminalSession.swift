@@ -5,10 +5,33 @@ import Synchronization
 /// expire independently of ownership, including those waiting on the PTY.
 public final class InputPeriod: Sendable {
     @TaskLocal public static var current: InputPeriod?
-    private let active = Mutex(true)
+    /// Only for a turn of the wheel: the program that took it. It expires with that program too, and nobody
+    /// would miss it.
+    @TaskLocal public static var program: InputPeriod?
+    private let state = Mutex((active: true, waiting: 0, leaving: 0))
     public init() {}
-    public func invalidate() { active.withLock { $0 = false } }
-    fileprivate var expired: Bool { active.withLock { !$0 } }
+    /// True if a key or a paste was still waiting here for its turn. None of them leaves after this.
+    @discardableResult public func invalidate() -> Bool {
+        state.withLock { state in
+            defer { (state.active, state.waiting) = (false, 0) }
+            return state.waiting > 0
+        }
+    }
+    fileprivate var expired: Bool { state.withLock { !$0.active } }
+    /// The connection has the owner's key or paste and has not said that it left.
+    public var isLeaving: Bool { state.withLock { $0.leaving > 0 } }
+    func left() { state.withLock { $0.leaving -= 1 } }
+    fileprivate func admit() { state.withLock { $0.waiting += 1 } }
+    /// The last moment at which the period counts. One that ends later finds the write already gone.
+    fileprivate func claim(_ counts: Bool) -> Bool {
+        state.withLock { state in
+            if state.active, counts {
+                state.waiting -= 1
+                state.leaving += 1
+            }
+            return state.active
+        }
+    }
 }
 
 /// One authenticated attempt. Only the owner in the integration layer moves it.
@@ -28,13 +51,18 @@ actor TerminalSession: Session {
     private struct Pending {
         let input: Input
         let period: InputPeriod?
-        var expired: Bool { period?.expired == true }
+        let program = InputPeriod.program
+        var counts: Bool {
+            if case .key(let key) = input, key.reply != nil { return false }
+            return program == nil
+        }
+        var expired: Bool { period?.expired == true || program?.expired == true }
     }
     private var writes = Queue<Pending>()
     private var size: Grid?
     private var writing = false
     private var filter = OutputFilter()
-    private var events = Queue<SessionEvent>()
+    private var events = Queue<FilteredOutput>()
     private var reader: Waiter?
     var hasReader: Bool { reader?.fired == false }
     private var unread = 0
@@ -45,8 +73,18 @@ actor TerminalSession: Session {
     private let capacity = AsyncStream<Void>.makeStream(bufferingPolicy: .bufferingNewest(1))
     nonisolated var writable: AsyncStream<Void> { input.stream }
     nonisolated var readable: AsyncStream<Void> { capacity.stream }
+    /// Finishes when the Session ends, for whatever reason.
+    private let life = AsyncStream<Never>.makeStream()
+    nonisolated var over: AsyncStream<Never> { life.stream }
 
-    init(id: SessionID = SessionID()) { self.id = id }
+    private let copies: CopyWatch
+    private var copyNumber = 0
+
+    init(id: SessionID = SessionID(), copies: CopyWatch = CopyWatch(), titleUsesSevenBitST: Bool = false) {
+        self.id = id
+        self.copies = copies
+        filter.titleUsesSevenBitST = titleUsesSevenBitST
+    }
 
     func move(to scene: SceneID) -> Lease {
         revoke()
@@ -59,7 +97,7 @@ actor TerminalSession: Session {
         if current?.scene == scene { revoke() }
     }
 
-    private func revoke() {
+    func revoke() {
         current = nil
         writes = Queue()
         size = nil
@@ -107,14 +145,14 @@ actor TerminalSession: Session {
 
     func decide(_ request: PasteRequest, allow: Bool, lease: Lease) throws(InputError) -> SafePaste? {
         try check(lease)
-        guard let (pending, bytes) = prompt, pending == request else { throw .stale }
+        guard let (pending, bytes) = prompt, pending == request else { throw .spent }
         prompt = nil
         return allow ? approve(bytes) : nil
     }
 
     func paste(_ value: SafePaste, lease: Lease) throws(InputError) {
         try check(lease)
-        guard let (safe, bytes) = approved, safe == value else { throw .stale }
+        guard let (safe, bytes) = approved, safe == value else { throw .spent }
         approved = nil
         enqueue(.paste(bytes), period: InputPeriod.current)
     }
@@ -122,6 +160,7 @@ actor TerminalSession: Session {
     private func enqueue(_ value: Input, period: InputPeriod? = nil) {
         let item = Pending(input: value, period: period)
         guard !item.expired else { return }
+        if item.counts { period?.admit() }
         writes.append(item)
         input.continuation.yield()
     }
@@ -140,9 +179,16 @@ actor TerminalSession: Session {
             if !writes.isEmpty { input.continuation.yield() }
         }
         let ready = await whenReady()
-        guard current == lease, !closed, !item.expired else { return }
+        guard !closed else { return }
+        // The connection is gone whoever has the Session now, and even if this input no longer counts.
         guard ready, !Task.isCancelled else { end(.dropped); return }
-        switch item.input {
+        guard current == lease, item.program?.expired != true, item.period?.claim(item.counts) != false else { return }
+        // Whoever sends it says when it left.
+        InputPeriod.$current.withValue(item.counts ? item.period : nil) { transmit(item.input, bracketed: bracketed, send: send) }
+    }
+
+    private func transmit(_ input: Input, bracketed: () -> Bool, send: (PTYWrite) -> Void) {
+        switch input {
         case .key(let key): send(.bytes(key.bytes))
         case .resize:
             if let size { send(.resize(size)) }
@@ -159,20 +205,32 @@ actor TerminalSession: Session {
         switch output {
         case .stdout(let bytes), .stderr(let bytes):
             precondition(bytes.count <= 4096)
-            for event in filter.accept(bytes) { emit(event) }
+            for event in filter.deliveries(bytes, lease: current) { emit(event) }
         }
         return true
     }
 
     // Waking a reader never hands it the event. It takes the event from the queue
     // only if it is still the reader, so a cancelled one leaves it for the next.
-    private func emit(_ event: SessionEvent) {
+    private func emit(_ filtered: FilteredOutput) {
+        var event = filtered.event
+        if case .copy(let text, _) = filtered.event {
+            copyNumber += 1
+            event = .copy(text, CopyOrigin(session: id, lease: current, number: copyNumber, moment: copies.now))
+        }
         unread += event.cost
-        events.append(event)
+        events.append(FilteredOutput(event, query: filtered.query))
         reader?.wake()
     }
 
-    func next() async -> SessionEvent? {
+    func next() async -> SessionEvent? { await nextOutput()?.event }
+
+    func nextTerminalDelivery() async -> TerminalDelivery? {
+        guard let output = await nextOutput() else { return nil }
+        return output.query ?? .event(output.event)
+    }
+
+    private func nextOutput() async -> FilteredOutput? {
         guard !Task.isCancelled else { return nil }
         reader?.wake() // The newest reading replaces the one before it.
         reader = nil
@@ -185,10 +243,10 @@ actor TerminalSession: Session {
         return Task.isCancelled ? nil : take()
     }
 
-    private func take() -> SessionEvent? {
-        guard let event = events.pop() else { return ending.map { .ended($0) } }
+    private func take() -> FilteredOutput? {
+        guard let event = events.pop() else { return ending.map { FilteredOutput(.ended($0)) } }
         let wasFull = unread >= Self.limit
-        unread -= event.cost
+        unread -= event.event.cost
         if wasFull && unread < Self.limit { capacity.continuation.yield() }
         return event
     }
@@ -201,6 +259,7 @@ actor TerminalSession: Session {
         reader?.wake()
         capacity.continuation.finish()
         input.continuation.finish()
+        life.continuation.finish()
     }
 
     func close() { end(.closedByOwner) }
@@ -231,7 +290,7 @@ private extension SessionEvent {
     var cost: Int {
         switch self {
         case .output(let bytes): 64 + bytes.count
-        case .copy(let text): 64 + text.utf8.count
+        case .copy(let text, _): 64 + text.utf8.count
         case .ended: 0
         }
     }

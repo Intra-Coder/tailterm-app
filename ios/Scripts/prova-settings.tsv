@@ -1,0 +1,4 @@
+CONFIGURATION	config	O nome da configuração selecionada identifica o build.
+PRODUCT_BUNDLE_IDENTIFIER	identity	A Prova usa outro contêiner de app.
+TAILTERM_DISPLAY_NAME	name	A Prova aparece com outro nome na tela de início.
+SUPPORTED_PLATFORMS	simulator	A configuração Prova tem destino exclusivo de simulador.

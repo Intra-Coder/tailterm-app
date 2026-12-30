@@ -56,24 +56,47 @@ at the writer and filter, including its separate `SHELL_SWIFTTERM=1` differentia
   back to its first. Patch 0001's known loss of a real space in the last column immediately
   before a wide glyph is intentional. A resize calls `resize` separately from Session.resize
   with the Lease. The view supplies space above the last row to `button` in points, announces the
-  change to `.newOutput` and calls `toEnd()` on tap or ⌘↓. Bind ⌘+/−/0 to the font, resetting
-  with `TerminalFont()`. Pinch factors are incremental.
+  change to `.newOutput` and calls `toEnd()` on tap or ⌘↓. Bind ⌘+/−/0 to the font. `follow` takes
+  12 points in the text size of the system, up to 20, and `reset` drops the owner's choice. Pinch factors are incremental.
+- Begin a selection with `select` and move it with `extendSelection`, by finger or pointer. The first end
+  is a place in the text, not on the screen, so output during the drag does not change it
+  (`theSelectionStaysOnItsTextDuringADrag`). `grab` lets a handle move one end. `SelectionHandles` places
+  its 44-point target.
+- Text that the program hides (SGR 8) is blank for copy, VoiceOver and `visibleLine`. **Real** `realHiddenTextStaysHidden`.
+- A selection by letters never holds half of a wide one, so each step of a handle or an arrow changes the
+  copied text. **Real** `realHandlesTakeWholeWideLetters`.
+- `SpokenOutput` paces what VoiceOver hears, from `received` and `takeSpoken`. The text comes from the screen, never from
+  the keys. A new size, a row that fills up and a cursor that only moves neither count as heard nor are told again.
+  **Real** `realFirstPromptIsSpokenAfterAResize`, `realNothingIsSpokenTwice`. The alternate screen is silent: tmux and vim redraw it whole. Revisit that in the tmux slice (P-054).
 - Submit events synchronously with `send`. Use one source per physical act. Forward key-downs for
   special keys and shortcuts and consume them before text insertion. Pass the layout's printable
   text with Shift already applied. Map Option to Alt by default. When disabled, let the layout
   resolve Option into text. Use `.dead` only for raw dead keys, or let UITextInput provide
-  composed text. Replace provisional text with `.marked`, commit with `.text` or `.unmark`,
-  discard with `.cancel`. The final dictation result replaces marked text. Never send both
+  composed text. Replace provisional text with `.marked`, with what the keyboard selected inside it, commit with `.text` or `.unmark`,
+  discard with `.cancel`. A key, a paste or a drop commits it first; send `.unmark` before a key of the app that is text. Lost
+  with the focus, the Lease or the Session, it counts as a loss (`aCompositionLeavesOrIsMissed`). The final dictation result
+  replaces marked text, so send `.unmark` before it when a keyboard composed that text. Never send both
   a final insertion and a second independent dictation event. Use ⌘. for Esc and keep all
   other app shortcuts out of key dispatch. Ctrl-Space may require the extra row.
 - The separate KeySettings row calls `toggle` for Ctrl and Alt, reads `latched`, sends the
-  key or invokes paste. It need not import emulator internals. On menu, system key, selection,
+  key or invokes paste. `toggle` commits provisional text first, because the modifier is for the next key
+  (`ctrlIsNotForTheTextBeforeIt`). It need not import emulator internals. On menu, system key, selection,
   ⌘V, view paste or iPad drop, pass only the first item's plain text, or nil on denial/non-text.
   Never turn a URL into text. Disable direct paste from the emulator. Only request text with
-  permission to write and no question open. After submitting paste or dictation, wait for
-  `drain()` and check `pending` before accepting another. During the gap before the first
-  question appears, a second paste or dictation can clear selection and then be discarded
-  by the writer. The view must serialize these actions, including keyboard and drop events.
+  permission to write. Submit it at once, in its turn: keys, pastes, dictation
+  and drops are one queue, in the order of the gestures (`nothingOvertakesAPaste`).
+  **One rule covers every place in that queue** (`giveUp` in `Writer.swift`): paste, dictation, text of several
+  lines, drop, and the answer to the question. Until its text goes in, everything after it waits. If the
+  text never does, everything typed after it goes with it, provisional text and a latched modifier included,
+  because an Enter meant for that line must not run another one (`aPlaceThatStaysEmptyTakesWhatCameAfterIt`, `aPlaceThatStaysEmptyTakesTheCompositionToo`, `aRefusedPasteTakesWhatCameAfterIt`). What came before goes out.
+  `lost` tells each loss, also of what the Shell had and the connection did not (`whatTheShellStillHadIsLostAndToldOnce`),
+  except for automatic replies and wheel reports (`changingWindowsDiscardsAnAutomaticReplySilently`,
+  `aDropDiscardsAnAutomaticReplySilently`, `aReplyBehindAbandonedTextIsSilent`, `aTurnOfTheWheelIsNoLoss`).
+  The queue still discards replies after an abandoned place together with any later keys.
+  A wheel report that waits, here or in the Shell, goes with the program that took it, and never to the next one (`theWheelOfAProgramThatEndedGoesNowhere`,
+  `theWheelInTheShellGoesWithItsProgram`, `theWheelIsNotForTheNextProgram`).
+  For a drop, call `expectText` when it is dropped and `arrive` when it loads, with nil when it does not. A Lease
+  or a focus that changes gives it up (`droppedTextKeepsItsPlaceAndItsWindow`).
   Present its lineCount and send `.answer` with that exact request. Dismissal sends `.answer(request, false)`. Losing focus
   or leaving the view sends `.lostFocus`, invalidating pending input from that focus. Shell sanitizes, counts and frames only once.
   Pass `{ input.bracketedPaste }` to the Shell writer so the mode is read at transmission.
@@ -97,7 +120,7 @@ Both packages target iOS 26.0 and macOS 15, like Machines.
 
 | Design | Event sequence | Observable result and test |
 | --- | --- | --- |
-| T1 | UIKit forwards only `.text` for virtual Return. Send `.text("ls")`, then an isolated LF, CR or CRLF | `ls` then Enter, without paste framing. Marked text commits first, selection closes and Enter honors modifiers and newline mode. Only physical `.key(.enter)` finishes selection. A combined `ls\n` or dictated LF follows R10. `virtualReturn` |
+| T1 | UIKit forwards only `.text` for virtual Return. Send `.text("ls")`, then an isolated LF, CR or CRLF | `ls` then Enter, without paste framing. Marked text commits first, selection closes and Enter honors modifiers and newline mode. Only a physical Enter, `.key(.enter)` or `.key(.pad(.enter))`, finishes selection. A combined `ls\n` or dictated LF follows R10. `virtualReturn` |
 | T2 | Prepare six lines, then `setLease(nil)` and restore the same Lease | `pending` becomes nil, Ctrl/Alt and preedit clear. Refuse even a queued approval with the original Lease. A stale refusal cannot revoke a later one. New paste and dictation each arrive once. `resumePaste` |
 | T3 | Suspend during a key sequence, paste preparation, answer, paste admission or PTY backpressure | Each change of Lease value expires the old input period. The writer also checks the period after waiting for capacity. `discardSuspendedKey`, `suspendDuringAdmission`, `suspendBeforeTransmission` |
 | T4 | Scroll 200 rows above the end, resize 40 → 20 → 40 columns, or start on a continuation and pinch in steps | First visible row still contains the original cell, including after output and with full history. The oldest surviving row replaces an evicted anchor. **Real** `realReadingReflow`, `realContinuationAnchor`, `realFullHistoryReflow` |
@@ -134,27 +157,46 @@ coordinates. **Real** `realSelectionReflow`, `realSelectionEviction`, `realClear
 - **P3-C, clearing history.** If a single output event clears history (`ESC[3J`) and
   adds enough lines to mask the drop in the live row number, the viewport can stay
   above the end. Use the **Ir para o fim** button (`toEnd()`) to return to live output.
-- **P-175, Responses (D1).** Unlike Android, the delegate drops emulator replies to DA, DSR,
-  CPR and DECRQM, including `ESC[c`, `ESC[5n`, `ESC[6n` and `ESC[?2004$p`.
-  Responses needs typed Shell operations under the original Lease with no public raw input.
-  Keep clipboard reads denied. No real program was used to assess the impact.
 - **P-060, Tabs (P2-8).** A new TerminalInput currently loses history. Android retains it.
   Reconnection needs a tab-owned emulator and reading state that can accept a new attempt
   while rejecting late events, questions and input from the old attempt.
-- **Write loss and focus.** A write failure clears the internal Lease without notifying the view.
-  Provide a write-loss event and state observations for `pending`, `latched` and `back` before
-  wiring enabled controls. Dictation during a question is ignored without a notice. Opening
+- **Write loss and focus.** `changed` tells the view about output, `pending`, `latched`, `back`, the
+  selection and a Lease lost by a write (`aLostLeaseIsSeenByTheView`). A paste, a drop or a dictation during a question waits behind it (`aTextUnderAQuestionWaitsForTheAnswer`). Opening
   the question itself must not send `.lostFocus`. Verify UIKit focus changes on device.
-- **Rendering and accessibility.** Expose cursor position, cell attributes and offscreen rows
-  for drawing and VoiceOver. Decide how the initial 12-point font follows Dynamic Type.
+- **Rendering and accessibility.** `visibleRuns()`, `cursor` and `markedText` are what the app draws.
+  Only ASCII joins in a run, because a fallback font may have another advance. Offscreen rows
+  are not exposed to VoiceOver yet.
   Benchmark copying 10,000 × 120 cells in release on device. The review measured 2.6 seconds
   on the main actor in a Linux debug build.
-- **Gestures.** Add selection autoscroll past visible edges and keep keyboard selection focus
-  visible. Expose local versus remote routing before enabling inertia, so deceleration cannot
-  send arrows or wheel events. The first horizontal move still cancels local dragging too.
+- **Gestures.** Keep keyboard selection focus visible. `scrollsLocally` says whether the next scroll stays here, and only then does the view coast,
+  so deceleration cannot send arrows or wheel events. The first horizontal move still cancels local dragging too.
 - **Mutation coverage.** The offline script checks a named test issue, not each assertion's
   exact reason. Its font mutation covers a fractional step. Other bounds are direct assertions.
   The review script requires an expectation failure for each named regression.
+
+## Terminal surface
+
+`TerminalSurface` takes the current `LiveSession`, the owning `SceneID`, the size
+of the font and the space covered by banners. The Session supplies its Machine
+name, input and actions. The optional `openFiles` callback supplies the Files
+action in the secondary-click menu. The surface neither looks up a Machine nor
+opens a connection. In Debug on a simulator, `-sample-terminal` supplies a
+scripted PTY to the same Session, Shell and emulator.
+
+The surface uses `select(_:around:)` to expand the selection's existing ends
+through words or lines, or to choose the visible rows or the full history.
+Dragging a handle adjusts its end by cells. An edge drag calls
+`extendSelection(to:scrolling:)`, which scrolls only local history and keeps the
+original end anchored. The plain selection text comes from `selectedText()`.
+Copy writes that text to the clipboard. Share passes that text to the system
+share sheet and keeps the selection on dismissal. Physical arrows, Enter and
+Esc are consumed locally while a selection is active.
+
+A typed inquiry is answered before later keyboard turns. The writer holds at
+most eight replies across TerminalInput and Shell, plus the single transport
+write already acquired. Excess inquiries never reserve a turn. A discarded
+turn uses the same Writer rule as other input. Replies neither change the
+reading position nor update the clipboard.
 
 ## Coverage by requirement
 
@@ -164,16 +206,17 @@ Device means iPhone and iPad, including the hardware keyboard and trackpad.
 
 | ID | Design | Linux evidence | Still needs Mac or device |
 | --- | --- | --- | --- |
-| P-067 | B2, F3 | `fontPerTab` | Mac pinch, menu and shortcuts. Device size announcement |
+| P-067 | B2, F3 | `fontPerTab`, `theFontStartsWithTheSystem` | Mac pinch, menu and shortcuts. Device size announcement |
 | P-068 | C1 | `anchoredReading`, **real** `realHistory`, `realHeightOnlyResize`, `realReadingReflow`, `realContinuationAnchor`, `realFullHistoryReflow` | Mac rendered history and alternate screen under load |
-| P-069 | C1 | `readingAndAnnouncement`, `dragAndGestureExclusion`, `readOnlyAfterRevocation` | Device fling, slop and simultaneous touch |
+| P-069 | C1 | `readingAndAnnouncement`, `dragAndGestureExclusion`, `aDragMayBeginWithoutTravel`, `readOnlyAfterRevocation` | Device fling, slop and simultaneous touch |
 | P-070 | B1, C1 | `alternateAndReset`, `dragAndGestureExclusion`, `outputDuringAlternateDrag`, **real** `realAlternate47` | Device tmux, less and vim |
 | P-071 | C1 | `mousePriorityAndDirection`, `fragmentedModes`, `boundedWheelReports` | Device trackpad, scale and cell hit testing |
 | P-072 | B2, F3 | `anchoredReading`, `returnOnlyOnInput`, `selectionAndScreenCopy` | Mac clearance above last row. Device VoiceOver and ⌘↓ |
 | P-073 | B1, B2, B5, F4 | `specialKeyBytes`, `physicalAndOneShotModifiers`, `composedTextOnce`, `cancelOnlyTheMarkedText`, `noReplayOnTransfer`, `virtualReturn`, `emptyComposition`, `committedScalars` | Device ABNT/US, dictation, focus and system shortcuts |
 | P-074 | B1 | `classicControls`, `physicalAndOneShotModifiers` | Device Ctrl-Space and Option |
-| P-075 | F3, F4 | `readingAndAnnouncement` exposes visible text and the new-output state only | Device VoiceOver output, cursor and full keyboard journey |
-| P-077 | C1, C4, F4 | `selectionAndScreenCopy`, `copiedRows`, `moveFinishedSelection`, **real** `realSelectionReflow`, `realSelectionEviction`, `realClearSelection`, `realSelectionAfterTruncation` | Mac handles, system copy/share menu. Device Shift-drag |
+| P-075 | F3, F4 | `readingAndAnnouncement`, `SpokenTests`, **real** `realOutputIsSpoken` | Device VoiceOver output, cursor and full keyboard journey |
+| P-077 | C1, C4, F4 | `selectionAndScreenCopy`, `copiedRows`, `moveFinishedSelection`, `eachHandleMovesItsOwnEnd`, `handlesCanBeTouched`, **real** `realSelectionReflow`, `realSelectionEviction`, `realClearSelection`, `realSelectionAfterTruncation` | Mac edge drag, menu and Share. Device Shift-drag |
+| P-175 | D1 | `realTerminalReplies`, `realPrivateModes`, `aReplyStormLeavesRoomForTyping`, `repliesCannotOutliveTheirLease`, `rawEmulatorAnswersNeverEnterTheWriter` | Mac: `testProgramReceivesReplies` with the Debug PTY. Integrated server and two windows on device |
 | P-078 | C1 | `copiedRows`, **real** `realWraps`, `realWideGapReflow` | Mac rendered wide cells and split output |
 | P-079 | C4 | `selectionAndScreenCopy`, `readOnlyAfterRevocation` | Mac empty/active/copied notices and pasteboard |
 | P-080 | B2, B6 | `pastePaths`, `multilineAndLossOfFocus`, `noReplayOnTransfer`, `pasteEndsSelection` | Device permission, first textual item, drop and ⌘V |

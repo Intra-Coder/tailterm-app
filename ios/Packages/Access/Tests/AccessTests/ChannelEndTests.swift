@@ -60,27 +60,51 @@ import Testing
         let shell = access.transport.connections[0].channels[0]
         shell.failure = code
         let written = await cause { () async throws(AccessError) in try await pty.write([1]) }
-        #expect(written != nil && written != .dropped)
+        let expected: AccessError = switch code {
+        case .closed: .cancelled
+        case .channelRefused, .commandRefused: .channelRefused
+        case .filesUnavailable: .sftpUnavailable
+        case .invalidArgument, .wrongState: .wrongPurpose
+        default: .channelEnded
+        }
+        #expect(written == expected)
         #expect(await cause { () async throws(AccessError) in try await pty.resize(columns: 1, rows: 1) } == written)
         shell.finish(.ended(code))
         guard case .ended(let end) = await pty.read() else { Issue.record("no end"); return }
-        if code == .internal {
-            #expect(written == .channelEnded)
-            // A command may have run.
-            #expect(end == .eof)
+        switch expected {
+        case .cancelled: #expect(end == .closed)
+        case .channelRefused: #expect(end == .refused)
+        case .channelEnded: #expect(end == .eof)
+        default: #expect(end == .lost(expected))
         }
         access.transport.script.files.fail("/x", code)
-        await #expect(throws: FileChannelError.self) { _ = try await files.list(Array("/x".utf8)) }
+        let fileError: FileChannelError = switch code {
+        case .missing: .missing
+        case .permission: .permission
+        case .notFile: .notFile
+        case .tooManyLinks: .tooManyLinks
+        case .closed: .access(.cancelled)
+        case .filesUnavailable: .access(.sftpUnavailable)
+        default: .failed
+        }
+        await #expect(throws: fileError) { _ = try await files.list(Array("/x".utf8)) }
         for link in [session, visit, screen] { #expect(link.core.cause == nil) }
         for link in [session, visit, screen] { await link.close() }
 
         access.transport.script.opening = { _ throws(SSHCode) in throw code }
         let again = try await access.connect(desk, purpose: .session, ui: TestUI())
-        #expect(await cause { () async throws(AccessError) in _ = try await again.openPTY() } != nil)
+        #expect(await cause { () async throws(AccessError) in _ = try await again.openPTY() } == expected)
         let other = try await access.connect(desk, purpose: Self.screen, ui: TestUI())
-        await #expect(throws: ForwardError.self) { _ = try await other.openLoopback() }
+        let forward: ForwardError = switch code {
+        case .forwardingDenied: .forwardingDenied
+        case .forwardingUnsupported: .unsupported
+        case .portRefused: .portRefused
+        case .targetConnectFailed: .targetConnectFailed
+        default: .access(expected)
+        }
+        await #expect(throws: forward) { _ = try await other.openLoopback() }
         let third = try await access.connect(desk, purpose: .files, ui: TestUI())
-        await #expect(throws: AccessError.self) { _ = try await third.openFiles() }
+        await #expect(throws: expected) { _ = try await third.openFiles() }
         for link in [again, other, third] {
             #expect(link.core.cause == nil)
             await link.close()

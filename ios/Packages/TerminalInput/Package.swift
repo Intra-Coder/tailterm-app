@@ -3,7 +3,12 @@
 import Foundation
 import PackageDescription
 
+// The app always links SwiftTerm. Linux tests run both offline and with the pinned emulator.
+#if os(macOS)
+let emulator = true
+#else
 let emulator = ProcessInfo.processInfo.environment["TERMINAL_SWIFTTERM"] == "1"
+#endif
 let package = Package(
     name: "TerminalInput",
     platforms: [.iOS("26.0"), .macOS(.v15)],
