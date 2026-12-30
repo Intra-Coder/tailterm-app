@@ -533,7 +533,9 @@ each one, build included, within 45 minutes, up to the `CAP` of the device. A cl
 that alone passes that, or a suite that the cap cannot keep within it, is a warning.
 Every class belongs to exactly one job, and the first one also proves Release and the
 Debug build. A Mac runs the missing classes of its own share and stores its own
-results. A class that Linux did not expect to run, after a change of Xcode or of
+results. A class with tests skipped on a device (`NOT_APPLICABLE`) stores a pass that
+names them, and it is reused only while they are the ones declared. A skip that was not
+declared, an absent test or a failure leaves no pass. A class that Linux did not expect to run, after a change of Xcode or of
 simulator, still runs in its job, which may then take longer than expected. The
 required check `macos` asks each planned job for its proof, by name, and fails when a
 job is cancelled or absent, proves another commit, another division or another list of

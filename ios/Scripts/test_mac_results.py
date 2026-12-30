@@ -234,7 +234,8 @@ Test Suite 'FilesUITests' passed at 12."""
         _, initial = self.make_plan({"passes": {}, "failures": []})
         if not initial["supported"]:
             self.skipTest("Unfiltered scheme")
-        previous = {"passes": {n: [key, "123"] for n, key in initial["keys"].items() if n != name}, "failures": []}
+        previous = {"passes": {n: [key, "123"] for n, key in initial["keys"].items() if n != name}, "failures": [],
+                    "skips": self.skips_of(initial["keys"])}
         output, plan = self.make_plan(previous)
         (output / "prova-ok").touch()
         folder = output / "rest"
@@ -276,33 +277,72 @@ Test Suite 'MachineUITests' failed at 12.""")
                          "-only-testing:TailtermUITests/MachineUITests\n")
         self.assertIn("BridgeTests", (retry / "rest/arguments-iPhone").read_text())
 
-    def test_skipped_class_is_not_persisted(self):
-        with tempfile.TemporaryDirectory() as folder:
-            out = Path(folder)
-            batch = out / "rest"
-            batch.mkdir()
-            (batch / "classes-iPhone").write_text("SessionUITests")
-            (batch / "ok-iPhone").touch()
-            (batch / "sheets-ok-iPhone").touch()
-            (batch / "iPhone.log").write_text("""Test Suite 'SessionUITests' started at 12.
-Test Case '-[TailtermUITests.SessionUITests testTheKeyboardOfTheIPadLeavesTheExtraKeysWhole]' skipped (0.055 seconds).
-Test Suite 'SessionUITests' passed at 12.""")
-            name = "iPhone/SessionUITests"
-            (out / "plan.json").write_text(json.dumps(dict(keys={name: "key"}, reused={}, supported=True,
-                                                           expected={"SessionUITests": ["testTheKeyboardOfTheIPadLeavesTheExtraKeysWhole"]})))
-            with patch.dict(os.environ, GITHUB_RUN_ID="456", GITHUB_STEP_SUMMARY=str(out / "summary")):
+    def skips_of(self, keys):
+        return {name: mac.declared_skips(name) for name in keys if mac.declared_skips(name)}
+
+    def finish_session(self, log, methods):
+        """The receipt and the summary of one sealed iPhone batch of SessionUITests with this log."""
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        out = Path(temp.name)
+        batch = out / "rest"
+        batch.mkdir()
+        (batch / "classes-iPhone").write_text("SessionUITests")
+        (batch / "ok-iPhone").touch()
+        (batch / "sheets-ok-iPhone").touch()
+        (batch / "iPhone.log").write_text(log)
+        (out / "plan.json").write_text(json.dumps(dict(keys={"iPhone/SessionUITests": "key"}, reused={},
+                                                       supported=True, expected={"SessionUITests": methods})))
+        with patch.dict(os.environ, GITHUB_RUN_ID="456", GITHUB_STEP_SUMMARY=str(out / "summary"),
+                        GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="sample/repo"):
+            try:
                 mac.finish(out, out / "receipt", "ref")
-            receipt = mac.read(out / "receipt", "ref")
-            self.assertNotIn(name, receipt["passes"])
-            self.assertNotIn(name, receipt["failures"])
-            self.assertIn(name, (out / "summary").read_text())
+            except SystemExit:
+                pass
+        return mac.read(out / "receipt", "ref"), (out / "summary").read_text()
+
+    def test_a_pass_with_declared_skips_is_reused_while_the_list_is_the_same(self):
+        name, skipped = "iPhone/SessionUITests", "testTheKeyboardOfTheIPadLeavesTheExtraKeysWhole"
+        def case(method, state):
+            return f"Test Case '-[TailtermUITests.SessionUITests {method}]' {state} (0.1 seconds)."
+        def log(*cases):
+            return "\n".join(["Test Suite 'SessionUITests' started at 12.", *cases,
+                              "Test Suite 'SessionUITests' passed at 12."])
+        methods = sorted([skipped, "testOpen"])
+        receipt, summary = self.finish_session(log(case(skipped, "skipped"), case("testOpen", "passed")), methods)
+        self.assertEqual(receipt["passes"], {name: ["key", "456"]})
+        self.assertEqual(receipt["skips"], {name: [skipped]})
+        self.assertIn(f"Pulos declarados neste aparelho — {name}.{skipped}", summary)
+
+        def reused(record, declared=mac.NOT_APPLICABLE):
+            with patch.object(mac, "NOT_APPLICABLE", declared):
+                return set(mac.reusable_passes({name: "key"}, [record], set()))
+
+        self.assertEqual(reused(receipt), {name})
+        with self.subTest("a name enters the list"):
+            self.assertEqual(reused(receipt, mac.NOT_APPLICABLE | {("iPhone", "SessionUITests", "testOpen")}), set())
+        with self.subTest("a name leaves the list"):
+            self.assertEqual(reused(receipt, mac.NOT_APPLICABLE - {("iPhone", "SessionUITests", skipped)}), set())
+        for label, names in [("one skip more", [skipped, "testOpen"]), ("one skip less", [])]:
+            with self.subTest(label):
+                self.assertEqual(reused(dict(receipt, skips={name: names})), set())
+        with self.subTest("a receipt that does not name them"):
+            self.assertEqual(reused({"passes": receipt["passes"], "failures": []}), set())
+
+        for label, cases in [("skip not declared", [case(skipped, "skipped"), case("testOpen", "skipped")]),
+                             ("test absent", [case(skipped, "skipped")]),
+                             ("failure", [case(skipped, "skipped"), case("testOpen", "failed")])]:
+            with self.subTest(label):
+                receipt, _ = self.finish_session(log(*cases), methods)
+                self.assertEqual((receipt["passes"], receipt["failures"]), ({}, [name]))
 
     def test_failure_does_not_discard_a_passing_sibling(self):
         _, initial = self.make_plan({"passes": {}, "failures": []})
         if not initial["supported"]:
             self.skipTest("Unfiltered scheme")
         pending = {"iPhone/MachineUITests", "iPhone/ManualNoticeUITests", "iPad/ManualNoticeUITests"}
-        previous = {"passes": {n: [v, "123"] for n, v in initial["keys"].items() if n not in pending}, "failures": []}
+        previous = {"passes": {n: [v, "123"] for n, v in initial["keys"].items() if n not in pending}, "failures": [],
+                    "skips": self.skips_of(initial["keys"])}
         out, plan = self.make_plan(previous)
         (out / "prova-ok").touch()
         folder = out / "rest"
@@ -316,10 +356,10 @@ Test Suite 'MachineUITests' failed at 12."""
             (folder / (family + ".log")).write_text(good + ("\n" + bad if family == "iPhone" else ""))
             (folder / ("ok-" + family)).touch()
             (folder / ("sheets-ok-" + family)).touch()
-        result, _, _ = mac.collect(out, plan, "456")
+        result, _ = mac.collect(out, plan, "456")
         self.assertEqual(result["failures"], ["iPhone/MachineUITests"])
         (folder / "sheets-ok-iPhone").unlink()
-        result, _, _ = mac.collect(out, plan, "456")
+        result, _ = mac.collect(out, plan, "456")
         self.assertEqual(set(result["failures"]), pending - {"iPad/ManualNoticeUITests"})
         with patch("builtins.print") as minimum:
             mac.failed_batch(folder, "iPhone")
@@ -537,8 +577,9 @@ Test Suite 'EndedShellTests' passed at 12."""
             for name in names:
                 state = "failed" if name in failing else "passed"
                 lines.append(f"Test Suite '{name}' started at 12.")
-                lines += [f"Test Case '-[{mac.target_for(name)}.{name} {method}]' {state} (1 seconds)."
-                          for method in mac.methods(self.files)[name]]
+                for method in mac.methods(self.files)[name]:
+                    result = "skipped" if (family, name, method) in mac.NOT_APPLICABLE else state
+                    lines.append(f"Test Case '-[{mac.target_for(name)}.{name} {method}]' {result} (1 seconds).")
                 lines.append(f"Test Suite '{name}' {state} at 12.")
             (batch / (family + ".log")).write_text("\n".join(lines))
             (batch / ("ok-" + family)).touch()
@@ -752,7 +793,7 @@ Test Suite 'EndedShellTests' passed at 12."""
         if not plan["supported"]:
             self.skipTest("Unfiltered scheme")
         receipt = {"passes": {name: [key, "123"] for name, key in plan["keys"].items()},
-                   "failures": [], "environment": plan["environment"]}
+                   "skips": self.skips_of(plan["keys"]), "failures": [], "environment": plan["environment"]}
         records = {family: [receipt] for family in mac.RECORDINGS}
         planned = mac.matrix(self.files, records, False)
         self.assertEqual([(entry["family"], entry["part"]) for entry in planned["include"]],
@@ -785,7 +826,7 @@ Test Case '-[TailtermUITests.WorkspaceUITests testNavigationAndAppearance]' pass
         self.assertFalse(mac.collect(output, plan, "123")[0]["passes"])
         (output / "rest/ok-iPhone").touch()
         (output / "rest/sheets-ok-iPhone").touch()
-        checkpoint, _, _ = mac.collect(output, plan, "123")
+        checkpoint, _ = mac.collect(output, plan, "123")
         self.assertEqual(set(checkpoint["passes"]), {"iPhone/MachineUITests"})
         (output / "rest/iPhone.log").write_text(first.replace("passed (", "failed ("))
         self.assertFalse(mac.collect(output, plan, "123")[0]["passes"])
@@ -812,7 +853,8 @@ Test Case '-[TailtermUITests.WorkspaceUITests testNavigationAndAppearance]' pass
         self.assertEqual(len(plan["keys"]), 2 * len(mac.MODULES) + len(mac.ONCE))
         self.assertNotEqual(plan["keys"]["iPad/BridgeTests"], plan["keys"]["iPhone/BridgeTests"])
         self.assertEqual((output / "rest/arguments-iPad").read_text(), "")
-        previous = {"passes": {n: [key, "123"] for n, key in plan["keys"].items()}, "failures": []}
+        previous = {"passes": {n: [key, "123"] for n, key in plan["keys"].items()}, "failures": [],
+                    "skips": self.skips_of(plan["keys"])}
         warm, cached = self.make_plan(previous)
         self.assertFalse(any((warm / folder).exists() for folder in ["release", "debug", "first", "rest"]))
         self.assertTrue((warm / "prova").exists())
@@ -820,7 +862,7 @@ Test Case '-[TailtermUITests.WorkspaceUITests testNavigationAndAppearance]' pass
         self.assertEqual(mac.collect(warm, cached, "456")[0]["failures"], ["Prova"])
         (warm / "prova-ok").touch()
         expected = dict(previous["passes"], Prova=[plan["keys"]["Prova"], "456"])
-        self.assertEqual(mac.collect(warm, cached, "456")[0], {"passes": expected, "failures": []})
+        self.assertEqual(mac.collect(warm, cached, "456")[0], {"passes": expected, "skips": previous["skips"], "failures": []})
         (warm / "debug-started").touch()
         self.assertNotIn("Debug", mac.collect(warm, cached, "456")[0]["passes"])
         path = mac.source("ManualNoticeUITests")
@@ -831,7 +873,7 @@ Test Case '-[TailtermUITests.WorkspaceUITests testNavigationAndAppearance]' pass
                              "-only-testing:TailtermUITests/ManualNoticeUITests\n")
         forced, all_tests = self.make_plan(previous, True)
         self.assertFalse(all_tests["reused"])
-        cancelled, _, _ = mac.collect(forced, all_tests, "456")
+        cancelled, _ = mac.collect(forced, all_tests, "456")
         self.assertFalse(cancelled["passes"])
         self.assertTrue((forced / "release").exists())
         previous["failures"] = ["iPhone/ConnectionUITests"]

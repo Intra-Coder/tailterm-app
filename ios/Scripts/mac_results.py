@@ -208,7 +208,8 @@ def reusable_passes(current, records, failed):
     # A part can have rerun a class with no cache while a sibling still has
     # an older approval. Schedule that class again regardless of receipt order.
     return {name: pair for record in records for name, pair in record["passes"].items()
-            if name != "Prova" and name not in failed and current.get(name) == pair[0]}
+            if name != "Prova" and name not in failed and current.get(name) == pair[0]
+            and record.get("skips", {}).get(name, []) == declared_skips(name)}
 
 
 def save(path, ref, record):
@@ -224,6 +225,9 @@ def read(path, ref):
         value = record["value"]
         if (record["checksum"] == digest(value) and value["scope"] == ref
                 and isinstance(value["passes"], dict) and isinstance(value["failures"], list)
+                and isinstance(value.get("skips", {}), dict)
+                and all(isinstance(names, list) and all(isinstance(n, str) for n in names)
+                        for names in value.get("skips", {}).values())
                 and all(isinstance(n, str) for n in value["failures"])
                 and all(isinstance(pair, list) and len(pair) == 2 and isinstance(pair[0], str)
                         and re.fullmatch(r"\d+", pair[1]) for pair in value["passes"].values())):
@@ -234,7 +238,7 @@ def read(path, ref):
 
 
 # Per-method exceptions. A declared skip satisfies this run on that family only.
-# Never persist even a partial approval for a class containing a skipped method.
+# A receipt names the tests that were skipped, and counts only while they are the ones declared here.
 NOT_APPLICABLE = {
     ("iPhone", "FilesUITests", "testFilesWidths"),
     ("iPhone", "FilesUITests", "testNoRowIsTheCurrentOneWhileInDoubt"),
@@ -250,6 +254,22 @@ NOT_APPLICABLE = {
     ("iPhone", "WorkspaceWindowUITests", "testTheWindowWithAnEditHearsAboutTheRemoval"),
     ("iPad", "RemovalUITests", "testBothWaysOutOfTheList"),
 }
+
+
+def declared_skips(key):
+    """The tests that `family/Class` skips, sorted. Release, Debug and Prova have none."""
+    family, _, name = key.partition("/")
+    return sorted(method for device, owner, method in NOT_APPLICABLE if (device, owner) == (family, name))
+
+
+def skipped_tests(log, family):
+    """The declared skips that a log reports, for each class."""
+    found = {}
+    pattern = r"^\u200b*Test Case '-\[Tailterm(?:UI)?Tests\.(\w+) (\w+)\]' skipped\b"
+    for name, method in re.findall(pattern, log, re.M):
+        if (family, name, method) in NOT_APPLICABLE:
+            found.setdefault(name, set()).add(method)
+    return {name: sorted(methods) for name, methods in found.items()}
 
 
 def outcomes(log, expected, family):
@@ -634,7 +654,9 @@ def collect(output, plan, run):
     for check in ("Release", "Prova"):
         if (output / (check.lower() + "-ok")).exists():
             passes[check] = [plan["keys"][check], run]
-    exempt, failed_tests = set(), set()
+    # A reused pass had exactly the declared skips.
+    skips = {name: declared_skips(name) for name in passes}
+    failed_tests = set()
     for family in RECORDINGS:
         for log in output.glob("*/" + family + ".log"):
             # Never combine claims from separate invocations. The shell seals a
@@ -647,6 +669,7 @@ def collect(output, plan, run):
             if not (log.parent / ("ok-" + family)).is_file():
                 continue
             complete, skipped = outcomes(text, plan["expected"], family)
+            left_out = skipped_tests(text, family)
             sheets_ok = (log.parent / ("sheets-ok-" + family)).is_file()
             inventory = log.parent / ("printed-" + family)
             printed = set(inventory.read_text().splitlines()) if inventory.is_file() else set()
@@ -654,10 +677,8 @@ def collect(output, plan, run):
                 if name in MEDIA and not sheets_ok and not media_for(family, [name]) <= printed:
                     continue
                 key = family + "/" + name
-                if name in skipped:
-                    exempt.add(key)
-                else:
-                    passes[key] = [plan["keys"][key], run]
+                passes[key] = [plan["keys"][key], run]
+                skips[key] = left_out.get(name, [])
     if (output / "debug-started").exists():
         passes.pop("Debug", None)
     if (output / "debug-ok").exists():
@@ -665,8 +686,9 @@ def collect(output, plan, run):
     mine = set(plan.get("assigned", plan["keys"]))
     failed_tests &= mine
     passes = {name: value for name, value in passes.items() if name in mine - failed_tests}
-    failures = sorted(mine - passes.keys() - exempt)
-    return {"passes": passes, "failures": failures}, exempt, sorted(failed_tests)
+    failures = sorted(mine - passes.keys())
+    skips = {name: methods for name, methods in skips.items() if methods and name in passes}
+    return {"passes": passes, "skips": skips, "failures": failures}, sorted(failed_tests)
 
 
 def finish(output, cache, ref):
@@ -676,17 +698,17 @@ def finish(output, cache, ref):
     if family and (family not in RECORDINGS or
                    set(plan["keys"]) != {*ONCE, *(family + "/" + n for n in MODULES)}):
         sys.exit("Incomplete device plan")
-    result, exempt, failed_tests = collect(output, plan, run)
+    result, failed_tests = collect(output, plan, run)
     fresh_passes = result["passes"].keys()
     if not plan["supported"]:
         # Keep the named checks in this job's proof even when the class
         # inventory cannot certify a receipt for later reuse.
-        result = {"passes": {}, "failures": sorted(ONCE & set(plan["assigned"]) - fresh_passes)}
+        result = {"passes": {}, "skips": {}, "failures": sorted(ONCE & set(plan["assigned"]) - fresh_passes)}
     save(cache, ref, dict(result, failures=failed_tests or result["failures"],
                           environment=plan.get("environment", {})))
     mine = set(plan.get("assigned", plan["keys"]))
     if family and os.environ.get("MAC_PART"):
-        proven = mine & (fresh_passes | exempt)
+        proven = mine & fresh_passes
         proof = {"sha": os.environ.get("GITHUB_SHA"), "plan": os.environ.get("MAC_PLAN"), "assigned": sorted(n.split("/")[-1] for n in mine), "unfiltered": not plan["supported"],
                  "proven": sorted(n.split("/")[-1] for n in proven)}
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:
@@ -696,15 +718,16 @@ def finish(output, cache, ref):
         for group in ("Release", "Debug", "Prova", *RECORDINGS):
             grouped = {}
             for name in sorted(mine | plan["reused"].keys()):
-                if name.split("/")[0] == group and name not in result["failures"] and name not in exempt:
+                if name.split("/")[0] == group and name not in result["failures"]:
                     origin = plan["reused"].get(name, [None, run])[1]
                     grouped.setdefault(origin, []).append(name.split("/")[-1])
             for origin, names in grouped.items():
                 url = f'{os.environ["GITHUB_SERVER_URL"]}/{os.environ["GITHUB_REPOSITORY"]}/actions/runs/{origin}'
                 label = "Executadas" if origin == run else "Reaproveitadas"
                 print(f"\n**{group}** · [{label}]({url}) — {', '.join(names)}", file=summary)
-        if exempt:
-            print("\nPulos declarados neste aparelho, sem aprovação — " + ", ".join(sorted(exempt)), file=summary)
+        if result["skips"]:
+            skipped = (f"{name}.{method}" for name, methods in sorted(result["skips"].items()) for method in methods)
+            print("\nPulos declarados neste aparelho — " + ", ".join(skipped), file=summary)
         if not plan["supported"]:
             print("\nSuíte sem filtro. Inventário desconhecido, sem gravar aprovações.", file=summary)
         if result["failures"]:

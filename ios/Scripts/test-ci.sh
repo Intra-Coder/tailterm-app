@@ -820,6 +820,7 @@ for name in ("ManualNoticeUITests", "MachineUITests", "mixed", "recordings", "se
         omit = {"Debug", "iPad/ManualNoticeUITests", "iPad/SessionUITests"}
     mac.save(out / name, os.environ["GITHUB_REF"], {
         "passes": {n: [key, "123"] for n, key in plan["keys"].items() if n not in omit},
+        "skips": {n: mac.declared_skips(n) for n in plan["keys"] if n not in omit and mac.declared_skips(n)},
         "failures": [],
     })
 PYTEST
