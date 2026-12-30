@@ -34,8 +34,17 @@ public final class AuthenticatedLink: Sendable {
 
     public func openFiles() async throws(AccessError) -> FileChannels {
         guard core.purpose == .files else { throw .wrongPurpose }
-        let result = await core.call(discard: { (files: any SSHFiles) in files.close() }) {
-            connection throws(SSHCode) in try connection.openFiles()
+        let opening = core.connection.fileOpening()
+        let result = await withTaskCancellationHandler {
+            await core.call(discard: { (files: any SSHFiles) in files.close() }) {
+                _ throws(SSHCode) in try opening.start()
+            }
+        } onCancel: {
+            DispatchQueue.global().async { opening.cancel() }
+        }
+        if Task.isCancelled {
+            if case .success(let files) = result { DispatchQueue.global().async { files.close() } }
+            throw .cancelled
         }
         switch result {
         case .success(let files): return FileChannels(files, link: self)

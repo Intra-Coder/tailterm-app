@@ -86,11 +86,13 @@ final class LinkCore: Sendable {
                     // Keep reading: a connection that ends dismisses the question.
                     verifying = Task { await self.verify(presented, question, checks) }
                 } else {
+                    purpose.search?.resolution = .unreadableKey
                     fail(.unreachable)
                 }
             case .banner(let text):
                 if key != nil { checks.banner(text) }
             case .loggedIn:
+                purpose.loggedIn?()
                 purpose.approvalWait?(false)
                 if key == nil { fail(.dropped) } else { login.resolve(true) }
             case .ended(let code):

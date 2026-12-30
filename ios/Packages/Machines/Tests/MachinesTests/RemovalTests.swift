@@ -126,6 +126,7 @@ private func noDrafts(_: MachineID, _: MachineEpoch?) {}
         let (store, list, reply) = try await found(site)
         try reply.save(bare)
         await list.refresh()
+        try reply.remove()
         try await list.remove(list.removal(of: desk), drafts: noDrafts)
         #expect(try site.manual.load() == [] && site.options.load() == [:])
         await #expect(throws: TrustError.declined) { try await store.check(desk, b) }
@@ -172,6 +173,8 @@ private func noDrafts(_: MachineID, _: MachineEpoch?) {}
         #expect(try site.options.load() == [desk: owner])
         let pending = try await store.ticket()
         let late = try await DiscoveryCandidate(answer([(desk.name, nil, [b])]), from: first, ticket: pending)
+        // After removal, only the explicitly ordered publications below answer.
+        try reply.remove()
         try await list.remove(shown) { id, epoch in #expect(id == desk && epoch == old.epoch) }
         #expect(try site.options.load() == [:])
         #expect(try site.recent.load() == [])
@@ -198,8 +201,13 @@ private func noDrafts(_: MachineID, _: MachineEpoch?) {}
         let (store, list, reply) = try await found(site)
         try reply.save(nobody)
         await list.refresh()
+        // The refresh started by removal is the next search to answer.
+        try reply.save(answer([(desk.name, nil, [b])]))
         try await list.remove(list.removal(of: desk), drafts: noDrafts)
-        try await store.commit(answer([(desk.name, nil, [b])]))
+        for await state in await list.states() where state.phase != .loading {
+            try #require(state.phase == .ready)
+            break
+        }
         try await store.check(desk, b)
         #expect(try JSONDecoder().decode(Ledger.self, from: site.ledger.load()!).removed.isEmpty)
     }
@@ -220,6 +228,7 @@ private func noDrafts(_: MachineID, _: MachineEpoch?) {}
             }
         }
         let shown = try await list.removal(of: desk), old = try await store.open(desk)
+        try reply.remove()
         fail(true)
         // Never `stale`: that says that nothing was erased.
         do {

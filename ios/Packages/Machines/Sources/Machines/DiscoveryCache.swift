@@ -3,7 +3,15 @@ import Synchronization
 
 public protocol MachineCacheStorage: MachineStore<MachineCache> {
     func remove() throws
+    /// Durably prevent a subsequent process from reading the old cache.
+    func invalidate() throws
 }
+
+extension MachineCacheStorage {
+    public func invalidate() throws { throw StorageFailure.save }
+}
+
+public enum CacheRemovalFailure: Error { case invalidationPending }
 
 /// The list and the trust actor share this lock. The generation guards both
 /// the on-disk write and rows retained in memory after a failed cache write.
@@ -44,15 +52,29 @@ final class DiscoveryCache: Sendable {
 
     /// The same, without a Machine that was removed. The last answer left it out, but an older one
     /// may still be on the disk.
-    func renew(without id: MachineID) {
-        state.withLock {
+    func renew(without id: MachineID) throws {
+        try state.withLock {
             $0.revision = UUID()
-            guard let answer = last($0) else { return }
+            let answer: MachineCache?
+            do { answer = try $0.unsaved ?? storage?.load() }
+            catch {
+                // A cache that could not be read may still contain this Machine.
+                try discardDiskAnswer()
+                return
+            }
+            guard let answer else { return }
             let rows = answer.machines.filter { $0.id != id }
             guard $0.unsaved != nil || rows.count < answer.machines.count else { return }
             keep(MachineCache(machines: rows, source: answer.source, nameless: answer.nameless), &$0)
-            // No list until the next answer is better than one with a Machine that is gone.
-            if $0.unsaved != nil { try? storage?.remove() }
+            if $0.unsaved != nil { try discardDiskAnswer() }
+        }
+    }
+
+    private func discardDiskAnswer() throws {
+        do { try storage?.remove() }
+        catch {
+            do { try storage?.invalidate() }
+            catch { throw CacheRemovalFailure.invalidationPending }
         }
     }
 

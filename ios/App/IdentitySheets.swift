@@ -12,27 +12,20 @@ struct IdentityQuestionSheet: View {
     let refuse: () -> Void
     @State private var ready = false
 
-    /// A tap meant for the list may land here.
-    private static let stillness: Duration = {
-        #if TAILTERMTEST && targetEnvironment(simulator)
-        // Longer than a test needs to tap too early.
-        if let text = ProcessInfo.processInfo.environment["TAILTERM_STILLNESS"], let seconds = Int(text) {
-            return .seconds(seconds)
-        }
+    private var readyToTrust: Bool {
+        #if DEBUG && TAILTERMTEST && targetEnvironment(simulator)
+        if TestEvents.holdsIdentity { return TestEvents.shared.identityIsStill }
         #endif
-        return .milliseconds(500)
-    }()
+        return ready
+    }
 
     private var machine: MachineText? { MachineID(question.machine).map { MachineText($0, among: names) } }
 
     var body: some View {
         DecisionSheet(title: "Confirmar a identidade de \(machine?.name ?? question.machine)",
                       machine: machine?.identity, escape: refuse, appeared: {
-            #if TAILTERMTEST && targetEnvironment(simulator)
-            TestWindows.asked()
-            #endif
             Task {
-                try? await Task.sleep(for: Self.stillness)
+                try? await Task.sleep(for: .milliseconds(500))
                 ready = true
             }
         }) {
@@ -44,9 +37,19 @@ struct IdentityQuestionSheet: View {
             WideButton(title: "Recusar", perform: refuse)
                 .keyboardShortcut(.cancelAction).accessibilityIdentifier("identity-refuse")
         } action: {
-            WideButton(title: "Confiar e conectar") { if ready { trust() } }
-                .accessibilityIdentifier("identity-trust")
+            trustButton
         }
+    }
+
+    @ViewBuilder private var trustButton: some View {
+        let button = WideButton(title: "Confiar e conectar") { if readyToTrust { trust() } }
+            .accessibilityIdentifier("identity-trust")
+        #if DEBUG && TAILTERMTEST && targetEnvironment(simulator)
+        if TestEvents.holdsIdentity { button.accessibilityValue(readyToTrust ? "sample-ready" : "sample-held") }
+        else { button }
+        #else
+        button
+        #endif
     }
 }
 
@@ -94,6 +97,9 @@ struct DecisionSheet<Content: View, Safe: View, Action: View>: View {
     var revision = 0
     let escape: () -> Void
     var appeared: () -> Void = {}
+    /// Take the decision keys before the system can activate a focused control.
+    var explicitDecisionKeys = false
+    var safeActionFirst = false
     @ViewBuilder let content: Content
     @ViewBuilder let safe: Safe
     @ViewBuilder let action: Action
@@ -137,6 +143,9 @@ struct DecisionSheet<Content: View, Safe: View, Action: View>: View {
             .padding(24)
             .id("top")
         }
+        #if TAILTERMTEST && targetEnvironment(simulator)
+        .accessibilityIdentifier("sample-decision-scroll")
+        #endif
         .foregroundStyle(palette.color(.onSurface))
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 8) {
@@ -145,10 +154,11 @@ struct DecisionSheet<Content: View, Safe: View, Action: View>: View {
             }.buttonStyle(.bordered)
                 .padding(.horizontal, 24).padding(.vertical, 12)
                 .background(Color("Surface"))
+                .accessibilitySortPriority(safeActionFirst && type.isAccessibilitySize ? 1 : 0)
         }
         .background(Color("Surface"))
         .background {
-            Appeared(escape: escape) {
+            Appeared(escape: escape, explicitDecisionKeys: explicitDecisionKeys) {
                 titleFocused = true
                 appeared()
             }
@@ -164,26 +174,42 @@ struct DecisionSheet<Content: View, Safe: View, Action: View>: View {
 /// sheet has no field, and without a first responder a key would reach nothing here.
 private struct Appeared: UIViewControllerRepresentable {
     let escape: () -> Void
+    let explicitDecisionKeys: Bool
     let action: () -> Void
-    func makeUIViewController(context: Context) -> Controller { Controller(escape, action) }
+    func makeUIViewController(context: Context) -> Controller { Controller(escape, explicitDecisionKeys, action) }
     func updateUIViewController(_ controller: Controller, context: Context) {}
 
     final class Controller: UIViewController {
         private let escape: () -> Void
+        private let explicitDecisionKeys: Bool
         private var action: (() -> Void)?
-        init(_ escape: @escaping () -> Void, _ action: @escaping () -> Void) {
+        init(_ escape: @escaping () -> Void, _ explicitDecisionKeys: Bool, _ action: @escaping () -> Void) {
             self.escape = escape
+            self.explicitDecisionKeys = explicitDecisionKeys
             self.action = action
             super.init(nibName: nil, bundle: nil)
         }
         @available(*, unavailable) required init?(coder: NSCoder) { nil }
         override var canBecomeFirstResponder: Bool { true }
         override var keyCommands: [UIKeyCommand]? {
-            let command = UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(pressedEscape))
-            command.wantsPriorityOverSystemBehavior = true
-            return [command]
+            let escape = command(UIKeyCommand.inputEscape, action: #selector(pressedEscape))
+            guard explicitDecisionKeys else { return [escape] }
+            return [
+                escape,
+                command(".", modifiers: .command, action: #selector(pressedEscape)),
+                command("\r", action: #selector(pressedReturn)),
+                command("\u{3}", action: #selector(pressedReturn)),
+            ]
         }
+
+        private func command(_ input: String, modifiers: UIKeyModifierFlags = [], action: Selector) -> UIKeyCommand {
+            let command = UIKeyCommand(input: input, modifierFlags: modifiers, action: action)
+            command.wantsPriorityOverSystemBehavior = true
+            return command
+        }
+
         @objc private func pressedEscape() { escape() }
+        @objc private func pressedReturn() {}
         override func viewDidAppear(_ animated: Bool) {
             super.viewDidAppear(animated)
             becomeFirstResponder()
@@ -205,7 +231,7 @@ struct MachineIdentity: View {
     }
 }
 
-private struct Fingerprint: View {
+struct Fingerprint: View {
     let label: String
     let key: HostKey
 

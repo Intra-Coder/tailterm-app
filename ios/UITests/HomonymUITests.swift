@@ -225,7 +225,14 @@ final class HomonymUITests: XCTestCase {
             launch(large ? ["-large-sample"] : [], sample: "-sample-connections")
             button("row-aurora").tap()
             let title = app.staticTexts["sheet-title"].firstMatch, name = app.staticTexts["machine-identity"].firstMatch
-            XCTAssertTrue(name.waitForExistence(timeout: 12))
+            guard name.waitForExistence(timeout: 12) else {
+                let screen = ["connection-title", "connection-text"].compactMap { id in
+                    let text = app.staticTexts[id].firstMatch
+                    return text.exists ? text.label : nil
+                }
+                XCTFail("Missing identity question. \(screen)")
+                return
+            }
             XCTAssertEqual(title.label, "Confirmar a identidade de aurora")
             XCTAssertEqual(name.label, "aurora.exemplo.ts.net")
             text("A identidade de aurora não está salva neste aparelho. A impressão digital deve ser igual à que a própria máquina mostra.")
@@ -236,21 +243,5 @@ final class HomonymUITests: XCTestCase {
             button("identity-refuse").tap()
             app.terminate()
         }
-    }
-}
-
-private extension XCUIApplication {
-    /// Scrolls the sheet in front until the element can be touched. A swipe starts on the keyboard of
-    /// the small iPhone and moves nothing, so this drags only the part above it. Each file has its own:
-    /// a shared one would make every draft run all the interface tests.
-    @MainActor
-    func scrollSheet(to element: XCUIElement, down: Bool = true, line: UInt = #line) {
-        let high = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
-        let low = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let slow = XCUIGestureVelocity(rawValue: 600)
-        for _ in 0..<30 where !element.exists || !element.isHittable {
-            (down ? low : high).press(forDuration: 0.05, thenDragTo: down ? high : low, withVelocity: slow, thenHoldForDuration: 0.1)
-        }
-        XCTAssertTrue(element.exists && element.isHittable, "Out of reach: \(element)", line: line)
     }
 }
