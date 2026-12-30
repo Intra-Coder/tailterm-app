@@ -11,6 +11,8 @@ struct TailtermApp: App {
             if let id = UUID(uuidString: env["TAILTERM_PROTECTION_TEST"] ?? ""),
                let step = DeviceCheckpoint(rawValue: env["TAILTERM_CHECKPOINT"] ?? "") {
                 SimulatorProbe(id: id, step: step, reopen: env["TAILTERM_REOPEN"] != nil)
+            } else if ProcessInfo.processInfo.arguments.contains("-sample-seed-question") {
+                SeedQuestionExample()
             } else {
                 protectedWorkspace
             }
@@ -40,6 +42,7 @@ struct TailtermApp: App {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
                 DeviceEvents.shared.changed(locking: true)
             }
+            .editorExampleRoute()
             .onReceive(NotificationCenter.default.publisher(for: .deviceStorageChanged)) { _ in
                 DeviceEvents.shared.changed()
             }

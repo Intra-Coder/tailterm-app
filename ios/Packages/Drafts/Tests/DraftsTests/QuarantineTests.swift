@@ -284,3 +284,11 @@ import Testing
     await #expect(throws: DraftError.newerFormat) { try await store.requestDiscard { _ in true } }
     #expect(try lab.disk.snapshot() == before)
 }
+
+@Test func inventoryTellsLockFromDiskFailure() async throws {
+    let lab = try await Lab()
+    let locked = DraftStore(disk: lab.disk, installation: lab.installation) { throw DraftError.unavailableNow }
+    await #expect(throws: DraftError.unavailableNow) { try await locked.pending(lab.x) }
+    lab.disk.broken.withLock { $0 = true }
+    await #expect(throws: DraftError.storage) { try await lab.restart().pending(lab.x) }
+}

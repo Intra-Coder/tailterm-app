@@ -46,10 +46,22 @@ public struct FileRow: Equatable, Sendable {
 }
 
 public struct FileListing: Sendable {
-    public let rows: [FileRow]
-    public let isKnownEmpty: Bool
+    public enum Content: Equatable, Sendable {
+        case unread, empty, onlyHidden, visible
+    }
 
-    public init(_ entries: [Entry], showHidden: Bool = false, zone: TimeZone) {
+    public let rows: [FileRow]
+    public let content: Content
+    public var isKnownEmpty: Bool { content == .empty }
+
+    /// nil means that no listing has completed. A browser that already filtered
+    /// the entries supplies its evidence of hidden names in omittedHidden.
+    public init(_ entries: [Entry]?, showHidden: Bool = false, omittedHidden: Bool = false, zone: TimeZone) {
+        guard let entries else {
+            rows = []
+            content = .unread
+            return
+        }
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.calendar = Calendar(identifier: .gregorian)
@@ -57,14 +69,15 @@ public struct FileListing: Sendable {
         formatter.dateFormat = "dd/MM/yyyy HH:mm"
 
         let dot = UInt8(ascii: ".")
-        let visible = entries.filter {
-            $0.name != [dot] && $0.name != [dot, dot] && (showHidden || $0.name.first != dot)
-        }
+        let children = entries.filter { $0.name != [dot] && $0.name != [dot, dot] }
+        let visible = showHidden ? children : children.filter { $0.name.first != dot }
         rows = visible.map { entry in
             let row = FileRow(entry, formatter: formatter)
             return (row, ListingKey(row))
         }.sorted { $0.1 < $1.1 }.map(\.0)
-        isKnownEmpty = showHidden && rows.isEmpty
+        if !rows.isEmpty { content = .visible }
+        else if omittedHidden || !children.isEmpty { content = .onlyHidden }
+        else { content = .empty }
     }
 }
 

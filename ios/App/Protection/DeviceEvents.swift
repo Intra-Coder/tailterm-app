@@ -38,7 +38,8 @@ final class DeviceEvents {
     private var settled = false
     /// The trust told something in between.
     private var missed = false
-    private var list: MachineList?
+    private var rereadList: (@MainActor () async -> Void)?
+    private var refreshList: (@MainActor () async -> Void)?
 
     init(available: @escaping @MainActor () -> Bool, active: @escaping @MainActor () -> Bool = { true },
          composition: DeviceComposition, trust: TrustStore? = nil, prepare: (@Sendable () throws -> Void)? = nil) {
@@ -62,7 +63,12 @@ final class DeviceEvents {
 
     /// The list asks again when the storage comes back, as the contract of Machines says.
     func attach(_ list: MachineList) {
-        self.list = list
+        attach(reread: { await list.reread() }, refresh: { await list.refresh() })
+    }
+
+    func attach(reread: @escaping @MainActor () async -> Void, refresh: @escaping @MainActor () async -> Void) {
+        rereadList = reread
+        refreshList = refresh
         changed()
     }
 
@@ -93,27 +99,34 @@ final class DeviceEvents {
         let preparing = preparing
         return Task {
             await preparing?.value
+            guard lock == locks, !locked, available() else { finishRetry(retry); return }
             // Without the folder there is nothing to observe, and a failure to create it is not damage.
             guard startup.value != nil else {
-                if retry { retrying = false; retries += 1 }
-                if !locked { await list?.reread() }
+                finishRetry(retry)
+                await rereadList?()
                 return
             }
             let trust = trust()
             show(await trust.protectedDataDidChange(retry: retry), since: lock)
             if lock == locks, !settled {
                 settled = true
-                if missed { show(await trust.recoveryStatus(), since: lock) }
-                missed = false
+                if missed {
+                    missed = false
+                    show(await trust.recoveryStatus(), since: lock)
+                }
             }
-            if retry { retrying = false; retries += 1 }
+            finishRetry(retry)
+            guard lock == locks, !locked, available() else { return }
             watch(trust)
-            guard !locked else { return }
             // What the owner added may be readable even when the rest is not.
-            guard problem == nil, blocked else { await list?.reread(); return }
+            guard problem == nil, blocked else { await rereadList?(); return }
             blocked = false
-            await list?.refresh()
+            await refreshList?()
         }
+    }
+
+    private func finishRetry(_ retry: Bool) {
+        if retry { retrying = false; retries += 1 }
     }
 
     /// The disk has its turn outside the main thread. Whoever waits for this finds the answer already told.
@@ -154,7 +167,7 @@ final class DeviceEvents {
     }
 
     private func show(_ status: RecoveryStatus, since lock: Int) {
-        guard lock == locks else { blocked = true; return }
+        guard lock == locks else { return }
         show(status.problem)
     }
 

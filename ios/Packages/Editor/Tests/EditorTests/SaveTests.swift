@@ -195,15 +195,17 @@ import Testing
     #expect(await editor.state.status == .saved)
 }
 
-@Test func newBlockBeforeSave() async throws {
+@Test(arguments: [false, true]) func newBlockBeforeSave(stored: Bool) async throws {
     let lab = try await Lab()
     let editor = try await lab.open(alias, target: path)
     await editor.type(secret)
+    if stored { await editor.inactive() }
+    let own = Set(lab.disk.snapshot().keys)
     let opened = try await lab.store.load(lab.scope, path: path)
     let edit = Edit(text: "other", crlf: false, finalNewline: false, base: version("base"), revision: 1)
     try await lab.store.store(edit, generation: opened.generation)
     lab.disk.records.withLock {
-        let id = $0.keys.first!
+        let id = $0.keys.first { !own.contains($0) }!
         let last = $0[id]!.count - 1
         $0[id]![last] ^= 1
     }

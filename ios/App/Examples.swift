@@ -19,6 +19,7 @@ private struct Example: Identifiable {
 
 struct TerminalExample: View {
     let id: UInt64
+    var machineName: String? = nil
 
     var body: some View {
         ScrollView {
@@ -39,7 +40,7 @@ struct TerminalExample: View {
         .toolbarBackground(.visible, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .tint(WorkspacePalette.dark.color(.primary))
-        .navigationTitle(Example.name(id))
+        .navigationTitle(machineName ?? Example.name(id))
         .navigationBarTitleDisplayMode(.inline)
     }
 }

@@ -30,6 +30,7 @@ jobs:
     outputs:
       mac: ${{ steps.mac.outputs.run }}
       full: ${{ steps.mac.outputs.full }}
+      matrix: ${{ steps.split.outputs.matrix }}
     runs-on: ubuntu-latest
     # Above the time of every package together. Each one has its own limit in test-packages.sh.
     timeout-minutes: 45
@@ -38,6 +39,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+
+      - name: Check Editor mutation targets
+        run: python3 -B contracts/Editor/mutations.py --check-targets
 
       - name: Test and decide whether the app needs a Mac
         id: mac
@@ -116,6 +120,105 @@ jobs:
               ios/Scripts/test-packages.sh
             '
 
+      # Decide here how many Macs each device needs. A Mac job is only added when it shortens the run.
+      - name: Find the earlier iPhone results
+        id: history_iPhone
+        if: steps.mac.outputs.full != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          FAMILY: iPhone
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B ios/Scripts/mac_selection.py history
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        timeout-minutes: 2
+        continue-on-error: true
+        id: restore_iPhone_1
+        if: steps.mac.outputs.full != 'true' && steps.history_iPhone.outcome == 'success' && steps.history_iPhone.outputs.previous1 != 'none'
+        with:
+          path: .mac-results.json
+          key: ios-results-v1-iPhone-${{ steps.history_iPhone.outputs.scope }}-${{ steps.history_iPhone.outputs.epoch }}-${{ steps.history_iPhone.outputs.previous1 }}-1-end
+      - name: Keep the iPhone receipt of job 1
+        if: steps.restore_iPhone_1.outputs.cache-hit == 'true'
+        shell: bash
+        run: mv -- .mac-results.json .mac-results-iPhone-1.json
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        timeout-minutes: 2
+        continue-on-error: true
+        id: restore_iPhone_2
+        if: steps.mac.outputs.full != 'true' && steps.history_iPhone.outcome == 'success' && steps.history_iPhone.outputs.previous2 != 'none'
+        with:
+          path: .mac-results.json
+          key: ios-results-v1-iPhone-${{ steps.history_iPhone.outputs.scope }}-${{ steps.history_iPhone.outputs.epoch }}-${{ steps.history_iPhone.outputs.previous2 }}-2-end
+      - name: Keep the iPhone receipt of job 2
+        if: steps.restore_iPhone_2.outputs.cache-hit == 'true'
+        shell: bash
+        run: mv -- .mac-results.json .mac-results-iPhone-2.json
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        timeout-minutes: 2
+        continue-on-error: true
+        id: restore_iPhone_3
+        if: steps.mac.outputs.full != 'true' && steps.history_iPhone.outcome == 'success' && steps.history_iPhone.outputs.previous3 != 'none'
+        with:
+          path: .mac-results.json
+          key: ios-results-v1-iPhone-${{ steps.history_iPhone.outputs.scope }}-${{ steps.history_iPhone.outputs.epoch }}-${{ steps.history_iPhone.outputs.previous3 }}-3-end
+      - name: Keep the iPhone receipt of job 3
+        if: steps.restore_iPhone_3.outputs.cache-hit == 'true'
+        shell: bash
+        run: mv -- .mac-results.json .mac-results-iPhone-3.json
+      - name: Find the earlier iPad results
+        id: history_iPad
+        if: steps.mac.outputs.full != 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          FAMILY: iPad
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B ios/Scripts/mac_selection.py history
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        timeout-minutes: 2
+        continue-on-error: true
+        id: restore_iPad_1
+        if: steps.mac.outputs.full != 'true' && steps.history_iPad.outcome == 'success' && steps.history_iPad.outputs.previous1 != 'none'
+        with:
+          path: .mac-results.json
+          key: ios-results-v1-iPad-${{ steps.history_iPad.outputs.scope }}-${{ steps.history_iPad.outputs.epoch }}-${{ steps.history_iPad.outputs.previous1 }}-1-end
+      - name: Keep the iPad receipt of job 1
+        if: steps.restore_iPad_1.outputs.cache-hit == 'true'
+        shell: bash
+        run: mv -- .mac-results.json .mac-results-iPad-1.json
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        timeout-minutes: 2
+        continue-on-error: true
+        id: restore_iPad_2
+        if: steps.mac.outputs.full != 'true' && steps.history_iPad.outcome == 'success' && steps.history_iPad.outputs.previous2 != 'none'
+        with:
+          path: .mac-results.json
+          key: ios-results-v1-iPad-${{ steps.history_iPad.outputs.scope }}-${{ steps.history_iPad.outputs.epoch }}-${{ steps.history_iPad.outputs.previous2 }}-2-end
+      - name: Keep the iPad receipt of job 2
+        if: steps.restore_iPad_2.outputs.cache-hit == 'true'
+        shell: bash
+        run: mv -- .mac-results.json .mac-results-iPad-2.json
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        timeout-minutes: 2
+        continue-on-error: true
+        id: restore_iPad_3
+        if: steps.mac.outputs.full != 'true' && steps.history_iPad.outcome == 'success' && steps.history_iPad.outputs.previous3 != 'none'
+        with:
+          path: .mac-results.json
+          key: ios-results-v1-iPad-${{ steps.history_iPad.outputs.scope }}-${{ steps.history_iPad.outputs.epoch }}-${{ steps.history_iPad.outputs.previous3 }}-3-end
+      - name: Keep the iPad receipt of job 3
+        if: steps.restore_iPad_3.outputs.cache-hit == 'true'
+        shell: bash
+        run: mv -- .mac-results.json .mac-results-iPad-3.json
+      - name: Divide the classes among the Mac jobs
+        id: split
+        env:
+          FULL: ${{ steps.mac.outputs.full }}
+          MAC_SCOPE_iPhone: ${{ steps.history_iPhone.outputs.scope }}
+          MAC_SCOPE_iPad: ${{ steps.history_iPad.outputs.scope }}
+        run: python3 -B ios/Scripts/mac_results.py split "$PWD"
+
   # Only scheduled code from main can remove old snapshots. Other caches are untouched.
   prune:
     if: github.event_name == 'schedule'
@@ -144,15 +247,23 @@ jobs:
   simulator:
     needs: directory
     if: needs.directory.result == 'success' && (github.event_name != 'schedule' || needs.directory.outputs.mac == 'true')
-    name: simulator (${{ matrix.family }})
+    name: simulator (${{ matrix.family }}, ${{ matrix.part }})
     runs-on: macos-26
     timeout-minutes: 90
     strategy:
       fail-fast: false
-      matrix:
-        family: [iPhone, iPad]
+      matrix: ${{ fromJSON(needs.directory.outputs.matrix) }}
+    # One name for each job: the outputs of a matrix would otherwise overwrite one another.
+    outputs:
+      iPhone_1: ${{ steps.finish.outputs.iPhone_1 }}
+      iPhone_2: ${{ steps.finish.outputs.iPhone_2 }}
+      iPhone_3: ${{ steps.finish.outputs.iPhone_3 }}
+      iPad_1: ${{ steps.finish.outputs.iPad_1 }}
+      iPad_2: ${{ steps.finish.outputs.iPad_2 }}
+      iPad_3: ${{ steps.finish.outputs.iPad_3 }}
     env:
       FAMILY: ${{ matrix.family }}
+      MAC_PART: ${{ matrix.part }}
       DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
       MAC_RESULTS: ${{ github.workspace }}/.mac-results.json
       PREFIX: ios-results-v1-${{ matrix.family }}-${{ github.ref }}-
@@ -173,26 +284,57 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          rm -f -- "$MAC_RESULTS"
+          rm -f -- "$MAC_RESULTS" .mac-results-*.json
           python3 -B "$JOB_FOLDER/source/ios/Scripts/mac_selection.py" history
       - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
-        timeout-minutes: 2
+        timeout-minutes: 1
         continue-on-error: true
-        id: restore
-        if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && steps.history.outcome == 'success' && steps.history.outputs.previous != 'missing' && needs.directory.outputs.full != 'true'
+        id: restore_1
+        if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.directory.outputs.full != 'true' && steps.history.outcome == 'success' && steps.history.outputs.previous1 != 'none'
         with:
           path: .mac-results.json
-          key: ios-results-v1-${{ matrix.family }}-${{ steps.history.outputs.scope }}-${{ steps.history.outputs.epoch }}-${{ steps.history.outputs.previous }}-end
+          key: ios-results-v1-${{ matrix.family }}-${{ steps.history.outputs.scope }}-${{ steps.history.outputs.epoch }}-${{ steps.history.outputs.previous1 }}-1-end
+      - name: Keep the receipt of job 1
+        timeout-minutes: 1
+        if: steps.restore_1.outputs.cache-hit == 'true'
+        shell: bash
+        run: mv -- .mac-results.json ".mac-results-$FAMILY-1.json"
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        timeout-minutes: 1
+        continue-on-error: true
+        id: restore_2
+        if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.directory.outputs.full != 'true' && steps.history.outcome == 'success' && steps.history.outputs.previous2 != 'none'
+        with:
+          path: .mac-results.json
+          key: ios-results-v1-${{ matrix.family }}-${{ steps.history.outputs.scope }}-${{ steps.history.outputs.epoch }}-${{ steps.history.outputs.previous2 }}-2-end
+      - name: Keep the receipt of job 2
+        timeout-minutes: 1
+        if: steps.restore_2.outputs.cache-hit == 'true'
+        shell: bash
+        run: mv -- .mac-results.json ".mac-results-$FAMILY-2.json"
+      - uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        timeout-minutes: 1
+        continue-on-error: true
+        id: restore_3
+        if: (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && needs.directory.outputs.full != 'true' && steps.history.outcome == 'success' && steps.history.outputs.previous3 != 'none'
+        with:
+          path: .mac-results.json
+          key: ios-results-v1-${{ matrix.family }}-${{ steps.history.outputs.scope }}-${{ steps.history.outputs.epoch }}-${{ steps.history.outputs.previous3 }}-3-end
+      - name: Keep the receipt of job 3
+        timeout-minutes: 1
+        if: steps.restore_3.outputs.cache-hit == 'true'
+        shell: bash
+        run: mv -- .mac-results.json ".mac-results-$FAMILY-3.json"
       - name: Build unsigned and run simulator tests
         env:
           FULL: ${{ needs.directory.outputs.full }}
           MAC_SCOPE: ${{ steps.history.outputs.scope }}
-          RESTORED: ${{ steps.history.outcome == 'success' && steps.restore.outputs.cache-hit }}
+          MAC_CLASSES: ${{ matrix.classes }}
         # Leave time for history, checkout, cleanup, results and media.
         timeout-minutes: 70
         shell: bash
         run: |
-          if [[ $RESTORED != true ]]; then rm -f -- "$MAC_RESULTS"; fi
+          rm -f -- "$MAC_RESULTS"
           cd "$GITHUB_WORKSPACE/$JOB_FOLDER/source"
           export TAILTERM_WORK_ROOT="$GITHUB_WORKSPACE/$JOB_FOLDER"
           ios/Scripts/check.sh "$TAILTERM_WORK_ROOT/results" "$FAMILY"
@@ -232,6 +374,7 @@ jobs:
           done
           exit "$status"
       - name: Require every class and keep completed results even on cancellation
+        id: finish
         if: always()
         timeout-minutes: 1
         shell: bash
@@ -245,14 +388,15 @@ jobs:
         continue-on-error: true
         with:
           path: .mac-results.json
-          key: ${{ env.PREFIX }}${{ steps.history.outputs.epoch }}-${{ github.run_id }}-${{ github.run_attempt }}-end
+          key: ${{ env.PREFIX }}${{ steps.history.outputs.epoch }}-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.part }}-end
       - name: Save screenshots and build log
         id: upload
         if: always()
         continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: simulator-${{ matrix.family }}
+          name: simulator-${{ matrix.family }}-${{ matrix.part }}
+          overwrite: true
           path: ${{ env.JOB_FOLDER }}/results
           retention-days: 7
           if-no-files-found: error
@@ -265,7 +409,7 @@ jobs:
         if: always()
         shell: bash
         run: |
-          rm -f -- "$MAC_RESULTS"
+          rm -f -- "$MAC_RESULTS" "$GITHUB_WORKSPACE"/.mac-results-*.json
           folder="${GITHUB_WORKSPACE:?}/${JOB_FOLDER:?}"
           if [[ -d $folder ]]; then chmod -R u+w "$folder" || true; fi
           rm -rf -- "$folder"
@@ -282,3 +426,11 @@ jobs:
     timeout-minutes: 3
     steps:
       - run: test "${{ needs.directory.result }}" = success && test "${{ needs.simulator.result }}" = success
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Require the proof of every class on both devices
+        env:
+          MATRIX: ${{ needs.directory.outputs.matrix }}
+          PROOFS: ${{ toJSON(needs.simulator.outputs) }}
+        run: python3 -B ios/Scripts/mac_results.py verify

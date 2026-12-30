@@ -12,6 +12,8 @@ final class MemoryScreen: Screen {
         Frame(first: first, live: first + max(0, lines.count - height), rows: height,
               columns: 20, alternate: alternate)
     }
+    var place: Cell?
+    var cursor: Cell { place ?? Cell(0, frame.live) }
     var received: [UInt8] = []
     func feed(_ bytes: [UInt8]) { received += bytes }
     func bookmark(_ cell: Cell) -> @MainActor () -> Cell? { { cell } }
@@ -42,6 +44,28 @@ final class MemoryScreen: Screen {
     a.font.smaller()
     #expect(a.font.size == 6 && !a.font.canShrink)
     #expect(b.font.size == 12)
+}
+
+@Test func theFontStartsWithTheSystem() {
+    var font = TerminalFont()
+    #expect(font.size == 12)
+    font.follow(13.5)
+    #expect(font.size == 13.5)
+    font.follow(37)
+    #expect(font.size == 20)
+    // The owner goes further than the system, and then keeps the size.
+    for _ in 0..<15 { font.larger() }
+    #expect(font.size == 30)
+    font.follow(12)
+    #expect(font.size == 30)
+    font.pinch(0.5)
+    #expect(font.size == 15)
+    font.reset()
+    #expect(font.size == 12)
+    font.follow(16)
+    #expect(font.size == 16)
+    font.follow(.nan)
+    #expect(font.size == 16)
 }
 
 @MainActor @Test func anchoredReading() async {

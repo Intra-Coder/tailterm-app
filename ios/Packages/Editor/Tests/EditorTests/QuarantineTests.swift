@@ -70,7 +70,7 @@ import Testing
             #expect(!inspected.durable && !inspected.canSave)
             #expect(lab.disk.snapshot() == snapshot)
         }
-        await duplicate.choose(.memory)
+        await duplicate.answer(.memory)
         await duplicate.inactive()
         #expect(await duplicate.state.durable)
         #expect(await duplicate.state.copies.isEmpty)
@@ -190,7 +190,7 @@ private func checkPrivacy<T>(_ value: T) {
     #expect(try await lab.draft()?.edit.text == secret)
     let memory = try #require(await editor.state.memory)
     let disk = try #require(await editor.state.copies.first)
-    await editor.choose(.memory)
+    await editor.answer(.memory)
     await editor.inactive()
     let persisted = try #require(try await lab.draft())
     #expect(persisted.edit.revision > max(memory.revision, disk.edit.revision))

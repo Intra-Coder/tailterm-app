@@ -32,7 +32,7 @@ private func twoCopies(_ lab: Lab, same: Bool = false, firstPending: Bool = fals
     let choices = await editor.state.copies
     let selected = try #require(choices.first { $0.edit.text == "second" })
     let original = try #require(choices.compactMap(\.pending).first)
-    await editor.choose(.stored(selected.reference))
+    await editor.answer(.stored(selected.reference))
     let state = await editor.state
     #expect(state.text == "second" && state.durable)
     #expect(state.pending.map(\.id) == [original.id])
@@ -61,7 +61,7 @@ private func twoCopies(_ lab: Lab, same: Bool = false, firstPending: Bool = fals
     let id = selected.reference.record
     let original = try #require(lab.disk.snapshot()[id])
     lab.disk.records.withLock { $0[id] = nil }
-    await editor.choose(.stored(selected.reference))
+    await editor.answer(.stored(selected.reference))
     #expect(await editor.state.choice == .changed)
     #expect(await editor.state.text == "still editing")
     #expect(await editor.state.copies.count == 1)
@@ -95,7 +95,7 @@ private func twoCopies(_ lab: Lab, same: Bool = false, firstPending: Bool = fals
     await editor.type("new updated")
     await editor.retryDraft()
     #expect(await editor.state.copies.count == 2)
-    await editor.choose(.memory)
+    await editor.answer(.memory)
     #expect(await editor.state.text == "new updated")
     #expect(await editor.state.durable)
     #expect(await editor.state.canSave)
@@ -114,7 +114,7 @@ private func twoCopies(_ lab: Lab, same: Bool = false, firstPending: Bool = fals
     lab.disk.keys.withLock { $0.content[1] = .available(contentKey) }
     await editor.retryDraft()
     let selected = try #require(await editor.state.copies.first)
-    await editor.choose(.stored(selected.reference))
+    await editor.answer(.stored(selected.reference))
     #expect(await editor.state.text == "old")
     #expect(await editor.state.durable)
     #expect(await editor.state.prompt == .conflict)
@@ -127,10 +127,10 @@ private func twoCopies(_ lab: Lab, same: Bool = false, firstPending: Bool = fals
     let editor = try await twoCopies(lab, same: true, firstPending: true, secondPending: true)
     let before = lab.disk.snapshot()
     let selected = try #require(await editor.state.copies.first)
-    await editor.choose(.stored(selected.reference))
+    await editor.answer(.stored(selected.reference))
     #expect(await editor.state.text == "original")
     #expect(await editor.state.choice == .verifyPublication)
-    #expect(await !editor.state.canChooseMemory)
+    #expect(await !editor.state.canChoose)
     #expect(await editor.state.pending.count == 2)
     #expect(lab.disk.snapshot() == before)
 }
@@ -142,13 +142,13 @@ private func twoCopies(_ lab: Lab, same: Bool = false, firstPending: Bool = fals
     let selected = try #require(await editor.state.copies.first)
     let before = lab.disk.snapshot()
     lab.disk.fail.withLock { $0 = true }
-    await editor.choose(.stored(selected.reference))
+    await editor.answer(.stored(selected.reference))
     #expect(await editor.state.choice == .failed)
     #expect(await editor.state.draftError == .storage)
     #expect(await editor.state.memory?.text == "remaining")
     #expect(lab.disk.snapshot() == before)
     lab.disk.fail.withLock { $0 = false }
-    await editor.choose(.stored(selected.reference))
+    await editor.answer(.stored(selected.reference))
     #expect(await editor.state.durable)
     #expect(await editor.state.text == selected.edit.text)
 }
@@ -179,7 +179,7 @@ private func typeDuringChoice(_ lab: Lab, _ editor: TextEditor, stored: Bool) as
         }
     }
     let choice: TextEditor.Choice = stored ? .stored(selected.reference) : .memory
-    async let confirm: Void = editor.choose(choice)
+    async let confirm: Void = editor.answer(choice)
     for await _ in reading.stream { break }
     #expect(await editor.state.confirmingStoredCopy == stored)
     await editor.replace(6..<6, with: "!")
@@ -247,7 +247,7 @@ extension DelayedDiskTests {
                 hook = { lab.disk.onRead.withLock { $0 = load } }
             }
             let choosing = Task {
-                await editor.choose(.stored(selected.reference))
+                await editor.answer(.stored(selected.reference))
                 held.continuation.finish()
             }
             for await _ in held.stream { break }
@@ -279,7 +279,7 @@ extension DelayedDiskTests {
     lab.disk.keys.withLock { $0.content[1] = .available(contentKey) }
     await editor.retryDraft()
     try #require(await editor.state.copies.count == 1)
-    await editor.choose(.memory)
+    await editor.answer(.memory)
     try #require(await editor.state.durable)
     let ref = try #require(await editor.state.pending.first)
     try await lab.store.finishSave(ref, evidence: SaveEvidence(attempt: ref, result: .published(version("sent\n", 2))))
@@ -306,7 +306,7 @@ extension DelayedDiskTests {
             await editor.retryDraft()
         }
         let second = try #require(await editor.state.copies.first { $0.edit.text == "second" })
-        await editor.choose(.stored(second.reference))
+        await editor.answer(.stored(second.reference))
         if !settleFirst { try await finish() }
         await lab.machine.reading(Data("first\n".utf8), tag: 3)
         await editor.retryDraft()
@@ -334,14 +334,14 @@ extension DelayedDiskTests {
     await editor.type("independent")
     lab.disk.refuseDelete.withLock { $0 = true }
     for _ in 0..<3 {
-        await editor.choose(.memory)
+        await editor.answer(.memory)
         #expect(await editor.state.choice == .failed)
         #expect(await editor.state.text == "independent")
         #expect(await editor.state.copies.count == 3)
         #expect(await editor.state.pending.count == 1)
     }
     lab.disk.refuseDelete.withLock { $0 = false }
-    await editor.choose(.memory)
+    await editor.answer(.memory)
     #expect(await editor.state.durable)
     #expect(try await lab.draft()?.edit.text == "independent")
     #expect(lab.disk.snapshot().count == 1)
@@ -368,12 +368,42 @@ extension DelayedDiskTests {
     await lab.machine.reading(Data("sent\n".utf8), tag: 2)
     await editor.retryDraft()
     try #require(await editor.state.copies.count == 2)
-    await editor.choose(.memory)
+    await editor.answer(.memory)
     #expect(try await lab.draft()?.edit.base == version("sent\n", 2))
     #expect(try await lab.draft()?.edit.text == "latest")
     await editor.retryDraft()
     #expect(await editor.state.prompt == nil)
     #expect(await editor.state.canSave)
+}
+
+/// A leftover hidden by a missing key is still on the device. Erasing again
+/// must not say that none is left.
+@Test func hiddenLeftoverStillCounts() async throws {
+    var lab = try await Lab()
+    try await lab.seed("a")
+    lab.disk.rotateIndex(to: 2, key: 7)
+    lab = lab.restart()
+    try await lab.seed("b")
+    lab.disk.restoreIndexes()
+    lab = lab.restart()
+    let editor = try await lab.open()
+    lab.disk.refuseDelete.withLock { $0 = true }
+    let b = try #require(await editor.state.copies.first { $0.edit.text == "b" })
+    await editor.answer(.stored(b.reference))
+    try #require(await editor.state.choiceOutcome == .stored(remaining: 1))
+    lab.disk.keys.withLock { $0.index[1] = .unavailableNow }
+    await editor.answer(.memory)
+    let state = await editor.state
+    #expect(state.copies.map(\.edit.text) == ["b"])
+    #expect(state.choiceOutcome == .stored(remaining: 1))
+    // With the key back, the same leftover is offered again and can go.
+    lab.disk.restoreIndexes()
+    lab.disk.refuseDelete.withLock { $0 = false }
+    await editor.retryDraft()
+    #expect(await editor.state.choiceOutcome == .stored(remaining: 1))
+    await editor.answer(.memory)
+    #expect(await editor.state.choiceOutcome == nil)
+    #expect(try await lab.store.copies(lab.scope, path: path).map(\.edit.text) == ["b"])
 }
 
 @Test func disputedExitPreservesAttempt() async throws {
@@ -384,8 +414,9 @@ extension DelayedDiskTests {
         await editor.retryDraft()
         if edited { await editor.type("memory only") }
         await editor.requestClose()
-        #expect(await editor.state.prompt == .leave)
-        await editor.discardAndClose()
+        // Only text that is nowhere else deserves the question.
+        #expect(await editor.state.prompt == (edited ? .leave : nil))
+        if edited { await editor.discardAndClose() }
         #expect(await editor.state.closed)
         #expect(lab.disk.snapshot() == before)
         #expect(try await lab.visit.inventory().pending.count == 1)

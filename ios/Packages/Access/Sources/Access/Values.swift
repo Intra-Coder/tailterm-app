@@ -40,6 +40,8 @@ public struct LoginPurpose: Sendable, Equatable {
     private(set) var approvalWait: (@Sendable (Bool) -> Void)?
     /// Shared by the login, its link and the route. Not part of what the link may open.
     var ending: EndRecord?
+    var search: SeedRequest?
+    var loggedIn: (@Sendable () -> Void)?
 
     public static func == (lhs: Self, rhs: Self) -> Bool { lhs.kind == rhs.kind }
 

@@ -16,7 +16,7 @@ private func compareFormat(_ lab: Lab, abandon: Bool, remote: String) async thro
     let result: SaveEvidence.Result = abandon ? .rejected : .published(version("sent\n", 2))
     try await lab.store.finishSave(pending, evidence: SaveEvidence(attempt: pending, result: result))
     await lab.machine.reading(Data(remote.utf8), tag: 4)
-    await editor.retryDraft(abandoningVerification: abandon)
+    await editor.check(abandoning: abandon)
     return editor
 }
 

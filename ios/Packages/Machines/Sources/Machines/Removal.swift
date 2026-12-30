@@ -155,7 +155,7 @@ extension TrustStore {
         // comes back by itself in between.
         try recording { () throws(TrustError) in try registrations.mark(id) }
         dropOpenings(of: id)
-        cache.renew(without: id)
+        try cache.renew(without: id)
         var record = try read()
         record.pins[id] = nil
         record.alerts[id] = nil

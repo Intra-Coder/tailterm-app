@@ -19,13 +19,15 @@ private func unseen(_ lab: Lab) async throws -> TextEditor {
     try #require(await editor.state.prompt == .conflict)
     try #require(await editor.state.copies.isEmpty)
     hideKey(lab, false)
+    // The key is back, but the copy itself was not offered yet.
+    try await editor.inspect()
     return editor
 }
 
 private func offered(_ editor: TextEditor) async {
     #expect(await editor.state.text == "mine")
     #expect(await editor.state.copies.map(\.edit.text) == ["private"])
-    #expect(await editor.state.canChooseMemory)
+    #expect(await editor.state.canChoose)
     #expect(await editor.state.reloadError == .reconciliationRequired)
 }
 
@@ -79,7 +81,7 @@ private func offered(_ editor: TextEditor) async {
         await editor.reload()
         let copy = try #require(await editor.state.copies.first)
         #expect(!Written(origin: DraftOrigin(record: UUID()), edit: copy.edit).matches(copy))
-        await editor.choose(stored ? .stored(copy.reference) : .memory)
+        await editor.answer(stored ? .stored(copy.reference) : .memory)
         #expect(await editor.state.reloadError == nil)
         #expect(await editor.state.copies.isEmpty)
         #expect(await editor.state.text == (stored ? "private" : "mine"))
@@ -114,7 +116,7 @@ private func offered(_ editor: TextEditor) async {
     await editor.reload()
     #expect(await editor.state.reloadError == .reconciliationRequired)
     #expect(await Set(editor.state.copies.map(\.edit.text)) == ["new", secret])
-    await editor.choose(.memory)
+    await editor.answer(.memory)
     #expect(await editor.state.copies.isEmpty)
     #expect(await editor.state.reloadError == nil)
     #expect(try await lab.draft()?.edit.text == "newer")
@@ -348,4 +350,54 @@ private final class FlakyDisk: DraftDisk, Sendable {
         #expect(await editor.state.closed)
         #expect(try await lab.draft()?.edit.text == "mine")
     }
+}
+
+// The draft was recognized, hidden again, and the Machine moved on meanwhile.
+@Test func returningKeyNeverErasesDraft() async throws {
+    for step in ["dropped", "refused"] {
+        let lab = try await Lab()
+        try await lab.seed("private")
+        hideKey(lab, true)
+        await lab.machine.reading(Data("private\n".utf8), tag: 3)
+        let editor = try await lab.open()
+        hideKey(lab, false)
+        if step == "dropped" { await lab.machine.dropping(true) }
+        lab.disk.refuseDelete.withLock { $0 = step == "refused" }
+        await editor.retryDraft()
+        lab.disk.refuseDelete.withLock { $0 = false }
+        hideKey(lab, true)
+        await lab.machine.reading(Data("third\n".utf8), tag: 4)
+        await editor.retryDraft()
+        // The screen does not follow the Machine away from the hidden draft.
+        #expect(await editor.state.text == "private")
+        #expect(await editor.state.recovered)
+        hideKey(lab, false)
+        await editor.retryDraft()
+        #expect(await editor.state.text == "private")
+        #expect(await editor.state.durable)
+        #expect(await editor.state.prompt == .conflict)
+        #expect(try await lab.draft()?.edit.text == "private")
+    }
+}
+
+// The Machine went back to the recovered text, so the draft left with a fresh reading.
+@Test func nothingRecoveredAfterMachineReturns() async throws {
+    let lab = try await Lab()
+    try await lab.seed("private")
+    let editor = try await lab.open()
+    try #require(await editor.state.recovered)
+    await lab.machine.reading(Data("private\n".utf8), tag: 3)
+    await editor.retryDraft()
+    #expect(try await lab.draft() == nil)
+    #expect(await !editor.state.recovered)
+    await editor.type("next")
+    #expect(await !editor.state.recovered)
+}
+
+@Test func lockedDeviceIsNotADiskFailure() async throws {
+    let lab = try await Lab()
+    let editor = try await lab.open()
+    lab.disk.locked.withLock { $0 = true }
+    await editor.retryDraft()
+    #expect(await editor.state.draftError == .unavailableNow)
 }

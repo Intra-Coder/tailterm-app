@@ -79,18 +79,54 @@ type Files struct {
 }
 
 // OpenFiles starts the SFTP subsystem.
-func (c *Connection) OpenFiles() (_ *Files, err error) {
+func (c *Connection) OpenFiles() (*Files, error) {
+	return c.FileOpening().Start()
+}
+
+// FileOpening owns one request for a subsystem, never the connection.
+type FileOpening struct {
+	c       *Connection
+	started atomic.Bool
+	once    sync.Once
+	stopped chan struct{}
+}
+
+func (c *Connection) FileOpening() *FileOpening {
+	return &FileOpening{c: c, stopped: make(chan struct{})}
+}
+
+// Cancel releases Start even if the peer never answers.
+func (o *FileOpening) Cancel() {
+	o.once.Do(func() { close(o.stopped) })
+}
+
+func (o *FileOpening) Start() (_ *Files, err error) {
+	c := o.c
+	if !o.started.CompareAndSwap(false, true) {
+		return nil, failure(CodeWrongState)
+	}
+	select {
+	case <-o.stopped:
+		return nil, failure(CodeClosed)
+	default:
+	}
 	defer c.guard(&err)
 	if !c.ready() || c.forward != 0 {
 		return nil, c.stateError()
 	}
-	expired := make(chan struct{})
-	timer := time.AfterFunc(c.limits.files, func() { close(expired) })
+	expired := o.stopped
+	timer := time.AfterFunc(c.limits.files, o.Cancel)
 	defer timer.Stop()
 	files, err := wait(c, expired, func() (*Files, error) {
 		ch, err := c.open("session", nil, "")
 		if err != nil {
 			return nil, c.verdict(CodeFilesUnavailable)
+		}
+		select {
+		case <-expired:
+			ch.Close()
+			return nil, failure(CodeClosed)
+		default:
 		}
 		f := &Files{c: c, closed: make(chan struct{}), over: ch.over}
 		if !c.spawn(func() { io.Copy(io.Discard, ch.Stderr()) }) { // it shares the window
