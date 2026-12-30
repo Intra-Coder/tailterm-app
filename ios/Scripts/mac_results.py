@@ -287,43 +287,225 @@ def batch(folder, family, names, complete):
     return media
 
 
-def plan(output, files, xcode, inventory, previous, full, selected=None):
+# Seconds that each class took on the arm64 runners.
+TIMES = {
+    "iPhone": {
+        "RemovalUITests": 1368, "HomonymUITests": 560, "PreferenceFailureUITests": 303, "ConnectionUITests": 212,
+        "ListStateUITests": 210, "ManualNoticeUITests": 164, "ProtectionUITests": 147, "MachineUITests": 132,
+        "ProtectionInterruption": 70, "WorkspaceUITests": 43, "WorkspaceWindowUITests": 0,
+        "BridgeTests": 35, "ConnectionGalleryTests": 27,
+    },
+    "iPad": {
+        # Removal is the complete run of the iPhone: the iPad one stopped before its end.
+        "RemovalUITests": 1368, "HomonymUITests": 795, "PreferenceFailureUITests": 317, "ConnectionUITests": 315,
+        "ListStateUITests": 306, "MachineUITests": 190, "ProtectionUITests": 164, "ManualNoticeUITests": 129,
+        "ProtectionInterruption": 76, "BridgeTests": 35, "ConnectionGalleryTests": 90,
+        # Not yet measured on the iPad.
+        "WorkspaceUITests": 300, "WorkspaceWindowUITests": 300,
+    },
+}
+# The other hosted classes take about a second each. A UI class without a number counts as a middling one.
+UNMEASURED_UI, UNMEASURED = 5 * 60, 5
+# From the start of the build step to the first test, and the share of it that only Release takes.
+SETUP, RELEASE = 13 * 60, 3 * 60
+# A job should end by TARGET. Another Mac that saves less than GAIN beyond that is not asked for.
+TARGET, GAIN, JOBS = 45 * 60, 5 * 60, 3
+
+
+# What only the first job of a device does and proves, such as a build that is the same in every job.
+# `macos` asks for each of them on both devices. A workflow step for one of them runs if matrix.part == 1.
+ONCE = frozenset({"Release", "Debug", "Prova"})
+# Prova installs and tests the app on both devices. The first iPhone job also
+# builds the configurations whose Swift compiler settings are compared.
+PROVA_SECONDS = {"iPhone": 12 * 60, "iPad": 6 * 60}
+
+
+def seconds(family, name):
+    ui = name in UI or name.endswith("UITests")
+    return TIMES[family].get(name, UNMEASURED_UI if ui else UNMEASURED)
+
+
+def estimate(family, pending):
+    """Seconds of the build step of one job that runs `pending`."""
+    if not pending:
+        return 0
+    names = pending - ONCE
+    return ((SETUP if "Release" in pending else SETUP - RELEASE)
+            + (PROVA_SECONDS[family] if "Prova" in pending else 0)
+            + sum(seconds(family, n) for n in names))
+
+
+def share(family, pending, modules, jobs):
+    """Longest first to the lighter job, then the classes without a number, then those not pending."""
+    parts = [set(ONCE), *(set() for _ in range(jobs - 1))]
+    cost = [SETUP - RELEASE] * jobs
+    cost[0] = estimate(family, pending & ONCE) or cost[0]
+    measured = TIMES[family]
+    for names in (modules & pending, modules - pending):
+        for name in sorted(names, key=lambda n: (n not in measured, -seconds(family, n), n)):
+            if name in pending:
+                lighter = min(range(jobs), key=lambda i: (cost[i], len(parts[i]), i))
+                cost[lighter] += seconds(family, name)
+            else:
+                lighter = min(range(jobs), key=lambda i: (len(parts[i]), i))
+            parts[lighter].add(name)
+    return parts
+
+
+def split(family, pending, modules=None):
+    """Give every class, pending or not, to exactly one job. The first job proves ONCE.
+
+    As few jobs as keep each within TARGET, up to JOBS. A Mac plans with its own keys. A class that
+    the runner did not expect to be pending still runs, in the job that holds it.
+    """
+    modules = set(MODULES if modules is None else modules)
+    choices = []
+    for jobs in range(1, JOBS + 1):
+        parts = share(family, pending, modules, jobs)
+        if jobs == 1 or all(part & pending - ONCE for part in parts[1:]):
+            choices.append((max(estimate(family, part & pending) for part in parts), parts))
+    enough = max(TARGET, min(longest for longest, _ in choices) + GAIN)
+    return next(parts for longest, parts in choices if longest <= enough)
+
+
+def too_long(family, pending):
+    """Classes that no division can bring within TARGET."""
+    return sorted(n for n in pending - ONCE if estimate(family, {n}) > TARGET)
+
+
+def pending_on_linux(files, family, records, full):
+    """What a Mac is expected to run. Keys use the Xcode and simulator that the receipts name."""
+    everything = {*ONCE, *MODULES}
+    if full:
+        return everything
+    reused = set()
+    for record in records:
+        try:
+            xcode, runtime = record["environment"][family]
+            current = keys(files, xcode, family, runtime)
+        except (KeyError, ValueError, TypeError):
+            continue
+        current["Debug"] = digest([current["Release"], "Debug"])
+        for other in records:
+            for name, pair in other["passes"].items():
+                short = name.removeprefix(family + "/")
+                if short != "Prova" and short in current and pair[0] == current[short] and (short != name or name in ONCE):
+                    reused.add(short)
+    return everything - reused
+
+
+def matrix(files, records, full):
+    """One entry for each Mac job. `records` holds the receipts of each family."""
+    entries = []
+    for family in RECORDINGS:
+        if recognized(files):
+            pending = pending_on_linux(files, family, records.get(family, []), full)
+            for name in too_long(family, pending):
+                print(f"::warning::{family}: {name} alone is expected to pass {TARGET // 60} minutes")
+            parts = split(family, pending)
+        else:
+            # The unfiltered scheme cannot be divided.
+            parts = [{*ONCE, *MODULES}]
+        entries += [{"family": family, "part": part, "classes": ",".join(sorted(names))}
+                    for part, names in enumerate(parts, 1)]
+    return {"include": entries}
+
+
+def verify(files, planned, proofs, sha):
+    """Problems that keep `macos` red. Every planned job must prove its classes, each class in one job."""
+    problems = []
+    supported = recognized(files)
+    for family in RECORDINGS:
+        jobs = [entry for entry in planned.get("include", []) if entry.get("family") == family]
+        if not jobs:
+            problems.append(f"{family}: no job was planned")
+            continue
+        if sum(entry["part"] == 1 for entry in jobs) != 1:
+            problems.append(f"{family}: expected exactly one part 1")
+        seen = []
+        for entry in jobs:
+            label = f"{family}_{entry['part']}"
+            expected_once = ONCE if entry["part"] == 1 else frozenset()
+            try:
+                proof = json.loads(proofs[label])
+                assigned, proven = set(proof["assigned"]), set(proof["proven"])
+                unfiltered = proof["unfiltered"]
+            except (KeyError, ValueError, TypeError):
+                problems.append(f"{label}: no proof from this job")
+                continue
+            if proof.get("sha") != sha:
+                problems.append(f"{label}: proof of another commit")
+            if assigned != set(entry["classes"].split(",")):
+                problems.append(f"{label}: the job did not run the planned classes")
+            if assigned & ONCE != expected_once:
+                problems.append(f"{label}: unexpected checks for this part")
+            if unfiltered:
+                if supported or len(jobs) != 1:
+                    problems.append(f"{label}: unfiltered run where a divided one was expected")
+                if expected_once - proven:
+                    problems.append(f"{label}: without proof " + ", ".join(sorted(expected_once - proven)))
+            elif not assigned or assigned - proven:
+                problems.append(f"{label}: without proof " + ", ".join(sorted(assigned - proven)))
+            seen += assigned
+        everything = {*ONCE, *MODULES}
+        if missing := everything - set(seen):
+            problems.append(f"{family}: in no job " + ", ".join(sorted(missing)))
+        if twice := {name for name in seen if seen.count(name) > 1}:
+            problems.append(f"{family}: in two jobs " + ", ".join(sorted(twice)))
+    return problems
+
+
+def plan(output, files, xcode, inventory, previous, full, selected=None, assigned=None):
+    """`previous` holds one receipt for each job that ran before. `assigned` is this job's share."""
+    if isinstance(previous, dict):
+        previous = [previous]
     if selected and selected not in RECORDINGS:
         raise ValueError("Unknown device family")
     families = [selected] if selected else RECORDINGS
-    current, reused, media = {}, {}, {}
+    current, reused, media, environment = {}, {}, {}, {}
     supported = recognized(files)
     for family in families:
         kind, runtime = select(inventory, family)
         system = next(r for r in inventory["runtimes"] if r["identifier"] == runtime)
         (output / ("device-" + family)).write_text(kind + " " + runtime)
+        environment[family] = [xcode, [kind, runtime, system["version"], system.get("buildversion")]]
         try:
-            hashes = keys(files, xcode, family, [kind, runtime, system["version"], system.get("buildversion")])
+            hashes = keys(files, *environment[family][:1], family, environment[family][1])
         except (KeyError, ValueError):
             supported = False
             hashes = dict.fromkeys([*MODULES, "Release"], None)
         current["Release"] = hashes.pop("Release")
         current.update({family + "/" + n: key for n, key in hashes.items()})
     current["Debug"] = digest([current["Release"], "Debug"])
+    current["Prova"] = digest([current["Release"], "Prova", environment])
     if supported and not full:
-        for name, pair in previous["passes"].items():
-            if current.get(name) == pair[0]:
-                reused[name] = pair
-    pending = current.keys() - reused.keys()
+        for record in previous:
+            for name, pair in record["passes"].items():
+                if name != "Prova" and current.get(name) == pair[0]:
+                    reused[name] = pair
+    mine = set(current)
+    if assigned and supported:
+        mine = {name for name in current if name.split("/")[-1] in assigned}
+    pending = mine - reused.keys()
+    failed = {name for record in previous for name in record["failures"]}
+    if "Prova" in pending:
+        (output / "prova-ok").unlink(missing_ok=True)
+        (output / "prova").touch()
     if "Debug" in pending:
         (output / "debug").touch()
     if "Release" in pending:
         (output / "release").touch()
     for family in families:
         names = {name for name in MODULES if family + "/" + name in pending}
-        first = {n for n in names if supported and family + "/" + n in previous["failures"]}
+        first = {n for n in names if supported and family + "/" + n in failed}
         media[family] = []
         for phase, group in [("first", first), ("rest", names - first)]:
             if group:
                 media[family] += batch(output / phase, family, group, group == MODULES.keys())
     (output / "ui-classes").write_text(";".join(f + ":" + ",".join(ns) for f, ns in media.items() if ns))
     (output / "plan.json").write_text(json.dumps(dict(keys=current, reused=reused, supported=supported,
-                                                     expected=methods(files))))
+                                                     expected=methods(files), environment=environment,
+                                                     assigned=sorted(mine))))
     print("Executar:", ", ".join(sorted(pending)) or "nada", flush=True)
     print("Reaproveitar:", ", ".join(sorted(reused)) or "nada", flush=True)
 
@@ -363,8 +545,9 @@ def failed_batch(folder, family):
 
 def collect(output, plan, run):
     passes = dict(plan["reused"])
-    if (output / "release-ok").exists():
-        passes["Release"] = [plan["keys"]["Release"], run]
+    for check in ("Release", "Prova"):
+        if (output / (check.lower() + "-ok")).exists():
+            passes[check] = [plan["keys"][check], run]
     exempt, failed_tests = set(), set()
     for family in RECORDINGS:
         for log in output.glob("*/" + family + ".log"):
@@ -393,7 +576,11 @@ def collect(output, plan, run):
         passes.pop("Debug", None)
     if (output / "debug-ok").exists():
         passes["Debug"] = [plan["keys"]["Debug"], run]
-    failures = sorted(plan["keys"].keys() - passes.keys() - exempt)
+    mine = set(plan.get("assigned", plan["keys"]))
+    for name in ONCE:
+        if name not in mine and name not in plan["reused"]:
+            passes.pop(name, None)
+    failures = sorted(mine - passes.keys() - exempt)
     return {"passes": passes, "failures": failures}, exempt, sorted(failed_tests)
 
 
@@ -402,18 +589,28 @@ def finish(output, cache, ref):
     run = os.environ["GITHUB_RUN_ID"]
     family = os.environ.get("FAMILY")
     if family and (family not in RECORDINGS or
-                   set(plan["keys"]) != {"Release", "Debug", *(family + "/" + n for n in MODULES)}):
+                   set(plan["keys"]) != {*ONCE, *(family + "/" + n for n in MODULES)}):
         sys.exit("Incomplete device plan")
     result, exempt, failed_tests = collect(output, plan, run)
+    fresh_passes = result["passes"].keys()
     if not plan["supported"]:
-        # A new layout runs the unfiltered scheme. Only xcodebuild judges it, never certify it for reuse.
-        result = {"passes": {}, "failures": []}
-    save(cache, ref, dict(result, failures=failed_tests or result["failures"]))
+        # Keep the named checks in this job's proof even when the class
+        # inventory cannot certify a receipt for later reuse.
+        result = {"passes": {}, "failures": sorted(ONCE & set(plan["assigned"]) - fresh_passes)}
+    save(cache, ref, dict(result, failures=failed_tests or result["failures"],
+                          environment=plan.get("environment", {})))
+    mine = set(plan.get("assigned", plan["keys"]))
+    if family and os.environ.get("MAC_PART"):
+        proven = mine & (fresh_passes | exempt)
+        proof = {"sha": os.environ.get("GITHUB_SHA"), "assigned": sorted(n.split("/")[-1] for n in mine), "unfiltered": not plan["supported"],
+                 "proven": sorted(n.split("/")[-1] for n in proven)}
+        with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+            print(f"{family}_{os.environ['MAC_PART']}=" + json.dumps(proof, separators=(",", ":")), file=out)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
         print("### iOS · resultados por aparelho", file=summary)
-        for group in ("Release", "Debug", *RECORDINGS):
+        for group in ("Release", "Debug", "Prova", *RECORDINGS):
             grouped = {}
-            for name in sorted(plan["keys"]):
+            for name in sorted(mine | plan["reused"].keys()):
                 if name.split("/")[0] == group and name not in result["failures"] and name not in exempt:
                     origin = plan["reused"].get(name, [None, run])[1]
                     grouped.setdefault(origin, []).append(name.split("/")[-1])
@@ -430,10 +627,32 @@ def finish(output, cache, ref):
             sys.exit("Missing complete results: " + ", ".join(result["failures"]))
 
 
+def receipts(folder, family, ref):
+    """The receipts that the workflow restored, one for each earlier job of this family."""
+    return [read(path, ref) for path in sorted(folder.glob(f".mac-results-{family}-*.json"))]
+
+
 if __name__ == "__main__":
     if sys.argv[1] == "failed-batch":
         failed_batch(Path(sys.argv[2]), sys.argv[3])
         sys.exit(0)
+    if sys.argv[1] == "split":
+        folder = Path(sys.argv[2])
+        records = {family: receipts(folder, family, os.environ.get("MAC_SCOPE_" + family) or os.environ["GITHUB_REF"])
+                   for family in RECORDINGS}
+        planned = matrix(inputs(), records, os.environ.get("FULL") == "true")
+        for entry in planned["include"]:
+            names = set(entry["classes"].split(","))
+            print(f"{entry['family']} {entry['part']}: {', '.join(sorted(names))}", flush=True)
+        with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+            print("matrix=" + json.dumps(planned, separators=(",", ":")), file=out)
+        sys.exit(0)
+    if sys.argv[1] == "verify":
+        problems = verify(inputs(), json.loads(os.environ.get("MATRIX") or "{}"),
+                          json.loads(os.environ.get("PROOFS") or "{}") or {}, os.environ["GITHUB_SHA"])
+        for problem in problems:
+            print("::error::" + problem)
+        sys.exit(1 if problems else 0)
     action, directory = sys.argv[1:]
     output = Path(directory)
     cache = Path(os.environ["MAC_RESULTS"])
@@ -446,7 +665,11 @@ if __name__ == "__main__":
         except (OSError, ValueError, subprocess.SubprocessError) as error:
             print("::warning::Cannot identify inputs, running unfiltered:", error)
             files = {}
-        plan(output, files, xcode, inventory, read(cache, os.environ.get("MAC_SCOPE") or ref), os.environ.get("FULL") == "true",
-             os.environ.get("MAC_FAMILY"))
+        family = os.environ.get("MAC_FAMILY")
+        scope = os.environ.get("MAC_SCOPE") or ref
+        previous = [read(cache, scope), *(receipts(cache.parent, family, scope) if family else [])]
+        assigned = set(filter(None, os.environ.get("MAC_CLASSES", "").split(",")))
+        plan(output, files, xcode, inventory, previous, os.environ.get("FULL") == "true", family,
+             assigned or None)
     elif action == "finish":
         finish(output, cache, ref)

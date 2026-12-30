@@ -108,8 +108,12 @@ Preserve esse identificador nas renovações.
 
 O esquema `TailtermProva` instala no simulador o app otimizado com as condições
 de compilação de Release. O nome visível é Tailterm Prova e o identificador
-termina em `.prova`, com contêiner próprio. O esquema executa só os testes de
-tela da Prova. O esquema `Tailterm` arquiva Release. A consulta e o login
+termina em `.prova`, com contêiner próprio. Os alvos de interface
+`TailtermProvaUITests` e `TailtermUITests` executam na configuração Prova.
+Os exemplos de Debug ficam fora da seleção padrão do esquema Prova.
+Os testes de função em `ios/UITests` podem ser selecionados com
+`-only-testing:TailtermUITests/Classe/testAlgo_P030`.
+O esquema `Tailterm` arquiva Release. A consulta e o login
 continuam desligados.
 
 Nos simuladores, `DurableFile.protect` e `DeviceStorage.probe` dispensam apenas
@@ -121,10 +125,20 @@ Debug, Release e Prova. Os ganchos de teste continuam restritos a Debug.
 `testManualMachineSurvivesRelaunch` parte de um simulador descartável,
 adiciona uma Máquina pela tela sem argumentos de exemplo e confere a lista
 depois de encerrar e reabrir o processo, no iPhone e no iPad simulados.
-O CI compara os ajustes efetivos de Release e Prova no mesmo SDK com
-[`prova-settings.tsv`](../../ios/Scripts/prova-settings.tsv), confere os destinos
-dos frameworks e varre todo o app Prova por dublês, com controle positivo em
-Debug. A prova de tela cobre a gravação local observável após reabrir o app.
+O CI seleciona somente esse teste no passo da Prova. O job do iPhone
+compara os ajustes efetivos da Release e da Prova no simulador com
+[`prova-settings.tsv`](../../ios/Scripts/prova-settings.tsv), confere os
+esquemas e verifica as condições de compilação e a otimização do app e dos
+pacotes também no SDK de aparelho. Na comparação, os componentes de caminho
+derivados dos nomes Release e Prova são normalizados. A compilação das duas
+verificações de proteção usa as condições do módulo que contém cada função.
+O CI confere os destinos dos frameworks, exige o serviço de Chaves de
+aparelho nos dois apps e varre os bundles Release e Prova pela mesma lista
+de dublês, com controle positivo em Debug. Uma falha da Prova aparece no
+resumo e reprova o job depois da execução de Debug. A parte 1 de cada
+aparelho executa a Prova mesmo quando Release e toda a suíte Debug são
+reaproveitadas. O planejamento reserva tempo da parte 1 para a Prova, e
+`macos` exige a aprovação Prova da parte 1 do iPhone e do iPad. A prova de tela cobre a gravação local observável após reabrir o app.
 Ela não comprova proteção efetiva de arquivos, Chaves no aparelho, assinatura
 de distribuição nem Tailscale real.
 
@@ -513,6 +527,19 @@ variants. The app reads the same JetBrains Mono font and OFL as Android.
 
 GitHub-hosted macOS 26 runs Xcode 26.5 in parallel for iPhone and iPad.
 
+Each device has one to three jobs, such as `simulator (iPhone, 1)` and `simulator (iPhone, 2)`.
+Linux decides before asking for a Mac: it reads the stored results, and divides the
+classes by the time each one took (`TIMES` in `ios/Scripts/mac_results.py`). A class
+without a time joins the lighter job. As few jobs are asked for as keep each one,
+build included, within 45 minutes. A class that alone passes that is a warning.
+Every class belongs to exactly one job, and the first one also proves Release and the
+Debug build. A Mac runs the missing classes of its own share and stores its own
+results. A class that Linux did not expect to run, after a change of Xcode or of
+simulator, still runs in its job, which may then take longer than expected. The
+required check `macos` asks each planned job for its proof and fails when a job is
+cancelled or absent, proves another commit or another list of classes, or when a
+class of either device lacks its result or media.
+
 The check builds Release for generic iOS with signing disabled. It creates
 one disposable simulator of each family and runs the hosted unit tests and
 UI tests in Debug. Drafts select changed UI test classes when possible.
@@ -564,10 +591,10 @@ The iPhone also records the reset of the trust.
 On both devices, Files records navigation and recovery in separate clips. A partial run
 includes only the selected classes. The allowlist in `extract-sheets.py`
 enumerates the expected names by class.
-Each file uses 4096-character base64 chunks and its own SHA-256 digest. To extract them, use the numeric job IDs for both simulator jobs and a new directory.
+Each file uses 4096-character base64 chunks and its own SHA-256 digest. To extract them, use the numeric job IDs for every simulator job and a new directory.
 
 ```sh
-{ gh run view --job PHONE_ID --log; gh run view --job PAD_ID --log; } | ios/Scripts/extract-sheets.py NEW_DIRECTORY
+for id in JOB_IDS; do gh run view --job "$id" --log; done | ios/Scripts/extract-sheets.py NEW_DIRECTORY
 ```
 
 The extractor rejects missing, duplicate, oversized or corrupted sheets, and
