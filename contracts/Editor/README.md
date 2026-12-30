@@ -107,7 +107,9 @@ Concluir um envio apaga a cópia que ele publicou, e só Drafts sabe disso. Enqu
 | No aparelho | O Editor | Teste |
 |---|---|---|
 | A cópia foi lida e corresponde à edição | Continua contando com ela. | `copyCountsAgainAfterALockedCheck` |
-| Registro identificado no inventário com conteúdo ilegível, inclusive por falta da chave | Não promete a cópia ao sair. Avisa que não foi possível conferir o aparelho. O registro ilegível fica preservado. | `missingContentKeyWarnsBeforeLeavingAndPreservesCopy` |
+| A leitura do conteúdo da cópia falhou, inclusive por falta da chave | Avisa que não foi possível conferir as cópias e que o texto em edição pode se perder. | `missingContentKeyWarnsBeforeLeavingAndPreservesCopy`, `unreadableCopyBeingSentIsNotPromised` |
+| Cópia ilegível vista só no inventário, com envio em curso | Avisa que o texto em edição se perde. | `inventoryDoesNotPromiseUnreadableCopyDuringSend` |
+| Cópia ilegível vista só no inventário, sem envio em curso | Avisa que o texto em edição se perde e que as cópias continuam no aparelho. Sair preserva o registro. | `inventoryOnlyUnreadableCopyStaysWhenLeavingWithoutSend` |
 | A cópia saiu | Grava de novo o texto que ainda precisa dela, com a versão enviada como base. | `leavingDuringASendKeepsRetypedText`, `unconfirmedSettlementStoresTheTextAgain`, `mismatchAfterASendKeepsTheText` |
 | Só a cópia que o envio publica, com o mesmo texto redigitado depois de ele sair | Não conta com ela: o envio a apaga ao concluir. Grava outra. Enquanto não consegue, sair avisa que o texto se perde. Numa disputa vale o mesmo para a cópia com envio não confirmado. | `leavingDoesNotCountTheCopyTheSendWillTake`, `leavingDoesNotCountTheCopyOfAnEarlierSend`, `disputeDoesNotCountTheCopyTheCheckWillTake` |
 | Não dá para ler, com o aparelho bloqueado ou o disco falhando | Deixa de contar com ela até conseguir ler. `durable` e `keepsCopies` ficam falsos, `draftError` diz a causa e sair avisa que o texto se perde. | `leavingDuringASendSaysWhatItCannotSee`, `copyLeftUnseenIsCountedAgain`, `copyCountsAgainAfterALockedCheck`, `consumedCopyFoundAfterALockGivesItsBase`, `unansweredWriteMayHaveReplacedTheCopy` |
@@ -240,7 +242,7 @@ Com a chave de índice disponível e a chave do conteúdo perdida, Drafts ainda 
 A integração da tela do Editor deve oferecer:
 
 - Fora do conflito, com `canDiscardUnreadable` verdadeiro, mostrar no editor “Há uma cópia não salva deste arquivo que não pode ser lida. Tente de novo ou descarte essa cópia em Ajustes.” e o botão **Tentar de novo**, que chama `retryDraft()`.
-- Manter **Copiar todo o texto** disponível sempre que `copiesUnchecked` for verdadeiro.
+- Manter **Copiar todo o texto** disponível sempre que `copiesUnchecked` ou `canDiscardUnreadable` for verdadeiro.
 - Permitir acessar Ajustes preservando o texto aberto. Se o acesso exigir fechar o editor, orientar a pessoa a copiar todo o texto antes de fechar.
 
 | Situação | Texto | Ações |
@@ -368,7 +370,7 @@ Continuar editando chama `dismiss()`. Sair e Sair sem guardar chamam `discardAnd
 - `cancelReading()` interrompe só a leitura, com o texto e a cópia intactos.
 - Depois de um envio sem resposta, até o texto desfeito precisa estar guardado para sair sem pergunta, porque a Máquina pode já não ter esse texto.
 - Um leitor que ignora o cancelamento não mantém o editor fechado, nem o texto, na memória.
-- Com cópias em disputa e nada digitado, fecha sem pergunta. Com texto que só está na memória, pergunta. `leavingKeepsCopies` diz que sair não apaga nenhuma cópia e que ao menos uma continua no aparelho. A cópia que um envio em curso vai apagar ao concluir não conta (`keepsCopiesIsNotTheCopyBeingSent`). Se o Editor não conseguiu ler o conteúdo da cópia, inclusive quando o inventário identifica o registro sem a chave do conteúdo, a pergunta avisa que não foi possível conferir as cópias. Esse aviso vale com ou sem envio em curso (`unreadableCopyBeingSentIsNotPromised`). Enquanto outra abertura espera a resposta de um envio, o inventário sozinho também não permite prometer a cópia que encontrou ilegível (`inventoryDoesNotPromiseUnreadableCopyDuringSend`). A tela usa então “Sair sem guardar” em vez de “Descartar”. Vale para cópias em disputa, cópia ilegível e salvamento não confirmado.
+- Com cópias em disputa e nada digitado, fecha sem pergunta. Com texto que só está na memória, pergunta. `leavingKeepsCopies` diz que sair não apaga nenhuma cópia e que ao menos uma continua no aparelho. A cópia que um envio em curso vai apagar ao concluir não conta (`keepsCopiesIsNotTheCopyBeingSent`). Uma falha na leitura do conteúdo aciona o aviso de que não foi possível conferir as cópias (`unreadableCopyBeingSentIsNotPromised`). Se o Editor só viu a cópia ilegível no inventário, com envio em curso a pergunta avisa que o texto em edição se perde (`inventoryDoesNotPromiseUnreadableCopyDuringSend`). Sem envio, avisa também que as cópias continuam no aparelho, pois sair preserva o registro (`inventoryOnlyUnreadableCopyStaysWhenLeavingWithoutSend`). Durante a preparação de um envio deste Editor, uma cópia ilegível vista só no inventário também fica fora da promessa (`inventoryOnlyUnreadableCopyIsNotPromisedDuringOwnSave`). A tela usa então “Sair sem guardar” em vez de “Descartar”. Vale para cópias em disputa, cópia ilegível e salvamento não confirmado.
 - Escolher a linha por `question.loss.editorText`, e não por `durable`. O texto pode estar em uma cópia e `durable` ser falso. Se `loss.editorText` for falso, sair não perde o texto e a tela não pode dizer que perde. Para cada estado vale uma linha só (`everyQuestionToLeaveHasOneRow`, e as sequências do verificador em toda pergunta de sair que alcançam). “Em envio” quer dizer `status == .saving`, ou `pending` não vazio com `leavingKeepsCopies` falso. “Outra Máquina” quer dizer `identityMismatch` verdadeiro com `durable` falso:
 
 | Estado | Texto | Ações |
@@ -508,7 +510,9 @@ O Editor não altera a identidade da Máquina nem os índices de Drafts. Os pont
 | Cada pergunta de sair tem uma linha só na tabela de Fechar | `everyQuestionToLeaveHasOneRow`, `closingOnceMoreAfterSaveAndClose` e as sequências |
 | A quebra de linha no fim também espera o envio de outra abertura | `finalLineBreakWaitsForAnotherSend` |
 | Com outro envio sem resposta, conferir não muda nenhum byte do rascunho, e o formato lido espera o fim do envio | `readFormatWaitsForAnotherSend` |
-| Sair avisa que a cópia não pôde ser conferida, com ou sem envio, e o inventário sozinho não permite prometê-la enquanto outro envio ainda espera resposta | `unreadableCopyBeingSentIsNotPromised`, `inventoryDoesNotPromiseUnreadableCopyDuringSend` |
+| Após falha na leitura do conteúdo, Sair avisa que a cópia não pôde ser conferida, com ou sem envio | `unreadableCopyBeingSentIsNotPromised` |
+| Com cópia ilegível vista só no inventário e envio em curso, Sair avisa que o texto em edição se perde | `inventoryDoesNotPromiseUnreadableCopyDuringSend`, `inventoryOnlyUnreadableCopyIsNotPromisedDuringOwnSave` |
+| Sem envio, Sair avisa que as cópias vistas só no inventário continuam no aparelho e preserva o registro ilegível | `inventoryOnlyUnreadableCopyStaysWhenLeavingWithoutSend` |
 | O aviso de um envio concluído sem leitura em curso protege o texto desfeito | `newsWithoutAReadingKeepsUndoneText` |
 | O texto desfeito sobrevive a um envio concluído por outra parte e a uma gravação sem confirmação sobre uma cópia posterior | `undoneTextOutlivesASendSomeoneElseSettled`, `unansweredWriteMayHaveReplacedALaterCopy` |
 | A cópia volta a contar depois do bloqueio, o envio consumido dá a base, a ação que não pôde enviar pergunta de novo, mudanças de identidade e de cópias são ditas e uma leitura sem resposta conserva o texto desfeito | `copyCountsAgainAfterALockedCheck`, `consumedCopyFoundAfterALockGivesItsBase`, `anActionThatCouldNotSendAsksAgain`, `changedIdentityIsAChange`, `changedCopiesComeBeforeTheIdentity`, `undoneDuringAReadingThatBringsNothingKeepsACopy` |
@@ -711,11 +715,12 @@ Referências em `core/src/test/kotlin/tech/intrador/tailterm/files`. Cada nome a
 
 ## Reprodução no Linux
 
-Usar o Swift 6.2.4, como na imagem do CI, e executar da raiz. A suíte também prepara os objetos de teste usados pelo segundo comando.
+Usar o Swift 6.2.4, como na imagem do CI, e executar da raiz. A suíte também prepara os objetos de teste usados pelas mutações. O modo `--check-targets` roda no job Linux e confere que cada alvo aparece exatamente uma vez no código, sem compilar.
 
 ```sh
+python3 -B contracts/Editor/mutations.py --check-targets
 swift test --package-path ios/Packages/Editor -Xswiftc -warnings-as-errors
-python3 -B contracts/Editor/mutations.py --round6
+python3 -B contracts/Editor/mutations.py
 ```
 
-Sem argumento, `mutations.py` executa todos os casos. Com nomes, só os pedidos. Ele limita cada compilação, ligação e execução de testes a 240 segundos e usa duas pastas temporárias, uma por execução paralela. Recompila todo o módulo Editor em cada caso e liga os objetos inalterados de testes e dependências do SwiftPM. Cada execução começa e termina com os testes citados pelos casos pedidos verdes. A suíte inteira é o primeiro comando. No meio, só conta uma retirada de proteção se o teste indicado executar e acusar o defeito. Erros de compilação e limites de tempo não contam.
+Sem argumento, `mutations.py` executa todos os casos. Com nomes, só os pedidos. Ele limita cada compilação, ligação e execução de testes a 240 segundos e usa duas pastas temporárias, uma por execução paralela. Recompila todo o módulo Editor em cada caso e liga os objetos inalterados de testes e dependências do SwiftPM. Cada execução começa e termina com os testes citados pelos casos pedidos verdes. O comando Swift executa a suíte inteira. No meio, só conta uma retirada de proteção se o teste indicado executar e acusar o defeito. Erros de compilação e limites de tempo não contam.

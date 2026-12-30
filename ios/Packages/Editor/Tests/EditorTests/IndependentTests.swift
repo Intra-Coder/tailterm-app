@@ -472,7 +472,9 @@ func refusedSaveAndCloseSaysWhy(_ reason: String) async throws {
     await editor.type("second")
     lab.disk.keys.withLock { $0.content[1] = .unavailableNow }
     await editor.requestClose()
-    #expect(await editor.state.question?.loss.editorText == true)
+    let asking = await editor.state
+    #expect(asking.question?.loss.editorText == true)
+    #expect(asking.draftError == .unavailableNow)
     lab.disk.keys.withLock { $0.content[1] = .available(contentKey) }
     #expect(try await lab.draft()?.edit.text == "later")
 }
@@ -1013,6 +1015,7 @@ func unreadableCopyBeingSentIsNotPromised(sending: Bool) async throws {
     #expect(!asking.copiesUnchecked)
     #expect(asking.question?.loss.editorText == true)
     #expect(asking.question?.keepsCopies == false)
+    #expect(LeavingRow.fitting(asking) == [.lost])
     #expect(await lab.machine.saves.count == 1)
 
     lab.disk.keys.withLock { $0.content[2] = .available(newContentKey) }

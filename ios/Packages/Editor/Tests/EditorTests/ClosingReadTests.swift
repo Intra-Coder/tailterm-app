@@ -111,6 +111,72 @@ func failedCopyCheckAfterLoadingDispute(hiddenLeftover: Bool) async throws {
     #expect(LeavingRow.fitting(asking) == [.unchecked])
 }
 
+@Test func inventoryOnlyUnreadableCopyStaysWhenLeavingWithoutSend() async throws {
+    let lab = try await Lab()
+    let editor = try await lab.open()
+    _ = try await saveDraft("hidden", in: lab)
+    lab.disk.keys.withLock { $0.content[1] = .unavailableNow }
+    await editor.type("memory")
+    await editor.save()
+
+    await editor.requestClose()
+    let asking = await editor.state
+    let question = try #require(asking.question)
+    #expect(asking.unreadable.map(\.reason) == [.unavailableNow])
+    #expect(asking.pending.isEmpty && !asking.copiesUnchecked)
+    #expect(question.loss.editorText && question.keepsCopies)
+    #expect(LeavingRow.fitting(asking) == [.keepsCopies])
+    #expect(await lab.machine.saves.isEmpty)
+
+    // Even if the key returns before the answer, the record is outside the discard.
+    lab.disk.keys.withLock { $0.content[1] = .available(contentKey) }
+    #expect(await editor.discardAndClose(question) == .accepted)
+    #expect(await editor.state.closed)
+    #expect(try await lab.draft()?.edit.text == "hidden")
+}
+
+extension DelayedDiskTests {
+    @Test(.timeLimit(.minutes(1))) func inventoryOnlyUnreadableCopyIsNotPromisedDuringOwnSave() async throws {
+        let lab = try await Lab()
+        let editor = try await lab.open()
+        _ = try await saveDraft("hidden", in: lab.restart())
+        lab.disk.keys.withLock { $0.content[1] = .unavailableNow }
+        await editor.type("memory")
+
+        let writing = AsyncStream.makeStream(of: Void.self)
+        let release = DispatchSemaphore(value: 0)
+        // The first scan supplies the inventory. Pause the journal's next scan
+        // on the disk executor, before Save can reject sending.
+        let holdWrite: @Sendable () -> Void = {
+            writing.continuation.yield()
+            if release.wait(timeout: .now() + 5) != .success {
+                Issue.record("Journal did not resume")
+            }
+        }
+        lab.disk.onRead.withLock { hook in
+            hook = { lab.disk.onRead.withLock { $0 = holdWrite } }
+        }
+        let saving = Task {
+            await editor.save()
+            writing.continuation.finish()
+        }
+        var paused = false
+        for await _ in writing.stream {
+            paused = true
+            break
+        }
+        let state = await editor.state
+        #expect(paused)
+        #expect(state.status == .saving)
+        #expect(state.unreadable.map(\.reason) == [.unavailableNow])
+        #expect(!state.copiesUnchecked)
+        #expect(!state.leavingKeepsCopies)
+        release.signal()
+        await saving.value
+        #expect(await lab.machine.saves.isEmpty)
+    }
+}
+
 @Test func failedJournalReadDoesNotPromiseTheOlderCopy() async throws {
     let lab = try await Lab()
     let editor = try await lab.open()

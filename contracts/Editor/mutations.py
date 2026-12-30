@@ -25,7 +25,7 @@ cases = [
     ("paste", "Text", "with: normalized(inserted).unicodeScalars", "with: inserted.unicodeScalars", "pasteUsesOnlyInsertedRange"),
     ("interval", "TextEditor", "after: .seconds(1)", "after: .milliseconds(999)", "oneSecondAndExit"),
     ("exit", "TextEditor", "await inactive()\n        guard !view.closed else { return }\n        guard !needsCopy", "guard !needsCopy", "oneSecondAndExit"),
-    ("failedWrite", "Journal", "            view.draftError = nil\n        } catch {\n            // Only a disk failure can leave the bytes behind without telling us.\n            if error == .storage { unconfirmed = Written(origin: held.origin, edit: edit) }\n            view.draftError = error", "        } catch {\n            view.draftError = nil", "slowAndFailedDisk"),
+    ("failedWrite", "Journal", "            if error == .storage { unconfirmed = Written(origin: held.origin, edit: edit) }\n            view.draftError = error", "            if error == .storage { unconfirmed = Written(origin: held.origin, edit: edit) }\n            view.draftError = nil", "slowAndFailedDisk"),
     ("original", "TextEditor", "show(opening)\n            if !found", "show(opening)\n            edit = found.withBase(machine.base)\n            if !found", "conflictKeepsOriginalBase"),
     ("equal", "TextEditor", "!found.text.utf8.elementsEqual(machine.text.utf8)", "found.text != machine.text", "equalAndUndo"),
     ("notice", "TextEditor", "view.recovered = true", "view.recovered = false", "recoveryAndConsent"),
@@ -76,7 +76,7 @@ review = [
     ("E8-success", "Refresh", "await editor.persist(current: true)", "editor.timer = nil", "latestOnReadReturn"),
     ("note8", "Possession", "edit.withBase(draft.edit.base) == draft.edit", "edit.withBase(draft.edit.base) != draft.edit", "retryOwnCopy"),
     ("E9", "Journal", "guard stored != edit else", "guard !retryingDraft || stored != nil, stored != edit else", "recoveryAfterDiscard"),
-    ("E10", "Journal", "            view.draftError = nil\n        } catch {\n            // Only a disk failure can leave the bytes behind without telling us.\n            if error == .storage { unconfirmed = Written(origin: held.origin, edit: edit) }\n            view.draftError = error", "        } catch {\n            view.draftError = nil", "refreshWriteFailure"),
+    ("E10", "Journal", "            if error == .storage { unconfirmed = Written(origin: held.origin, edit: edit) }\n            view.draftError = error", "            if error == .storage { unconfirmed = Written(origin: held.origin, edit: edit) }\n            view.draftError = nil", "refreshWriteFailure"),
     ("E11", "TextEditor", "result.memory = view.copies.isEmpty ? nil : edit", "result.memory = view.copies.first?.edit", "unknownThenTwoCopies"),
     ("E11-defer", "TextEditor", "view.choice != .deferred && !view.previewing", "!view.previewing", "deferAndRevalidate"),
     ("E12-memory", "Choices", "using: current", "using: shown[0].edit", "restoreWhileEditing"),
@@ -150,7 +150,7 @@ second_round = [
     ("copies", "Refresh", "&& view.copies.isEmpty && view.pending.isEmpty", "&& view.pending.isEmpty", "disputedMemoryKeepsFormat"),
     ("unknown-write", "Journal", "view.status == .saving || view.saveError == .unknown ||", "view.status == .saving ||", "unknownJournalFollowsRebasedParent"),
     ("leave", "TextEditor", "if !view.closed { view.prompt = .leave }", "", "leaveAfterFailedCleanFlush"),
-    ("leave-choice", "TextEditor", "} else if question.keepsCopies || leavesRecords(durable: state.durable) {", "} else if false {", "leavingKeepsAStoredChoice"),
+    ("leave-choice", "TextEditor", "} else if question.keepsCopies || leavesRecords(durable: state.durable) || leavesUnreadableCopy {", "} else if false {", "leavingKeepsAStoredChoice"),
     ("missing", "TextEditor", "if error == .missing", "if false", "missingFileOffersCopyOnly"),
     ("own-upload", "Refresh", " && !ownUpload", "", "pendingOwnUploadOnlyOffersVerification"),
     ("saved", "Save", "editor.origin = editor.stored", "", "savedTextIsNoLongerLocalInput"),
@@ -229,7 +229,7 @@ round_three = [
     ("ED7-ask", "TextEditor", "if unsavedText { view.prompt = .leave } else { close() }", "view.prompt = .leave", "untouchedCopiesCloseWithoutQuestion"),
     ("ED8-silent", "TextEditor", "if unsavedText { view.prompt = .leave } else { close() }", "close()", "textBesideCopiesAsksBeforeLeaving"),
     ("ED8-generated", "TextEditor", "if unsavedText { view.prompt = .leave } else { close() }", "close()", "disputedSequencesKeepUnseenText"),
-    ("ED8-stays", "TextEditor", "path: path).isEmpty { return .stored }", "path: path).isEmpty { return .none }", "textBesideCopiesAsksBeforeLeaving"),
+    ("ED8-stays", "TextEditor", "if try await !readCopies().isEmpty { return .stored }", "if try await !readCopies().isEmpty { return .none }", "textBesideCopiesAsksBeforeLeaving"),
     ("ED9-count", "State", "$0.reference != (chosen ?? continued)", "$0.reference != continued || true", "deletingLeftoversUsesFreshReferences"),
     ("ED9-text", "State", "editorText: unsaved && !shows", "editorText: dirty && !shows", "lossCountsWhatIsErased"),
     ("ED10-bind", "Choices", "bind(copy, choice, current)\n            present(copies)", "present(copies)", "repeatedChoiceNeverConflictsWithItsOwnUpload"),
@@ -282,21 +282,19 @@ round_five = [
     ("consumed-mismatch", "Journal", "        await noticeConsumed()\n", "", "mismatchAfterASendKeepsTheText"),
     ("consumed-drawn", "Journal", "        await noticeConsumed()\n", "", "sequencesAboutSendsKeepUnseenText"),
     ("broken-promise", "TextEditor", "if !question.loss.editorText, unsavedText {", "if false {", "leavingDuringASendKeepsRetypedText"),
-    ("unseen-promise", "TextEditor", "!view.pending.isEmpty && view.draftError == nil else", "!view.pending.isEmpty else", "leavingNeverPromisesACopyItCannotSee"),
     ("forgotten-reading", "TextEditor", "            remote = machine\n            remotePrecedesEdit = landings != landed\n            view.status = .changed", "            view.status = .changed", "refusedReloadRemembersTheMachine"),
-    ("unseen-copy", "Journal", "            unseen = true\n", "", "laterCopyNobodyCanSeeIsNotPromised"),
-    ("unseen-answer", "Journal", "            unseen = true\n", "", "deviceLockedAfterTheQuestionAsksAgain"),
+    ("unseen-copy", "Journal", "                guard copies != nil else { return }\n", "", "failedOptionalCopyReadDoesNotBlockSending"),
+    ("unseen-answer", "TextEditor", "        guard !copiesUnchecked else { return true }\n", "", "deviceLockedAfterTheQuestionAsksAgain"),
     # Two protections now cover the same loss, so the drawn sequences need both gone.
-    ("unseen-drawn", "TextEditor", "unseen ? [] : view.copies.filter(outlivesItsSend).map(\\.edit)\n            + [held?.edit].compactMap { $0 }.filter(outlivesItsSend)", "view.copies.map(\\.edit) + [held?.edit].compactMap { $0 }", "sequencesAboutSendsKeepUnseenText"),
-    ("unseen-checked", "Journal", "            unseen = true\n", "", "uncheckedDeviceIsNotAnEmptyOne"),
-    ("unseen-kept", "TextEditor", "guard stored != nil && !unseen ||", "guard stored != nil ||", "laterCopyNobodyCanSeeIsNotPromised"),
-    ("unseen-durable", "TextEditor", "stored == edit && !unseen", "stored == edit", "copyLeftUnseenIsCountedAgain"),
-    ("seen-again", "Journal", "                unseen = false\n                view.draftError = nil\n", "", "copyLeftUnseenIsCountedAgain"),
+    ("unseen-drawn", "TextEditor", "        guard !copiesUnchecked else { return true }\n        let stored = view.copies.filter(outlivesItsSend).map(\\.edit)\n            + [held?.edit].compactMap { $0 }.filter(outlivesItsSend)", "        let stored = view.copies.map(\\.edit) + [held?.edit].compactMap { $0 }", "sequencesAboutSendsKeepUnseenText"),
+    ("unseen-checked", "TextEditor", "default: return draftReadFailed || draftReadsInProgress > 0", "default: return draftReadsInProgress > 0", "uncheckedDeviceIsNotAnEmptyOne"),
+    ("unseen-kept", "TextEditor", "guard !view.closed, !copiesUnchecked else { return false }", "guard !view.closed else { return false }", "laterCopyNobodyCanSeeIsNotPromised"),
+    ("unseen-durable", "TextEditor", "result.durable = !copiesUnchecked && edit != nil", "result.durable = edit != nil", "copyLeftUnseenIsCountedAgain"),
+    ("seen-again", "Journal", "            draftReadFailed = false\n            if wasUnchecked { view.draftError = nil }", "            if wasUnchecked { view.draftError = nil }", "copyLeftUnseenIsCountedAgain"),
     ("hidden-copy", "Journal", "let copies = try? await readCopies()", "let copies = try? await visit.drafts.copies(visit.scope, path: path)", "missingContentKeyWarnsBeforeLeavingAndPreservesCopy"),
     ("replaced-copy", "Journal", "if replaced || !kept {", "if !kept {", "unansweredWriteIsRecognizedDuringASend"),
-    ("replaced-hidden", "Journal", "if unconfirmed != nil { throw DraftError.unavailableNow }", "", "unansweredWriteMayHaveReplacedALaterCopy"),
-    ("dispute-taken", "Journal", "if try await visit.drafts.holds(copy.reference.origin) { continue }", "continue", "disputedCopyTakenByACheckIsNotCounted"),
-    ("dispute-kept", "TextEditor", "unseen && $0.pending?.publishing == true", "false", "disputedCopyTakenByACheckIsNotCounted"),
+    ("dispute-taken", "Journal", "if try await holds(copy.reference.origin) { continue }", "if true { continue }", "disputedCopyTakenByACheckIsNotCounted"),
+    ("dispute-kept", "TextEditor", "guard !view.closed, !copiesUnchecked else { return false }", "guard !view.closed else { return false }", "disputedCopyTakenByACheckIsNotCounted"),
     ("settled-elsewhere", "Journal", "            remotePrecedesEdit = true\n            landings += 1", "            landings += 1", "undoneTextOutlivesASendSomeoneElseSettled"),
     ("promise-elsewhere", "Journal", "                try await inspect()\n            } else { return }", "                return\n            } else { return }", "settledSendOfAnotherPathLeavesNoPromise"),
     ("mismatch-landed", "Save", "                    remotePrecedesEdit = true\n", "", "mismatchAfterASendKeepsUndoneText"),
@@ -340,16 +338,15 @@ round_six = [
     ("other-choice", "Question", "editor == now.editor && ", "", "choiceBelongsToTheEditorThatAsked"),
     ("other-choice-state", "Choices", "question.editor == id, ", "", "choiceBelongsToTheEditorThatAsked"),
     # The send of another path.
-    ("other-send", "Journal", "{ try? await inspect() }", "{}", "nextWriteNoticesTheOtherSend"),
+    ("other-send", "Journal", "                    do { try await inspect() } catch { return }\n", "", "nextWriteNoticesTheOtherSend"),
     ("other-send-own", "Journal", "if !view.pending.isEmpty, !view.pending.contains(where: { $0.original == path }) {", "if !view.pending.isEmpty {", "ownSendStillWaitsForTheComparison"),
     ("other-send-told", "Save", "for editor in next { await editor.sendLanded() }", "", "saveReturnsWhenTheOtherSendEnds"),
     # What the screen reads.
     ("change-text", "Question", "return said ? .text : .other", "return .other", "changedAnswerSaysWhatChanged"),
     ("change-copies", "Question", "if copies != now.copies { return .copies }", "", "changedAnswerSaysWhatChanged"),
     ("change-other", "Question", "return said ? .text : .other", "return .text", "changedAnswerSaysWhatChanged"),
-    ("unchecked-send", "TextEditor", "(unseen || view.draftError == .unavailableNow", "(view.draftError == .unavailableNow", "uncheckedDeviceIsNotAnEmptyOne"),
-    ("unchecked-check", "TextEditor", "|| edit != nil && held == nil && view.copies.isEmpty && view.draftError != nil", "", "uncheckedDeviceIsNotAnEmptyOne"),
-    ("unchecked-full", "TextEditor", "|| edit != nil && held == nil && view.copies.isEmpty && view.draftError != nil", "|| view.draftError != nil", "uncheckedDeviceIsNotAnEmptyOne"),
+    ("unchecked-check", "Journal", "            draftReadFailed = true\n            throw error", "            throw error", "uncheckedDeviceIsNotAnEmptyOne"),
+    ("unchecked-full", "TextEditor", "|| view.draftError == .unavailableNow\n", "|| view.draftError != nil\n", "uncheckedDeviceIsNotAnEmptyOne"),
     # What the independent check proved.
     ("taken-copy", "TextEditor", "[held?.edit].compactMap { $0 }.filter(outlivesItsSend)", "[held?.edit].compactMap { $0 }", "leavingDoesNotCountTheCopyTheSendWillTake"),
     ("taken-untouched", "TextEditor", "!isSent(stored) || stored.revision == edit?.revision", "!isSent(stored)", "leavingDoesNotCountTheCopyTheSendWillTake"),
@@ -360,13 +357,15 @@ round_six = [
     ("landed-count", "Save", "        landings += 1\n", "", "newsBeforeTheFirstWordOutlivesAnOlderReading"),
     ("beside-line-break", "Refresh", "machine.fileBytes, !claim.besideASend {", "machine.fileBytes {", "finalLineBreakWaitsForAnotherSend"),
     ("keeps-unreadable", "TextEditor", "stored == nil { return leavesUnreadableCopy && !sending }", "stored == nil { return true }", "inventoryDoesNotPromiseUnreadableCopyDuringSend"),
+    ("keeps-unreadable-own", "TextEditor", "return leavesUnreadableCopy && !sending", "return leavesUnreadableCopy", "inventoryOnlyUnreadableCopyIsNotPromisedDuringOwnSave"),
+    ("keeps-unreadable-idle", "TextEditor", "return leavesUnreadableCopy && !sending", "return false", "inventoryOnlyUnreadableCopyStaysWhenLeavingWithoutSend"),
     ("request-hidden", "TextEditor", "closeAfterSave && !view.closed\n", "false\n", "requestToCloseOutlivesTheFirstOfTwoSends"),
     ("request-between", "TextEditor", "closeAfterSave && !view.closed\n", "closeAfterSave && view.status == .saving\n", "wordsTypedAtTheEndGoInAnotherSend"),
     ("request-identity", "Save", "            if visit.mismatch { closeAfterSave = false }\n", "", "requestToCloseEndsWithTheIdentity"),
     ("landed-hidden", "Save", "        remotePrecedesEdit = true\n        landings += 1", "", "newsDuringALockOutlivesAnOlderReading"),
     # A send of another opening that the device hides.
     ("beside-copy", "Journal", " || claim.besideASend)", ")", "undoneTextOutlivesAHiddenSendStillOnItsWay"),
-    ("beside-reading", "Refresh", " && !claim.besideASend", "", "undoneTextThatCannotBeKeptWaitsForAnotherSend"),
+    ("beside-reading", "Refresh", "let mayReplace = !hasLocalInput || (!followsPublication && view.pending.isEmpty && !claim.besideASend)", "let mayReplace = !hasLocalInput || (!followsPublication && view.pending.isEmpty)", "undoneTextThatCannotBeKeptWaitsForAnotherSend"),
     ("beside-begin", "Save", "            claim.beginSend()\n", "", "undoneTextOutlivesAHiddenSendStillOnItsWay"),
     ("beside-end", "Visit", "registry.sends[key]?.remove(id)", "_ = id", "newsOfASendOutlivesAnOlderReading"),
     ("news-told", "Refresh", "typed || news && hasLocalInput", "typed", "newsDuringALockOutlivesAnOlderReading"),
@@ -380,7 +379,7 @@ round_six = [
     ("news-own-text", "Save", "news ? 0 : sent.revision", "sent.revision", "newsDuringItsOwnSendOutlivesTheAnswer"),
     ("keeps-sent", "TextEditor", "        if stored.map(isBeingSent) ?? true, sending { return false }\n", "", "keepsCopiesIsNotTheCopyBeingSent"),
     ("keeps-written-again", "TextEditor", "stored.map(isBeingSent)", "stored.map(isSent)", "leavingAStoredSendKeepsTheText"),
-    ("keeps-disputed", "TextEditor", "$0.pending != nil && sending || ", "", "keepsCopiesDoesNotCountTheSentOneInADispute"),
+    ("keeps-disputed", "TextEditor", "return view.copies.contains { !($0.pending != nil && sending) }", "return true", "keepsCopiesDoesNotCountTheSentOneInADispute"),
     ("keeps-reopened", "TextEditor", "view.status == .saving || claim.besideASend }", "view.status == .saving }", "keepsCopiesIsNotTheCopyBeingSent"),
     ("postponed", "Question", "        if case .choice = kind, state.choice == .deferred { return .other }\n", "", "postponedChoiceIsAChange"),
     ("first-older", "TextEditor", "remotePrecedesEdit || claim.besideASend {", "claim.besideASend {", "copyOutlivesAFirstReadingOlderThanTheSend"),
@@ -399,6 +398,22 @@ round_six = [
     ("change-copies-first", "Question", "if copies != now.copies { return .copies }\n        if mismatch != now.mismatch { return .other }", "if mismatch != now.mismatch { return .other }\n        if copies != now.copies { return .copies }", "changedCopiesComeBeforeTheIdentity"),
 ]
 cases += round_six
+
+
+def check_targets():
+    folder = packages / "Editor" / "Sources" / "Editor"
+    sources = {}
+    failures = 0
+    for label, module, before, _, _ in cases:
+        path = folder / (module + ".swift")
+        if path not in sources:
+            sources[path] = path.read_text() if path.is_file() else ""
+        matches = sources[path].count(before)
+        if matches != 1:
+            print(f"{label}: {path.name} has {matches} matches, expected one")
+            failures += 1
+    print(f"{len(cases) - failures}/{len(cases)} mutation targets match exactly once")
+    return bool(failures)
 
 
 def run(args, cwd):
@@ -467,6 +482,8 @@ def lane(number, package="Editor", mutations=None):
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--check-targets"]:
+        sys.exit(check_targets())
     if sys.argv[1:] == ["--round2"]:
         cases = second_round
     elif sys.argv[1:] == ["--round3"]:
