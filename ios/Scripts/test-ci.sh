@@ -231,6 +231,14 @@ case "$1 $2" in
         rm device ;;
     'simctl bootstatus'|'simctl status_bar') ;;
     'simctl get_app_container')
+        case ${scenario:-} in
+            recorder-retry|recorder-exit|recorder-missing)
+                if [[ $scenario != recorder-retry || ! -e lookup.pid ]]; then
+                    echo "$$" > lookup.pid
+                    if [[ $scenario != recorder-retry ]]; then echo lookup > lookup; fi
+                    exec python3 -c 'import signal; signal.alarm(10); signal.pause()'
+                fi ;;
+        esac
         runner="$PWD/runner-iPhone"
         if [[ $3 == "$pad" ]]; then runner="$PWD/runner-iPad"; fi
         echo "$runner" ;;
@@ -275,6 +283,83 @@ if [[ $scenario == draft-count-iPhone && $1 == */iPhone ]]; then exit 19; fi
 exec /usr/bin/find "$@"
 SH
 chmod +x "$sandbox/bin/"*
+
+# Exercise the recorder with real child processes and fake simulator tools.
+timeout 20 python3 -B - <<'PYTEST'
+import os
+from pathlib import Path
+import runpy
+import time
+
+record = runpy.run_path("record-ipad.py")["record"]
+record.__globals__["LOOKUP_TIMEOUT"] = 0.5
+root = Path(os.environ["TAILTERM_WORK_ROOT"]).parent
+os.environ["TAILTERM_CLIPS"] = "add"
+
+def prepare(case):
+    work = root / case
+    work.mkdir()
+    (work / "results").mkdir()
+    os.chdir(work)
+    os.environ.update(scenario=case, TAILTERM_WORK_ROOT=str(work))
+
+def record_clip(command):
+    record(os.environ["phone"], Path("results"), ["add"], command)
+
+def expect_recording_error(command, message):
+    try:
+        record_clip(command)
+    except RuntimeError as error:
+        assert str(error) == message, str(error)
+    else:
+        raise AssertionError(f"Expected {message}")
+
+def assert_lookup_reaped():
+    pid = int(Path("lookup.pid").read_text())
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return
+    raise AssertionError("Timed-out lookup survived")
+
+prepare("recorder-retry")
+record_clip(["xcodebuild", "-only-testing:TailtermUITests/MachineUITests", "test"])
+assert Path("results/add.mp4").read_text() == "add\n"
+assert_lookup_reaped()
+
+prepare("recorder-exit")
+os.mkfifo("lookup")
+started = time.monotonic()
+try:
+    record_clip(["bash", "-c", 'read -r < lookup && exit 42'])
+except SystemExit as error:
+    assert error.code == 42, error.code
+else:
+    raise AssertionError("Expected the xcodebuild exit code")
+# Allow scheduling overhead while detecting a full retry pause after the lookup.
+assert time.monotonic() - started < 1.4, "Recorder delayed returning the build result"
+assert_lookup_reaped()
+
+prepare("recorder-missing")
+os.mkfifo("lookup")
+expect_recording_error(["bash", "-c", 'read -r < lookup'], "Missing recordings: ['add']")
+assert_lookup_reaped()
+
+record.__globals__["LIMIT"] = 0
+for case, message in [("missed", "Missed the recording window"),
+                      ("long", "Recording window exceeded 0 seconds")]:
+    prepare(f"recorder-{case}")
+    markers = Path("runner-iPhone/tmp")
+    markers.mkdir(parents=True)
+    (markers / "tailterm-add-start").touch()
+    if case == "missed":
+        (markers / "tailterm-add-stop").touch()
+    os.mkfifo("build")
+    expect_recording_error(["bash", "-c", 'read -r -t 10 <> build'], message)
+
+print("Recorder lookup retry, build exit, missing, missed and long recordings passed")
+PYTEST
+
 export GITHUB_EVENT_NAME=pull_request UI_BASE UI_HEAD UI_DRAFT
 UI_BASE=$(printf '%040d' 1)
 UI_HEAD=$(printf '%040d' 2)

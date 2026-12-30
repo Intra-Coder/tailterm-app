@@ -11,14 +11,19 @@ from ui_selection import RECORDINGS
 
 # Only a test that got stuck takes this long. The longest one is meant for less than 60 seconds.
 LIMIT = 90
+LOOKUP_TIMEOUT = 15
 
 
 def runner_tmp(device):
     # This is the disposable UITests runner's sandbox, never the owner's app.
-    result = subprocess.run(
-        ["xcrun", "simctl", "get_app_container", device, "tech.intrador.tailterm.uitests.xctrunner", "data"],
-        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=15,
-    )
+    try:
+        result = subprocess.run(
+            ["xcrun", "simctl", "get_app_container", device, "tech.intrador.tailterm.uitests.xctrunner", "data"],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, timeout=LOOKUP_TIMEOUT,
+        )
+    except subprocess.TimeoutExpired:
+        # subprocess.run has already killed and reaped the lookup.
+        return None
     if result.returncode == 0 and result.stdout.strip():
         return Path(result.stdout.strip()) / "tmp"
 
@@ -52,7 +57,10 @@ def record(device, destination, clips, command):
                     recorder = None
                 elif time.monotonic() > deadline:
                     raise RuntimeError(f"Recording window exceeded {LIMIT} seconds")
-            time.sleep(0.2 if markers else 1)
+            try:
+                build.wait(timeout=0.2 if markers else 1)
+            except subprocess.TimeoutExpired:
+                pass
         status = build.wait()
         if status and not (status == 65 and os.getenv("MAC_RESULTS")):
             sys.exit(status)
