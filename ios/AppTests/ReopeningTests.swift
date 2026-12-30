@@ -464,7 +464,8 @@ private let terminalAddress = "100.64.0.21"
         #expect(restored.ending == first.ending)
         #expect(restored.title == "Conectar a " + address)
         app.access.failure = .loginRefused
-        try #require(restored.connect)()
+        let connectAgain = try #require(restored.connect)
+        connectAgain()
         try await waitForTab { app.access.calls.count == before + 2 && window.isInDoubt }
         #expect(navigation.tab === tab)
     }
@@ -492,7 +493,8 @@ private let terminalAddress = "100.64.0.21"
         tabs.reconnect(tab)
         try await waitForTab { tab.presentation.isInDoubt }
         let notice = try #require(navigation.notice(in: tab.presentation, rows: list.machines, services: app.services))
-        try #require(notice.connect)()
+        let connect = try #require(notice.connect)
+        connect()
         try await waitForTab { tab.status == .connected }
         #expect(tab.live === live)
         #expect(tabs.tabs(for: row).first === tab)
