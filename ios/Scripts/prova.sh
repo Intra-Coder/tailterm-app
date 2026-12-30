@@ -1,7 +1,7 @@
 # Sourced by check.sh after generating the project, before building Debug.
 prova_app_settings() {
     local config=$1 destination=$2 receipt=$3 scheme=$4
-    xcodebuild -project Tailterm.xcodeproj -scheme "$scheme" -derivedDataPath "$work/DerivedData" \
+    xcodebuild "${xcode_options[@]}" -project Tailterm.xcodeproj -scheme "$scheme" -derivedDataPath "$work/DerivedData" \
         -configuration "$config" -destination "generic/platform=$destination" \
         -showBuildSettings -json > "$work/$receipt.json"
 }
@@ -21,7 +21,7 @@ prova_device_settings() {
 prova_shared_checks() {
     local receipt
     python3 -B "$ios/Scripts/prova.py" schemes Tailterm.xcodeproj/xcshareddata/xcschemes || return
-    xcodebuild -project Tailterm.xcodeproj -scheme Tailterm -derivedDataPath "$work/ReleaseSimulatorData" \
+    xcodebuild "${xcode_options[@]}" -project Tailterm.xcodeproj -scheme Tailterm -derivedDataPath "$work/ReleaseSimulatorData" \
         -jobs 2 -configuration Release -destination 'generic/platform=iOS Simulator' \
         ARCHS="$(uname -m)" CODE_SIGNING_ALLOWED=NO build 2>&1 | tee "$work/ReleaseSimulator.log" || return
     prova_app_settings Release 'iOS Simulator' ReleaseSimulator Tailterm || return
@@ -43,8 +43,8 @@ prova_transport() {
 }
 
 prova() {
-    local family=$1 choice kind runtime name simulator log app
-    local -a prova_build=(xcodebuild -project Tailterm.xcodeproj -scheme TailtermProva
+    local family=$1 owner=$2 choice kind runtime name simulator log app
+    local -a prova_build=(xcodebuild "${xcode_options[@]}" -project Tailterm.xcodeproj -scheme TailtermProva
                           -derivedDataPath "$work/DerivedData" -jobs 2)
     if [[ -n ${MAC_RESULTS:-} ]]; then
         choice=$(cat "$output/device-$family") || return
@@ -52,10 +52,10 @@ prova() {
         choice=$(xcrun simctl list -j | python3 "$ios/Scripts/simulator.py" "$family") || return
     fi
     read -r kind runtime <<< "$choice" || return
-    name="Tailterm-${work##*.}-$family"
-    python3 "$ios/Scripts/simulator-owner.py" reserve "$work" "$name" || return
-    xcrun simctl create "$name" "$kind" "$runtime" > "$work/simulator.udid" || return
-    simulator=$(cat "$work/simulator.udid") || return
+    name="Tailterm-${owner##*.}-$family"
+    python3 "$ios/Scripts/simulator-owner.py" reserve "$owner" "$name" || return
+    xcrun simctl create "$name" "$kind" "$runtime" > "$owner/simulator.udid" || return
+    simulator=$(cat "$owner/simulator.udid") || return
     xcrun simctl bootstatus "$simulator" -b || return
     log="$output/prova-$family.log"
     "${prova_build[@]}" -configuration Prova -destination "platform=iOS Simulator,id=$simulator" \

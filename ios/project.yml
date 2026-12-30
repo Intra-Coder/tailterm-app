@@ -213,6 +213,7 @@ schemes:
             - RemovalUITests/testTheTitleComesBackAfterTheLastRow
             - RemovalUITests/testWhatWasTypedOutlivesTheRow
             - RemovalUITests/testWithoutAnEditOptionsClosesByItself
+            - SessionUITests/testAddressNoticeIsReachedAtTheLargestText
             - SessionUITests/testCommandHistoryTurnAndEnds
             - SessionUITests/testKeysCopyPasteAndReturn
             - SessionUITests/testReconnectAgainAndAgain

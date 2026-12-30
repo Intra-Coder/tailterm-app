@@ -259,8 +259,14 @@ private final class World {
 
     init(_ seed: UInt64) {
         dice = Dice(state: seed)
-        machines = [Machines.Machine(manual: "aurora")] + ["aurora.exemplo.ts.net", "aurora.outro.ts.net"].map {
+        let named = [Machines.Machine(manual: "aurora")] + ["aurora.exemplo.ts.net", "aurora.outro.ts.net"].map {
             Machines.Machine(reported: $0)
+        }
+        // As the rows of the list: without a mark, a row does not lead back to its Session.
+        machines = named.map {
+            var row = $0
+            row.mark = IdentityMark(epoch: nil, all: 0, own: 0)
+            return row
         }
     }
 

@@ -580,7 +580,7 @@ temporary directory. The Mac records this interval on the disposable simulator,
 then compresses it with `avconvert`. No physical device or desktop is recorded.
 
 A full run logs 14 JPEG sheets (180 KiB each at most), individual PNGs
-(320 KiB each at most) and sixteen MP4 recordings (3.9 MB each at most) in
+(320 KiB each at most) and seventeen MP4 recordings (3.9 MB each at most) in
 collapsed groups. The recordings cover the sidebar, adding a Machine,
 saving Seeds, moving a key, connecting and using a Session on each device, two windows at the same question,
 leaving the manual list, removing a Machine, and a removal in the window beside an edit.
