@@ -2,7 +2,6 @@
 import Access
 import Foundation
 import Machines
-import SwiftUI
 import Synchronization
 import TransportBridge
 
@@ -60,47 +59,6 @@ enum TestComposition {
     }
 }
 
-#if DEBUG
-/// XCTest asks the app to open and close its example windows.
-@MainActor
-enum TestWindows {
-    private static let arguments = ProcessInfo.processInfo.arguments
-    private static var first: Set<String>?
-    private static var asker: UISceneSession?
-    private static var closing: Set<String> = []
-
-    static func open() {
-        guard first == nil, arguments.contains("-sample-windows") || arguments.contains("-sample-windows-removal") else { return }
-        first = Set(UIApplication.shared.openSessions.map(\.persistentIdentifier))
-        UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(role: .windowApplication, userActivity: nil, options: nil), errorHandler: nil)
-    }
-
-    static func rememberAsker(_ session: UISceneSession) {
-        if arguments.contains("-sample-windows") { asker = session }
-    }
-
-    static func closeAsker() {
-        guard let session = asker else { return }
-        asker = nil
-        close(session)
-    }
-
-    static func closeExtra() {
-        guard arguments.contains("-sample-windows-removal"), let first else { return }
-        for session in UIApplication.shared.openSessions where !first.contains(session.persistentIdentifier) { close(session) }
-    }
-
-    static func disconnected(_ session: UISceneSession) {
-        if closing.remove(session.persistentIdentifier) != nil, closing.isEmpty { TestEvents.reportWindowClosed() }
-    }
-
-    private static func close(_ session: UISceneSession) {
-        closing.insert(session.persistentIdentifier)
-        UIApplication.shared.requestSceneSessionDestruction(session, options: nil, errorHandler: nil)
-    }
-}
-#endif
-
 /// Keeps the trust in memory, for one run of the app. Every run starts with no known identity.
 final class TestTrustStorage: TrustStorage, RegistrationProtection {
     private let registrations: DeviceStorage?
@@ -127,27 +85,6 @@ final class TestTrustStorage: TrustStorage, RegistrationProtection {
 
     func replace(_ value: Data) {
         saved.withLock { $0 = (value, $0.revision &+ 1) }
-    }
-}
-
-/// Stands in for the Tailscale page. It loads nothing: the test decides through the server.
-struct TestApprovalPage: View {
-    let close: (_ failed: Bool) -> Void
-
-    var body: some View {
-        NavigationStack {
-            ContentUnavailableView("Página de exemplo", systemImage: "globe",
-                                   description: Text("No aparelho, aqui abre a página do Tailscale."))
-                .background(Color("Surface"))
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Fechar") { close(false) }.accessibilityIdentifier("approval-page-close")
-                    }
-                }
-        }
-        .onAppear {
-            if ProcessInfo.processInfo.arguments.contains("-sample-page-fails") { close(true) }
-        }
     }
 }
 #endif

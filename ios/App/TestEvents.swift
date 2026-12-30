@@ -3,6 +3,7 @@ import Darwin
 import Dispatch
 import Foundation
 import Observation
+import UIKit
 
 /// A launch has its own channel. The test posts only after seeing the state that precedes the event.
 @Observable @MainActor
@@ -45,6 +46,45 @@ final class TestEvents {
             Task { await perform() }
         }
         assert(status == 0, "Could not register the example event \(event)")
+    }
+}
+
+/// XCTest asks the app to open and close its example windows.
+@MainActor
+enum TestWindows {
+    private static let arguments = ProcessInfo.processInfo.arguments
+    private static var first: Set<String>?
+    private static var asker: UISceneSession?
+    private static var closing: Set<String> = []
+
+    static func open() {
+        guard first == nil, arguments.contains("-sample-windows") || arguments.contains("-sample-windows-removal") else { return }
+        first = Set(UIApplication.shared.openSessions.map(\.persistentIdentifier))
+        UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(role: .windowApplication, userActivity: nil, options: nil), errorHandler: nil)
+    }
+
+    static func rememberAsker(_ session: UISceneSession) {
+        if arguments.contains("-sample-windows") { asker = session }
+    }
+
+    static func closeAsker() {
+        guard let session = asker else { return }
+        asker = nil
+        close(session)
+    }
+
+    static func closeExtra() {
+        guard arguments.contains("-sample-windows-removal"), let first else { return }
+        for session in UIApplication.shared.openSessions where !first.contains(session.persistentIdentifier) { close(session) }
+    }
+
+    static func disconnected(_ session: UISceneSession) {
+        if closing.remove(session.persistentIdentifier) != nil, closing.isEmpty { TestEvents.reportWindowClosed() }
+    }
+
+    private static func close(_ session: UISceneSession) {
+        closing.insert(session.persistentIdentifier)
+        UIApplication.shared.requestSceneSessionDestruction(session, options: nil, errorHandler: nil)
     }
 }
 #endif
