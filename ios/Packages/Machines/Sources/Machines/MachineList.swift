@@ -318,6 +318,11 @@ public actor MachineList {
         }
     }
 
+    /// nil when they cannot be read, which is not the same as having none.
+    func savedOptions() -> [MachineID: MachineOptions]? {
+        try? stores.preferences { stores throws(StorageFailure) in try stores.options.read() ?? [:] }
+    }
+
     /// `removed`: nothing is chosen for a Machine that left. Taking just the manual entry out is not leaving.
     public func editOptions(for id: MachineID) throws(StorageFailure) -> OptionsDraft {
         try stores.preferences { [registrations = stores.registrations] stores throws(StorageFailure) in

@@ -1288,12 +1288,12 @@ Nos tamanhos de acessibilidade, só o botão que não muda nada (`Action.isSafe`
 "Nada foi apagado." exige prova: nenhum rascunho nem gravação começou (`beginning`).
 `DurableFile.Failure.published` diz que só falta confirmar a saída da lista, e repetir sincroniza o arquivo mesmo
 sem o nome nele. Enquanto os rascunhos não puderem ser verificados, **Remover…** não aparece.
+A contagem das sessões vem de `Sessions.shared.open(on:)`, também das que nenhuma janela mostra.
 
 **Falta ligar**
 
 - A verificação de envio (Editor sobre Access) e as telas de Rascunhos guardados e ilegíveis. Até lá, envio incerto
   ou rascunho ilegível da Máquina troca **Remover…** pelo texto de 14.2, e a folha não cita Ajustes.
-- As Sessões do PR. A contagem usa `ConnectionScenes`, que conhece uma conexão por janela.
 - Sem tela: HM15 e HM26 (`savedDrafts`, `uncertainSaves`), HM19 a HM22 (`ReplacementPrompt`, `replaceIdentity`),
   HM23 a HM25 e HM27 (`BlockingSave`), e a parte de HM33 em Rascunhos guardados.
 

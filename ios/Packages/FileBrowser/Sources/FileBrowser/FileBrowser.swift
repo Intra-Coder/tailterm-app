@@ -1,7 +1,7 @@
 import FileListing
 
 private struct Request {
-    enum Mode { case home, navigate, back, refresh, resolve }
+    enum Mode { case home, navigate, back, refresh, resolve, lookupHome }
     let target: FileTarget
     let mode: Mode
     var showHidden = false
@@ -67,7 +67,10 @@ public actor FileBrowser<Machine: Sendable> {
         if opening { return state.folder == nil ? .leave : .cancelWait }
         if state.field != nil { return .dismissPath }
         guard let step = history.last else { return .leave }
-        if state.phase == .ended(.sftpUnavailable) { return .leave }
+        switch state.phase {
+        case .ended(.sftpUnavailable), .ended(.machineRemoved), .ended(.chooseMachine): return .leave
+        default: break
+        }
         return files != nil || state.canReconnect ? .retrace(step) : .stay
     }
 
@@ -136,6 +139,12 @@ public actor FileBrowser<Machine: Sendable> {
                 return nil
             }
             let text = String(decoding: input.bytes, as: UTF8.self)
+            // Before the first listing Retry still owns the original home
+            // lookup. After an absolute jump only a new tilde can recover it.
+            if home == nil, state.folder != nil, text.first(where: { !$0.isWhitespace }) == "~" {
+                state.field = .init(text: text)
+                return await run(Request(target: .path(input), mode: .lookupHome))
+            }
             do {
                 guard let path = try input.jump(from: state.folder, home: home) else { return nil }
                 state.field = .init(text: text)
@@ -250,10 +259,11 @@ public actor FileBrowser<Machine: Sendable> {
         let previous = operation
         cancel()
         let id = generation
-        retry = nil
+        let keepFailure = next.mode == .lookupHome && retry?.typed == false
+        if !keepFailure { retry = nil }
         request = next
         state.phase = opening ? .opening : next.mode == .refresh ? .refreshing : .loading
-        state.failure = nil
+        if !keepFailure { state.failure = nil }
         state.field?.error = nil
         publish()
         let work = Task<FileIntent?, Never> {
@@ -307,7 +317,7 @@ public actor FileBrowser<Machine: Sendable> {
         state.phase = .ended(reason)
         retry = state.canReconnect ? interrupted : nil
         state.failure = .init(target: interrupted.target, error: .ended(reason))
-        if reason == .identityMismatch { state.field = nil }
+        if [.identityMismatch, .machineRemoved, .chooseMachine].contains(reason) { state.field = nil }
         publish()
         await closing?.value
     }
@@ -317,20 +327,28 @@ public actor FileBrowser<Machine: Sendable> {
         var target = next
         do throws(FileError) {
             var directory = next.path
-            if next.mode == .home {
+            if next.mode == .home || next.mode == .lookupHome {
                 directory = try await files.realpath(.dot)
                 guard id == generation else { return nil }
                 guard directory.bytes.first == 47, directory.components.allSatisfy(RemotePath.validName)
                 else { throw FileError.failed }
                 home = directory
-                target = .folder(directory)
+                if next.mode == .lookupHome {
+                    guard let path = try next.path.jump(from: state.folder, home: home) else { throw FileError.failed }
+                    target = Request(target: .path(path), mode: .resolve, showHidden: next.showHidden)
+                    retry = nil
+                    state.failure = nil
+                } else {
+                    target = .folder(directory)
+                }
                 request = target
                 publish()
-            } else if next.mode == .resolve {
-                let (destination, metadata) = try await files.destination(next.path)
+            }
+            if target.mode == .resolve {
+                let (destination, metadata) = try await files.destination(target.path)
                 guard id == generation else { return nil }
                 if metadata.kind != .folder {
-                    let intent = try FileIntent(entry: next.path, destination: destination, metadata: metadata)
+                    let intent = try FileIntent(entry: target.path, destination: destination, metadata: metadata)
                     if next.typed { state.field = nil }
                     restoreHomeFailure()
                     complete()
@@ -357,6 +375,11 @@ public actor FileBrowser<Machine: Sendable> {
             if case .ended(let reason) = error {
                 await ended(files, reason)
             } else if id == generation {
+                if target.mode == .lookupHome {
+                    state.field?.error = .failed
+                    complete()
+                    return nil
+                }
                 retry = target
                 if target.typed { state.field?.error = error }
                 else {

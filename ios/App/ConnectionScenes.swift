@@ -1,4 +1,3 @@
-import Machines
 import SwiftUI
 import UIKit
 
@@ -11,6 +10,7 @@ final class ConnectionScenes {
     private struct Entry {
         weak var scene: UIWindowScene?
         weak var connection: ConnectionWindow?
+        weak var files: FilesModel?
     }
     private var entries: [UUID: Entry] = [:]
 
@@ -21,31 +21,32 @@ final class ConnectionScenes {
         }
     }
 
-    func keep(_ scene: UIWindowScene, for connection: ConnectionWindow) {
+    func keep(_ scene: UIWindowScene, for connection: ConnectionWindow, files: FilesModel? = nil) {
         entries = entries.filter { $0.value.connection != nil }
-        entries[connection.scene] = Entry(scene: scene, connection: connection)
-    }
-
-    /// Open on this Machine now, in every window. Removing the Machine ends them.
-    func sessions(on machine: MachineID) -> Int {
-        entries.values.count { $0.connection?.machine?.id == machine && $0.connection?.phase == .open }
+        entries[connection.scene] = Entry(scene: scene, connection: connection, files: files)
     }
 
     /// The window was closed. SwiftUI may keep its state for longer than the question may wait.
     func closed(_ id: ObjectIdentifier) {
         for (key, entry) in entries where entry.scene.map(ObjectIdentifier.init) == id {
+            entry.files?.close()
             entry.connection?.leave()
             entries[key] = nil
         }
     }
 
-    /// Brings to the front the window that asks now. It never creates one: a window that was closed
-    /// leaves this page as it is, until Access says who asks next.
+    /// Brings to the front the window that asks now. A window that was closed leaves this page as it is,
+    /// until Access says who asks next.
     func showAsker(of connection: ConnectionWindow) {
-        guard let asker = connection.elsewhere, let scene = entries[asker]?.scene,
-              UIApplication.shared.connectedScenes.contains(scene) else { return }
-        UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(session: scene.session, userActivity: nil, options: nil)) { [weak connection] _ in
-            Task { @MainActor [weak connection] in connection?.failedToShow(asker) }
+        guard let asker = connection.elsewhere else { return }
+        Self.show(entries[asker]?.scene) { [weak connection] in connection?.failedToShow(asker) }
+    }
+
+    /// Never creates a window: one that was closed stays closed.
+    static func show(_ scene: UIWindowScene?, failed: @escaping @MainActor () -> Void) {
+        guard let scene, UIApplication.shared.connectedScenes.contains(scene) else { return }
+        UIApplication.shared.activateSceneSession(for: UISceneSessionActivationRequest(session: scene.session, userActivity: nil, options: nil)) { _ in
+            Task { @MainActor in failed() }
         }
         #if TAILTERMTEST && targetEnvironment(simulator)
         TestWindows.shown(scene.session)

@@ -1,4 +1,5 @@
 import CoreText
+import Observation
 import UIKit
 import WorkspaceLayout
 
@@ -56,6 +57,11 @@ enum Page: Hashable {
         return .machines
     }
 
+    var showsFiles: Bool {
+        if case .files = self { return true }
+        return false
+    }
+
     var path: [Page] {
         switch self {
         case .machines: []
@@ -75,5 +81,85 @@ enum Page: Hashable {
             width: size.width, height: size.height, cellAdvance: TerminalStyle.cellAdvance,
             sidebarWidth: Self.sidebar, panelWidth: Self.panel, compact: compact
         )
+    }
+}
+
+extension Workspace {
+    /// The only way a window changes page. Machines keeps nothing of the page before it.
+    mutating func show(_ page: Page) {
+        route = page.route
+        selection = page.machine
+        if page == .machines { focus = nil } else { closeSidebar() }
+    }
+
+    /// The page stays to say how it ended, but no Session is there any more to be selected or to
+    /// have the keyboard. Which tab comes next is for the Tabs slice.
+    mutating func connectionEnded() {
+        selection = nil
+        focus = nil
+    }
+}
+
+/// Owns the visit across changes of page and layout in one window.
+@MainActor @Observable
+final class WorkspaceNavigation {
+    var workspace: Workspace
+    let connection = ConnectionWindow()
+    private(set) var files: FilePresentation?
+
+    init(_ page: Page) {
+        workspace = Workspace(route: page.route)
+        workspace.selection = page.machine
+    }
+
+    var visibleFiles: FilePresentation? { Page(route: workspace.route).showsFiles ? files : nil }
+
+    func replaceFiles(with next: FilePresentation) {
+        closeFiles()
+        files = next
+    }
+
+    func closeFiles() {
+        guard let files else { return }
+        files.login.window.leave()
+        files.model.close()
+        self.files = nil
+    }
+
+    /// The caller can keep the visit when switching to the same Machine's Session.
+    @discardableResult
+    func select(_ page: Page, keepingFiles: Bool = false) -> String? {
+        let returning = page == .machines ? files?.row : nil
+        if !page.showsFiles && !(page == .connection && keepingFiles) { closeFiles() }
+        if page != .connection && page.back != .connection { connection.leave() }
+        workspace.show(page)
+        return returning
+    }
+
+    /// Both panes can stay open after the warning. A hidden visit whose warning
+    /// is closed has no page to return to.
+    func dismissMismatch(_ mismatch: ConnectionWindow.Mismatch, in window: ConnectionWindow,
+                         terminalBesideFiles: Bool) -> String? {
+        guard window.dismissMismatch(mismatch) else { return nil }
+        if window === connection {
+            if mismatch.wasOpen || terminalBesideFiles { return nil }
+        } else if visibleFiles?.login.window === window {
+            if visibleFiles?.model.state.folder != nil { return nil }
+        } else {
+            if files?.login.window === window { closeFiles() }
+            return nil
+        }
+        return select(Page(route: workspace.route).back)
+    }
+
+    func connectionEnded() {
+        guard Page(route: workspace.route) == .connection else { return }
+        closeFiles()
+        workspace.connectionEnded()
+    }
+
+    func disconnect(_ live: LiveSession) {
+        select(.connection)
+        live.disconnect()
     }
 }

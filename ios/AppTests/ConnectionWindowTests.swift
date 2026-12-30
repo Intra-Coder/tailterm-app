@@ -36,6 +36,11 @@ final class ConnectionWindowTests: XCTestCase {
         access = try XCTUnwrap(TestComposition.access(trust: trust), "Run ios/Scripts/check.sh")
     }
 
+    /// A Session outlives its windows. The next test must log in again.
+    override func tearDown() async throws {
+        for name in ["aurora", "eco"] { while let live = Sessions.shared[Machine(manual: name)] { Sessions.shared.remove(live); live.disconnect() } }
+    }
+
     private func until(_ what: String, line: UInt = #line, _ condition: () -> Bool) async throws {
         let deadline = ContinuousClock.now + .seconds(10)
         while !condition() {
@@ -83,7 +88,7 @@ final class ConnectionWindowTests: XCTestCase {
         try await until("the closed window is gone") { closed == nil }
         try await until("the question passes on") { other.question != nil || other.isOver }
         other.trust(try XCTUnwrap(other.question))
-        try await until("the other one logs in") { other.phase == .open }
+        try await until("the other one logs in") { other.session != nil }
         other.leave()
     }
 
@@ -95,7 +100,7 @@ final class ConnectionWindowTests: XCTestCase {
         try await until("the third one follows") { all[2].elsewhere == all[1].scene }
         XCTAssertNil(all[2].question)
         all[1].trust(try XCTUnwrap(all[1].question))
-        try await until("the answer serves both") { all[1].phase == .open && all[2].phase == .open }
+        try await until("the answer serves both") { all[1].session != nil && all[2].session != nil }
         XCTAssertNil(all[2].elsewhere)
         all.forEach { $0.leave() }
     }
@@ -107,7 +112,7 @@ final class ConnectionWindowTests: XCTestCase {
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(all[0].question, question)
         all[0].trust(question)
-        try await until("the first one logs in") { all[0].phase == .open }
+        try await until("the first one logs in") { all[0].session != nil }
         XCTAssertNil(all[1].machine)
         all[0].leave()
     }
@@ -157,11 +162,13 @@ final class ConnectionWindowTests: XCTestCase {
         try await until("the question") { window.question != nil }
         window.refuse(try XCTUnwrap(window.question))
         try await until("the end") { window.isOver }
-        window.retry(in: [row("brisa")], user: { _ in "demo" }, access: access)
-        let removed = ConnectionEnding.failed(.machineRemoved, machine: "aurora")
+        window.retry(user: { _ in "demo" }, access: access, reopening: { _ in .choose })
+        try await until("only the owner can say") { window.phase == .ended(.choose(aurora)) }
+        window.retry(user: { _ in "demo" }, access: access, reopening: { _ in .removed })
+        let removed = ConnectionEnding.missing(aurora)
         XCTAssertNil(removed.retry)
-        XCTAssertEqual(window.phase, .ended(removed))
-        window.retry(in: [aurora], user: { _ in "demo" }, access: access)
+        try await until("the answer") { window.phase == .ended(removed) }
+        window.retry(user: { _ in "demo" }, access: access, reopening: { .open($0) })
         try await until("the question again") { window.question != nil }
         window.leave()
     }
