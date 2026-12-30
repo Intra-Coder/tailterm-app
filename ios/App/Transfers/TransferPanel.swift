@@ -221,12 +221,14 @@ private struct TransferPage: View {
 
 func visibleTransferName(_ name: String) -> String { FileLabel(Array(name.utf8)).oneLine }
 
+@MainActor
 func transferFileName(_ name: String, heading: Bool = false, color: Color = .primary, suffix: String = "") -> some View {
     NameLabel(visibleTransferName(name) + suffix, style: heading ? .headline : .body, lines: 1, color: color)
         .accessibilityLabel(name)
         .accessibilityIdentifier("transfer-name")
 }
 
+@MainActor
 func transferButton(_ title: String, id: String, prominent: Bool = false, perform: @escaping () -> Void) -> some View {
     Button(action: perform) {
         Text(verbatim: title)
