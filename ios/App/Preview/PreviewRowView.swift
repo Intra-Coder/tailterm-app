@@ -85,23 +85,36 @@ struct PreviewRowView: View {
         }
     }
 
-    private func origin(cell: Int? = nil, part: Int) -> PreviewLinkOrigin {
-        PreviewLinkOrigin(row: row.id, cell: cell, part: part)
+    private func origin(cell: Int? = nil, fragment: Int = 0, part: Int) -> PreviewLinkOrigin {
+        PreviewLinkOrigin(row: row.id, cell: cell, fragment: fragment, part: part)
     }
 
-    private func inline(_ runs: [PreviewDocument.Run], heading: Int? = nil, cell: Int? = nil) -> some View {
+    private func inline(_ runs: [PreviewDocument.Run], heading: Int? = nil, cell: Int? = nil,
+                        fragment: Int = 0) -> some View {
         PreviewInline(runs: runs, heading: heading, session: session, documentID: documentID,
-                      origin: origin(cell: cell, part: 0), focusedLink: focusedLink, tap: tap)
+                      origin: origin(cell: cell, fragment: fragment, part: 0), focusedLink: focusedLink, tap: tap)
     }
 
-    @ViewBuilder private func tableRow(_ table: PreviewPage.Table, cells: [PreviewPage.Block], header: Bool) -> some View {
+    @ViewBuilder private func cellText(_ cell: PreviewPage.Table.Cell, index: Int) -> some View {
+        if let part = cell.parts.first, cell.parts.count == 1 {
+            inline(part.runs, cell: index)
+        } else {
+            LazyVStack(alignment: .leading, spacing: 0) {
+                ForEach(cell.parts.indices, id: \.self) { part in
+                    inline(cell.parts[part].runs, cell: index, fragment: part)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder private func tableRow(_ table: PreviewPage.Table, cells: [PreviewPage.Table.Cell], header: Bool) -> some View {
         if size.isAccessibilitySize {
             if !header {
                 VStack(alignment: .leading, spacing: 8) {
                     ForEach(cells.indices, id: \.self) { index in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(verbatim: "\(table.headers[safe: index] ?? ""):").bold()
-                            inline(cells[index].runs, cell: index)
+                            cellText(cells[index], index: index)
                         }
                         .accessibilityElement(children: .combine)
                     }
@@ -122,13 +135,13 @@ struct PreviewRowView: View {
             }
             let row = HStack(alignment: .top, spacing: 0) {
                 ForEach(cells.indices, id: \.self) { index in
-                    let cell = cells[index]
+                    let cell = cells[index].block
                     let label = table.headers[safe: index] ?? ""
                     let hasActions = cell.runs.contains {
                         if case .review = $0.link { return true }
                         return $0.image != nil
                     }
-                    inline(cell.runs, cell: index)
+                    cellText(cells[index], index: index)
                         .font(header ? .body.bold() : .body)
                         .padding(8)
                         .frame(width: weights[safe: index] ?? cellMinimum, alignment: cell.kind.cellAlignment)

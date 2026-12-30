@@ -22,6 +22,7 @@ struct PreviewExample: View {
         let downloads = ExampleDownloads()
         self.fixture = fixture
         self.downloads = downloads
+        _position = State(initialValue: fixture == .paragraph ? 2049 : 0)
         _session = State(initialValue: PreviewSession(
             path: RemotePath(bytes: Array("/guia.md".utf8)), machineName: "alfa", downloads: downloads
         ))
@@ -54,6 +55,7 @@ struct PreviewExample: View {
                 exampleActions
             }
         }
+        .environment(\.previewLinkSheetWidth, fixture == .longLink ? 320 : 620)
         .environment(\.dynamicTypeSize, ProcessInfo.processInfo.arguments.contains("-large-sample") ? .accessibility5 : .large)
         .preferredColorScheme(ProcessInfo.processInfo.environment["TAILTERM_THEME"] == "dark" ? .dark : .light)
         .alert("Link aberto no exemplo", isPresented: $opened) { Button("OK", role: .cancel) {} }
@@ -88,6 +90,8 @@ struct PreviewExample: View {
     private enum Fixture: String {
         case format = "-preview-format"
         case links = "-preview-links"
+        case longLink = "-preview-long-link"
+        case paragraph = "-preview-long-paragraph"
         case images = "-preview-images"
         case space = "-preview-space"
         case anchor = "-preview-anchor"
@@ -138,6 +142,10 @@ struct PreviewExample: View {
 
                 [Pasta relativa](./pasta.md)
                 """
+            case .longLink: Self.longLinkText
+            case .paragraph:
+                String(repeating: "a", count: 2048) + "[Trecho central](https://example.com) "
+                    + String(repeating: "b", count: 4200)
             case .images:
                 """
                 # Imagens
@@ -172,6 +180,13 @@ struct PreviewExample: View {
             case .limit: String(repeating: "a", count: (1 << 20) + 1)
             }
         }
+        private static var longLinkText: String {
+            let labels = [String(repeating: "a", count: 48)]
+                + Array(repeating: String(repeating: "b", count: 47), count: 3) + ["example"]
+            let host = labels.joined(separator: ".")
+            return "[Revisar site](https://\(host)/guia)"
+        }
+
     }
 }
 
@@ -184,7 +199,7 @@ private actor ExampleDownloads: PreviewDownloads {
     private let copies = ExampleCopies()
 
     func stat(_ path: RemotePath) async throws(FileError) -> Entry? {
-        guard connected else { throw .ended }
+        guard connected else { throw .ended(.dropped) }
         let name = Array(path.bytes.split(separator: 47).last ?? [])
         attempts[path, default: 0] += 1
         if String(decoding: name, as: UTF8.self) == "ausente.png", attempts[path] == 1 { throw .missing }

@@ -140,7 +140,7 @@ struct MarkdownPreviewScreen: View {
         .scrollPosition($scroll, anchor: .top)
         .onChange(of: scroll.viewID(type: PreviewPage.Row.ID.self)) { _, id in
             guard scroll.isPositionedByUser, session.page?.document.id == page.document.id,
-                  let id, let offset = page.document.position(of: id.anchor), reading != offset else { return }
+                  let id, let offset = page.position(of: id), reading != offset else { return }
             reading = offset
             onPosition(offset)
         }
@@ -186,6 +186,7 @@ struct MarkdownPreviewScreen: View {
 struct PreviewLinkOrigin: Hashable {
     let row: PreviewPage.Row.ID
     let cell: Int?
+    let fragment: Int
     let part: Int
 }
 

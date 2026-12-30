@@ -16,11 +16,17 @@ struct PreviewPage: Sendable {
         let quoted: Bool
         let marker: Marker?
         let content: Content
+        let sourcePosition: Int?
     }
 
     enum Marker: Sendable { case bullet, number(Int), task(Bool, String) }
 
     struct Table: Sendable {
+        struct Cell: Sendable {
+            let block: Block
+            let parts: [PreviewDocument.TextPart]
+        }
+
         let path: [Int]
         let headers: [String]
         let widths: [Int]
@@ -37,7 +43,7 @@ struct PreviewPage: Sendable {
         case text([PreviewDocument.Run], heading: Int?)
         case rule
         case alert(PreviewDocument.Alert)
-        case table(Table, cells: [Block], header: Bool)
+        case table(Table, cells: [Table.Cell], header: Bool)
         case code(Code, line: Int)
     }
 
@@ -58,13 +64,28 @@ struct PreviewPage: Sendable {
 
     func row(at position: Int) -> Row.ID? {
         guard let anchor = document.anchor(at: position) else { return nil }
-        if let index = anchors[anchor] { return rows[index].id }
+        if let first = anchors[anchor] {
+            var index = first
+            while rows.indices.contains(index + 1), rows[index + 1].id.anchor == anchor,
+                  let start = rows[index + 1].sourcePosition, start <= position {
+                index += 1
+            }
+            return rows[index].id
+        }
         var path = anchor.path
         while !path.isEmpty {
             if let index = anchors[Anchor(path: path)] { return rows[index].id }
             path.removeLast()
         }
         return rows.first?.id
+    }
+
+    func position(of id: Row.ID) -> Int? {
+        if let first = anchors[id.anchor], rows.indices.contains(first + id.part),
+           rows[first + id.part].id == id, let start = rows[first + id.part].sourcePosition {
+            return start
+        }
+        return document.position(of: id.anchor)
     }
 
     func codeRow(for id: Row.ID?) -> Row? {
@@ -87,9 +108,9 @@ struct PreviewPage: Sendable {
 
             switch block.kind {
             case .heading(let level):
-                text(block.runs, path: path, depth: depth, quoted: quoted, marker: marker, heading: level)
+                text(block, path: path, depth: depth, quoted: quoted, marker: marker, heading: level)
             case .paragraph:
-                text(block.runs, path: path, depth: depth, quoted: quoted, marker: marker)
+                text(block, path: path, depth: depth, quoted: quoted, marker: marker)
             case .rule:
                 append(.rule, path: path, depth: depth, quoted: quoted)
             case .quote:
@@ -111,7 +132,7 @@ struct PreviewPage: Sendable {
                 }
             case .item:
                 if block.children.isEmpty || !block.runs.isEmpty {
-                    text(block.runs, path: path, depth: depth, quoted: quoted, marker: marker)
+                    text(block, path: path, depth: depth, quoted: quoted, marker: marker)
                 }
                 for (index, child) in block.children.enumerated() {
                     let nested = child.kind == .unorderedList || isOrdered(child.kind)
@@ -172,56 +193,28 @@ struct PreviewPage: Sendable {
             for (sectionIndex, section) in block.children.enumerated() {
                 for (rowIndex, row) in section.children.enumerated() {
                     if Task.isCancelled { return }
-                    append(.table(table, cells: row.children, header: section.kind == .header),
+                    let cells = row.children.map { Table.Cell(block: $0, parts: $0.textParts()) }
+                    append(.table(table, cells: cells, header: section.kind == .header),
                            path: path + [sectionIndex, rowIndex], depth: depth, quoted: quoted)
                 }
             }
         }
 
-        /// Limit the work in any one text view, including a single large paragraph.
-        mutating func text(_ runs: [PreviewDocument.Run], path: [Int], depth: Int, quoted: Bool,
+        mutating func text(_ block: Block, path: [Int], depth: Int, quoted: Bool,
                            marker: Marker?, heading: Int? = nil) {
-            var pieces: [PreviewDocument.Run] = []
-            var length = 0
-            var part = 0
-            func flush() {
-                append(.text(pieces, heading: part == 0 ? heading : nil), path: path, depth: depth, quoted: quoted,
-                       marker: part == 0 ? marker : nil, part: part)
-                pieces.removeAll(keepingCapacity: true)
-                length = 0
-                part += 1
+            for (index, part) in block.textParts().enumerated() {
+                append(.text(part.runs, heading: index == 0 ? heading : nil), path: path, depth: depth, quoted: quoted,
+                       marker: index == 0 ? marker : nil, part: index, sourcePosition: part.sourcePosition)
             }
-            for run in runs {
-                if Task.isCancelled { return }
-                if run.image != nil {
-                    if !pieces.isEmpty { flush() }
-                    pieces.append(run)
-                    flush()
-                    continue
-                }
-                var remainder = run.text[...]
-                while !remainder.isEmpty {
-                    let limit = remainder.index(remainder.startIndex, offsetBy: 2048 - length,
-                                                limitedBy: remainder.endIndex) ?? remainder.endIndex
-                    let end = limit == remainder.endIndex ? limit : remainder[..<limit].lastIndex(where: \.isWhitespace)
-                    let split = end.map { remainder.index(after: $0) } ?? limit
-                    let cut = min(split, limit)
-                    let piece = remainder[..<cut]
-                    pieces.append(run.replacingText(with: String(piece)))
-                    length += piece.count
-                    remainder = remainder[cut...]
-                    if !remainder.isEmpty || length >= 2048 || pieces.count >= 96 { flush() }
-                }
-            }
-            if !pieces.isEmpty || part == 0 { flush() }
         }
 
         mutating func append(_ content: Content, path: [Int], depth: Int, quoted: Bool,
-                             marker: Marker? = nil, part: Int = 0, line: Int? = nil) {
+                             marker: Marker? = nil, part: Int = 0, line: Int? = nil, sourcePosition: Int? = nil) {
             let anchor = Anchor(path: path, codeLine: line)
             let id = Row.ID(anchor: anchor, part: part)
             if part == 0 { anchors[anchor] = rows.count }
-            rows.append(Row(id: id, depth: depth, quoted: quoted, marker: marker, content: content))
+            rows.append(Row(id: id, depth: depth, quoted: quoted, marker: marker, content: content,
+                            sourcePosition: sourcePosition))
         }
     }
 }

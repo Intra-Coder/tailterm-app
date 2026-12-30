@@ -8,12 +8,42 @@ struct PreviewLinkSheet: View {
     let openAddress: (String) async -> Bool
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.previewLinkSheetWidth) private var width
     @AccessibilityFocusState private var titleFocused: Bool
     @State private var failure = false
     @State private var opening = false
     @State private var confirmed: String?
 
     var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { scroll in
+                ScrollView {
+                    details.padding(16)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .accessibilityIdentifier("preview-review-scroll")
+                .onChange(of: failure) { _, failed in
+                    if failed { scroll.scrollTo("preview-review-failure", anchor: .bottom) }
+                }
+            }
+            Divider()
+            ViewThatFits(in: .horizontal) {
+                HStack { cancel; Spacer(minLength: 12); open }
+                VStack(alignment: .leading, spacing: 4) { open; cancel }
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: width, maxHeight: .infinity)
+        .interactiveDismissDisabled(opening)
+        .task {
+            await Task.yield()
+            titleFocused = true
+        }
+    }
+
+    private var details: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Abrir link em outro app?")
                 .font(.title2.bold())
@@ -21,33 +51,21 @@ struct PreviewLinkSheet: View {
                 .accessibilityFocused($titleFocused)
                 .accessibilityIdentifier("preview-review-title")
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: review.site ?? "Não é um site")
-                    .font(.headline)
+                NameLabel(review.site ?? "Não é um site", style: .headline, face: .bold)
                     .accessibilityIdentifier("preview-review-site")
                 if let ascii = review.asciiSite {
-                    Text(verbatim: ascii).font(.subheadline.monospaced())
+                    NameLabel(ascii, style: .subheadline, face: .monospaced)
                 }
             }
-            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
             .environment(\.layoutDirection, .leftToRight)
             PreviewAddress(text: review.visible)
-                .frame(minHeight: 44, idealHeight: 96, maxHeight: 220)
+                .frame(height: 128)
                 .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 8))
             if failure {
                 Text("Não foi possível abrir o link em outro app.")
-                    .foregroundStyle(.primary)
+                    .id("preview-review-failure")
             }
-            ViewThatFits(in: .horizontal) {
-                HStack { cancel; Spacer(minLength: 12); open }
-                VStack(alignment: .leading, spacing: 4) { open; cancel }
-            }
-        }
-        .padding(20)
-        .frame(maxWidth: 620, maxHeight: .infinity, alignment: .center)
-        .interactiveDismissDisabled(opening)
-        .task {
-            await Task.yield()
-            titleFocused = true
         }
     }
 
@@ -107,4 +125,9 @@ private struct PreviewAddress: UIViewRepresentable {
             ])
         }
     }
+}
+
+
+extension EnvironmentValues {
+    @Entry var previewLinkSheetWidth: CGFloat = 620
 }

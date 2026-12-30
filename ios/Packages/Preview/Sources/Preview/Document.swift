@@ -63,9 +63,7 @@ public struct PreviewDocument: Sendable, Identifiable {
         public let link: PreviewLink
         public let image: PreviewImage?
 
-        public func replacingText(with text: String) -> Self {
-            Self(text: text, style: style, link: link, image: image)
-        }
+        let sourcePosition: Int
     }
 
     public struct Block: Sendable {

@@ -199,6 +199,8 @@ schemes:
             - PreviewUITests/testDocumentAndReadingPosition
             - PreviewUITests/testFormattingAndCopy
             - PreviewUITests/testImageProgressAndFailure
+            - PreviewUITests/testLongParagraphRestoresTheSamePartAfterEditing
+            - PreviewUITests/testLongSiteScrollsWithActionsVisibleAt320Points
             - PreviewUITests/testReviewShowsActualDestination
             - PreviewUITests/testSpaceWarningIsShownOnce
             - PreviewUITests/testTableAndLargestLetters

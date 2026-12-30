@@ -20,7 +20,7 @@ struct PreviewInline: View {
         let pieces = parts
         PreviewInlineLayout {
             ForEach(pieces.indices, id: \.self) { index in
-                let source = PreviewLinkOrigin(row: origin.row, cell: origin.cell, part: index)
+                let source = PreviewLinkOrigin(row: origin.row, cell: origin.cell, fragment: origin.fragment, part: index)
                 switch pieces[index] {
                 case .image(let image):
                     PreviewImageView(session: session, image: image, documentID: documentID,

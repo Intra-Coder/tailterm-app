@@ -74,7 +74,7 @@ final class PreviewUITests: XCTestCase {
         let app = launch("-preview-links", "-sample-preview-open-fails")
         defer { app.terminate() }
         let title = app.staticTexts["preview-review-title"]
-        let site = app.staticTexts["preview-review-site"]
+        let site = app.descendants(matching: .any).matching(identifier: "preview-review-site").firstMatch
         tap(labeled("Revisar site", in: app))
         check(title)
         XCTAssertEqual(site.label, "outro.com")
@@ -99,6 +99,56 @@ final class PreviewUITests: XCTestCase {
         check(app.staticTexts["Pasta relativa"])
         XCTAssertFalse(app.links["Pasta relativa"].exists)
         XCTAssertFalse(app.buttons["Pasta relativa"].exists)
+    }
+
+    @MainActor
+    func testLongSiteScrollsWithActionsVisibleAt320Points() {
+        let app = launch("-preview-long-link", "-large-sample")
+        defer { app.terminate() }
+        tap(labeled("Revisar site", in: app))
+        let scroll = app.scrollViews["preview-review-scroll"].firstMatch
+        check(scroll)
+        XCTAssertEqual(scroll.frame.width, 320, accuracy: 1)
+        let site = app.descendants(matching: .any).matching(identifier: "preview-review-site").firstMatch
+        let fullSite = String(repeating: "a", count: 48) + String(repeating: "." + String(repeating: "b", count: 47), count: 3)
+            + ".example"
+        check(site)
+        XCTAssertEqual(site.label, fullSite)
+        XCTAssertEqual(site.label.count, 200)
+        XCTAssertGreaterThan(site.frame.height, 88)
+        XCTAssertLessThanOrEqual(site.frame.width, 320)
+        let cancel = app.buttons["Cancelar"]
+        let open = app.buttons["Abrir"]
+        XCTAssertTrue(cancel.isHittable)
+        XCTAssertTrue(open.isHittable)
+        shot(app, "link-320-top")
+
+        let address = app.textViews["preview-review-address"].firstMatch
+        for _ in 0..<8 where !address.isHittable { scroll.swipeUp(velocity: .slow) }
+        XCTAssertTrue(address.isHittable)
+        XCTAssertTrue(cancel.isHittable)
+        XCTAssertTrue(open.isHittable)
+        shot(app, "link-320-bottom")
+        tap(cancel)
+        XCTAssertTrue(scroll.waitForNonExistence(timeout: 5))
+    }
+
+    @MainActor
+    func testLongParagraphRestoresTheSamePartAfterEditing() {
+        let app = launch("-preview-long-paragraph")
+        defer { app.terminate() }
+        let middle = labeled("Trecho central", in: app)
+        check(middle)
+        XCTAssertTrue(middle.isHittable)
+        tap(app.buttons["preview-edit"])
+        let position = app.staticTexts["preview-example-position"]
+        check(position)
+        XCTAssertGreaterThan(Int(position.label) ?? 0, 2048)
+        tap(app.buttons["Inserir um título"])
+        tap(app.buttons["Prévia"])
+        check(middle)
+        XCTAssertTrue(middle.isHittable)
+        shot(app, "long-paragraph-position")
     }
 
     @MainActor
