@@ -166,6 +166,7 @@ schemes:
             - ConnectionUITests/testChangedIdentityHasNoWayPast
             - ConnectionUITests/testChoosingTheMachineIsLeftToTheOwner
             - ConnectionUITests/testDisconnectClearsTheSelectedMachineInTheSidebar
+            - ConnectionUITests/testSearchApprovalTurnedAndResizedLeavesRoomForTheNextQuestion
             - ConnectionUITests/testEachRefusalSaysWhy
             - ConnectionUITests/testLargestTextReachesEveryButton
             - ConnectionUITests/testNoRowIsTheCurrentOneWhileInDoubt

@@ -248,6 +248,7 @@ NOT_APPLICABLE = {
     ("iPhone", "FilesUITests", "testSwitchingToSessionKeepsTheOpenFolder"),
     ("iPhone", "ConnectionUITests", "testDisconnectClearsTheSelectedMachineInTheSidebar"),
     ("iPhone", "ConnectionUITests", "testNoRowIsTheCurrentOneWhileInDoubt"),
+    ("iPhone", "ConnectionUITests", "testSearchApprovalTurnedAndResizedLeavesRoomForTheNextQuestion"),
     ("iPhone", "SessionTests", "testATurnAsksForTheKeyboardAgain"),
     ("iPhone", "SessionUITests", "testTheKeyboardOfTheIPadLeavesTheExtraKeysWhole"),
     ("iPhone", "ListStateUITests", "testResizeWhileSearching"),
@@ -374,7 +375,7 @@ TIMES = {
     },
 }
 # Estimated from the method count until the complete class has been timed on both devices.
-CONNECTION_SECONDS = 19 * 33
+CONNECTION_SECONDS = 20 * 33
 for times in TIMES.values():
     times["ConnectionUITests"] = CONNECTION_SECONDS
 
