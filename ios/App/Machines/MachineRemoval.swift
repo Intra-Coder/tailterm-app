@@ -64,6 +64,7 @@ final class MachineRemoval {
         /// Nothing was erased, for sure.
         case failed
         case unfinished
+        case cachePending
         /// All was erased. Just the exit from the list waits for the disk.
         case unconfirmed
     }
@@ -98,6 +99,8 @@ final class MachineRemoval {
     private(set) var working = false
     /// "Algo mudou…"
     private(set) var changed: Change?
+    /// The last touch to finish stopped at the same step again.
+    private(set) var failedAgain = false
     /// Changes with whatever the sheet says, so that a touch meant for the text before does not count.
     private(set) var revision = 0
     private(set) var outcome: Outcome?
@@ -241,6 +244,7 @@ final class MachineRemoval {
     }
 
     private func show(_ next: Step, changed: Bool = false) {
+        failedAgain = false
         self.changed = changed ? erased.change : nil
         step = next
         revision += 1
@@ -253,13 +257,8 @@ final class MachineRemoval {
         if case .appeared = step { return false }
         guard let new else { return fail() }
         if new.removal.presence == .reported { show(.appeared(erased: erased.any, informed: new.removal.isInformed)); return false }
-        let began = step == .unfinished || step == .unconfirmed
-        if !began || refused, !new.removal.isManual, unconfirmed == nil {
-            // Another window finished it. There is no row to ask about.
-            self.shown = nil
-            outcome = .gone
-            return false
-        }
+        let began = [.unfinished, .cachePending, .unconfirmed].contains(step)
+        if wentAway(new) { return false }
         if new.removal.seed != nil {
             self.shown = new
             if step != .seed { show(.seed, changed: true) }
@@ -282,8 +281,24 @@ final class MachineRemoval {
         return false
     }
 
+    /// Another window can take out the manual row without finishing this removal.
+    @discardableResult private func wentAway(_ new: RemovalFacts?, interrupted: Bool = false) -> Bool {
+        guard let new, !new.removal.isManual, new.removal.presence != .reported, unconfirmed == nil else { return false }
+        if step == .cachePending {
+            // The archive was handled before the other removal could end the epoch.
+            guard left?.removal.epoch != nil, new.removal.epoch == nil else { return false }
+        }
+        if interrupted || erased.began || step == .unfinished {
+            guard !new.removal.hasIdentity, !new.removal.hasOptions else { return false }
+        }
+        shown = nil
+        outcome = .gone
+        return true
+    }
+
     private func fail() -> Bool {
-        let honest = erased.any ? (step == .unconfirmed ? Step.unconfirmed : .unfinished) : .failed
+        if step == .cachePending || step == .unconfirmed { return false }
+        let honest: Step = erased.any ? .unfinished : .failed
         if step != honest { show(honest) }
         return false
     }
@@ -291,9 +306,16 @@ final class MachineRemoval {
     /// Remover, Tentar de novo and Terminar remoção. It reads again before erasing. `seen` is the revision
     /// in sight at the touch: the task of a touch starts later, and the sheet may ask something else by then.
     func remove(_ seen: Int) async {
-        guard seen == revision, shown != nil, !working, [.question, .failed, .unfinished, .unconfirmed].contains(step) else { return }
+        guard seen == revision, shown != nil, !working, [.question, .failed, .unfinished, .cachePending, .unconfirmed].contains(step) else { return }
+        let previous = step
+        let finishing = [.unfinished, .cachePending, .unconfirmed].contains(previous)
         working = true
         defer {
+            if finishing, shown != nil, step == previous {
+                failedAgain = true
+                // Each unsuccessful touch can return VoiceOver focus to the notice.
+                if seen == revision { revision += 1 }
+            }
             working = false
             turn += 1
         }
@@ -326,6 +348,8 @@ final class MachineRemoval {
             }
             // The name left the list before. A later failure does not bring it back.
             else if unconfirmed != nil && after?.removal.isManual != true && after?.removal.presence != .reported { show(.unconfirmed) }
+            else if case CacheRemovalFailure.invalidationPending = error { show(.cachePending) }
+            else if wentAway(after, interrupted: erased.any && (error as? TrustError) != .stale) { return }
             // What was read changed, and nothing after that was erased. The question comes back.
             else if case TrustError.stale = error { react(to: after, refused: true) }
             else if erased.any, let after, after.removal.presence == .reported {

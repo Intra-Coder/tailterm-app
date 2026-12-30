@@ -13,6 +13,26 @@ struct PreferenceSheet: View {
     @State private var keysDamaged = false
     private enum Setting { case seeds, keys }
 
+    /// The callback of the sheet's buttons. The revision is the one the button displayed.
+    @MainActor @discardableResult
+    static func performRemoval(_ action: RemovalText.Sheet.Action, seen: Int, removal: MachineRemoval,
+                               openSeeds: @MainActor () -> Void,
+                               beforeRemoval: @escaping @MainActor () async -> Void = {}) -> Task<Void, Never>? {
+        switch action {
+        case .cancel, .close:
+            removal.close()
+        case .openSeeds:
+            openSeeds()
+            removal.close()
+        case .remove, .retry, .finish:
+            return Task {
+                await beforeRemoval()
+                await removal.remove(seen)
+            }
+        }
+        return nil
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             switch destination {
@@ -173,6 +193,12 @@ private struct PreferenceEditor: View {
                     guard !Task.isCancelled else { return }
                     warned = true
                 }
+                .onChange(of: adding.completedMessage) {
+                    guard let message = adding.completedMessage else { return }
+                    reader.scrollTo("add-warning", anchor: .top)
+                    warned = true
+                    AccessibilityNotification.Announcement(message).post()
+                }
                 .onChange(of: homonymAttempt) {
                     reader.scrollTo("homonyms", anchor: .top)
                     onHomonyms = true
@@ -187,8 +213,10 @@ private struct PreferenceEditor: View {
                onDismiss: closedRemoval) {
             // The last text stays while the sheet leaves.
             if let removal, let text = removalNow ?? removalText {
-                RemovalSheet(sheet: text, revision: removal.revision, working: removal.working) { perform($0, seen: $1) }
-                    .environment(\.dynamicTypeSize, type)
+                RemovalSheet(sheet: text, revision: removal.revision, working: removal.working) { action, seen in
+                    PreferenceSheet.performRemoval(action, seen: seen, removal: removal, openSeeds: { goesToSeeds = true })
+                }
+                .environment(\.dynamicTypeSize, type)
             }
         }
     }
@@ -213,7 +241,7 @@ private struct PreferenceEditor: View {
             else if !ready { loadError }
             else {
                 if feedback.failed { warning(saveError) }
-                if let failure = adding.failure { addWarning(failure) }
+                if let title = adding.completedMessage ?? adding.failure?.title { addStatus(title) }
                 if let question = adding.homonyms { homonyms(question) }
                 if damage != nil {
                     Text(kind.file == .options ? "As opções ilegíveis só serão substituídas quando você salvar." :
@@ -229,6 +257,9 @@ private struct PreferenceEditor: View {
                 }
             }
         }
+        #if TAILTERMTEST && targetEnvironment(simulator)
+        .accessibilityIdentifier("sample-preference-form")
+        #endif
         .environment(\.editMode, .constant(kind.nested ? .active : .inactive))
         .scrollDismissesKeyboard(.interactively)
         .disabled(saving)
@@ -283,7 +314,13 @@ private struct PreferenceEditor: View {
                 Button(EditingText.label(action, of: conflict), role: action == .open ? .destructive : .cancel) {
                     switch action {
                     case .keep: break
-                    case .open: Task { await load() }
+                    case .open:
+                        Task {
+                            #if DEBUG
+                            if case .options = kind { await services.simulateRemovalBeforeReadingOptions() }
+                            #endif
+                            await load()
+                        }
                     // The row is gone too, and the focus goes to the next one.
                     case .close: window.leave(saying: nil)
                     }
@@ -455,15 +492,7 @@ private struct PreferenceEditor: View {
             if removal.offersUnmark { UnmarkSection(state: removal.unmarking, working: removal.isUnmarking, row: removal.row, name: text.spoken) { unmark(removal) } }
             RemoveSection(offer: removal.offer, name: text.spoken, focus: $onRemove) {
                 field = false
-                Task {
-                    await removal.open()
-                    #if DEBUG
-                    #if TAILTERMTEST && targetEnvironment(simulator)
-                    TestWindows.removing()
-                    #endif
-                    await services.simulateMachineTakenOut()
-                    #endif
-                }
+                Task { await removal.open() }
             }
         }
     }
@@ -490,9 +519,6 @@ private struct PreferenceEditor: View {
             }
         case .removed:
             window.leave(saying: removal.map { RemovalText.removed($0.machine.name) })
-            #if TAILTERMTEST && targetEnvironment(simulator)
-            TestWindows.removed()
-            #endif
         case .gone: Task { await takenOut() }
         }
     }
@@ -509,19 +535,8 @@ private struct PreferenceEditor: View {
 
     private var removalNow: RemovalText.Sheet? {
         guard let removal, let shown = removal.shown else { return nil }
-        return RemovalText.sheet(removal.step, shown, changed: removal.changed,
+        return RemovalText.sheet(removal.step, shown, changed: removal.changed, failedAgain: removal.failedAgain,
                                  repeated: window.names(open: nil)?.isRepeated(removal.machine) ?? false, now: Date())
-    }
-
-    private func perform(_ action: RemovalText.Sheet.Action, seen: Int) {
-        guard let removal else { return }
-        switch action {
-        case .cancel, .close: removal.close()
-        case .openSeeds:
-            goesToSeeds = true
-            removal.close()
-        case .remove, .retry, .finish: Task { await removal.remove(seen) }
-        }
     }
 
     private func closedRemoval() {
@@ -696,15 +711,19 @@ private struct PreferenceEditor: View {
         }
     }
 
-    @ViewBuilder private func addWarning(_ failure: AddFailure) -> some View {
+    private func addStatus(_ title: String) -> some View {
         Section {
-            Text(failure.title).font(.headline)
+            Text(title).font(.headline)
                 .accessibilityAddTraits(.isHeader).accessibilityFocused($warned)
                 .accessibilityIdentifier("add-warning")
                 .id("add-warning")
-            Text(failure.text)
-            Button("Tentar de novo") { submit() }.accessibilityIdentifier("add-again")
-            if case .pending = failure { Button("Fechar") { close() } }
+            if let failure = adding.failure {
+                Text(failure.text)
+                Button("Tentar de novo") { submit() }.accessibilityIdentifier("add-again")
+            }
+            if adding.completedMessage != nil || adding.failure == .pending(adding.name) {
+                Button("Fechar") { close() }
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
     }

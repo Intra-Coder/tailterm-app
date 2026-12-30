@@ -23,7 +23,7 @@ Este PR não tem tela. A composição usa os valores de `BrowserState`, inclusiv
 | R6 | Em fim reconectável, Voltar dispensa o campo primeiro. Sem histórico sai. Com histórico pede uma nova abertura para o passo anterior e só o consome ao chegar. A prévia do gesto usa `backLeavesVisit`. `backReconnectsToHistory`, `backDuringOpening`. |
 | R7 | Toque em linha, na trilha ou em Ir pode reconectar ao próprio alvo após o fechamento. Nada reabre sozinho. Sem enlace, desativar recarga, repetição e alternância de ocultos. Oferecer Reconectar se `canReconnect`. `reconnectByTap`, `idleEnd`, `drainBeforeOpening`. |
 | R8 | Divergência bloqueia ações e mantém o aviso mesmo com histórico. Sem SFTP, Voltar dispensa o campo ou sai. `mismatchDuringNavigation`, `unavailableWithHistory`. |
-| R9 | Usar `field.text` apenas para preencher ao abrir o campo. A tela mantém o texto em edição. Sem pasta carregada, o campo começa vazio e aceita salto absoluto. Relativo ou til precisam da base resolvida. Ao dispensar o campo ou abrir um arquivo, restaura-se a falha da pasta pessoal com sua repetição. Se uma falha de pasta e o erro local do campo coexistem, oferecer Tentar de novo só no aviso da pasta. Dispensar o campo durante essa repetição não restaura o aviso antigo. `unreadableHome`, `noResolvedHome`, `homeListingRetryAfterFile`, `invalidJumpKeepsHomeRetry`, `invalidJumpKeepsFolderRetry`, `dismissDuringHomeRetry`. |
+| R9 | Usar `field.text` apenas para preencher ao abrir o campo. A tela mantém o texto em edição. Sem pasta carregada, o campo começa vazio e aceita salto absoluto. Relativo ou til precisam da base resolvida. Ao dispensar o campo ou abrir um arquivo, restaura-se a falha da pasta pessoal com sua repetição. Se uma falha de pasta e o erro local do campo coexistem, oferecer Tentar de novo só no aviso da pasta. Dispensar o campo durante essa repetição não restaura o aviso antigo. O campo mostra bytes inválidos como �; o trecho da pasta atual que a pessoa manteve volta aos bytes originais. `unreadableHome`, `noResolvedHome`, `homeListingRetryAfterFile`, `invalidJumpKeepsHomeRetry`, `invalidJumpKeepsFolderRetry`, `dismissDuringHomeRetry`, `addingToAPathKeepsItsInvalidBytes` e, na tela, `anErrorInThePathFieldKeepsTheRetryOfTheFolder`. |
 | R10 | Enviar `.open(entry, in: folder)` com a pasta e a entrada da linha original, mesmo após recarga. A consulta pelo caminho determina o tipo e o tamanho atuais. `tapAfterRefresh`, `oldRowUsesOriginalFolder`. |
 | R11 | O alvo inicial é `~`, embora a consulta seja REALPATH de ponto. Uma Máquina inalcançável antes do SSH permite nova tentativa. `unresolvedHomeTarget`, `unreachableOpening`, `failedOpening`. |
 
@@ -38,9 +38,13 @@ Este PR não tem tela. A composição usa os valores de `BrowserState`, inclusiv
 | `loginRefused`, `policyDenied`, `unknownLoginUser` | `.refused` |
 | `declined` (HostKeyDeclined) ou `cancelled` (ClosedByOwner) | `.cancelled` |
 | `hostKeyMismatch` ou divergência na verificação de confiança | `.identityMismatch` |
-| `sftpUnavailable` | Na abertura da visita, sem canais SFTP, `.sftpUnavailable` sem repetição. Em uma operação de Transfers nos canais já abertos, `.dropped` com repetição após reconexão. |
+| `sftpUnavailable`, `channelRefused` ou `channelEnded` ao abrir o SFTP, sem canais. Sem repetição | `.sftpUnavailable` |
+| Os mesmos motivos depois que o SFTP abriu nesta visita. Permite reconectar. `lostFilesReopenTheSameFolder` | `.sftpLost` |
+| `sftpUnavailable` em uma operação de Transfers nos canais já abertos. Permite repetir depois de reconectar | `.dropped` |
 | `approvalDenied` | `.approvalDenied` |
 | `approvalExpired` | `.approvalExpired` |
+| `machineRemoved` | `.machineRemoved` |
+| `chooseMachine`, da composição. Não reconecta, conserva a pasta e Voltar sai. `choosingTheMachineKeepsTheFolderAndDialsNothing` | `.chooseMachine` |
 
 ## Diferenças e limites
 

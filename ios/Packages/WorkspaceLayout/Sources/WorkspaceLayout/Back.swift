@@ -7,6 +7,13 @@ public enum BackDestination: Equatable, Sendable {
 }
 
 extension Workspace {
+    /// Where "Ver máquinas" leads. Beside the list the Session that opened Files stays on the screen.
+    /// In a stack the list is a page of its own. Open the sidebar after going there.
+    public func list(_ sidebar: Placement.Sidebar) -> Route {
+        if sidebar != .stack, case .files(_, .session(let id)) = route { return .session(id) }
+        return .machines
+    }
+
     /// A preview is read-only. Decide again on release, giving the current screen
     /// first refusal for a sheet, folder history or unsaved edits.
     public func back(_ gesture: BackGesture = .button, handledByScreen: Bool = false) -> BackDestination {
