@@ -29,6 +29,11 @@ final class MachinesWindow {
 
     var canRefresh: Bool { services?.asker != nil || services?.sample == true }
 
+    var noAnswer: (title: String, offerAdd: Bool) {
+        canRefresh ? ("Nenhuma máquina de consulta respondeu.", false) :
+            ("A busca de máquinas ainda não está disponível nesta versão", true)
+    }
+
     func refresh() async {
         guard let services else { return }
         if let asker = services.asker {
@@ -395,7 +400,7 @@ struct MachinesView: View {
                 if reason == .seedsUnreadable && window.seedDamage {
                     action("Máquinas de consulta…") { window.sheet = .seeds }
                 }
-                if case .noAnswer = reason, window.services?.sample == false, canAdd {
+                if case .noAnswer = reason, window.noAnswer.offerAdd, canAdd {
                     Text("Você pode adicionar uma máquina pelo nome.")
                     action("Adicionar máquina") { window.sheet = .add }
                 }
@@ -520,9 +525,7 @@ struct MachinesView: View {
         case .trust(.unavailableNow): "Não foi possível ler as identidades salvas"
         case .trust(.corrupt): "Não foi possível verificar as identidades salvas"
         case .trust: "A lista não foi atualizada"
-        case .noAnswer:
-            window.services?.sample == true ? "Nenhuma máquina de consulta respondeu." :
-                "A busca de máquinas ainda não está disponível nesta versão"
+        case .noAnswer: window.noAnswer.title
         }
     }
 
