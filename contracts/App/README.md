@@ -600,7 +600,7 @@ The iPhone also records the reset of the trust.
 On both devices, Files records navigation and recovery in separate clips. A partial run
 includes only the selected classes. The allowlist in `extract-sheets.py`
 enumerates the expected names by class.
-Each file uses 4096-character base64 chunks and its own SHA-256 digest. To extract them, use the numeric job IDs for every simulator job and a new directory.
+Each file uses 4096-character base64 chunks and its own SHA-256 digest. To extract them, use the numeric job IDs of every simulator job and a new directory.
 
 ```sh
 for id in JOB_IDS; do gh run view --job "$id" --log; done | ios/Scripts/extract-sheets.py NEW_DIRECTORY

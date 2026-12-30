@@ -36,12 +36,12 @@ MODULES.update({
     "WorkspaceTests": "WorkspaceLayout Machines Access TransportBridge FileBrowser FileListing Drafts KeySettings",
     "publishedVectors": "Drafts",
 })
+# Prova runs separately on a fresh simulator, with the full app and no cached passes.
+PROVA = {"ios/AppTests/Prova/ProvaUITests.swift": APP}
 SUPPORT = {"ios/AppTests/MachineFixture.swift", "ios/AppTests/ScriptedTerminal.swift", "ios/UITests/ClipRecording.swift",
            "ios/UITests/RenderedContrast.swift", "ios/UITests/TestSignal.swift"}
 GALLERIES = {"ConnectionGalleryTests", "FilesGalleryTests", "ListGalleryTests", "SessionGalleryTests"}
 MEDIA = (UI - {"ProtectionInterruption"}) | GALLERIES
-# Prova runs separately on a fresh simulator, with the full app and no cached passes.
-PROVA = {"ios/AppTests/Prova/ProvaUITests.swift": APP}
 
 
 def source(name):
@@ -85,7 +85,13 @@ def recognized(files):
             return False
     known = {clip for names in RECORDINGS.values() for clip in names}
     found = set().union(*(marked(files[p].decode()) for p in tests if p.startswith("ios/UITests/")))
-    return known == found and all(len(owners(c)) == 1 for c in known)
+    if known != found or any(len(owners(c)) != 1 for c in known):
+        return False
+    try:
+        dependency_closures(files)
+    except (KeyError, ValueError):
+        return False
+    return True
 
 
 def digest(value):
@@ -155,6 +161,17 @@ def shared(path, data):
     return False
 
 
+def dependency_closures(files):
+    index = app_sources(files)
+    closures = {}
+    for name, roots in MODULES.items():
+        closure = dependencies(files, roots)
+        if roots != APP and not required_modules(files, name, index) <= closure:
+            closure = dependencies(files, APP)
+        closures[name] = sorted(closure)
+    return closures
+
+
 def keys(files, xcode, family, runtime):
     # Include the inventory even for excluded modules. New, removed and renamed files invalidate all.
     common = [xcode, sorted(files)]
@@ -171,14 +188,26 @@ def keys(files, xcode, family, runtime):
             common.append(entry)
     base = digest(common)
     result = {"Release": digest([base, modules])}
-    index = app_sources(files)
-    for name, roots in MODULES.items():
-        closure = dependencies(files, roots)
-        if roots != APP and not required_modules(files, name, index) <= closure:
-            closure = dependencies(files, APP)
-        closure = sorted(closure)
+    for name, closure in dependency_closures(files).items():
         result[name] = digest([base, family, runtime, name, tests.get(name), [modules.get(m) for m in closure]])
     return result
+
+
+def device_keys(hashes, family):
+    release = hashes["Release"]
+    return {"Release": release, "Debug": digest([release, "Debug"]),
+            **{family + "/" + name: hashes[name] for name in MODULES}}
+
+
+def reported_failures(records):
+    return {name for record in records for name in record["failures"]}
+
+
+def reusable_passes(current, records, failed):
+    # A part can have rerun a class with no cache while a sibling still has
+    # an older approval. Schedule that class again regardless of receipt order.
+    return {name: pair for record in records for name, pair in record["passes"].items()
+            if name != "Prova" and name not in failed and current.get(name) == pair[0]}
 
 
 def save(path, ref, record):
@@ -294,6 +323,9 @@ TIMES = {
         "ListStateUITests": 210, "ManualNoticeUITests": 164, "ProtectionUITests": 147, "MachineUITests": 132,
         "ProtectionInterruption": 70, "WorkspaceUITests": 43, "WorkspaceWindowUITests": 0,
         "BridgeTests": 35, "ConnectionGalleryTests": 27,
+        # Estimated from the number of tests, not yet measured.
+        "FilesUITests": 360, "SessionUITests": 240, "SessionTests": 40, "SessionRowTests": 30,
+        "FilesWindowsTests": 20, "ReopeningTests": 15,
     },
     "iPad": {
         # Removal is the complete run of the iPhone: the iPad one stopped before its end.
@@ -302,6 +334,9 @@ TIMES = {
         "ProtectionInterruption": 76, "BridgeTests": 35, "ConnectionGalleryTests": 90,
         # Not yet measured on the iPad.
         "WorkspaceUITests": 300, "WorkspaceWindowUITests": 300,
+        # Estimated from the number of tests, not yet measured.
+        "FilesUITests": 540, "SessionUITests": 360, "SessionTests": 40, "SessionRowTests": 30,
+        "FilesWindowsTests": 20, "ReopeningTests": 15,
     },
 }
 # The other hosted classes take about a second each. A UI class without a number counts as a middling one.
@@ -379,18 +414,14 @@ def pending_on_linux(files, family, records, full):
     if full:
         return everything
     reused = set()
+    failed = reported_failures(records)
     for record in records:
         try:
             xcode, runtime = record["environment"][family]
-            current = keys(files, xcode, family, runtime)
+            current = device_keys(keys(files, xcode, family, runtime), family)
         except (KeyError, ValueError, TypeError):
             continue
-        current["Debug"] = digest([current["Release"], "Debug"])
-        for other in records:
-            for name, pair in other["passes"].items():
-                short = name.removeprefix(family + "/")
-                if short != "Prova" and short in current and pair[0] == current[short] and (short != name or name in ONCE):
-                    reused.add(short)
+        reused.update(name.removeprefix(family + "/") for name in reusable_passes(current, records, failed))
     return everything - reused
 
 
@@ -462,32 +493,23 @@ def plan(output, files, xcode, inventory, previous, full, selected=None, assigne
     if selected and selected not in RECORDINGS:
         raise ValueError("Unknown device family")
     families = [selected] if selected else RECORDINGS
-    current, reused, media, environment = {}, {}, {}, {}
+    current, media, environment = {}, {}, {}
     supported = recognized(files)
     for family in families:
         kind, runtime = select(inventory, family)
         system = next(r for r in inventory["runtimes"] if r["identifier"] == runtime)
         (output / ("device-" + family)).write_text(kind + " " + runtime)
-        environment[family] = [xcode, [kind, runtime, system["version"], system.get("buildversion")]]
-        try:
-            hashes = keys(files, *environment[family][:1], family, environment[family][1])
-        except (KeyError, ValueError):
-            supported = False
-            hashes = dict.fromkeys([*MODULES, "Release"], None)
-        current["Release"] = hashes.pop("Release")
-        current.update({family + "/" + n: key for n, key in hashes.items()})
-    current["Debug"] = digest([current["Release"], "Debug"])
+        simulator = [kind, runtime, system["version"], system.get("buildversion")]
+        environment[family] = [xcode, simulator]
+        hashes = (keys(files, xcode, family, simulator) if supported
+                  else dict.fromkeys([*MODULES, "Release"], None))
+        current.update(device_keys(hashes, family))
     current["Prova"] = digest([current["Release"], "Prova", environment])
-    if supported and not full:
-        for record in previous:
-            for name, pair in record["passes"].items():
-                if name != "Prova" and current.get(name) == pair[0]:
-                    reused[name] = pair
-    mine = set(current)
-    if assigned and supported:
-        mine = {name for name in current if name.split("/")[-1] in assigned}
+    mine = {name for name in current if not assigned or not supported or name.split("/")[-1] in assigned}
+    failed = reported_failures(previous)
+    reuse_candidates = {name: current[name] for name in mine}
+    reused = reusable_passes(reuse_candidates, previous, failed) if supported and not full else {}
     pending = mine - reused.keys()
-    failed = {name for record in previous for name in record["failures"]}
     if "Prova" in pending:
         (output / "prova-ok").unlink(missing_ok=True)
         (output / "prova").touch()
@@ -577,9 +599,8 @@ def collect(output, plan, run):
     if (output / "debug-ok").exists():
         passes["Debug"] = [plan["keys"]["Debug"], run]
     mine = set(plan.get("assigned", plan["keys"]))
-    for name in ONCE:
-        if name not in mine and name not in plan["reused"]:
-            passes.pop(name, None)
+    failed_tests &= mine
+    passes = {name: value for name, value in passes.items() if name in mine - failed_tests}
     failures = sorted(mine - passes.keys() - exempt)
     return {"passes": passes, "failures": failures}, exempt, sorted(failed_tests)
 

@@ -202,7 +202,6 @@ for manifest in ../Packages/*/Package.swift ../Packages/Drafts/Tests/DraftsTests
     cp "$manifest" "$sandbox/ios/${manifest#../}"
 done
 cd "$sandbox/ios/Scripts"
-printf '#!/bin/bash\necho "$1" >> "$TAILTERM_WORK_ROOT/terminal"\nif [[ $scenario == terminal-iPhone ]]; then exit 65; fi\n' > terminal.sh
 printf '#!/bin/bash\nexit 0\n' > test-ci.sh
 mv test-code.sh test-code-real.sh
 cat > test-code.sh <<'SH'
@@ -221,7 +220,7 @@ prova() {
 }
 SH
 printf 'raise SystemExit(0)\n' > prova.py
-printf 'raise SystemExit(0)\n' > archive_login.py
+printf '#!/bin/bash\necho "$1" >> "$TAILTERM_WORK_ROOT/terminal"\nif [[ $scenario == terminal-iPhone ]]; then exit 65; fi\n' > terminal.sh
 cat > transport.sh <<'SH'
 #!/bin/bash
 [[ $2 == test ]] || exit 0
@@ -608,7 +607,7 @@ protection="$hosted TailtermUITests/ProtectionUITests"
 phone_videos="iPhone-connect iPhone-files iPhone-files-retry iPhone-session add remove reset unmark" pad_videos="iPad-connect iPad-files iPad-files-retry iPad-session keys navigation seeds taken windows"
 phone_clips=add,connect,files,files-retry,session,reset,unmark,remove
 complete="iPhone all | $phone_clips"$'\n'"iPad all | navigation,keys,seeds,connect,files,files-retry,session,windows,taken"
-for scenario in testStorage-{TrustMemory,InMemoryTrustStorage,DiskTrustFixture,TailtermAccessDoubles,SimulatorProbe,TAILTERM_PROTECTION_TEST,test.tailterm.fixture.} draft draft-workspace draft-machine draft-both draft-connection draft-windows draft-files draft-session draft-files-session draft-protection draft-shared success prova-failure unmarked few-iPhone few-iPad terminal-iPhone fails-iPhone fails-iPad lost-iPhone export-iPhone draft-count-iPhone signal-export failure cancelled killed creating retry; do
+for scenario in testStorage-{TrustMemory,DiskTrustFixture,TailtermAccessDoubles,InMemoryTrustStorage,SimulatorProbe,TAILTERM_PROTECTION_TEST,test.tailterm.fixture.} draft draft-workspace draft-machine draft-both draft-connection draft-windows draft-files draft-session draft-files-session draft-protection draft-shared success prova-failure unmarked few-iPhone few-iPad terminal-iPhone fails-iPhone fails-iPad lost-iPhone export-iPhone draft-count-iPhone signal-export failure cancelled killed creating retry; do
     UI_DRAFT=false
     if [[ $scenario == draft* ]]; then UI_DRAFT=true; fi
     changed=WorkspaceUITests
@@ -888,4 +887,24 @@ PYTEST
         grep -qx -- "-only-testing:TailtermUITests/$suite" "$sandbox/$scenario/"*/arguments-iPad
     fi
     echo "Mac receipts passed: $scenario"
+done
+
+# With all class results warm, each part 1 still runs Prova, and part 2 never does.
+for family in iPhone iPad; do
+    rm -rf -- "$TAILTERM_WORK_ROOT"
+    mkdir "$TAILTERM_WORK_ROOT"
+    results="$TAILTERM_WORK_ROOT/results"
+    MAC_PART=1 MAC_CLASSES=Debug,Prova,Release ./check.sh "$results" "$family" > "$sandbox/log" 2>&1 ||
+        { cat "$sandbox/log"; exit 1; }
+    test -f "$results/prova-ok"
+    [[ ! -e $results/first && ! -e $results/rest && ! -e $TAILTERM_WORK_ROOT/tests ]]
+    if [[ $family == iPhone ]]; then
+        printf '%s\n' device-settings iPhone shared-checks | diff -u - "$TAILTERM_WORK_ROOT/prova"
+    else
+        printf '%s\n' iPad | diff -u - "$TAILTERM_WORK_ROOT/prova"
+    fi
+    rm -f "$TAILTERM_WORK_ROOT/prova"
+    MAC_PART=2 MAC_CLASSES=ManualNoticeUITests ./check.sh "$TAILTERM_WORK_ROOT/part-two" "$family" \
+        > "$sandbox/log" 2>&1 || { cat "$sandbox/log"; exit 1; }
+    test ! -e "$TAILTERM_WORK_ROOT/prova"
 done

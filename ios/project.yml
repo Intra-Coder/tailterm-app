@@ -159,11 +159,28 @@ schemes:
             - ConnectionUITests/testCleanSearchOpensTheReportedMachine
             - ConnectionUITests/testApprovalIsGrantedOrCancelled
             - ConnectionUITests/testChangedIdentityHasNoWayPast
+            - ConnectionUITests/testChoosingTheMachineIsLeftToTheOwner
+            - ConnectionUITests/testDisconnectClearsTheSelectedMachineInTheSidebar
             - ConnectionUITests/testEachRefusalSaysWhy
             - ConnectionUITests/testLargestTextReachesEveryButton
+            - ConnectionUITests/testNoRowIsTheCurrentOneWhileInDoubt
             - ConnectionUITests/testOnlyTheTrustButtonTrusts
             - ConnectionUITests/testReleaseSaysThatLoginIsNotAvailable
+            - ConnectionUITests/testSeedQuestionButtonsAnswerByTouch
+            - ConnectionUITests/testSeedQuestionReturnLeavesTheQuestionOpen
             - ConnectionUITests/testTrustLoginAndDisconnect
+            - FilesUITests/testApprovalResumesAndCancellationLeaves
+            - FilesUITests/testChoosingTheMachineIsLeftToTheOwner
+            - FilesUITests/testFilesWidths
+            - FilesUITests/testJumpHiddenLinksFailuresAndReconnect
+            - FilesUITests/testLargestApprovalShowsThatTheTextContinues
+            - FilesUITests/testNoRowIsTheCurrentOneWhileInDoubt
+            - FilesUITests/testProtectionNoticeBesideAnOpenFolder
+            - FilesUITests/testRotationAndEmptyFolders
+            - FilesUITests/testSiblingReadsWakeThroughRealBridge
+            - FilesUITests/testSwitchingToSessionKeepsTheOpenFolder
+            - FilesUITests/testTheFolderBelowTheNoticeScrolls
+            - FilesUITests/testVisitAndBack
             - HomonymUITests/testAddingARepeatedShortNameAsksFirst
             - HomonymUITests/testAddingAnAddressOfTheListAsksFirst
             - HomonymUITests/testIdentityShowsTheWholeName
@@ -193,6 +210,10 @@ schemes:
             - RemovalUITests/testTheTitleComesBackAfterTheLastRow
             - RemovalUITests/testWhatWasTypedOutlivesTheRow
             - RemovalUITests/testWithoutAnEditOptionsClosesByItself
+            - SessionUITests/testCommandHistoryTurnAndEnds
+            - SessionUITests/testKeysCopyPasteAndReturn
+            - SessionUITests/testReconnectAgainAndAgain
+            - SessionUITests/testTheKeyboardOfTheIPadLeavesTheExtraKeysWhole
             - WorkspaceUITests/testDesignWidths
             - WorkspaceUITests/testNavigationAndAppearance
             - WorkspaceWindowUITests/testTheQuestionIsShownAndPassesOn

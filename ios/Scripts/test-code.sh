@@ -24,7 +24,7 @@ if [[ $wanted == absent ]]; then
         echo "Device Keychain service missing" >&2
         status=1
     fi
-    for name in TrustMemory InMemoryTrustStorage SimulatorProbe DiskTrustFixture TailtermAccessDoubles TAILTERM_PROTECTION_TEST test.tailterm. TailtermUITests XCTestCase; do
+    for name in TrustMemory InMemoryTrustStorage TailtermAccessDoubles SimulatorProbe DiskTrustFixture TAILTERM_PROTECTION_TEST test.tailterm. TailtermUITests XCTestCase; do
         if found "$name"; then echo "Unexpected test storage or test runner: $name" >&2; status=1; fi
     done
     if [[ -n $(find "$app" -name '*TailtermUITests*' -print -quit) ]]; then
