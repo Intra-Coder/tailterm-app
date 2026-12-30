@@ -47,7 +47,7 @@ else
 fi
 
 # A failure on one device does not hide the other one. It is kept here, and the last line of this script tells it.
-failed="" code=0
+failed="" code=0 debug_ready=true
 broke() {
     batch_failed=true
     echo "::error::$family: $1"
@@ -98,11 +98,16 @@ for family in "${families[@]}"; do
         fi
         batch_failed=false
         adjusted_minimum=""
+        rm -f "$folder"/{ok,partial,sheets-ok,printed}-"$family"
         bundle="$work/$family-${folder##*/}.xcresult"
         test_command=("${build[@]}")
         clips=$(cat "$folder/ui-clips-$family")
         if [[ -n $clips ]]; then
-            test_command=(env "TAILTERM_CLIPS=$clips" python3 -B "$ios/Scripts/record-ipad.py" "$simulator" "$folder" "${build[@]}")
+            incomplete="$folder/incomplete-recordings-$family"
+            rm -f "$incomplete"
+            if [[ ,$clips, == *,connect,* ]]; then rm -f "$folder/$family-connect.mp4"; fi
+            test_command=(env "TAILTERM_CLIPS=$clips" "TAILTERM_INCOMPLETE_RECORDINGS=$incomplete"
+                          python3 -B "$ios/Scripts/record-ipad.py" "$simulator" "$folder" "${build[@]}")
         fi
         while IFS= read -r arg; do test_command+=("$arg"); done < "$args"
         "${test_command[@]}" -configuration Debug -destination "platform=iOS Simulator,id=$simulator" \
@@ -110,11 +115,19 @@ for family in "${families[@]}"; do
             status=$?
             # Killed by a signal: someone is cancelling the run.
             if (( status > 128 )); then exit "$status"; fi
-            broke "the tests ended with status $status" "$status"
-            if [[ -n ${MAC_RESULTS:-} && $status == 65 ]] &&
-                adjusted_minimum=$(python3 -B "$ios/Scripts/mac_results.py" failed-batch "$folder" "$family"); then
+            if [[ -n $clips && $status == 1 && -s $incomplete ]]; then
+                broke "missing recordings: $(cat "$incomplete")" "$status"
+                # xcodebuild passed. Only the media printed for each class can prove it.
                 batch_failed=false
                 touch "$folder/partial-$family"
+            else
+                broke "the tests ended with status $status" "$status"
+                if [[ -n ${MAC_RESULTS:-} && $status == 65 ]] &&
+                    adjusted_minimum=$(python3 -B "$ios/Scripts/mac_results.py" failed-batch "$folder" "$family"); then
+                    debug_ready=false
+                    batch_failed=false
+                    touch "$folder/partial-$family"
+                fi
             fi
         }
         if [[ -n $selected ]]; then
@@ -144,7 +157,11 @@ for family in "${families[@]}"; do
                 broke "Expected at least $minimum screenshots for $family, exported $images" 1
             fi
         fi
-        if [[ $batch_failed == false ]]; then touch "$folder/ok-$family"; fi
+        if [[ $batch_failed == false ]]; then
+            touch "$folder/ok-$family"
+        else
+            debug_ready=false
+        fi
     done
     if ! clean; then
         echo "::warning::Simulator cleanup failed, trying again"
@@ -157,8 +174,10 @@ if [[ -n $failed ]]; then
         xcrun swift "$ios/Scripts/contact-sheets.swift" "$output" partial || echo "::warning::The contact sheets are incomplete"
     fi
     echo "::error::Failed on: $failed"
-    exit "$code"
 fi
-touch "$output/debug-started"
-"$ios/Scripts/test-code.sh" "$work/DerivedData/Build/Products/Debug-iphonesimulator/Tailterm.app" present
-touch "$output/debug-ok"
+if [[ $debug_ready == true ]]; then
+    touch "$output/debug-started"
+    "$ios/Scripts/test-code.sh" "$work/DerivedData/Build/Products/Debug-iphonesimulator/Tailterm.app" present
+    touch "$output/debug-ok"
+fi
+exit "$code"
