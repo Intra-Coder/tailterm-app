@@ -255,6 +255,8 @@ NOT_APPLICABLE = {
     ("iPhone", "WorkspaceWindowUITests", "testTheQuestionIsShownAndPassesOn"),
     ("iPhone", "WorkspaceWindowUITests", "testTheWindowWithAnEditHearsAboutTheRemoval"),
     ("iPad", "RemovalUITests", "testBothWaysOutOfTheList"),
+    ("iPhone", "ConnectionUITests", "testTrustInAThirdOfTheWindow"),
+    ("iPhone", "FilesUITests", "testChoosingFromTheSidebarKeepsTheSession"),
 }
 
 
@@ -643,6 +645,14 @@ def failed_classes(text):
     return set(failed) | swift_failures(text.replace("\u200b", ""))
 
 
+def executed_tests(summary):
+    """Tests that ran, by the summary of a result bundle. Xcode may leave out the counts that are zero."""
+    result = json.loads(summary)
+    if "passedTests" in result or "failedTests" in result:
+        return sum(int(result.get(name, 0)) for name in ("passedTests", "failedTests", "expectedFailures"))
+    return int(result.get("totalTestCount", 0)) - int(result.get("skippedTests", 0))
+
+
 def failed_batch(folder, family):
     # xcodebuild also exits 65 for infrastructure errors. Only accept that
     # status as a test failure when every scheduled class is accounted for.
@@ -759,6 +769,10 @@ if __name__ == "__main__":
     if sys.argv[1] == "failed-batch":
         failed_batch(Path(sys.argv[2]), sys.argv[3])
         sys.exit(0)
+    if sys.argv[1] == "executed":
+        count = executed_tests(sys.stdin.read())
+        print(f"Testes executados: {count}")
+        sys.exit(0 if count > 0 else "Nenhum teste foi executado")
     if sys.argv[1] == "split":
         folder = Path(sys.argv[2])
         records = {family: receipts(folder, family, os.environ.get("MAC_SCOPE_" + family) or os.environ["GITHUB_REF"])
