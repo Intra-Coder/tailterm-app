@@ -151,6 +151,8 @@ cases = [
     (WINDOW, "TestAdaptiveDownload/fast", "limit := target", "limit := target; if limit == window { limit++ }", "got 17, want 16"),
     (WINDOW, "TestAdaptiveDownload/slow", "max(1, blocks)", "max(2, blocks)", "got 2, want 1"),
     (WINDOW, "TestAdaptiveDownload/fast", "return window", "return window - 1", "min(window, max", "min(window-1, max", "got 15, want 16"),
+    (WINDOW, "TestAdaptiveDownload/past-size", "if !hasSize || offset > size {", "if !hasSize || (false && offset > size) {", "got 16, want 1"),
+    (WINDOW, "TestAdaptiveDownload/in-flight-only", "held := int(inFlight.Add(1))", "held := len(pending)", "got 3, want 2"),
     (READ, "TestAdaptiveDownloadShortReply", "n += copy(b[n:], data)", "copy(b[n:], data); return len(b), nil", "download differed from source"),
     (WINDOW, "TestAdaptiveDownload/fast", "target, offset, ended :=", "completed := make(chan block, window); target, offset, ended :=", "result = make(chan block, 1)", "result = completed", "download differed from source"),
     ("files.go", "TestFiles", "f.client.RemoveFile(name)", "f.client.Remove(name)", "want fileFailed"),

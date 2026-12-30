@@ -38,7 +38,7 @@ func TestDownloadWindowRate(t *testing.T) {
 // The fake link releases replies individually, and the synthetic clock advances
 // only when the test advances it. The download runs through Next and Close.
 func TestAdaptiveDownload(t *testing.T) {
-	for _, mode := range []string{"slow", "slow-cancel", "fast", "changing", "early-end", "unknown-size", "error", "cancel"} {
+	for _, mode := range []string{"slow", "slow-cancel", "fast", "changing", "early-end", "unknown-size", "past-size", "in-flight-only", "error", "cancel"} {
 		t.Run(mode, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
 				content := make([]byte, 34*blockSize+17)
@@ -54,11 +54,22 @@ func TestAdaptiveDownload(t *testing.T) {
 				requests := make(chan request, window+1)
 				open, stop := context.WithCancel(context.Background())
 				// Leave room to observe a scheduler that exceeds the request limit.
-				blocks := make(chan chan block, window+1)
+				buffer := window + 1
+				size := int64(34*blockSize + 17)
+				startReading := make(chan struct{})
+				if mode == "in-flight-only" {
+					// Keep the queue full while the scheduler processes the timed replies.
+					buffer = 5
+				} else {
+					close(startReading)
+				}
+				if mode == "past-size" {
+					size = blockSize + 17
+				}
 				d := &Download{
-					Attributes: &Attributes{HasSize: mode != "unknown-size", Size: int64(34*blockSize + 17)},
+					Attributes: &Attributes{HasSize: mode != "unknown-size", Size: size},
 					f:          &Files{c: &Connection{done: make(chan struct{})}, closed: make(chan struct{})},
-					open:       open, stop: stop, blocks: blocks,
+					open:       open, stop: stop, blocks: make(chan chan block, buffer),
 				}
 				defer d.Close()
 				var elapsed atomic.Int64
@@ -94,6 +105,11 @@ func TestAdaptiveDownload(t *testing.T) {
 				}
 				finished := make(chan outcome, 1)
 				go func() {
+					select {
+					case <-startReading:
+					case <-open.Done():
+						return
+					}
 					data, err := download(d)
 					finished <- outcome{data, err}
 				}()
@@ -114,6 +130,8 @@ func TestAdaptiveDownload(t *testing.T) {
 					advance(4 * time.Second)
 				case "fast":
 					advance(100 * time.Millisecond)
+				case "in-flight-only":
+					advance(600 * time.Millisecond) // start with a window of three
 				}
 				first.reply <- nil
 
@@ -124,11 +142,34 @@ func TestAdaptiveDownload(t *testing.T) {
 					fails(t, (<-finished).err, CodeClosed)
 					<-stopped
 					return
-				case "slow", "unknown-size":
+				case "slow", "unknown-size", "past-size":
 					for i := 1; i <= 35; i++ {
 						req := take(1)[0]
 						equal(t, req.offset, int64(i*blockSize))
-						advance(4 * time.Second)
+						if mode != "past-size" {
+							advance(4 * time.Second)
+						}
+						req.reply <- nil
+					}
+				case "in-flight-only":
+					batch := make(map[int64]request)
+					for _, req := range take(3) {
+						batch[req.offset] = req
+					}
+					advance(500 * time.Millisecond)
+					batch[3*blockSize].reply <- nil
+					synctest.Wait()
+					// The third reply is ready behind the second. The fourth
+					// shares the link only with the still unanswered second.
+					batch[blockSize].reply <- nil
+					fourth := take(1)[0]
+					equal(t, fourth.offset, int64(4*blockSize))
+					advance(2 * time.Second)
+					batch[2*blockSize].reply <- nil
+					fourth.reply <- nil
+					synctest.Wait()
+					close(startReading)
+					for _, req := range take(2) {
 						req.reply <- nil
 					}
 				case "fast", "changing", "error", "cancel":
