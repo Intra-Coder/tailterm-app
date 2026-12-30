@@ -28,13 +28,13 @@ final class ShortcutTests: XCTestCase {
     }
 
     func testMachinesThatShareAShortNameAreToldApart() throws {
-        let names = ["nas.acorn.example.ts.net", "nas.birch.example.ts.net"]
-        let rows = names.map { Machines.Machine(reported: $0) }
+        let full = "acorn.example.ts.net"
+        let rows = [Machines.Machine(manual: "acorn"), Machines.Machine(reported: full)]
         let state = MachineListState(phase: .ready, seedIssues: [], source: nil, age: nil, machines: rows, added: [],
                                      recent: [], nameless: 0, manualCondition: .intact, unfinished: [], lastOpened: [rows[1]])
         let entry = try XCTUnwrap(ShortcutEntry.all(state)?.first)
-        XCTAssertEqual(entry.title, "nas")
-        XCTAssertEqual(entry.subtitle, "Abrir sessão em " + names[1])
+        XCTAssertEqual(entry.title, "acorn")
+        XCTAssertEqual(entry.subtitle, "Abrir sessão em " + full)
     }
 
     func testTheShortcutsFollowTheListAndWaitWhileItCannotBeRead() {

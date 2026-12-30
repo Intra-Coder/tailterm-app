@@ -329,7 +329,7 @@ TIMES = {
         # No complete green run yet: these leave room for what did not finish or did not exist.
         "RemovalUITests": 900, "FilesUITests": 330, "SessionUITests": 300,
         # Estimated from the number of tests, not yet measured.
-        "ShortcutUITests": 120, "FilesWindowsTests": 20, "ReopeningTests": 15,
+        "ShortcutUITests": 75, "FilesWindowsTests": 20, "ReopeningTests": 15,
     },
     "iPad": {
         # Removal is the figure of the iPhone: the iPad run stopped before its end.
@@ -340,7 +340,7 @@ TIMES = {
         "WorkspaceUITests": 300, "WorkspaceWindowUITests": 300,
         # Estimated from the number of tests, not yet measured.
         "FilesUITests": 540, "SessionUITests": 360, "SessionTests": 40, "SessionRowTests": 30,
-        "ShortcutUITests": 120, "FilesWindowsTests": 20, "ReopeningTests": 15,
+        "ShortcutUITests": 75, "FilesWindowsTests": 20, "ReopeningTests": 15,
     },
 }
 # The other hosted classes take about a second each. A UI class without a number counts as a middling one.
