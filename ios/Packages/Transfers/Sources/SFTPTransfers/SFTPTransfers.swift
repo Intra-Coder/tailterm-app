@@ -24,9 +24,13 @@ public struct SFTPTransfers: Sendable, CustomReflectable {
 
     /// The visit owner forwards this result before replacing its channels.
     public static func end(of channels: FileChannels) async -> VisitEnd? {
-        switch await channels.end() {
-        case nil: nil
+        await channels.end().map(visitEnd)
+    }
+
+    static func visitEnd(_ cause: LinkEnd) -> VisitEnd {
+        switch cause {
         case .closed: .cancelled
+        case .failed(.machineRemoved): .machineRemoved
         case .failed(let reason): end(reason)
         }
     }

@@ -60,12 +60,26 @@ public struct Opening: Equatable, Sendable {
     public let url: URL
 }
 
+public enum PDFShareFailure: Error, Equatable, Sendable {
+    case cancelled, unavailable, preparationFailed
+}
+
 public struct PDFDelivery: Equatable, Sendable {
     public let url: URL
     public let suggestedName: String
 }
 
 public struct TransferState: Sendable, Equatable {
+    public init() {}
+
+    init(phase: Phase = .idle, viewer: Viewer? = nil, name: String = "", total: UInt64? = nil, attempt: Int) {
+        self.phase = phase
+        self.viewer = viewer
+        self.name = name
+        self.total = total
+        self.attempt = attempt
+    }
+
     public enum Phase: Sendable, Equatable {
         case idle, waitingForPrevious, downloading, reconnecting, waiting(VisitWait), cancelling
         case ready, viewing(Viewer), failed(TransferFailure), identityMismatch, closed

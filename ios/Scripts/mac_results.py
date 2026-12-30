@@ -341,6 +341,9 @@ TIMES = {
 }
 # The other hosted classes take about a second each. A UI class without a number counts as a middling one.
 UNMEASURED_UI, UNMEASURED = 5 * 60, 5
+UI.add("TransferUITests")
+MODULES["TransferUITests"] = APP + " Transfers"
+TIMES["iPhone"]["TransferUITests"] = TIMES["iPad"]["TransferUITests"] = UNMEASURED_UI
 # From the start of the build step to the first test, and the share of it that only Release takes.
 SETUP, RELEASE = 13 * 60, 3 * 60
 # A job should end by TARGET. Another Mac that saves less than GAIN beyond that is not asked for.
