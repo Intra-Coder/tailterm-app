@@ -21,6 +21,7 @@ struct TransferSample: View {
             TransferCleanupBanner(storage: storage)
             if let model {
                 GeometryReader { area in
+                    let layoutWidth = width(in: area.size.width)
                     HStack(spacing: 0) {
                         if UIDevice.current.userInterfaceIdiom == .pad {
                             VStack(alignment: .leading) {
@@ -29,7 +30,7 @@ struct TransferSample: View {
                                 Spacer(minLength: 0)
                             }
                             .padding(12)
-                            .frame(width: min(220, area.size.width * 0.30), alignment: .leading)
+                            .frame(width: min(220, layoutWidth * 0.30), alignment: .leading)
                             .frame(maxHeight: .infinity)
                             .foregroundStyle(.white)
                             .background(.black)
@@ -42,7 +43,7 @@ struct TransferSample: View {
                             folder(model)
                         }
                     }
-                    .frame(width: width(in: area.size.width))
+                    .frame(width: layoutWidth)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 HStack(spacing: 8) {

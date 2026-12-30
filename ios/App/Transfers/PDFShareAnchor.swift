@@ -35,11 +35,13 @@ final class PDFShareAnchor: NSObject, UIPopoverPresentationControllerDelegate {
         }
         if window.traitCollection.userInterfaceIdiom == .pad {
             controller.modalPresentationStyle = .popover
-            if let popover = controller.popoverPresentationController {
-                popover.sourceView = container
-                popover.sourceRect = sourceRect(in: container)
-                popover.delegate = self
+            guard let popover = controller.popoverPresentationController else {
+                finished()
+                return
             }
+            popover.sourceView = container
+            popover.sourceRect = sourceRect(in: container)
+            popover.delegate = self
         } else {
             controller.modalPresentationStyle = .pageSheet
         }

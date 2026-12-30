@@ -48,6 +48,7 @@ actor SFTPSource: TransferSource, CustomReflectable {
                 Task { await step() }
             }
         } onCancel: { Task { await self.close() } }
+        defer { if case .failure = reply { closed = true } }
         if case .failure(.ended(.identityMismatch)) = reply { throw .ended(.identityMismatch) }
         guard !Task.isCancelled, !closed else { throw .ended(.cancelled) }
         return try reply.get()
