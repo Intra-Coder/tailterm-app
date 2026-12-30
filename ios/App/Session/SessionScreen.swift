@@ -13,7 +13,8 @@ struct SessionScreen: View {
     /// A preference sheet is up. The keys are read again when it goes.
     let covered: Bool
     let retry: () -> Void
-    let back: () -> Void
+    let closeTab: () -> Void
+    let machines: () -> Void
     /// nil when its Machine is not in the list.
     let options: (() -> Void)?
     var disconnect: (() -> Void)? = nil
@@ -99,13 +100,13 @@ struct SessionScreen: View {
                     .overlay(alignment: .bottomTrailing) { end }
                     .overlay(alignment: .top) { notice }
                 if window.connectingAddress {
-                    ConnectionView(window: window, retry: {}, back: back, options: {}, machines: back,
+                    ConnectionView(window: window, retry: {}, back: machines, options: {}, machines: machines,
                                    show: { ConnectionScenes.shared.showAsker(of: window) })
                         .frame(maxHeight: space.size.height * 0.6)
                 } else if let refusal {
-                    EndingPanel(ending: .refused(refusal), limit: space.size.height * 0.6, list: back, address: address)
+                    EndingPanel(ending: .refused(refusal), limit: space.size.height * 0.6, list: machines, address: address)
                 } else if case .ended(let ending) = live.state {
-                    EndingPanel(ending: ending, limit: space.size.height * 0.6, retry: retry, close: close, details: { window.showIdentity() })
+                    EndingPanel(ending: ending, limit: space.size.height * 0.6, retry: retry, close: closeTab, details: { window.showIdentity() })
                 } else if showsKeys {
                     ExtraKeysRow(live: live, window: window.id, layout: row.editor.draft, hide: isTight ? { hideKeyboard() } : nil)
                 }
@@ -243,7 +244,7 @@ struct SessionScreen: View {
                 }
                 if let options { Button("Opções da máquina", systemImage: "slider.horizontal.3", action: options) }
             }
-            if live.hasEnded { Button("Fechar aba", systemImage: "xmark", action: close) }
+            if live.hasEnded { Button("Fechar aba", systemImage: "xmark", action: closeTab) }
             else { Button("Desconectar", systemImage: "xmark.circle", role: .destructive) { disconnectSession() } }
         } label: {
             Image(systemName: "ellipsis").frame(minWidth: 44, minHeight: 44)
@@ -254,11 +255,6 @@ struct SessionScreen: View {
 
     private func disconnectSession() {
         if let disconnect { disconnect() } else { live.disconnect() }
-    }
-
-    private func close() {
-        Sessions.shared.remove(live)
-        back()
     }
 
     // MARK: Another window has it

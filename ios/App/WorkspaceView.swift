@@ -27,10 +27,7 @@ struct WorkspaceView: View {
             let metrics = Page.metrics(size: geometry.size, compact: compact)
             let layout = workspace.placement(metrics)
             let page = Page(route: workspace.route)
-            // Only a terminal on its own overrides the window's normal appearance.
-            let darkTop = (page != .connection || connection.session != nil) && WorkspacePalette.light.lightSystemIcons(
-                on: workspace.route, sidebar: layout.sidebar, fullScreenImage: false
-            )
+            let darkTop = navigation.darkTop(sidebar: layout.sidebar)
             Group {
                 if layout.sidebar == .stack {
                     NavigationStack(path: Binding(
@@ -106,7 +103,7 @@ struct WorkspaceView: View {
     /// The Machine that this window has open, in Files or in the connection page.
     private var visibleFiles: FilePresentation? { navigation.visibleFiles }
     private var openRow: String? { visibleFiles?.row ?? connection.session?.identity.rowID ?? connection.machine?.rowID }
-    private var openWindow: ConnectionWindow { visibleFiles?.login.window ?? connection }
+    private var openWindow: ConnectionWindow { navigation.listWindow }
 
     private func notice(_ window: ConnectionWindow) -> AddressNotice? {
         guard let services = machinesWindow.services, let rows = machinesWindow.state?.machines else { return nil }
@@ -244,19 +241,17 @@ struct WorkspaceView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color("Surface"))
         case .connection:
-            let back = {
-                if connection.refusal != nil { seeMachines(sidebar, from: connection) }
-                else { select(.machines) }
-            }
+            let machines = { seeMachines(sidebar, from: connection) }
             let options = { machinesWindow.sheet = connection.machine.map(PreferencePage.options) }
-            if let live = connection.session ?? connection.previousOutput {
+            if let live = connection.displayedSession {
                 SessionScreen(live: live, window: connection, keys: machinesWindow.services?.keys,
-                              covered: isCovered, retry: retry, back: back, options: hasOptions ? options : nil,
+                              covered: isCovered, retry: retry, closeTab: { navigation.closeTab(live) },
+                              machines: machines, options: hasOptions ? options : nil,
                               disconnect: { navigation.disconnect(live) }, address: notice(connection))
                     .id(live.id)
             } else {
-                ConnectionView(window: connection, retry: retry, back: back, options: options,
-                               machines: { seeMachines(sidebar, from: connection) },
+                ConnectionView(window: connection, retry: retry, back: { select(.machines) }, options: options,
+                               machines: machines,
                                show: { ConnectionScenes.shared.showAsker(of: connection) }, address: notice(connection))
             }
         #if DEBUG

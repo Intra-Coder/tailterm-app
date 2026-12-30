@@ -35,6 +35,39 @@ private actor Attempts {
     await browser.send(.close)
 }
 
+@Test(arguments: [true, false])
+func ordinaryReconnectAfterChoosing(hasFolder: Bool) async throws {
+    let attempts = Attempts(), gate = Gate()
+    let chosen = MachineDouble(), late = MachineDouble()
+    let browser = Browser(machine: 7) { _, report in
+        if await attempts.next() == 1 { return .failure(.chooseMachine) }
+        await report(.approval)
+        await gate.wait()
+        return .success(late)
+    }
+    await browser.send(.start)
+    if !hasFolder { await chosen.fail(.real(path(".")), .ended(.dropped)) }
+    await browser.reopen { _, _ in .success(chosen) }
+    if hasFolder {
+        try #require(await browser.state.phase == .ready)
+        await chosen.finish(.dropped)
+    }
+    try await eventually { await browser.state.canReconnect }
+    let retry = Task { await browser.send(.reconnect) }
+    try await eventually { await gate.entered }
+    #expect(await attempts.count == 2)
+    #expect(await browser.state.phase == .waiting(.approval))
+    #expect(await browser.state.backLeavesVisit == !hasFolder)
+    await browser.send(.cancelWait)
+    await gate.release()
+    _ = await retry.value
+    #expect(await browser.state.phase == (hasFolder ? .ended(.cancelled) : .closed))
+    #expect(await browser.state.folder == (hasFolder ? path("/h") : nil))
+    #expect(await late.calls.isEmpty)
+    #expect(await late.closes == 1)
+    await browser.send(.close)
+}
+
 @Test func lateOpening() async throws {
     let gate = Gate()
     let remote = MachineDouble()

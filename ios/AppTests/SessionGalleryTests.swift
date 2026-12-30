@@ -81,7 +81,7 @@ final class SessionGalleryTests: XCTestCase {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIHostingController(rootView: NavigationStack {
-            SessionScreen(live: live, window: page, keys: nil, covered: false, retry: {}, back: {}, options: {})
+            SessionScreen(live: live, window: page, keys: nil, covered: false, retry: {}, closeTab: {}, machines: {}, options: {})
         }.environment(\.dynamicTypeSize, size))
         window.isHidden = false
         terminal.say("\u{1b}[32mdemo\u{1b}[0m:~$ ola\r\nOlá do servidor de teste.\r\n\u{1b}[32mdemo\u{1b}[0m:~$ sair 7\r\núltima saída\r\n")

@@ -271,7 +271,7 @@ public actor FileBrowser<Machine: Sendable> {
         state.showHidden = next.showHidden
         let previous = operation
         cancel()
-        reopeningChoice = chosen != nil
+        if chosen != nil { reopeningChoice = true }
         let id = generation
         let keepFailure = next.mode == .lookupHome && retry?.typed == false
         if !keepFailure { retry = nil }
@@ -298,7 +298,6 @@ public actor FileBrowser<Machine: Sendable> {
                     if case .success(let late) = result { await late.close() }
                     return nil
                 }
-                reopeningChoice = false
                 switch result {
                 case .failure(let reason):
                     await terminate(chosen == nil ? reason : .chooseMachine)

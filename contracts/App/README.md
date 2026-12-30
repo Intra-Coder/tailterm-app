@@ -240,11 +240,21 @@ pode mudar de linha nos separadores. Na página, o foco vai ao título com o tex
 Na Sessão e em Arquivos, o aviso é anunciado uma vez, sem mover o foco.
 Ver máquinas leva à lista e abre a lateral recolhida do iPad. Se Arquivos veio
 de uma Sessão, ela continua aberta ao lado da lista no iPad e fora da vista
-na pilha, onde a lista é outra página. Se o aviso de proteção ocupa o lugar da lista, Ver máquinas leva a ele. Enquanto o
-aviso de escolha está na janela, nenhuma linha da lista aparece como atual. Ver máquinas fecha
-a busca, que poderia esconder uma homônima, e pede o foco do VoiceOver para o título da lista ou
-do aviso de proteção, nunca para uma linha: qual delas é a certa só a pessoa sabe. O
-VoiceOver lê título e texto de uma vez. `trust(.refreshRequired)` continua com o
+na pilha, onde a lista é outra página. Ver máquinas não fecha a Sessão.
+Fechar aba retira o terminal e seu aviso da tela. Se Arquivos estiver ao lado,
+a visita continua aberta e Voltar leva à lista sem passar pela aba fechada.
+
+Na página do terminal, a janela continua escura enquanto exibe a última saída
+durante o login. Se outra janela trouxer essa saída para si, a página de login
+continua oferecendo Cancelar na janela que iniciou a tentativa.
+
+Se o aviso de proteção ocupa o lugar da lista, Ver máquinas leva a ele.
+A lista acompanha Arquivos enquanto a visita está visível. Com os dois painéis
+lado a lado, só o aviso de escolha de Arquivos tira a indicação de linha atual.
+Sem Arquivos à vista, o aviso de escolha da conexão ou da Sessão tira essa indicação.
+Ver máquinas fecha a busca, que poderia esconder uma homônima, e pede o foco
+do VoiceOver para o título da lista ou do aviso de proteção. Só a pessoa sabe
+qual linha escolher. O VoiceOver lê título e texto de uma vez. `trust(.refreshRequired)` continua com o
 texto e as ações dele.
 
 Sem consulta real não há prova de remoção. Quem fizer Remover precisa encerrar

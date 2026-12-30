@@ -108,6 +108,13 @@ final class ConnectionWindow {
     /// The Session on this page, ended or not.
     var session: LiveSession? { if case .open(let live) = phase { live } else { nil } }
 
+    /// During login the terminal shares this page only while this window holds its output.
+    /// If another window takes it, the login page keeps its own controls.
+    var displayedSession: LiveSession? {
+        if let session { return session }
+        return previousOutput?.holder == id ? previousOutput : nil
+    }
+
     /// Shows the Session that the app already has with this Machine, or opens one. `again` replaces
     /// one that ended, and what was on its screen, only on success.
     ///

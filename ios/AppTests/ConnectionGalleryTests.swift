@@ -133,7 +133,7 @@ final class ConnectionGalleryTests: XCTestCase {
                     ConnectionView(window: failure, retry: {}, back: {}, options: {}, machines: {}, show: {}, address: sessionAction)
                 }
                 let session = NavigationStack {
-                    SessionScreen(live: live, window: window, keys: nil, covered: false, retry: reconnect, back: {},
+                    SessionScreen(live: live, window: window, keys: nil, covered: false, retry: reconnect, closeTab: {}, machines: {},
                                   options: nil, address: sessionAction)
                 }
                 let visit = NavigationStack {

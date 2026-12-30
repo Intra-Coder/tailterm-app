@@ -115,6 +115,14 @@ final class WorkspaceNavigation {
 
     var visibleFiles: FilePresentation? { Page(route: workspace.route).showsFiles ? files : nil }
 
+    /// Files owns the list selection whenever its visit is visible, including beside the terminal.
+    var listWindow: ConnectionWindow { visibleFiles?.login.window ?? connection }
+
+    func darkTop(sidebar: Placement.Sidebar) -> Bool {
+        if Page(route: workspace.route) == .connection && connection.displayedSession == nil { return false }
+        return WorkspacePalette.light.lightSystemIcons(on: workspace.route, sidebar: sidebar, fullScreenImage: false)
+    }
+
     @discardableResult
     func browse(_ machine: Machine, services: MachineServices) -> FilePresentation? {
         guard machine.mark != nil else { return nil }
@@ -140,6 +148,15 @@ final class WorkspaceNavigation {
         files.login.window.leave()
         files.model.close()
         self.files = nil
+    }
+
+    /// Closing the tab removes the terminal from the return path of the visible visit.
+    func closeTab(_ live: LiveSession) {
+        guard live.hasEnded, connection.displayedSession === live else { return }
+        Sessions.shared.remove(live)
+        if visibleFiles == nil { closeFiles() }
+        connection.leave()
+        workspace.sessionClosed(.max, next: nil, nextOnSameMachine: nil)
     }
 
     /// Opening the sidebar from the terminal leaves the adjacent visit where it is.

@@ -624,7 +624,7 @@ final class SessionTests: XCTestCase {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let shown = UIWindow(windowScene: scene)
         shown.rootViewController = UIHostingController(rootView: NavigationStack {
-            SessionScreen(live: live, window: page, keys: nil, covered: false, retry: {}, back: {}, options: {})
+            SessionScreen(live: live, window: page, keys: nil, covered: false, retry: {}, closeTab: {}, machines: {}, options: {})
         })
         shown.makeKeyAndVisible()
         self.shown = shown
@@ -652,7 +652,7 @@ final class SessionTests: XCTestCase {
         let page = ConnectionWindow(example: live.machine, phase: .open(live))
         live.take(page.id)
         func screen(covered: Bool) -> some View {
-            NavigationStack { SessionScreen(live: live, window: page, keys: nil, covered: covered, retry: {}, back: {}, options: {}) }
+            NavigationStack { SessionScreen(live: live, window: page, keys: nil, covered: covered, retry: {}, closeTab: {}, machines: {}, options: {}) }
         }
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let shown = UIWindow(windowScene: scene)
@@ -773,7 +773,7 @@ final class SessionTests: XCTestCase {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let shown = UIWindow(windowScene: scene)
         let controller = UIHostingController(rootView: NavigationStack {
-            SessionScreen(live: live, window: page, keys: nil, covered: true, retry: {}, back: {}, options: {})
+            SessionScreen(live: live, window: page, keys: nil, covered: true, retry: {}, closeTab: {}, machines: {}, options: {})
         })
         shown.rootViewController = controller
         shown.makeKeyAndVisible()

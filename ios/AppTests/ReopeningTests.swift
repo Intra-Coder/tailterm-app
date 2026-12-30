@@ -407,6 +407,65 @@ private let terminalAddress = "100.64.0.21"
         #expect(Sessions.shared.open(on: try #require(row.id)) == 1)
     }
 
+    @MainActor @Test func closingTheTabBesideFilesLeavesOnlyTheVisit() async throws {
+        let app = Reopened(), address = "100.64.0.0"
+        app.world = World(added: [address], reported: ["aurora.exemplo.ts.net"], address: address)
+        await app.services.list.refresh()
+        let rows = await app.services.list.state.machines
+        let row = try #require(rows.first { $0.id == MachineID(address) })
+        let terminal = ScriptedTerminal(), live = LiveSession(row, terminal)
+        let navigation = WorkspaceNavigation(.connection)
+        let window = navigation.connection
+        Sessions.shared.add(live)
+        defer {
+            navigation.closeFiles()
+            window.leave()
+            Sessions.shared.remove(live)
+            live.disconnect()
+        }
+        func wait(_ done: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(8)
+            while !done() && ContinuousClock.now < deadline { await Task.yield() }
+            try #require(done())
+        }
+        try #require(window.goBack(to: live))
+        terminal.say("demo")
+        try await wait { live.input.visibleLine(0)?.text.contains("demo") == true }
+        app.access.failure = nil
+        app.access.transport.script.files = FakeFiles(home: "/demo")
+        let files = try #require(navigation.browse(row, services: app.services))
+        try await wait { files.model.state.phase == .ready }
+        terminal.end(.dropped)
+        try await wait { live.hasEnded }
+        window.retry(user: app.services.user, access: app.access, reopening: app.services.reopening)
+        try await wait { window.isInDoubt }
+        navigation.seeMachines(from: window, sidebar: .fixed)
+        #expect(Sessions.shared.has(live))
+        #expect(window.displayedSession === live)
+        #expect(Page(route: navigation.workspace.route).back == .connection)
+        #expect(navigation.visibleFiles?.model === files.model)
+        #expect(navigation.listWindow === files.login.window)
+        #expect(!navigation.listWindow.isInDoubt)
+        #expect(navigation.listWindow.machine?.id == row.id)
+
+        app.access.failure = .loginRefused
+        let connect = try #require(navigation.notice(in: window, rows: rows, services: app.services)?.connect)
+        connect()
+        try await wait { app.access.calls.count == 2 && window.isInDoubt }
+        #expect(window.displayedSession === live)
+        #expect(live.input.visibleLine(0)?.text.contains("demo") == true)
+
+        navigation.closeTab(live)
+        #expect(!Sessions.shared.has(live))
+        #expect(window.displayedSession == nil)
+        #expect(!window.isInDoubt)
+        #expect(navigation.notice(in: window, rows: rows, services: app.services) == nil)
+        #expect(navigation.visibleFiles?.model === files.model)
+        #expect(files.model.state.phase == .ready)
+        #expect(Page(route: navigation.workspace.route).back == .machines)
+        #expect(navigation.workspace.selection == nil)
+    }
+
     @MainActor @Test func sideBySideNoticesActOnlyInTheirOwnPane() async throws {
         let app = Reopened(), address = "100.64.0.5"
         app.world = World(added: [address], reported: ["aurora.exemplo.ts.net"], address: address)
@@ -463,15 +522,37 @@ private let terminalAddress = "100.64.0.21"
         navigation.seeMachines(from: window, sidebar: .fixed)
         #expect(navigation.visibleFiles?.model === files.model)
         #expect(login.isInDoubt)
+        #expect(navigation.listWindow === login)
+        #expect(navigation.listWindow.isInDoubt)
         navigation.seeMachines(from: login, sidebar: .fixed)
         #expect(navigation.visibleFiles == nil)
+        #expect(navigation.listWindow === window)
+        #expect(navigation.listWindow.isInDoubt)
+        #expect(navigation.darkTop(sidebar: .stack))
         #expect(SessionRow(row).action(connects: true, demo: false) == "Voltar a")
         let cancelSession = try #require(navigation.notice(in: window, rows: rows, services: app.services)?.connect)
         cancelSession()
         try await wait { window.connectingAddress && app.access.calls.count == 6 }
         #expect(window.previousOutput === live)
+        #expect(window.displayedSession === live)
+        #expect(navigation.darkTop(sidebar: .stack))
+        #expect(navigation.darkTop(sidebar: .overlay(open: false)))
+        #expect(!navigation.darkTop(sidebar: .fixed))
+
+        // The second window takes the output, not the login waiting in this one.
+        let other = ConnectionWindow()
+        defer { other.leave() }
+        try #require(other.goBack(to: live))
+        live.take(other.id)
+        #expect(other.displayedSession === live)
+        #expect(window.displayedSession == nil)
+        #expect(window.phase == .connecting)
+        #expect(window.connectingAddress)
         window.cancelAddressLogin()
         #expect(window.session === live)
+        #expect(window.isInDoubt)
+        #expect(live.holder == other.id)
+        live.take(window.id)
         app.access.transport.script.trusted = { $0.emit(.loggedIn) }
         let connect = try #require(navigation.notice(in: window, rows: rows, services: app.services)?.connect)
         connect()
