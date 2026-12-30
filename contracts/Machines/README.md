@@ -1000,13 +1000,12 @@ da composição. PP1 a PP6 são verificações das telas.
    campo digitado e oferecer Tentar de novo e Fechar. Com esse nome no campo,
    Cancelar e arrastar a folha fecham sem perguntar, porque ele pode já estar
    salvo. Com outro nome, a pergunta continua.
-   Se outra janela concluir a gravação, o aviso some da folha aberta, e fechar
-   com um nome que já está na lista não pergunta
-   (`aWriteFinishedInAnotherWindowEndsTheWarning`).
-   Se a lista passou a ser outra, sem esse nome, vale o que se vê nela. Enquanto o
-   nome puder estar lá, uma nova falha continua a dizer “Falta concluir a
-   gravação”. Cancelar a troca da lista ilegível devolve o foco ao campo. Repetir sincroniza a
-   pasta antes de confirmar o nome presente, sem duplicação. A lista lembra
+   Se outra janela concluir a gravação e o nome estiver na lista, a folha
+   mostra “{máquina} já está na lista.” no mesmo lugar do aviso e anuncia a
+   mensagem com VoiceOver. Fechar dispensa confirmação. Se a lista passar a
+   ser outra, sem esse nome, vale o que se vê nela. Se ficar ilegível antes de
+   a gravação terminar, o aviso “Falta concluir a gravação” continua. Cancelar a
+   troca da lista ilegível devolve o foco ao campo. Repetir sincroniza a pasta antes de confirmar o nome presente, sem duplicação. A lista lembra
    os nomes pendentes (`isListed`), então vale redigitar, fechar a folha ou usar
    outra janela. Se outra janela trocou a lista ilegível antes, mostrar “A lista
    mudou enquanto você editava” e “Nada foi substituído. Tente de novo para
@@ -1032,8 +1031,8 @@ da composição. PP1 a PP6 são verificações das telas.
 3. Ao adicionar com a lista ilegível, o VoiceOver lê o título do aviso depois que
    o alerta fecha, e de novo se a tentativa seguinte falhar.
 4. Com a gravação pendente, arrastar a folha para baixo fecha sem perguntar.
-5. Com VoiceOver, "Essa máquina já está na lista." é lido por inteiro, mesmo com
-   o foco voltando ao campo.
+5. Com VoiceOver, concluir a gravação em outra janela. A folha aberta mostra
+   e anuncia “{máquina} já está na lista.” e o foco fica no aviso.
 
 ### Mapa dos testes e mutações
 
@@ -1172,16 +1171,27 @@ completa, nem a que traz um `BackendState` diferente do texto `Running`. O nome 
 a marca que a folha mostrou. `remove(_:drafts:beginning:)` confere tudo, espera `drafts`, confere tudo outra vez e
 apaga Opções e Recentes. Depois marca o nome como removido, tira pins e vínculos, encerra a época e, por último, tira a
 marca manual. Conferir e apagar é um passo só, sem espera e sem gravação de outra janela no meio. A chave antiga nunca
-serve a uma época nova. Interrompida, a Máquina continua na lista e basta remover de novo. O nome fica marcado como
-removido. Até um toque ou uma Seed confirmada, chave de Seed não confirmada não é aceita nele.
+serve a uma época nova. Uma falha pode deixar a marca manual na lista até o próximo toque em Terminar remoção.
+O cadastro marca o nome como removido antes de tratar o cache. Até um toque ou uma Seed confirmada, chave de
+Seed não confirmada não é aceita nele.
 
 `TrustError.stale` diz sempre que nada além dos rascunhos foi apagado. Se `drafts` não chegou a ser chamado, nada foi.
 Se foi, vale o que `removeAll` devolveu: esses textos já saíram. `beginning` roda antes da primeira mudança do resto e sob todas as travas: só anota. Chamar dali `currentEpoch`, a
 lista ou a confiança derruba o processo.
 
 Uma gravação que ficou sem confirmação (`DurableFile.Failure.published`) se conclui de dois jeitos: Tirar repete
-`removeManualMark` com a mesma folha, e Remover pede uma `removal(of:)` nova antes de repetir. Se a última resposta não
-pôde ser gravada, Remover também tira a Máquina da anterior, que ainda está no disco.
+`removeManualMark` com a mesma folha, e Remover pede uma `removal(of:)` nova antes de repetir.
+
+**Cache durante a remoção.** Remover invalida a geração da consulta em andamento e retira a Máquina da
+resposta que será guardada. Essa troca também é necessária se a última resposta ficou só em memória,
+porque uma resposta anterior ainda pode incluir a Máquina no disco. Se o cache estiver ilegível ou não
+puder ser regravado, a remoção tenta descartá-lo por inteiro. Se o descarte falhar, tenta gravar a
+invalidação que faz o app ignorar o arquivo antigo na abertura seguinte. Se as duas operações falharem,
+`CacheRemovalFailure.invalidationPending` mantém a folha em `.cachePending` com Fechar e Terminar
+remoção. A folha informa que parte dos dados pode já ter sido apagada e falta gravar a mudança na lista.
+Mesmo nessa situação, a marca persistida da remoção impede que a linha reapareça a partir de uma
+resposta guardada ao reabrir sem rede. A marca manual só sai se Tirar da lista manual for usado
+em outra janela ou quando Remover chegar a esse passo.
 
 **Quem é a Máquina.** `standing(of:)` dá época, ID e chaves aceitas da visita, e `roster()` dá as de todas as
 cadastradas e quais a lista mostra. `nil` é desconhecido, nunca vazio. São a entrada de Drafts. `isDisputed` diz que
@@ -1274,7 +1284,12 @@ Se a leitura nova traz a Máquina informada, vale HM31. Se ela virou Seed, HM32,
 Terminar remoção só apaga sem perguntar o que a folha já tinha mostrado (`Removal.isPart(of:)`). Fechada a folha, Opções relê
 o que está guardado, se nada estiver sendo editado (`reread`). Com a Máquina já removida, mostra Opções vazias.
 
-**Outra janela tirou a Máquina com a folha Remover aberta** (`.gone`, `afterGone(editing:)`). A folha Remover fecha antes de
+**Outra janela tirou a Máquina com a folha Remover aberta**. Depois de uma falha parcial, tirar só a
+marca manual mantém Terminar remoção se restar identidade, Opções ou uma invalidação de cache
+pendente. A folha descreve o que falta. Se Terminar remoção falhar de novo no mesmo ponto, a folha
+diz “Ainda não foi possível.” e devolve o foco do VoiceOver a essa frase.
+
+Quando a Máquina saiu e a folha já pode fechar (`.gone`, `afterGone(editing:)`), ela fecha antes de
 qualquer pergunta. Ao fechar Opções, o foco vai para a linha seguinte ou, sem ela, para o título da lista.
 
 | Edição em Opções | A outra janela | O que acontece |
