@@ -279,13 +279,20 @@ generate() {
 SH
 export PATH="$sandbox/bin:$PATH" TAILTERM_WORK_ROOT="$sandbox/job"
 export phone=11111111-1111-4111-8111-111111111111 pad=22222222-2222-4222-8222-222222222222
-export inventory session_methods="$sandbox/session-methods"
+export inventory session_methods="$sandbox/session-methods" manual_methods="$sandbox/manual-methods"
 python3 -B - <<'PYTEST' > "$session_methods"
 from pathlib import Path
 from mac_results import methods, source
 
 path = source("SessionUITests")
 print(*methods({path: Path("..", "..", path).read_bytes()})["SessionUITests"], sep="\n")
+PYTEST
+python3 -B - <<'PYTEST' > "$manual_methods"
+from pathlib import Path
+from mac_results import methods, source
+
+path = source("ManualNoticeUITests")
+print(*methods({path: Path("..", "..", path).read_bytes()})["ManualNoticeUITests"], sep="\n")
 PYTEST
 unset GITHUB_STEP_SUMMARY UI_DRAFT MAC_RESULTS
 cat > "$sandbox/bin/xcodebuild" <<'SH'
@@ -315,9 +322,9 @@ case "$scenario" in
         exit 0 ;;
     ci-*)
         echo "Test Suite 'ManualNoticeUITests' started at 12."
-        for method in $(python3 -B -c 'import mac_results as m; print(*m.methods(m.inputs())["ManualNoticeUITests"])'); do
+        while read -r method; do
             echo "Test Case '-[TailtermUITests.ManualNoticeUITests $method]' passed (0.2 seconds)."
-        done
+        done < "$manual_methods"
         if [[ $scenario != ci-incomplete ]]; then echo "Test Suite 'ManualNoticeUITests' passed at 12."; fi
         if [[ $scenario == ci-class || $scenario == ci-incomplete ]]; then
             echo "Test Suite 'EndedShellTests' started at 12."
@@ -388,7 +395,9 @@ if [[ $scenario == ci-recordings ]]; then
 fi
 if [[ $scenario == ci-recordings || $scenario == ci-session-recording || $scenario == ci-stale-session ]]; then
     echo "Test Suite 'ManualNoticeUITests' started at 12."
-    echo "Test Case '-[TailtermUITests.ManualNoticeUITests testAddingIsOfferedOnlyWhenItWorks]' passed (0.2 seconds)."
+    while IFS= read -r method; do
+        echo "Test Case '-[TailtermUITests.ManualNoticeUITests $method]' passed (0.2 seconds)."
+    done < "$manual_methods"
     echo "Test Suite 'ManualNoticeUITests' passed at 12."
 fi
 touch "$TAILTERM_WORK_ROOT/build-complete"
