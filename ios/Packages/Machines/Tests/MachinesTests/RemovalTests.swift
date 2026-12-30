@@ -273,6 +273,35 @@ private func noDrafts(_: MachineID, _: MachineEpoch?) {}
         #expect(await site.list(site.stores(), reply: reply).state.recent.map(\.id) == [desk])
     }
 
+    private func acceptAKey(_ site: Site, _ store: TrustStore) async throws {
+        try await store.acceptIfUnpinned(c, for: store.open(desk)) { _ in true }
+        #expect(try !isMarkedRemoved(site))
+    }
+
+    @Test func aRecentWrittenAfterTheRemovalStaysWhenTheKeyIsAccepted() async throws {
+        let site = Site()
+        let (store, list, reply) = try await found(site)
+        try await removedLeavingTheRecent(site, list, reply)
+        try await list.addManual(desk.name)
+        try await open(list)
+        try await acceptAKey(site, store)
+        #expect(await list.state.recent.map(\.id) == [desk])
+        #expect(await site.list(site.stores(), reply: reply).state.recent.map(\.id) == [desk])
+        #expect(try site.recent.load()?.map(\.id) == [desk])
+    }
+
+    /// The mark goes with the key, and the old entry is still older than the removal.
+    @Test func acceptingAKeyDoesNotBringTheOldRecentBack() async throws {
+        let site = Site()
+        let (store, list, reply) = try await found(site)
+        try await removedLeavingTheRecent(site, list, reply)
+        try await list.addManual(desk.name)
+        try await acceptAKey(site, store)
+        #expect(await list.state.recent.isEmpty)
+        #expect(await site.list(site.stores(), reply: reply).state.recent.isEmpty)
+        #expect(try site.recent.load() == [])
+    }
+
     @Test(arguments: [true, false])
     func anUnreadableLedgerDoesNotBringTheOldRecentBack(_ damaged: Bool) async throws {
         let site = Site()
