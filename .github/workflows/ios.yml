@@ -40,6 +40,9 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
+      - name: Check Editor mutation targets
+        run: python3 -B contracts/Editor/mutations.py --check-targets
+
       - name: Test and decide whether the app needs a Mac
         id: mac
         shell: bash

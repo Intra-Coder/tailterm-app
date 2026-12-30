@@ -19,13 +19,13 @@ private func reconcileText(_ lab: Lab, reopen: Bool, drop: Bool, abandon: Bool,
     try await lab.store.finishSave(pending, evidence: SaveEvidence(attempt: pending, result: result))
     if drop {
         await lab.machine.reading(Data(), error: .dropped)
-        await editor.retryDraft(abandoningVerification: abandon)
+        await editor.check(abandoning: abandon)
         #expect(await editor.state.needsDraftRetry)
         #expect(await !editor.state.canSave)
         #expect(await lab.machine.saves.count == 1)
     }
     await lab.machine.reading(Data(remote.utf8), tag: tag)
-    await editor.retryDraft(abandoningVerification: abandon && !drop)
+    await editor.check(abandoning: abandon && !drop)
     return editor
 }
 

@@ -24,6 +24,8 @@ packages:
     path: Packages/Machines
   Drafts:
     path: Packages/Drafts
+  Editor:
+    path: Packages/Editor
   KeySettings:
     path: Packages/KeySettings
   FileListing:
@@ -93,6 +95,7 @@ targets:
         product: Directory
       - package: Machines
       - package: Drafts
+      - package: Editor
       - package: KeySettings
       - package: FileListing
       - package: FileBrowser
@@ -177,6 +180,34 @@ schemes:
             - ConnectionUITests/testSeedQuestionButtonsAnswerByTouch
             - ConnectionUITests/testSeedQuestionReturnLeavesTheQuestionOpen
             - ConnectionUITests/testTrustLoginAndDisconnect
+            - EditorUITests/testBackgroundFlushSurvivesProcessTermination
+            - EditorUITests/testBeforeSendDropOffersSaveWithoutVerification
+            - EditorUITests/testCancelConflictKeepsTheText
+            - EditorUITests/testCloseInterruptsReloadAndStillAsksAboutTheText
+            - EditorUITests/testClosingARetryDoesNotWaitForTheMachine
+            - EditorUITests/testClosingAnOpeningDoesNotWaitForTheMachine
+            - EditorUITests/testClosingWhileSavingAsksAndCanContinue
+            - EditorUITests/testCommandSaveAndUndoUseTheSameBuffer
+            - EditorUITests/testCompactStatusOpensVerificationWithoutCoveringTheEditor
+            - EditorUITests/testConfirmationCountsLostCopiesAtLargestText
+            - EditorUITests/testCopiesAreKeptWhenLeavingWithoutTyping
+            - EditorUITests/testDraggingTextDownDismissesKeyboardAndKeepsTheWords
+            - EditorUITests/testEditingDuringSaveRemainsUnsavedUntilAnotherSend
+            - EditorUITests/testIdentityChangeBlocksSavingAndLeavesCopyAvailable
+            - EditorUITests/testLeavingTextInMemoryKeepsTheStoredCopies
+            - EditorUITests/testMovingToAPanelKeepsTheInsertionPointAndUndo
+            - EditorUITests/testNarrowPortraitKeepsSaveAndLargestStatusWithLongFileName
+            - EditorUITests/testOpeningFinishesAndShowsTheFile
+            - EditorUITests/testPermissionAndMissingFileSayWhy
+            - EditorUITests/testReservationWaitsWithoutCancelAndShowsTheLock
+            - EditorUITests/testRotationKeepsTextAndInsertionPoint
+            - EditorUITests/testSaveAndCloseSendsTheText
+            - EditorUITests/testSizeAndEncodingHaveDistinctRefusals
+            - EditorUITests/testToolbarAndTwoTextLinesWithLandscapeKeyboard
+            - EditorUITests/testTypingClosesTheLeaveQuestionWithoutLosingText
+            - EditorUITests/testTypingInvalidatesAChoiceAndKeepsBothCopies
+            - EditorUITests/testUnconfirmedSaveStaysVisibleWhileEditing
+            - EditorUITests/testUnreadableAndUncheckedDraftsOfferCopyWhenLeaving
             - FilesUITests/testApprovalResumesAndCancellationLeaves
             - FilesUITests/testChoosingTheMachineIsLeftToTheOwner
             - FilesUITests/testFilesWidths

@@ -15,7 +15,8 @@ from simulator import select
 APP = "WorkspaceLayout Machines Drafts KeySettings FileListing FileBrowser Access TransportBridge TailtermKit"
 UI = set("""MachineUITests WorkspaceUITests ListStateUITests ManualNoticeUITests PreferenceFailureUITests
 ProtectionUITests ConnectionUITests FilesUITests WorkspaceWindowUITests HomonymUITests RemovalUITests SessionUITests ProtectionInterruption""".split())
-MODULES = {name: APP for name in UI}
+MODULES = {name: APP for name in UI} | {"EditorUITests": APP + " Editor"}
+UI.add("EditorUITests")
 MODULES.update({
     "ConnectionGalleryTests": APP, "DeviceCompositionTests": APP, "RecoveryScreenTests": APP,
     "SlowDeviceTests": APP, "DeviceStorageTests": APP,
@@ -42,7 +43,7 @@ SUPPORT = {"ios/AppTests/MachineFixture.swift", "ios/AppTests/ScriptedTerminal.s
            "ios/UITests/RenderedContrast.swift", "ios/UITests/SheetDrag.swift",
            "ios/UITests/SheetScroll.swift", "ios/UITests/TestSignal.swift"}
 GALLERIES = {"ConnectionGalleryTests", "FilesGalleryTests", "ListGalleryTests", "SessionGalleryTests"}
-MEDIA = (UI - {"ProtectionInterruption"}) | GALLERIES
+MEDIA = (UI - {"ProtectionInterruption", "EditorUITests"}) | GALLERIES
 
 
 def source(name):
@@ -322,6 +323,7 @@ def batch(folder, family, names, complete):
 # Seconds that each class took on the arm64 runners.
 TIMES = {
     "iPhone": {
+        "EditorUITests": 80,  # Available time in the iPhone plan before a measured run.
         "HomonymUITests": 505, "ConnectionUITests": 392, "PreferenceFailureUITests": 248, "ListStateUITests": 210,
         "ManualNoticeUITests": 188, "ProtectionUITests": 178, "MachineUITests": 99, "ProtectionInterruption": 73,
         "SessionRowTests": 61, "WorkspaceUITests": 59, "SessionTests": 43, "ConnectionGalleryTests": 43,
@@ -333,6 +335,7 @@ TIMES = {
         "FilesWindowsTests": 20, "ReopeningTests": 15,
     },
     "iPad": {
+        "EditorUITests": 360,  # Estimated until measured.
         # Removal is the figure of the iPhone: the iPad run stopped before its end.
         "RemovalUITests": 900, "HomonymUITests": 795, "PreferenceFailureUITests": 317, "ConnectionUITests": 315,
         "ListStateUITests": 306, "MachineUITests": 190, "ProtectionUITests": 164, "ManualNoticeUITests": 129,
