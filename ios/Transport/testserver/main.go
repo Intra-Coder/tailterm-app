@@ -112,6 +112,7 @@ func main() {
 		"deny":  signal(func() { approvals.decide(false) }),
 		"down":  down(),
 	}
+	statusPorts(ports, home, other)
 	if err := json.NewEncoder(os.Stdout).Encode(ports); err != nil {
 		log.Fatal(err)
 	}
@@ -185,7 +186,8 @@ func serve(raw net.Conn, b *behaviour) {
 			return nil, errors.New("refused")
 		},
 	}
-	config.AddHostKey(b.key())
+	key := b.key()
+	config.AddHostKey(key)
 	server, channels, requests, err := ssh.NewServerConn(conn, config)
 	if err != nil {
 		return
@@ -196,7 +198,7 @@ func serve(raw net.Conn, b *behaviour) {
 			r.Reply(false, nil)
 		}
 	}()
-	for offered := range channels {
+	for offered := range offers(conn, b, key, channels) {
 		if offered.ChannelType() != "session" {
 			offered.Reject(ssh.UnknownChannelType, "")
 			continue
@@ -210,7 +212,7 @@ func serve(raw net.Conn, b *behaviour) {
 }
 
 // session echoes what a shell receives, until a Ctrl-D. The connection outlives the
-// shell. No command ever runs on this computer.
+// shell. No command ever runs on this computer. The status query never gets here: see status.go.
 func session(ch ssh.Channel, requests <-chan *ssh.Request) {
 	for r := range requests {
 		switch r.Type {

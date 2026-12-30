@@ -104,6 +104,7 @@ func TestTestServer(t *testing.T) {
 		_, err := NewConnection("127.0.0.1", 0) // the product's way in did not change
 		check(t, err)
 	})
+	t.Run("status", func(t *testing.T) { testStatus(t, ports, begin, signal) })
 	t.Run("only-loopback", func(t *testing.T) {
 		addresses, err := net.InterfaceAddrs()
 		check(t, err)

@@ -40,6 +40,29 @@ as portas em JSON e termina quando sua entrada termina, ou em 40 min.
 go test -race -tags tailtermtest -run '^TestTestServer$' .
 ```
 
+### Consulta de Máquinas
+
+Toda porta responde a `tailscale status --json`, só este comando exato e só sem terminal. Qualquer outro
+comando, ou este com terminal, é recusado. A resposta é `testserver/status.json`, com a chave de host que
+a própria conexão apresentou: `acorn` como a própria Máquina e `pine`, `elm`, `birch`, `cedar`, `maple` e `willow`
+como as outras. `DirectoryTests` lê a mesma amostra. Na porta `changing`, que troca de chave depois da
+primeira conexão, a lista traz a chave nova.
+
+| Porta | Na consulta |
+| --- | --- |
+| `open` e as demais que entram | resposta certa, saída 0 |
+| `approval`, com `grant` ou `deny` | pede Aprovação antes. Concedida, responde. Negada, recusa o login |
+| `status-mismatch` | lista `pine`, no lugar da Máquina da porta `open`, com uma chave que essa porta não apresenta |
+| `status-drop-before` | aceita o comando e derruba a conexão sem responder |
+| `status-drop-during` | manda metade do JSON e derruba a conexão |
+| `status-drop-after` | manda a resposta inteira com saída 0 e derruba a conexão quando o canal fecha |
+| `status-exit` | resposta inteira, saída 1 |
+| `status-cut` | metade do JSON, saída 0 |
+| `status-silent` | aceita o comando e nunca responde |
+
+A porta `sessions` não fala SSH: recebe um byte e o devolve quando há exatamente esse número de sessões
+SSH abertas no servidor. Os testes esperam por ela em vez de esperar tempo.
+
 ## Bibliotecas corrigidas
 
 `third_party/sftp` e `third_party/crypto` guardam a origem, a licença BSD e o patch de cada uma. `prepare.sh`
