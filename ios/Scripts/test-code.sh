@@ -7,7 +7,7 @@ set -euo pipefail
 export LC_ALL=C
 app=$1
 wanted=$2
-names=(-sample-query -login-off -product-network QueryResolver -sample-machines protectionRequest NewTestConnection TestDialer TestServer TestComposition TestTrustStorage TestWindows TestApprovalPage TAILTERM_TEST_PORTS TAILTERM_STILLNESS)
+names=(-sample-approvals query-again approval-search approval-session search-waiting -sample-query -login-off -product-network QueryResolver -sample-machines protectionRequest NewTestConnection TestDialer TestServer TestComposition TestTrustStorage TestWindows TestApprovalPage TAILTERM_TEST_PORTS TAILTERM_STILLNESS)
 found() { grep -rqaF -- "$1" "$app"; }
 status=0
 # Every build has these. Without them the app holds no transport and proves nothing.

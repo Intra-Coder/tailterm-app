@@ -88,6 +88,18 @@ func main() {
 			return refusal
 		}
 	}
+	searches := &gate{waiting: map[chan bool]bool{}}
+	approval := func(g *gate, address string) int {
+		return listen(&behaviour{keys: []ssh.Signer{home}, login: func(banner func(string), gone <-chan struct{}) error {
+			answer := g.enter()
+			banner("# Tailscale SSH requires an additional check.\n# To authenticate, visit: " + address + "\n")
+			if !g.wait(answer, gone) {
+				return refusal
+			}
+			banner("# Authentication checked with Tailscale SSH.\n")
+			return nil
+		}})
+	}
 	ports := map[string]int{
 		"open":     listen(&behaviour{keys: []ssh.Signer{home}, login: open}),
 		"shell":    listen(&behaviour{keys: []ssh.Signer{home}, login: open, shell: true}),
@@ -96,18 +108,13 @@ func main() {
 		// Texts of Tailscale SSH, from its public code.
 		"policy": listen(&behaviour{keys: []ssh.Signer{home},
 			login: refuse("tailscale: tailnet policy does not permit you to SSH to this node\n")}),
-		"approval": listen(&behaviour{keys: []ssh.Signer{home}, login: func(banner func(string), gone <-chan struct{}) error {
-			answer := approvals.enter()
-			banner("# Tailscale SSH requires an additional check.\n# To authenticate, visit: " + page + "\n")
-			if !approvals.wait(answer, gone) {
-				return refusal
-			}
-			banner("# Authentication checked with Tailscale SSH.\n")
-			return nil
-		}}),
-		"grant": signal(func() { approvals.decide(true) }),
-		"deny":  signal(func() { approvals.decide(false) }),
-		"down":  down(),
+		"approval":      approval(approvals, page),
+		"list-approval": approval(searches, "https://login.tailscale.com/a/1234abcd"),
+		"list-grant":    signal(func() { searches.decide(true) }),
+		"list-deny":     signal(func() { searches.decide(false) }),
+		"grant":         signal(func() { approvals.decide(true) }),
+		"deny":          signal(func() { approvals.decide(false) }),
+		"down":          down(),
 	}
 	statusPorts(ports, home, other)
 	if err := json.NewEncoder(os.Stdout).Encode(ports); err != nil {

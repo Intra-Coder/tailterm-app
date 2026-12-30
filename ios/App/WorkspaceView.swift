@@ -118,7 +118,17 @@ struct WorkspaceView: View {
                     if id != questions.scene {
                         Button("Mostrar pergunta") { ConnectionScenes.shared.showSearch(id) }.buttonStyle(.borderedProminent)
                     } else if case .approval = machinesWindow.state?.waiting, questions.presentation == nil {
-                        Button("Mostrar aprovação") { questions.reopenApproval() }.buttonStyle(.borderedProminent)
+                        if let search = machinesWindow.state?.search, let list = machinesWindow.services?.list {
+                            HStack {
+                                Button("Mostrar aprovação") { questions.reopenApproval() }
+                                    .accessibilityIdentifier("search-approval-open")
+                                Button("Cancelar consulta") {
+                                    Task { await list.cancel(search.id, scene: id) }
+                                }
+                                .accessibilityIdentifier("search-approval-cancel")
+                            }
+                            .buttonStyle(.borderedProminent)
+                        }
                     }
                 default: EmptyView()
                 }

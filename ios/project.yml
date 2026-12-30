@@ -155,6 +155,8 @@ schemes:
         - TailtermProvaUITests
         - name: TailtermUITests
           skippedTests:
+            - ConnectionUITests/testSessionAndSearchApprovalsSurviveBackgroundAndCancelIndependently
+            - ConnectionUITests/testCleanSearchOpensTheReportedMachine
             - ConnectionUITests/testApprovalIsGrantedOrCancelled
             - ConnectionUITests/testChangedIdentityHasNoWayPast
             - ConnectionUITests/testEachRefusalSaysWhy

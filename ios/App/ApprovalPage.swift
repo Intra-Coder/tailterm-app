@@ -1,3 +1,6 @@
+#if TAILTERMTEST && targetEnvironment(simulator)
+import Machines
+#endif
 import SafariServices
 import SwiftUI
 
@@ -8,7 +11,7 @@ struct ApprovalPage: View {
 
     var body: some View {
         #if TAILTERMTEST && targetEnvironment(simulator)
-        if TestServer.isOn { TestApprovalPage(close: close) } else { safari }
+        if TestServer.isOn { TestApprovalPage(url: url, close: close) } else { safari }
         #else
         safari
         #endif
@@ -43,6 +46,9 @@ private struct Safari: UIViewControllerRepresentable {
 #if TAILTERMTEST && targetEnvironment(simulator)
 /// Stands in for the Tailscale page. It loads nothing: the test decides through the server.
 private struct TestApprovalPage: View {
+    let url: URL
+    @State private var waiting = false
+    private var both: Bool { ProcessInfo.processInfo.arguments.contains("-sample-approvals") }
     let close: (_ failed: Bool) -> Void
 
     var body: some View {
@@ -50,11 +56,30 @@ private struct TestApprovalPage: View {
             ContentUnavailableView("Página de exemplo", systemImage: "globe",
                                    description: Text("No aparelho, aqui abre a página do Tailscale."))
                 .background(Color("Surface"))
+                .overlay(alignment: .bottom) {
+                    if both {
+                        if url.lastPathComponent == "1234abcd" {
+                            Text("Aprovação da consulta").accessibilityIdentifier("approval-search")
+                        } else {
+                            VStack {
+                                Text("Aprovação da sessão").accessibilityIdentifier("approval-session")
+                                if waiting { Text("Consulta pendente").accessibilityIdentifier("search-waiting") }
+                            }
+                        }
+                    }
+                }
                 .toolbar {
                     ToolbarItem(placement: .cancellationAction) {
                         Button("Fechar") { close(false) }.accessibilityIdentifier("approval-page-close")
                     }
                 }
+        }
+        .task {
+            guard both, url.lastPathComponent != "1234abcd" else { return }
+            let services = await MachineServices.process.value
+            for await state in await services.list.states() {
+                if case .approval = state.waiting { waiting = true } else { waiting = false }
+            }
         }
         .onAppear {
             if ProcessInfo.processInfo.arguments.contains("-sample-page-fails") { close(true) }

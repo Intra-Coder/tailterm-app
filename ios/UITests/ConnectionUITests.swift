@@ -22,6 +22,7 @@ final class ConnectionUITests: XCTestCase {
         XCUIDevice.shared.orientation = .portrait
         app.launchArguments = ["-sample-connections"] + (reset ? ["-reset-sample"] : []) + flags
         app.launchEnvironment = ["TAILTERM_THEME": theme, "TAILTERM_TEST_PORTS": TestSignal.ports]
+        if flags.contains("-sample-approvals") { events = TestSignal.channel(for: app) }
         if holdIdentity {
             app.launchEnvironment["TAILTERM_STILLNESS"] = "manual"
             events = TestSignal.channel(for: app)
@@ -423,6 +424,75 @@ final class ConnectionUITests: XCTestCase {
     private func showList() {
         let toggle = app.buttons["show-machines"]
         if !app.buttons["row-aurora"].exists && toggle.exists { toggle.tap() }
+    }
+
+    @MainActor
+    func testSessionAndSearchApprovalsSurviveBackgroundAndCancelIndependently() throws {
+        let session = app.staticTexts["approval-session"].firstMatch
+        let search = app.staticTexts["approval-search"].firstMatch
+        let close = app.buttons.matching(identifier: "approval-page-close")
+        let pending = app.staticTexts["search-waiting"].firstMatch
+        let reopen = app.buttons["search-approval-open"].firstMatch
+        func only(_ visible: XCUIElement, _ hidden: XCUIElement) {
+            XCTAssertTrue(visible.waitForExistence(timeout: 12))
+            XCTAssertTrue(hidden.waitForNonExistence(timeout: 5))
+            XCTAssertEqual(close.count, 1)
+        }
+
+        for cancel in ["neither", "session", "search"] {
+            launch(flags: ["-sample-query", "-sample-approvals"])
+            expectSheet("Confirmar a identidade de acorn")
+            let fingerprint = app.descendants(matching: .any)["fingerprint"].firstMatch
+            XCTAssertTrue(fingerprint.waitForExistence(timeout: 8))
+            XCTAssertFalse((fingerprint.value as? String ?? "").isEmpty)
+            tap("seed-trust")
+            only(search, session)
+            try TestSignal.send("list-grant")
+            tap("row-birch")
+            only(session, search)
+            TestSignal.post("query-again", on: events)
+            XCTAssertTrue(pending.waitForExistence(timeout: 10))
+            only(session, search)
+            XCUIDevice.shared.press(.home)
+            XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+            app.activate()
+            XCTAssertTrue(pending.waitForExistence(timeout: 10))
+            only(session, search)
+            close.firstMatch.tap()
+            only(search, session)
+            close.firstMatch.tap()
+            XCTAssertTrue(reopen.waitForExistence(timeout: 8))
+            expect("birch pede sua aprovação")
+            if cancel == "session" {
+                tap("connection-cancel")
+                tap("search-approval-open")
+                only(search, session)
+                try TestSignal.send("list-grant")
+                XCTAssertTrue(search.waitForNonExistence(timeout: 10))
+                XCTAssertTrue(reopen.waitForNonExistence(timeout: 8))
+                XCTAssertFalse(terminal.exists)
+                if pad { showList() }
+                XCTAssertTrue(app.buttons["row-birch"].waitForExistence(timeout: 8))
+                continue
+            }
+            if cancel == "search" {
+                tap("search-approval-cancel")
+            } else {
+                tap("search-approval-open")
+                only(search, session)
+                try TestSignal.send("list-grant")
+                XCTAssertTrue(search.waitForNonExistence(timeout: 10))
+            }
+            XCTAssertTrue(reopen.waitForNonExistence(timeout: 8))
+            expect("birch pede sua aprovação")
+            XCTAssertFalse(terminal.exists)
+            tap("approval-open")
+            only(session, search)
+            try TestSignal.send("grant")
+            expectTerminal()
+            XCTAssertEqual(close.count, 0)
+            disconnect()
+        }
     }
 
     @MainActor

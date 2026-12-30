@@ -28,6 +28,10 @@ final class TestEvents {
         listen("identity-still", on: channel) {
             if holdsIdentity { shared.identityIsStill = true }
         }
+        listen("query-again", on: channel) {
+            guard services.sample, args.contains("-sample-approvals") else { return }
+            await services.list.refresh()
+        }
         listen("open-window", on: channel) { TestWindows.open() }
         listen("close-asker", on: channel) { TestWindows.closeAsker() }
         listen("close-extra-window", on: channel) { TestWindows.closeExtra() }
