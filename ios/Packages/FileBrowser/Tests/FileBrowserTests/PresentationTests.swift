@@ -220,3 +220,63 @@ import Testing
     #expect(await browser.state.folder == path("/etc/d"))
     #expect(await browser.state.failure == nil)
 }
+
+@Test func tildeRecoversAfterAbsoluteJump() async {
+    let remote = MachineDouble([folder("d")])
+    await remote.populate(path("/h/d"), [])
+    await remote.populate(path("/"), [folder("etc"), folder("h")])
+    await remote.populate(path("/etc"), [])
+    await remote.fail(.real(path(".")), .permission)
+    let browser = remote.browser()
+    await browser.send(.start)
+    await browser.send(.editPath)
+    await browser.send(.jump("/etc"))
+    #expect(await browser.state.folder == path("/etc"))
+    await remote.fail(.real(path(".")), nil)
+    await browser.send(.editPath)
+    await browser.send(.jump(" ~/d "))
+    #expect(await browser.state.folder == path("/h/d"))
+    await browser.send(.back)
+    #expect(await browser.state.folder == path("/etc"))
+    await browser.send(.editPath)
+    await browser.send(.jump("~"))
+    #expect(await browser.state.folder == path("/h"))
+    #expect(await remote.calls.filter { $0 == .real(path(".")) }.count == 2)
+}
+
+/// The field shows invalid UTF-8 as �. Adding to that text must stay in the same folder.
+@Test func addingToAPathKeepsItsInvalidBytes() async {
+    let raw = Entry(name: [255], kind: .folder), bad = RemotePath(bytes: [47, 104, 47, 255])
+    let remote = MachineDouble([raw, Entry(name: [255, 97, 98], kind: .folder), folder("é"), Entry(name: [255, 97], kind: .folder), Entry(name: [255, 98], kind: .folder), Entry(name: [255, 122], kind: .folder), folder("\u{FFFD}"), folder("a\u{FFFD}")])
+    await remote.populate(path("/"), [folder("h"), raw, folder("\u{FFFD}")])
+    await remote.populate(RemotePath(bytes: [47, 255]), [])
+    await remote.populate(path("/\u{FFFD}"), [folder("h")])
+    for typed in ["/h/\u{FFFD}", "/h/a\u{FFFD}", "/\u{FFFD}/h"] { await remote.populate(path(typed), []) }
+    await remote.populate(bad, [folder("x")])
+    await remote.populate(RemotePath(bytes: bad.bytes + "/x".utf8), [folder("y")])
+    for name in ["/x/y", "z"] { await remote.populate(RemotePath(bytes: bad.bytes + name.utf8), []) }
+    let browser = remote.browser()
+    await browser.send(.start)
+    func jump(_ typed: String, from entry: Entry? = nil, inside parent: String = "/h") async -> [UInt8]? {
+        await browser.send(.crumb(path("/")))
+        await browser.send(.open(entry ?? raw, in: path(parent)))
+        await browser.send(.editPath)
+        await browser.send(.jump(path(typed)))
+        return await browser.state.folder?.bytes
+    }
+    for (added, name) in [("/x", "/x"), ("/x/y", "/x/y"), ("z", "z"), ("/./x/", "/x")] {
+        #expect(await jump(" /h/\u{FFFD}" + added) == bad.bytes + name.utf8)
+    }
+    // Taking from the end keeps the bytes before it, and never cuts inside a character.
+    let long = Entry(name: [255, 97, 98], kind: .folder), accent = folder("é")
+    for name in [long.name, [255, 97], [255, 98], accent.name] {
+        await remote.populate(RemotePath(bytes: [47, 104, 47] + name), [])
+    }
+    for (typed, kept) in [("a", [255, 97]), ("", [255]), ("b", [255, 98])] as [(String, [UInt8])] {
+        #expect(await jump("/h/\u{FFFD}" + typed, from: long) == [47, 104, 47] + kept)
+    }
+    #expect(await jump("/h/\u{FFFD}", from: accent) == Array("/h/\u{FFFD}".utf8))
+    // Only the part that was kept. Another folder is what the person typed.
+    for typed in ["/h/a\u{FFFD}", "/\u{FFFD}/h"] { #expect(await jump(typed) == Array(typed.utf8)) }
+    #expect(await jump("~/\u{FFFD}", inside: "/") == Array("/h/\u{FFFD}".utf8))
+}

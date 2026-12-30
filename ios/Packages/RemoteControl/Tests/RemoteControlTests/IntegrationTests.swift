@@ -604,3 +604,64 @@ private final class HeldReply {
     #expect(await server.packets == textPackets("z"))
     #expect(visit.lastInputMayNotHaveReachedMachine)
 }
+
+@MainActor
+@Test(.timeLimit(.minutes(1))) func endingOnlyOffersCharactersWithoutACompletedPress() async throws {
+    let server = Server(blockAfter: 3)
+    let (screen, run) = try await attempt(server)
+    let fallback = releaseOnFailure(screen)
+    defer { fallback.cancel() }
+    let visit = ControlAttempt(screen: screen, viewport: fitted())
+    visit.handle(.edit(.commit("abc")))
+    await server.waitForBlockedWriter()
+    visit.handle(.leave)
+    #expect(await screen.next() == .closed(.closedByOwner))
+    await run.value
+    #expect(visit.recoverableText() == "c")
+    #expect(visit.lastInputMayNotHaveReachedMachine)
+    #expect(await server.packets == Array(textPackets("ab").prefix(3)))
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1))) func recoverableTextFollowsWritesAndEditsAcrossBatches() async throws {
+    let server = Server(blockAfter: 2)
+    let (screen, run) = try await attempt(server)
+    let fallback = releaseOnFailure(screen)
+    defer { fallback.cancel() }
+    let visit = ControlAttempt(screen: screen, viewport: fitted())
+    visit.handle(.edit(.commit("abc")))
+    await server.waitForBlockedWriter()
+    visit.handle(.edit(.control(.enter)))
+    visit.handle(.edit(.commit("def")))
+    visit.handle(.edit(.control(.left)))
+    visit.handle(.edit(.control(.backspace)))
+    visit.handle(.edit(.compose("g")))
+    visit.handle(.focusLost)
+    #expect(visit.notice == .discardedComposition)
+    let matches = visit.recoverableText() == "bc\ndeg"
+    #expect(matches)
+    #expect(!String(reflecting: visit).contains("bc\ndeg"))
+    visit.handle(.edit(.control(.escape)))
+    #expect(visit.notice == nil)
+    visit.handle(.leave)
+    await run.value
+    let delivered = visit.takeRecoveredText()
+    #expect(delivered == "bc\ndeg")
+    #expect(visit.recoverableText().isEmpty)
+}
+
+@MainActor
+@Test(.timeLimit(.minutes(1))) func pendingArrowsLeaveAWarningWithoutTextToCopy() async throws {
+    let server = Server()
+    let (screen, run) = try await attempt(server)
+    let fallback = releaseOnFailure(screen)
+    defer { fallback.cancel() }
+    let visit = ControlAttempt(screen: screen, viewport: fitted())
+    visit.handle(.edit(.control(.right)))
+    visit.handle(.edit(.control(.down)))
+    await server.waitForBlockedWriter()
+    visit.handle(.leave)
+    await run.value
+    #expect(visit.lastInputMayNotHaveReachedMachine)
+    #expect(visit.recoverableText().isEmpty)
+}

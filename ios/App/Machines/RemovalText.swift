@@ -74,6 +74,8 @@ enum RemovalText {
         var actions: [Action]
     }
 
+    static let failedAgain = "Ainda não foi possível."
+
     static let losses = "Se remover, serão apagados deste aparelho:"
 
     /// What the removal erased before it stopped. nil when that is nothing.
@@ -105,7 +107,9 @@ enum RemovalText {
         }
     }
 
-    static func sheet(_ step: MachineRemoval.Step, _ shown: RemovalFacts, changed: MachineRemoval.Change?, repeated: Bool, now: Date) -> Sheet {
+    static func sheet(_ step: MachineRemoval.Step, _ shown: RemovalFacts, changed: MachineRemoval.Change?, failedAgain: Bool = false,
+                      repeated: Bool, now: Date) -> Sheet {
+        let retryNotice = failedAgain ? Self.failedAgain : nil
         let name = shown.removal.machine.name
         switch step {
         case .question: return question(shown, name, changed: changed, repeated: repeated, now: now)
@@ -129,9 +133,14 @@ enum RemovalText {
         case .failed:
             return Sheet(title: "Não foi possível remover \(name)", paragraphs: ["Nada foi apagado."], actions: [.close, .retry])
         case .unfinished:
-            return Sheet(title: "A remoção de \(name) não terminou", paragraphs: ["Parte do que havia dela pode já ter sido apagada deste aparelho. Ela continua na lista até terminar."], actions: [.close, .finish])
+            return Sheet(title: "A remoção de \(name) não terminou", notice: retryNotice, paragraphs: ["Parte do que havia dela pode já ter sido apagada deste aparelho. Tente terminar a remoção."], actions: [.close, .finish])
+        case .cachePending:
+            return Sheet(title: "A remoção de \(name) não terminou", notice: retryNotice,
+                         paragraphs: ["Parte do que havia dela pode já ter sido apagada deste aparelho. "
+                                      + "Falta gravar a mudança na lista de máquinas. Se continuar, verifique o espaço livre."],
+                         actions: [.close, .finish])
         case .unconfirmed:
-            return Sheet(title: "A remoção de \(name) não terminou",
+            return Sheet(title: "A remoção de \(name) não terminou", notice: retryNotice,
                          paragraphs: ["Ela pode já ter saído da lista. Termine para confirmar."], actions: [.close, .finish])
         }
     }
@@ -149,8 +158,8 @@ enum RemovalText {
                 ? "Ela apareceu na última consulta, \(source), mas sem identidade para conferir."
                 : "Ela não apareceu na última consulta, \(source). Isso não prova que ela deixou de existir.")
             // In place of the losses, or nothing would say what the button does.
-            if lost.isEmpty { text.append("Se remover, ela sai da lista.") }
-        } else { text.append("Ela sai da lista.") }
+            if lost.isEmpty, removal.isManual { text.append("Se remover, ela sai da lista.") }
+        } else if removal.isManual { text.append("Ela sai da lista.") }
         return Sheet(title: "Remover \(name)?",
                      place: repeated && !removal.machine.isFullName ? "Conecta por \(name)" : nil,
                      notice: notice(changed, shown),

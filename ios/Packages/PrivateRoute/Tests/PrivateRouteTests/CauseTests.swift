@@ -163,3 +163,102 @@ import Testing
         }
     }
 }
+
+extension CauseTests {
+    @Test func lastFailedDialIsVisibleWhileTrustIsWithdrawnAndSSHCloses() async throws {
+        let lab = ScreenLab()
+        lab.transport.script.dial = { _ in .fails }
+        lab.transport.script.closing = { $0.holdsClosing = true }
+        let attempt = RouteAttempt(lab.machine)
+        let opening = Task { try await PrivateRoute(access: lab.access).connect(attempt, ui: lab.ui) }
+        try await until { lab.transport.connections.first?.closeCalls == 1 }
+        let ssh = try #require(lab.transport.connections.first)
+        defer { ssh.holdsClosing = false }
+        #expect(attempt.failure == .access(.unreachable))
+        try await lab.withdrawTrust()
+        #expect(attempt.failure == .access(.unreachable))
+        ssh.holdsClosing = false
+        let result = await opening.result
+        guard case .failure(let error as RouteError) = result else { Issue.record("Expected a failed dial"); return }
+        #expect(error == .access(.unreachable))
+        #expect(ssh.closeCalls == 1 && lab.listeners == 0)
+    }
+
+    @Test func pendingApprovalIsLocalAndAcceptanceExposesASingleProbe() async throws {
+        let lab = ScreenLab()
+        lab.transport.script.trusted = { _ in }
+        let attempt = RouteAttempt(lab.machine)
+        let opening = Task { try await PrivateRoute(access: lab.access).connect(attempt, ui: lab.ui) }
+        defer { opening.cancel() }
+        try await until { lab.transport.connections.first?.decisions == [true] }
+        let ssh = try #require(lab.transport.connections.first)
+        ssh.banner("https://login.tailscale.com/a/test")
+        try await until { !lab.ui.approvals.isEmpty }
+        #expect(attempt.approval == .pending && !attempt.canProbe && attempt.failure == nil)
+        ssh.emit(.loggedIn)
+        let link = try await opening.value
+        #expect(attempt.approval == .accepted && attempt.canProbe)
+        try await attempt.probe()
+        await link.close()
+        #expect(ssh.closeCalls == 1)
+    }
+}
+
+extension CauseTests {
+    @Test func machineRemovalIsReportedBeforeSSHRelease() async throws {
+        let lab = ScreenLab()
+        let losses = Mutex<[RouteError]>([])
+        let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui) { _, cause in
+            losses.withLock { $0.append(cause) }
+        }
+        let ssh = try #require(lab.transport.connections.first)
+        ssh.holdsClosing = true
+        defer { ssh.holdsClosing = false }
+
+        try await lab.withdrawTrust()
+        try await until { ssh.closeCalls == 1 && losses.withLock { !$0.isEmpty } }
+        #expect(losses.withLock { $0 } == [.access(.machineRemoved)])
+        #expect(await link.loss == .access(.machineRemoved))
+        #expect(ssh.holdsClosing)
+
+        ssh.holdsClosing = false
+        await link.waitForRelease()
+    }
+
+    @Test func mismatchReplacesTheAnnouncedCauseBeforeSSHRelease() async throws {
+        let lab = ScreenLab()
+        lab.transport.script.closeReason = .hostKeyChanged
+        let losses = Mutex<[RouteError]>([])
+        let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui) { _, cause in
+            losses.withLock { $0.append(cause) }
+        }
+        let stream = try #require(link.consume())
+        let motorLosses = Mutex<[RouteError]>([])
+        let earlier = await stream.attach { cause in motorLosses.withLock { $0.append(cause) } }
+        try #require(earlier == nil)
+        let ssh = try #require(lab.transport.connections.first)
+        ssh.holdsEnd = true
+        ssh.holdsClosing = true
+        defer {
+            ssh.holdsEnd = false
+            ssh.holdsClosing = false
+        }
+        let closing = Task { await link.close() }
+
+        let first = RouteError.access(.cancelled)
+        let mismatch = RouteError.access(.hostKeyMismatch(nil))
+        try await until { ssh.closeCalls == 1 && losses.withLock { $0 == [first] } }
+        #expect(motorLosses.withLock { $0 } == [first])
+
+        // Give the transport's final verdict to Access while close still cannot return.
+        ssh.holdsEnd = false
+        try await until { losses.withLock { $0 == [first, mismatch] } }
+        #expect(motorLosses.withLock { $0 } == [first, mismatch])
+        #expect(await link.loss == mismatch)
+        #expect(ssh.holdsClosing)
+
+        ssh.holdsClosing = false
+        await closing.value
+        #expect(losses.withLock { $0 } == [first, mismatch])
+    }
+}

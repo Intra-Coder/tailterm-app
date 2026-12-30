@@ -1,0 +1,12 @@
+{
+  "BackendState": "Running",
+  "Self": {"DNSName": "acorn.example.ts.net.", "OS": "linux", "Online": true, "TailscaleIPs": ["100.64.0.1"], "sshHostKeys": ["@HOME@"]},
+  "Peer": {
+    "peer-1": {"DNSName": "pine.example.ts.net.", "OS": "linux", "Online": true, "TailscaleIPs": ["100.64.0.2"], "sshHostKeys": ["@OTHER@"]},
+    "peer-2": {"DNSName": "elm.example.ts.net.", "OS": "linux", "Online": true, "TailscaleIPs": ["100.64.0.3"], "sshHostKeys": ["@HOME@"]},
+    "peer-3": {"DNSName": "birch.example.ts.net.", "OS": "linux", "Online": true, "TailscaleIPs": ["100.64.0.5"], "sshHostKeys": ["@HOME@"]},
+    "peer-4": {"DNSName": "cedar.example.ts.net.", "OS": "linux", "Online": true, "TailscaleIPs": ["100.64.0.7"], "sshHostKeys": ["@HOME@"]},
+    "peer-5": {"DNSName": "maple.example.ts.net.", "OS": "linux", "Online": true, "TailscaleIPs": ["100.64.0.8"], "sshHostKeys": ["@HOME@"]},
+    "peer-6": {"DNSName": "willow.example.ts.net.", "OS": "linux", "Online": true, "TailscaleIPs": ["100.64.0.9"], "sshHostKeys": ["@HOME@"]}
+  }
+}

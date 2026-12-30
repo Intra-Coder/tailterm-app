@@ -24,6 +24,9 @@ public final class VerifiedLink: Sendable, Redacted {
 
     public func close() async { await stream.cancel() }
 
+    /// Join the release initiated by the motor after its terminal event.
+    public func waitForRelease() async { await stream.joinRelease() }
+
     deinit {
         if !taken.withLock({ $0 }) { Task { [stream] in await stream.close() } }
     }
@@ -38,7 +41,10 @@ public final class VerifiedLink: Sendable, Redacted {
     private let lost: @Sendable (RouteError) -> Void
     private var notify: (@Sendable (RouteError) -> Void)?
     private var alarm: Task<Void, Never>?
+    private var watching: Task<Void, Never>?
+    private var announcedLoss: RouteError?
     private var closing: Task<Void, Never>?
+    private var releaseWaiters: [CheckedContinuation<Task<Void, Never>, Never>] = []
     private var awaitingPassword = true
     private var readingResult = false
     private var eof = false
@@ -72,17 +78,22 @@ public final class VerifiedLink: Sendable, Redacted {
     }
 
     func watch() {
-        Task {
-            guard case .failed(let reason) = await ssh.end() else { return }
-            // Only the channel reader knows which reply bytes preceded a generic drop.
-            if readingResult && reason == .dropped { return }
-            await stop(.access(reason))
+        watching = Task { [weak self, changes = record.changes] in
+            for await cause in changes { await self?.recorded(cause) }
         }
         Task { await receive() }
         alarm = Task {
             do { try await wait(until: deadline) } catch { return }
             if !Task.isCancelled { await stop(.deadline) }
         }
+    }
+
+    private func recorded(_ cause: EndRecord.Cause) {
+        guard cause != .closed else { return }
+        // Only the channel reader knows which reply bytes preceded a generic drop.
+        if readingResult && cause == .access(.dropped) { return }
+        if closing == nil { beginRelease(cause) }
+        else { announceLoss() }
     }
 
     /// The handoff. Until here the first cause on record stands, and it is returned. From here the
@@ -133,7 +144,7 @@ public final class VerifiedLink: Sendable, Redacted {
 
     public func read(upTo limit: Int) async throws -> [UInt8] {
         while closing == nil && bytes.isEmpty {
-            if eof { await stop(.access(.dropped)); break }
+            if eof { beginRelease(.access(.dropped)); break }
             await withTaskCancellationHandler {
                 await withCheckedContinuation { reader = $0 }
             } onCancel: { Task { await self.cancel() } }
@@ -161,8 +172,8 @@ public final class VerifiedLink: Sendable, Redacted {
         try check()
         do throws(AccessError) { try await work() }
         catch {
-            if closing == nil && !Task.isCancelled {
-                await stop(.access(error == .channelEnded ? .dropped : error))
+            if closing == nil && !Task.isCancelled && (error != .cancelled || loss != nil) {
+                beginRelease(.access(error == .channelEnded ? .dropped : error))
             }
             throw loss ?? .access(.cancelled)
         }
@@ -177,27 +188,55 @@ public final class VerifiedLink: Sendable, Redacted {
     func cancel() async { await stop(.access(.cancelled)) }
     public func close() async { await stop(.closed) }
 
+    func joinRelease() async {
+        let task: Task<Void, Never>
+        if let closing { task = closing }
+        else { task = await withCheckedContinuation { releaseWaiters.append($0) } }
+        await task.value
+    }
+
     private func stop(_ cause: EndRecord.Cause) async {
-        if let closing { await closing.value; return }
+        await beginRelease(cause).value
+    }
+
+    /// The reader and writer must see the stored cause without joining a blocked close.
+    @discardableResult
+    private func beginRelease(_ cause: EndRecord.Cause) -> Task<Void, Never> {
+        if let closing { return closing }
         // Read before the release begins, which may report another key at once.
         let standing = record.record(cause)
-        let announced = standing == .closed ? nil : RouteError(standing)
         alarm?.cancel()
         bytes = []
         channel.close()
-        let closing = Task { [ssh] in await ssh.close() }
+        let closing = Task { [ssh, weak self] in
+            await ssh.close()
+            await self?.released()
+        }
         self.closing = closing
+        for waiter in releaseWaiters { waiter.resume(returning: closing) }
+        releaseWaiters.removeAll()
         reader?.resume()
         reader = nil
         space?.resume()
         space = nil
-        if let announced {
-            notify?(announced)
-            lost(announced)
-        }
+        announceLoss(standing)
+        return closing
+    }
+
+    private func announceLoss(_ standing: EndRecord.Cause? = nil) {
+        guard let cause = standing ?? record.cause, cause != .closed else { return }
+        let loss = RouteError(cause)
+        guard loss != announcedLoss else { return }
+        announcedLoss = loss
+        notify?(loss)
+        lost(loss)
+    }
+
+    private func released() {
+        // A key check already in progress may have updated the record during release.
+        announceLoss()
         notify = nil
-        await closing.value
-        // Only another host key can have replaced the cause since.
-        if let loss, loss != announced { lost(loss) }
+        watching?.cancel()
+        watching = nil
     }
 }

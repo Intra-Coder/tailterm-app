@@ -105,8 +105,6 @@ final class PreferenceFailureUITests: XCTestCase {
             field.typeText("piloto\n")
             app.buttons["save"].tap()
             if first {
-                // Long enough for the other window, with this alert open.
-                RunLoop.current.run(until: Date().addingTimeInterval(2))
                 openCurrent(in: app, "As opções mudaram enquanto você editava", text: "Suas alterações não foram salvas.", "Abrir opções atuais")
             }
             let gone = app.alerts.staticTexts["nas.tail1234.ts.net não está mais na lista"]
@@ -176,21 +174,5 @@ final class PreferenceFailureUITests: XCTestCase {
         app.launchArguments = ["-sample-machines", "-reset-sample"] + flags
         app.launch()
         return app
-    }
-}
-
-private extension XCUIApplication {
-    /// Scrolls the sheet in front until the element can be touched. A swipe starts on the keyboard of
-    /// the small iPhone and moves nothing, so this drags only the part above it. Each file has its own:
-    /// a shared one would make every draft run all the interface tests.
-    @MainActor
-    func scrollSheet(to element: XCUIElement, down: Bool = true, line: UInt = #line) {
-        let high = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
-        let low = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let slow = XCUIGestureVelocity(rawValue: 600)
-        for _ in 0..<30 where !element.exists || !element.isHittable {
-            (down ? low : high).press(forDuration: 0.05, thenDragTo: down ? high : low, withVelocity: slow, thenHoldForDuration: 0.1)
-        }
-        XCTAssertTrue(element.exists && element.isHittable, "Out of reach: \(element)", line: line)
     }
 }
