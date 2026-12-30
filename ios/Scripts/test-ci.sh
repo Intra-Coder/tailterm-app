@@ -4,6 +4,7 @@ cd "$(dirname "$0")"
 # A mark that the doubles no longer carry would find nothing in Release.
 grep -qx 'public enum TailtermAccessDoubles {}' ../Packages/Access/Sources/AccessTesting/FakeFiles.swift
 python3 -B ../../contracts/App/estados.py --check
+python3 -B test_prova.py
 diff -u <(printf '%s\n' regular inlineTest annotated) <(
     awk -f directory-tests.awk <<'KT'
     @Test
@@ -201,7 +202,24 @@ for manifest in ../Packages/*/Package.swift ../Packages/Drafts/Tests/DraftsTests
     cp "$manifest" "$sandbox/ios/${manifest#../}"
 done
 cd "$sandbox/ios/Scripts"
-for script in test-ci.sh test-code.sh; do printf '#!/bin/bash\nexit 0\n' > "$script"; done
+printf '#!/bin/bash\nexit 0\n' > test-ci.sh
+mv test-code.sh test-code-real.sh
+cat > test-code.sh <<'SH'
+#!/bin/bash
+if [[ $2 == absent ]]; then exec "$(dirname "$0")/test-code-real.sh" "$@"; fi
+SH
+chmod +x test-code.sh
+# Record Prova's phases without invoking Apple tools in the Debug server scenarios.
+cat > prova.sh <<'SH'
+prova_device_settings() { echo device-settings >> "$TAILTERM_WORK_ROOT/prova"; }
+prova_shared_checks() { echo shared-checks >> "$TAILTERM_WORK_ROOT/prova"; }
+prova_transport() { return 0; }
+prova() {
+    echo "$1" >> "$TAILTERM_WORK_ROOT/prova"
+    if [[ $scenario == prova-failure && $1 == iPhone ]]; then return 67; fi
+}
+SH
+printf 'raise SystemExit(0)\n' > prova.py
 printf '#!/bin/bash\necho "$1" >> "$TAILTERM_WORK_ROOT/terminal"\nif [[ $scenario == terminal-iPhone ]]; then exit 65; fi\n' > terminal.sh
 cat > transport.sh <<'SH'
 #!/bin/bash
@@ -233,7 +251,7 @@ if [[ $1 == -version ]]; then echo Xcode; exit 0; fi
 if [[ ${!#} != test ]]; then
     app="$work/DerivedData/Build/Products/Release-iphoneos/Tailterm.app"
     mkdir -p "$app"
-    printf %s tech.intrador.tailterm.device > "$app/Tailterm"
+    printf '%s\n' tech.intrador.tailterm.device tailterm.local/transport.NewConnection TransportDialer > "$app/Tailterm"
     if [[ $scenario == testStorage-* ]]; then printf %s "${scenario#testStorage-}" >> "$app/Tailterm"; fi
     exit 0
 fi
@@ -589,7 +607,7 @@ protection="$hosted TailtermUITests/ProtectionUITests"
 phone_videos="iPhone-connect iPhone-files iPhone-files-retry iPhone-session add remove reset unmark" pad_videos="iPad-connect iPad-files iPad-files-retry iPad-session keys navigation seeds taken windows"
 phone_clips=add,connect,files,files-retry,session,reset,unmark,remove
 complete="iPhone all | $phone_clips"$'\n'"iPad all | navigation,keys,seeds,connect,files,files-retry,session,windows,taken"
-for scenario in testStorage-{TrustMemory,DiskTrustFixture,TailtermAccessDoubles,SimulatorProbe,TAILTERM_PROTECTION_TEST,test.tailterm.fixture.} draft draft-workspace draft-machine draft-both draft-connection draft-windows draft-files draft-session draft-files-session draft-protection draft-shared success unmarked few-iPhone few-iPad terminal-iPhone fails-iPhone fails-iPad lost-iPhone export-iPhone draft-count-iPhone signal-export failure cancelled killed creating retry; do
+for scenario in testStorage-{TrustMemory,DiskTrustFixture,TailtermAccessDoubles,InMemoryTrustStorage,SimulatorProbe,TAILTERM_PROTECTION_TEST,test.tailterm.fixture.} draft draft-workspace draft-machine draft-both draft-connection draft-windows draft-files draft-session draft-files-session draft-protection draft-shared success prova-failure unmarked few-iPhone few-iPad terminal-iPhone fails-iPhone fails-iPad lost-iPhone export-iPhone draft-count-iPhone signal-export failure cancelled killed creating retry; do
     UI_DRAFT=false
     if [[ $scenario == draft* ]]; then UI_DRAFT=true; fi
     changed=WorkspaceUITests
@@ -630,18 +648,25 @@ for scenario in testStorage-{TrustMemory,DiskTrustFixture,TailtermAccessDoubles,
     export scenario changed
     rm -rf -- "$TAILTERM_WORK_ROOT"
     mkdir "$TAILTERM_WORK_ROOT"
+    if [[ $scenario == prova-failure ]]; then export GITHUB_STEP_SUMMARY="$sandbox/prova-summary"; fi
     status=0
     ./check.sh "$TAILTERM_WORK_ROOT/results" > "$sandbox/log" 2>&1 || status=$?
     case $scenario in
         testStorage-*)
             [[ $status == 1 ]]
-            grep -q 'Unexpected test storage in Release' "$sandbox/log"
+            grep -q 'Unexpected test storage or test runner' "$sandbox/log"
             test ! -e "$TAILTERM_WORK_ROOT/device"
             continue ;;
         draft-count-iPhone) expected=19 ;;
         export-iPhone) expected=17 ;;
         signal-export) expected=143 ;;
         draft*|success) expected=0 ;;
+        prova-failure)
+            expected=67
+            grep -q 'Prova falhou · tela e pacote · iPhone' "$GITHUB_STEP_SUMMARY"
+            test -f "$TAILTERM_WORK_ROOT/results/debug-ok"
+            printf '%s\n' device-settings iPhone iPad shared-checks | diff -u - "$TAILTERM_WORK_ROOT/prova"
+            unset GITHUB_STEP_SUMMARY ;;
         killed|creating) expected=137 ;;
         unmarked|few-*) expected=1 ;;
         fails-*|lost-*|terminal-*) expected=65 ;;
@@ -666,7 +691,7 @@ for scenario in testStorage-{TrustMemory,DiskTrustFixture,TailtermAccessDoubles,
     case $scenario in
         *-iPhone) blamed=iPhone ;;
         *-iPad) blamed=iPad ;;
-        draft*|success|cancelled|killed|creating|signal-export) blamed="" sheets="" ;;
+        draft*|success|prova-failure|cancelled|killed|creating|signal-export) blamed="" sheets="" ;;
     esac
     diff -u <(if [[ -n $blamed ]]; then echo "::error::Failed on: $blamed"; fi) <(grep '^::error::Failed on' "$sandbox/log" || true)
     diff -u <(if [[ -n $sheets ]]; then echo "$sheets"; fi) <(cat "$TAILTERM_WORK_ROOT/sheets" 2>/dev/null || true)

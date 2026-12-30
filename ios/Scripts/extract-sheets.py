@@ -149,15 +149,19 @@ def extract(lines, partial=False):
         # gh and the raw Actions log both prepend timestamps.
         _, selected, classes = line.rstrip().partition("TAILTERM-UI ")
         if selected:
-            if name is not None or sheets or expected is not EXPECTED:
+            # Each job of a run prints its own selection. Together they name what the logs must hold.
+            if name is not None:
                 raise ValueError("Unexpected selection")
-            if ":" in classes:
+            if expected is EXPECTED:
+                if sheets:
+                    raise ValueError("Unexpected selection")
                 expected = set()
+            if ":" in classes:
                 for batch in classes.split(";"):
                     family, names = batch.split(":")
                     expected.update(media_for(family, names.split(",")))
             else:
-                expected = HOSTED.union(*(BY_CLASS[c] for c in classes.split(",")))
+                expected.update(HOSTED, *(BY_CLASS[c] for c in classes.split(",")))
             continue
         _, marker, record = line.rstrip().partition("TAILTERM-MEDIA ")
         if not marker:

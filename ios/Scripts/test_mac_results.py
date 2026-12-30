@@ -143,6 +143,7 @@ Test Suite 'FilesUITests' passed at 12."""
             self.skipTest("Unfiltered scheme")
         previous = {"passes": {n: [key, "123"] for n, key in initial["keys"].items() if n != name}, "failures": []}
         output, plan = self.make_plan(previous)
+        (output / "prova-ok").touch()
         folder = output / "rest"
         self.assertEqual((folder / "minimum-iPad").read_text(), "5")
         log = """Test Suite 'ManualNoticeUITests' started at 12.
@@ -210,6 +211,7 @@ Test Suite 'SessionUITests' passed at 12.""")
         pending = {"iPhone/MachineUITests", "iPhone/ManualNoticeUITests", "iPad/ManualNoticeUITests"}
         previous = {"passes": {n: [v, "123"] for n, v in initial["keys"].items() if n not in pending}, "failures": []}
         out, plan = self.make_plan(previous)
+        (out / "prova-ok").touch()
         folder = out / "rest"
         good = """Test Suite 'ManualNoticeUITests' started at 12.
 Test Case '-[TailtermUITests.ManualNoticeUITests testAddingIsOfferedOnlyWhenItWorks]' passed (0.2 seconds).
@@ -277,6 +279,236 @@ Test Suite 'EndedShellTests' passed at 12."""
             path.write_bytes(b"\xff")
             self.assertFalse(mac.read(path, "ref")["passes"])
 
+    FAMILY_KEYS = {*mac.ONCE, *mac.MODULES}
+
+    def entries(self, planned, family):
+        return [set(e["classes"].split(",")) for e in planned["include"] if e["family"] == family]
+
+    def test_full_run_divides_every_class_among_as_few_jobs_as_fit(self):
+        _, plan = self.make_plan({"passes": {}, "failures": []})
+        if not plan["supported"]:
+            self.skipTest("Unfiltered scheme")
+        planned = mac.matrix(self.files, {}, False)
+        for family in mac.RECORDINGS:
+            parts = self.entries(planned, family)
+            self.assertTrue(1 < len(parts) <= mac.JOBS)
+            self.assertEqual(set().union(*parts), self.FAMILY_KEYS)
+            self.assertEqual(sum(map(len, parts)), len(self.FAMILY_KEYS))
+            self.assertLessEqual(mac.ONCE, parts[0])
+            for part in parts:
+                self.assertLessEqual(mac.estimate(family, part), mac.TARGET, (family, sorted(part)))
+            fewer = mac.share(family, self.FAMILY_KEYS, set(mac.MODULES), len(parts) - 1)
+            self.assertGreater(max(mac.estimate(family, part) for part in fewer), mac.TARGET)
+
+    def test_prova_leaves_less_debug_work_in_the_first_part(self):
+        for family in mac.RECORDINGS:
+            parts = mac.split(family, self.FAMILY_KEYS)
+            before = mac.share(family, self.FAMILY_KEYS - {"Prova"}, set(mac.MODULES), len(parts))
+
+            def debug_seconds(part):
+                return sum(mac.seconds(family, name) for name in part - mac.ONCE)
+
+            self.assertLess(debug_seconds(parts[0]), debug_seconds(before[0]))
+            for part in parts[1:]:
+                self.assertLess(debug_seconds(parts[0]), debug_seconds(part))
+
+    def test_every_ui_class_has_a_time_on_both_devices(self):
+        for family in mac.RECORDINGS:
+            self.assertEqual(mac.UI - set(mac.TIMES[family]), set())
+
+    def test_new_class_joins_the_lighter_job(self):
+        modules = [*mac.MODULES, "NewUITests"]
+        everything = {*mac.ONCE, *modules}
+        for family in mac.RECORDINGS:
+            parts = mac.split(family, everything, modules)
+            self.assertEqual(sum("NewUITests" in part for part in parts), 1)
+            before = [mac.estimate(family, part - {"NewUITests"}) for part in parts]
+            self.assertIn("NewUITests", parts[before.index(min(before))])
+
+    def test_the_times_decide_the_number_of_jobs(self):
+        def jobs(*names):
+            return len(mac.split("iPhone", set(names)))
+        self.assertEqual(jobs(), 1)
+        self.assertEqual(jobs("Release", "Debug"), 1)
+        self.assertEqual(jobs("HomonymUITests", "PreferenceFailureUITests", "ListStateUITests"), 1)
+        self.assertEqual(jobs("RemovalUITests", "HomonymUITests", "PreferenceFailureUITests"), 2)
+        for part in mac.split("iPhone", {"RemovalUITests"}):
+            self.assertEqual(part, self.FAMILY_KEYS)
+        # Classes that the plan has no time for still ask for more Macs, never more than JOBS.
+        new = [f"New{n}UITests" for n in range(20)]
+        self.assertEqual(len(mac.split("iPhone", set(new), new)), mac.JOBS)
+        # One class above the target is a warning. More Macs would not shorten it.
+        with patch.dict(mac.TIMES["iPhone"], {"RemovalUITests": 3000}):
+            self.assertEqual(jobs("RemovalUITests", "WorkspaceUITests"), 1)
+            self.assertEqual(mac.too_long("iPhone", {"RemovalUITests", "WorkspaceUITests"}), ["RemovalUITests"])
+
+    def run_job(self, folder, entry, failing=()):
+        """Plan and finish one Mac job as the workflow does, with a log that Xcode could have written."""
+        family, part = entry["family"], entry["part"]
+        cache = folder / ".mac-results.json"
+        output = Path(tempfile.mkdtemp(prefix=f"{family}-{part}-", dir=folder))
+        runtime = {"identifier": "x.SimRuntime.iOS-26-0", "version": "26.0", "isAvailable": True,
+                   "supportedDeviceTypes": [{"identifier": "x.SimDeviceType." + f} for f in mac.RECORDINGS]}
+        records = [mac.read(path, "ref") for path in sorted(folder.glob(f".mac-results-{family}-*.json"))]
+        with patch("builtins.print"):
+            mac.plan(output, self.files, "Xcode", {"runtimes": [runtime]}, records, False, family,
+                     set(entry["classes"].split(",")))
+        ran = set()
+        for batch in (output / "first", output / "rest"):
+            if not batch.exists():
+                continue
+            names = (batch / ("classes-" + family)).read_text().split(",")
+            ran.update(names)
+            lines = []
+            for name in names:
+                state = "failed" if name in failing else "passed"
+                lines.append(f"Test Suite '{name}' started at 12.")
+                lines += [f"Test Case '-[{mac.target_for(name)}.{name} {method}]' {state} (1 seconds)."
+                          for method in mac.methods(self.files)[name]]
+                lines.append(f"Test Suite '{name}' {state} at 12.")
+            (batch / (family + ".log")).write_text("\n".join(lines))
+            (batch / ("ok-" + family)).touch()
+            (batch / ("sheets-ok-" + family)).touch()
+        for name in ("release", "debug", "prova"):
+            if (output / name).exists():
+                (output / (name + "-ok")).touch()
+        github = folder / f"output-{family}-{part}"
+        github.unlink(missing_ok=True)
+        with patch.dict(os.environ, GITHUB_RUN_ID="456", GITHUB_STEP_SUMMARY=str(folder / "summary"),
+                        GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="sample/repo",
+                        GITHUB_OUTPUT=str(github), GITHUB_SHA="head", FAMILY=family, MAC_PART=str(part)):
+            try:
+                mac.finish(output, cache, "ref")
+                green = True
+            except SystemExit:
+                green = False
+        cache.replace(folder / f"saved-{family}-{part}")
+        label, _, proof = github.read_text().strip().partition("=")
+        return green, ran, {label: proof}
+
+    def test_each_half_keeps_its_results_and_a_repeat_runs_only_the_rest(self):
+        if not mac.recognized(self.files):
+            self.skipTest("Unfiltered scheme")
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            planned = mac.matrix(self.files, {}, False)
+            proofs, broken = {}, None
+            for entry in planned["include"]:
+                failing = ()
+                if entry["family"] == "iPhone" and entry["part"] == 2:
+                    broken = sorted(mac.UI & set(entry["classes"].split(",")))[0]
+                    failing = (broken,)
+                green, ran, proof = self.run_job(folder, entry, failing)
+                self.assertEqual(green, not failing)
+                self.assertEqual(ran, set(entry["classes"].split(",")) - mac.ONCE)
+                proofs.update(proof)
+            self.assertTrue(mac.verify(self.files, planned, proofs, "head"))
+            # The next run restores what each job saved, on Linux and then on the Macs.
+            for saved in folder.glob("saved-*"):
+                saved.replace(folder / (".mac-results-" + saved.name.removeprefix("saved-") + ".json"))
+            records = {family: [mac.read(path, "ref") for path in folder.glob(f".mac-results-{family}-*.json")]
+                       for family in mac.RECORDINGS}
+            self.assertEqual(mac.pending_on_linux(self.files, "iPhone", records["iPhone"], False), {broken, "Prova"})
+            self.assertEqual(mac.pending_on_linux(self.files, "iPad", records["iPad"], False), {"Prova"})
+            repeat = mac.matrix(self.files, records, False)
+            self.assertEqual([(e["family"], e["part"]) for e in repeat["include"]], [("iPhone", 1), ("iPad", 1)])
+            proofs = {}
+            for entry in repeat["include"]:
+                green, ran, proof = self.run_job(folder, entry)
+                self.assertTrue(green)
+                self.assertEqual(ran, {broken} if entry["family"] == "iPhone" else set())
+                proofs.update(proof)
+            self.assertEqual(mac.verify(self.files, repeat, proofs, "head"), [])
+
+    def test_macos_requires_every_class_once(self):
+        if not mac.recognized(self.files):
+            self.skipTest("Unfiltered scheme")
+        planned = mac.matrix(self.files, {}, False)
+
+        def proofs(value):
+            result = {}
+            for e in value["include"]:
+                names = e["classes"].split(",")
+                result[f"{e['family']}_{e['part']}"] = json.dumps(
+                    {"sha": "head", "assigned": names, "proven": names, "unfiltered": False})
+            return result
+
+        good = proofs(planned)
+        self.assertEqual(mac.verify(self.files, planned, good, "head"), [])
+        one = json.loads(good["iPad_2"])
+        self.assertTrue(mac.verify(self.files, planned, good, "another"))
+        for name, value in [
+            ("cancelled or absent job", None),
+            ("empty job", {"sha": "head", "assigned": [], "proven": [], "unfiltered": False}),
+            ("another commit", dict(one, sha="old")),
+            ("missing class or media", dict(one, proven=one["proven"][1:])),
+            ("another share", dict(one, assigned=one["assigned"][1:])),
+            ("unfiltered", dict(one, unfiltered=True)),
+        ]:
+            with self.subTest(name):
+                damaged = dict(good)
+                if value is None:
+                    del damaged["iPad_2"]
+                else:
+                    damaged["iPad_2"] = json.dumps(value)
+                self.assertTrue(mac.verify(self.files, planned, damaged, "head"))
+        first, second, *others = planned["include"]
+        # Two jobs that trade classes still cover everything once. Neither ran what was planned.
+        ran = [first["classes"].split(","), second["classes"].split(",")]
+        ran[0][-1], ran[1][-1] = ran[1][-1], ran[0][-1]
+        traded = {"include": [dict(first, classes=",".join(ran[0])), dict(second, classes=",".join(ran[1])), *others]}
+        self.assertTrue(mac.verify(self.files, planned, proofs(traded), "head"))
+        for label, classes in [("left out", second["classes"].partition(",")[2]),
+                               ("twice", second["classes"] + "," + first["classes"].split(",")[-1])]:
+            with self.subTest(label):
+                wrong = {"include": [first, dict(second, classes=classes), *others]}
+                self.assertTrue(mac.verify(self.files, wrong, proofs(wrong), "head"))
+        only_phone = [e for e in planned["include"] if e["family"] == "iPhone"]
+        for label, entries in [("no iPad job", only_phone), ("no plan", [])]:
+            with self.subTest(label):
+                self.assertTrue(mac.verify(self.files, {"include": entries}, good, "head"))
+
+    def test_a_step_of_the_first_job_is_required_of_both_devices(self):
+        planned = mac.matrix(self.files, {}, False)
+        proofs = {}
+        for entry in planned["include"]:
+            names = entry["classes"].split(",")
+            self.assertEqual("Prova" in names, entry["part"] == 1)
+            proofs[f"{entry['family']}_{entry['part']}"] = json.dumps(
+                {"sha": "head", "assigned": names, "proven": names, "unfiltered": False})
+        self.assertEqual(mac.verify(self.files, planned, proofs, "head"), [])
+        for family in mac.RECORDINGS:
+            label = f"{family}_1"
+            proof = json.loads(proofs[label])
+            proof["proven"].remove("Prova")
+            missing_prova = dict(proofs, **{label: json.dumps(proof)})
+            self.assertIn(f"{label}: without proof Prova", mac.verify(self.files, planned, missing_prova, "head"))
+            no_first = {"include": [entry for entry in planned["include"]
+                                    if (entry["family"], entry["part"]) != (family, 1)]}
+            problems = mac.verify(self.files, no_first, proofs, "head")
+            self.assertTrue(any(family in problem and ("planned" in problem or "part 1" in problem)
+                                for problem in problems))
+
+    def test_part_one_remains_when_all_debug_and_release_results_are_reused(self):
+        _, plan = self.make_plan({"passes": {}, "failures": []})
+        if not plan["supported"]:
+            self.skipTest("Unfiltered scheme")
+        receipt = {"passes": {name: [key, "123"] for name, key in plan["keys"].items()},
+                   "failures": [], "environment": plan["environment"]}
+        records = {family: [receipt] for family in mac.RECORDINGS}
+        planned = mac.matrix(self.files, records, False)
+        self.assertEqual([(entry["family"], entry["part"]) for entry in planned["include"]],
+                         [("iPhone", 1), ("iPad", 1)])
+        for family in mac.RECORDINGS:
+            self.assertEqual(mac.pending_on_linux(self.files, family, [receipt], False), {"Prova"})
+            self.assertIn("Prova", self.entries(planned, family)[0])
+
+    def test_logs_of_every_job_are_read_together(self):
+        sheets = mac.runpy.run_path(str(Path(mac.__file__).with_name("extract-sheets.py")))
+        log = ["TAILTERM-UI iPhone:ManualNoticeUITests", "TAILTERM-UI iPad:ManualNoticeUITests"]
+        with self.assertRaisesRegex(ValueError, "iPad-notice-names.png.*iPhone-notice-names.png"):
+            sheets["extract"](log)
+
     def test_cancelled(self):
         first = """Test Suite 'MachineUITests' started at 12.
 Test Case '-[TailtermUITests.MachineUITests testMachinePreferencesSurviveRelaunch]' passed (1 seconds).
@@ -319,18 +551,23 @@ Test Case '-[TailtermUITests.WorkspaceUITests testNavigationAndAppearance]' pass
                 self.assertEqual((output / "rest" / ("arguments-" + family)).read_text(), "")
             self.assertFalse(plan["reused"])
             return
-        self.assertEqual(len(plan["keys"]), 2 * len(mac.MODULES) + 2)
+        self.assertEqual(len(plan["keys"]), 2 * len(mac.MODULES) + len(mac.ONCE))
         self.assertNotEqual(plan["keys"]["iPad/BridgeTests"], plan["keys"]["iPhone/BridgeTests"])
         self.assertEqual((output / "rest/arguments-iPad").read_text(), "")
         previous = {"passes": {n: [key, "123"] for n, key in plan["keys"].items()}, "failures": []}
         warm, cached = self.make_plan(previous)
         self.assertFalse(any((warm / folder).exists() for folder in ["release", "debug", "first", "rest"]))
-        self.assertEqual(mac.collect(warm, cached, "456")[0], previous)
+        self.assertTrue((warm / "prova").exists())
+        self.assertNotIn("Prova", cached["reused"])
+        self.assertEqual(mac.collect(warm, cached, "456")[0]["failures"], ["Prova"])
+        (warm / "prova-ok").touch()
+        expected = dict(previous["passes"], Prova=[plan["keys"]["Prova"], "456"])
+        self.assertEqual(mac.collect(warm, cached, "456")[0], {"passes": expected, "failures": []})
         (warm / "debug-started").touch()
         self.assertNotIn("Debug", mac.collect(warm, cached, "456")[0]["passes"])
         path = mac.source("ManualNoticeUITests")
         changed, partial = self.make_plan(previous, files={**self.files, path: self.files[path] + b"\n// edit"})
-        self.assertEqual(len(partial["reused"]), len(plan["keys"]) - 2)
+        self.assertEqual(len(partial["reused"]), len(plan["keys"]) - 3)
         for family in mac.RECORDINGS:
             self.assertEqual((changed / "rest" / ("arguments-" + family)).read_text(),
                              "-only-testing:TailtermUITests/ManualNoticeUITests\n")
