@@ -1,7 +1,7 @@
 import FileListing
 
 /// Source positions use the editor's UTF-16 offsets.
-public struct PreviewDocument: Sendable {
+public struct PreviewDocument: Sendable, Identifiable {
     public enum Result: Sendable {
         case ready(PreviewDocument), empty, overLimit
 
@@ -62,6 +62,8 @@ public struct PreviewDocument: Sendable {
         public let style: Style
         public let link: PreviewLink
         public let image: PreviewImage?
+
+        let sourcePosition: Int
     }
 
     public struct Block: Sendable {
@@ -80,6 +82,7 @@ public struct PreviewDocument: Sendable {
 
     public let blocks: [Block]
     public let images: [PreviewImage]
+    public var id: ObjectIdentifier { ObjectIdentifier(revision) }
     let revision: Revision
 
     /// Zero-based indices through blocks and children, stopping at a table row.

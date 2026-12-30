@@ -28,7 +28,7 @@ actor Questions {
     }
 
     private var questions: [ID: Question] = [:]
-    nonisolated let seeds = SeedQuestions()
+
 
     /// nil if this caller was cancelled or is over.
     func ask(_ id: ID, ui: any AccessUI, attempt: AttemptID, over: @escaping @Sendable () -> Bool,
@@ -72,16 +72,4 @@ actor Questions {
         questions[id] = question.waiters.isEmpty ? nil : question
         if asked { present(id) }
     }
-}
-
-/// The first Seed's question lives in Machines, which takes every end without a tap for a refusal.
-/// A drop is not one, nor is any end before the window was asked: this remembers it, so that the next
-/// question needs no new request.
-final class SeedQuestions: Sendable {
-    private let last = Mutex<(attempt: AttemptID?, dropped: Bool)>((nil, false))
-
-    func asking(_ attempt: AttemptID) { last.withLock { $0 = (attempt, false) } }
-    /// Without effect once another question was asked.
-    func dropped(_ attempt: AttemptID) { last.withLock { if $0.attempt == attempt { $0.dropped = true } } }
-    var lastWasDropped: Bool { last.withLock { $0.dropped } }
 }

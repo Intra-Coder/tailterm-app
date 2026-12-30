@@ -5,13 +5,19 @@ import Foundation
 extension MarkdownPreview {
     private static let limit: UInt64 = 64 << 20
 
-    public func request(_ image: PreviewImage) {
+    /// On a new viewport entry, transient read failures can be retried once.
+    public func request(_ image: PreviewImage, returningToViewport: Bool = false) {
         guard state.phase == .ready || state.phase == .preparing, state.document?.revision === image.revision,
               let path = image.path else { return }
         if case .unavailable(let failure) = state.images[path], failure.retryOnEdit,
            state.phase == .preparing || delayed.contains(path) {
             demanded.insert(path)
             return
+        }
+        if returningToViewport, case .unavailable(let failure) = state.images[path],
+           failure.retryOnEdit, failure != .undecodable {
+            state.images[path] = nil
+            state.rechecks[path] = nil
         }
         guard state.images[path] == nil else { return }
         state.images[path] = .queued
@@ -26,7 +32,7 @@ extension MarkdownPreview {
         state.images[path] = .unavailable(.undecodable)
         // Reported after leaving, it must not outlast the reopening.
         if state.phase == .hidden { reconnect(); return }
-        if state.document?.images.contains(where: { $0.path == path }) != true {
+        if !state.documentPaths.contains(path) {
             // It already left the document. Putting it back must read it again.
             state.images[path] = nil
             sources[path] = nil
@@ -38,7 +44,7 @@ extension MarkdownPreview {
     public func reconnect() {
         guard state.phase != .closed else { return }
         cancelDelay()
-        connection += 1
+        state.connection += 1
         state.images = state.images.filter { _, image in
             if case .unavailable = image { return false }
             return true
@@ -72,7 +78,7 @@ extension MarkdownPreview {
         // A cancelled read still owns its slot and path until it actually returns.
         while running.count < 4, let index = queue.firstIndex(where: { path in running[path] == nil }) {
             let path = index == queue.startIndex ? queue.removeFirst() : queue.remove(at: index)
-            let startedOn = connection
+            let startedOn = state.connection
             let id = UUID()
             attempts[path] = id
             state.images[path] = .loading(received: 0, total: nil)
@@ -83,12 +89,13 @@ extension MarkdownPreview {
                 oversized.remove(path)
                 if attempts[path] == id {
                     attempts[path] = nil
-                    if case .unavailable = result, connection != startedOn {
+                    if case .unavailable = result, result != .unavailable(.noSpace), state.connection != startedOn {
                         // This demand outlived its connection. Retry once on the current one.
                         state.images[path] = .queued
                         queue.append(path)
                     } else {
                         state.images[path] = result
+                        if result == .unavailable(.noSpace) { state.ranOutOfSpace = true }
                         if case .ready = result { state.rechecks[path] = nil }
                     }
                     changed(state)

@@ -1,10 +1,39 @@
+import Darwin
+import Dispatch
 import Foundation
+import notify
 import XCTest
 
-/// Ends a held login: the test server decides when anything connects to one of these ports.
-/// Shared by the hosted tests and the interface tests, which check.sh gives the same ports.
+/// Advances a held login through the test server or an example through its launch-specific channel.
+/// The hosted tests and the interface tests receive the same server ports from check.sh.
 enum TestSignal {
     static var ports: String { ProcessInfo.processInfo.environment["TAILTERM_TEST_PORTS"] ?? "" }
+
+    @MainActor
+    static func channel(for app: XCUIApplication) -> String {
+        let channel = UUID().uuidString
+        app.launchEnvironment["TAILTERM_SAMPLE_EVENTS"] = channel
+        return channel
+    }
+
+    static func post(_ event: String, on channel: String, line: UInt = #line) {
+        XCTAssertEqual(notify_post(address(event, on: channel)), 0,
+                       "Could not post example event \(event)", line: line)
+    }
+
+    static func closeWindow(_ event: String, on channel: String, line: UInt = #line) {
+        let closed = XCTestExpectation(description: "Example window closed")
+        var registration: Int32 = 0
+        let status = notify_register_dispatch(address("window-closed", on: channel), &registration, .global()) { _ in closed.fulfill() }
+        guard status == 0 else { return XCTFail("Could not observe the example window closing", line: line) }
+        defer { _ = notify_cancel(registration) }
+        post(event, on: channel, line: line)
+        XCTAssertEqual(XCTWaiter.wait(for: [closed], timeout: 8), .completed, "The example window stayed open", line: line)
+    }
+
+    private static func address(_ event: String, on channel: String) -> String {
+        "tech.intrador.tailterm.tests.\(channel).\(event)"
+    }
 
     static func send(_ name: String) throws {
         let all = try JSONDecoder().decode([String: UInt16].self, from: Data(ports.utf8))

@@ -42,12 +42,16 @@ public struct PreviewState: Sendable {
     public var outdated: Bool { phase == .preparing && document != nil }
     public internal(set) var review: LinkReview?
     public internal(set) var cleanupWarning = false
+    public internal(set) var ranOutOfSpace = false
+    public internal(set) var connection = 0
     var images: [RemotePath: ImageState] = [:]
+    var documentPaths: Set<RemotePath> = []
     /// The failure an edit released for another check. It shows until bytes or a result arrive.
     var rechecks: [RemotePath: ImageFailure] = [:]
 
     public func image(_ occurrence: PreviewImage) -> ImageState {
         guard let path = occurrence.path else { return .unavailable(.refused) }
+        guard documentPaths.contains(path) else { return .idle }
         if let failure = rechecks[path] {
             switch images[path] {
             case nil, .queued, .loading(received: 0, _): return .unavailable(failure)
@@ -97,7 +101,6 @@ public actor MarkdownPreview {
     private var closing: Task<Bool, Never>?
     var running: [RemotePath: Task<Void, Never>] = [:]
     var queue: ArraySlice<RemotePath> = []
-    var connection = 0
     var oversized = Set<RemotePath>()
     /// Metadata read just before each ready copy was downloaded.
     var sources: [RemotePath: Entry] = [:]
@@ -162,6 +165,7 @@ public actor MarkdownPreview {
         case .overLimit: state.phase = .overLimit
         }
         let visible = Set(state.document?.images.compactMap(\.path) ?? [])
+        state.documentPaths = visible
         cancel(except: visible)
         delayed.removeAll()
         let wait = deadline.map { $0 > clock.now() } ?? false
@@ -191,6 +195,7 @@ public actor MarkdownPreview {
     func cancelDelay() {
         delay?.cancel()
         delay = nil
+        deadline = nil
         delayed.removeAll()
         demanded.removeAll()
     }

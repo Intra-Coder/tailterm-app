@@ -4903,12 +4903,14 @@ md_process_inlines(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines)
         /* Process the text up to the next mark or end-of-line. */
         tmp = (line->end < mark->beg ? line->end : mark->beg);
         if(tmp > off) {
+            PREVIEW_RANGE(off, tmp);
             MD_TEXT(text_type, STR(off), tmp - off);
             off = tmp;
         }
 
         /* If reached the mark, process it and move to next one. */
         if(off >= mark->beg) {
+            PREVIEW_RANGE(mark->beg, mark->end);
             switch(mark->ch) {
                 case '\\':      /* Backslash escape. */
                     if(ISNEWLINE(mark->beg+1))
@@ -5177,8 +5179,10 @@ md_process_inlines(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines)
                 tmp = off;
                 while(off < ctx->size  &&  ISBLANK(off))
                     off++;
-                if(off > tmp)
+                if(off > tmp) {
+                    PREVIEW_RANGE(tmp, off);
                     MD_TEXT(text_type, STR(tmp), off-tmp);
+                }
 
                 /* and new lines are transformed into single spaces. Emit the
                  * space when off rests on an interior newline still preceding
@@ -5186,8 +5190,10 @@ md_process_inlines(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines)
                  * space when the line ends in whitespace, because the loop
                  * above advances off past line->end over the trailing blanks
                  * (CommonMark code-span examples 335, 337, 640). */
-                if(off < mark->beg  &&  ISNEWLINE(off))
+                if(off < mark->beg  &&  ISNEWLINE(off)) {
+                    PREVIEW_RANGE(off, off);
                     MD_TEXT(text_type, _T(" "), 1);
+                }
             } else if(text_type == MD_TEXT_HTML) {
                 /* Inside raw HTML, we output the new line verbatim, including
                  * any trailing spaces. */
@@ -5212,6 +5218,7 @@ md_process_inlines(MD_CTX* ctx, const MD_LINE* lines, MD_SIZE n_lines)
                     }
                 }
 
+                PREVIEW_RANGE(line->end, line->end);
                 MD_TEXT(break_type, _T("\n"), 1);
             }
 
