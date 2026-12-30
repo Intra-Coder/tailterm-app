@@ -19,6 +19,23 @@ for name in "${names[@]}"; do
     echo "$name is $state"
     if [[ $state != "$wanted" ]]; then status=1; fi
 done
+# No link opens the app, and it runs from iOS 26 on iPhone and iPad.
+python3 -I - "$app/Info.plist" <<'PY' || status=1
+import plistlib
+import sys
+
+with open(sys.argv[1], "rb") as file:
+    info = plistlib.load(file)
+wrong = [key for key, ok in [
+    ("CFBundleURLTypes", "CFBundleURLTypes" not in info),
+    ("MinimumOSVersion", info.get("MinimumOSVersion") == "26.0"),
+    ("UIDeviceFamily", sorted(info.get("UIDeviceFamily", [])) == [1, 2]),
+    ("CFBundleLocalizations", info.get("CFBundleLocalizations") == ["pt-BR"]),
+] if not ok]
+if wrong:
+    sys.exit("Unexpected in Info.plist: " + ", ".join(wrong))
+PY
+if found com.apple.developer.associated-domains; then echo "Associated domain in $app" >&2; status=1; fi
 if [[ $wanted == absent ]]; then
     if ! grep -qaF -- tech.intrador.tailterm.device "$app/Tailterm"; then
         echo "Device Keychain service missing" >&2

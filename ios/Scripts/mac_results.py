@@ -14,7 +14,7 @@ from simulator import select
 # UI and composition tests launch the app. Narrow only hosted tests with a known boundary.
 APP = "WorkspaceLayout Machines Drafts KeySettings FileListing FileBrowser Access TransportBridge TailtermKit"
 UI = set("""MachineUITests WorkspaceUITests ListStateUITests ManualNoticeUITests PreferenceFailureUITests
-ProtectionUITests ConnectionUITests FilesUITests WorkspaceWindowUITests HomonymUITests RemovalUITests SessionUITests ProtectionInterruption""".split())
+ProtectionUITests ConnectionUITests FilesUITests WorkspaceWindowUITests HomonymUITests RemovalUITests SessionUITests ProtectionInterruption PlatformUITests""".split())
 MODULES = {name: APP for name in UI}
 MODULES.update({
     "ConnectionGalleryTests": APP, "DeviceCompositionTests": APP, "RecoveryScreenTests": APP,
@@ -32,6 +32,7 @@ MODULES.update({
     "SeedQuestionTests": APP,
     "SystemResolverTests": APP,
     "SeedQuestionSheetTests": APP,
+    "PlatformBundleTests": APP,
     "ListAskerTests": APP,
     "WorkspaceTests": "WorkspaceLayout Machines Access TransportBridge FileBrowser FileListing Drafts KeySettings",
     "publishedVectors": "Drafts",
@@ -41,7 +42,8 @@ PROVA = {"ios/AppTests/Prova/ProvaUITests.swift": APP}
 SUPPORT = {"ios/AppTests/MachineFixture.swift", "ios/AppTests/ScriptedTerminal.swift", "ios/UITests/ClipRecording.swift",
            "ios/UITests/RenderedContrast.swift", "ios/UITests/TestSignal.swift"}
 GALLERIES = {"ConnectionGalleryTests", "FilesGalleryTests", "ListGalleryTests", "SessionGalleryTests"}
-MEDIA = (UI - {"ProtectionInterruption"}) | GALLERIES
+# PlatformUITests keeps its screenshots in the result bundle and prints none.
+MEDIA = (UI - {"ProtectionInterruption", "PlatformUITests"}) | GALLERIES
 
 
 def source(name):
@@ -325,7 +327,7 @@ TIMES = {
         "BridgeTests": 35, "ConnectionGalleryTests": 27,
         # Estimated from the number of tests, not yet measured.
         "FilesUITests": 360, "SessionUITests": 240, "SessionTests": 40, "SessionRowTests": 30,
-        "FilesWindowsTests": 20, "ReopeningTests": 15,
+        "FilesWindowsTests": 20, "ReopeningTests": 15, "PlatformUITests": 240,
     },
     "iPad": {
         # Removal is the complete run of the iPhone: the iPad one stopped before its end.
@@ -336,7 +338,7 @@ TIMES = {
         "WorkspaceUITests": 300, "WorkspaceWindowUITests": 300,
         # Estimated from the number of tests, not yet measured.
         "FilesUITests": 540, "SessionUITests": 360, "SessionTests": 40, "SessionRowTests": 30,
-        "FilesWindowsTests": 20, "ReopeningTests": 15,
+        "FilesWindowsTests": 20, "ReopeningTests": 15, "PlatformUITests": 180,
     },
 }
 # The other hosted classes take about a second each. A UI class without a number counts as a middling one.

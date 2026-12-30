@@ -1,6 +1,7 @@
 """Exercise Prova's build and file protection checks without Apple tools."""
 import json
 from pathlib import Path
+import plistlib
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -135,6 +136,8 @@ class ProvaChecks(unittest.TestCase):
         app = self.work / "Tailterm.app"
         app.mkdir()
         binary = app / "Tailterm"
+        declared = dict(MinimumOSVersion="26.0", UIDeviceFamily=[1, 2], CFBundleLocalizations=["pt-BR"])
+        (app / "Info.plist").write_bytes(plistlib.dumps(declared))
         resource = app / "Resource"
         transport = "tailterm.local/transport.NewConnection TransportDialer"
         for variant in ([], ["release"]):
@@ -150,6 +153,16 @@ class ProvaChecks(unittest.TestCase):
                 self.assertNotEqual(subprocess.run(command, capture_output=True, timeout=5).returncode, 0, marker)
             resource.unlink()
             self.assertEqual(subprocess.run(command, capture_output=True, timeout=5).returncode, 0)
+            for key, value in [("CFBundleURLTypes", []), ("MinimumOSVersion", "18.0"), ("UIDeviceFamily", [1]),
+                               ("CFBundleLocalizations", ["pt-BR", "en"])]:
+                (app / "Info.plist").write_bytes(plistlib.dumps(declared | {key: value}, fmt=plistlib.FMT_BINARY))
+                result = subprocess.run(command, capture_output=True, text=True, timeout=5)
+                self.assertIn("Unexpected in Info.plist: " + key, result.stderr)
+                self.assertNotEqual(result.returncode, 0, key)
+            (app / "Info.plist").write_bytes(plistlib.dumps(declared))
+            resource.write_text("com.apple.developer.associated-domains")
+            self.assertNotEqual(subprocess.run(command, capture_output=True, timeout=5).returncode, 0)
+            resource.unlink()
 
 
 if __name__ == "__main__":

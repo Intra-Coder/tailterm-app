@@ -189,6 +189,8 @@ schemes:
             - ListStateUITests/testResizeWhileSearching
             - MachineUITests/testMachinePreferencesSurviveRelaunch
             - ManualNoticeUITests/testAddingIsOfferedOnlyWhenItWorks
+            - PlatformUITests/testBackGestureFromAManualMachine
+            - PlatformUITests/testIconAndLaunchScreenAssets
             - PreferenceFailureUITests/testANameOfDigitsNeedsTheRest
             - PreferenceFailureUITests/testOptionsOfAMachineThatLeftSaveNothing
             - PreferenceFailureUITests/testRejectedOptionsKeepTheDraft

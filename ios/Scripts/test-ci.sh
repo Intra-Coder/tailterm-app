@@ -252,6 +252,8 @@ if [[ ${!#} != test ]]; then
     app="$work/DerivedData/Build/Products/Release-iphoneos/Tailterm.app"
     mkdir -p "$app"
     printf '%s\n' tech.intrador.tailterm.device tailterm.local/transport.NewConnection TransportDialer > "$app/Tailterm"
+    python3 -I -c 'import plistlib, sys; plistlib.dump(dict(MinimumOSVersion="26.0", UIDeviceFamily=[1, 2],
+        CFBundleLocalizations=["pt-BR"]), sys.stdout.buffer)' > "$app/Info.plist"
     if [[ $scenario == testStorage-* ]]; then printf %s "${scenario#testStorage-}" >> "$app/Tailterm"; fi
     exit 0
 fi
