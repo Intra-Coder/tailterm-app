@@ -12,27 +12,40 @@ from ui_selection import ROOT, RECORDINGS, clips, marked, owners, shares_code
 from simulator import select
 
 # UI and composition tests launch the app. Narrow only hosted tests with a known boundary.
-APP = "WorkspaceLayout Machines Drafts KeySettings FileListing Access TransportBridge TailtermKit"
+APP = "WorkspaceLayout Machines Drafts KeySettings FileListing FileBrowser Access TransportBridge TailtermKit"
 UI = set("""MachineUITests WorkspaceUITests ListStateUITests ManualNoticeUITests PreferenceFailureUITests
-ProtectionUITests ConnectionUITests WorkspaceWindowUITests HomonymUITests RemovalUITests ProtectionInterruption""".split())
+ProtectionUITests ConnectionUITests FilesUITests WorkspaceWindowUITests HomonymUITests RemovalUITests SessionUITests ProtectionInterruption""".split())
 MODULES = {name: APP for name in UI}
 MODULES.update({
     "ConnectionGalleryTests": APP, "DeviceCompositionTests": APP, "RecoveryScreenTests": APP,
     "SlowDeviceTests": APP, "DeviceStorageTests": APP,
-    "BridgeTests": "TransportBridge Drafts", "ConnectionTests": "Access",
+    # The test server refreshes the list of the app. The visit to Files has the errors of FileBrowser.
+    "BridgeTests": APP, "ConnectionTests": "Access FileBrowser",
     "ConnectionScenesTests": APP, "ConnectionWindowTests": APP, "EndedShellTests": APP,
     "QuestionDropTests": APP, "PreferenceTests": APP,
-    "WorkspaceTests": "WorkspaceLayout Machines", "publishedVectors": "Drafts",
+    # Files logs in, reads the list and shares the storage of the app, so each one needs all of it.
+    "ReopeningTests": APP, "FilesAccessTests": APP, "FilesBridgeTests": APP, "FilesCompositionTests": APP,
+    "FilesGalleryTests": APP, "FilesLoginTests": APP, "FilesNoticeTests": APP, "FilesWindowsTests": APP,
+    # Shell and TerminalInput stay out of APP: their manifests name SwiftTerm, so any change there runs every class.
+    "InputPromiseTests": APP, "ListGalleryTests": APP, "SessionGalleryTests": APP, "SessionLoginTests": APP,
+    "SessionRowTests": APP, "SessionTableTests": APP, "SessionTests": APP, "SessionWindowsTests": APP,
+    "SeedQuestionTests": APP,
+    "SeedQuestionSheetTests": APP,
+    "ListAskerTests": APP,
+    "WorkspaceTests": "WorkspaceLayout Machines Access TransportBridge FileBrowser FileListing Drafts KeySettings",
+    "publishedVectors": "Drafts",
 })
-SUPPORT = {"ios/AppTests/MachineFixture.swift", "ios/UITests/RenderedContrast.swift", "ios/UITests/TestSignal.swift"}
-GALLERY = "ConnectionGalleryTests"
-MEDIA = (UI - {"ProtectionInterruption"}) | {GALLERY}
+SUPPORT = {"ios/AppTests/MachineFixture.swift", "ios/AppTests/ScriptedTerminal.swift", "ios/UITests/RenderedContrast.swift", "ios/UITests/TestSignal.swift"}
+GALLERIES = {"ConnectionGalleryTests", "FilesGalleryTests", "ListGalleryTests", "SessionGalleryTests"}
+MEDIA = (UI - {"ProtectionInterruption"}) | GALLERIES
 
 
 def source(name):
     if name == "publishedVectors":
         return "ios/Packages/Drafts/Tests/DraftsTests/PlatformTests.swift"
     folder = "UITests" if name in UI and name != "ProtectionInterruption" else "AppTests"
+    if folder == "AppTests" and name.startswith("Files"):
+        folder += "/Files"
     return f"ios/{folder}/{name}.swift"
 
 
@@ -47,7 +60,7 @@ def methods(files):
     for name in MODULES:
         text = files.get(source(name), b"").decode()
         names = re.findall(r"^ +(?:@MainActor )?func (test\w+)\(", text, re.M)
-        names += re.findall(r"^ *@Test(?:\(.*\))?\s+func (\w+)\(", text, re.M)
+        names += re.findall(r"^ *(?:@MainActor )?@Test(?:\(.*\))?\s+func (\w+)\(", text, re.M)
         if names:
             result[name] = sorted(names)
     return result
@@ -193,6 +206,7 @@ NOT_APPLICABLE = {
     ("iPhone", "FilesUITests", "testNoRowIsTheCurrentOneWhileInDoubt"),
     ("iPhone", "FilesUITests", "testProtectionNoticeBesideAnOpenFolder"),
     ("iPhone", "ConnectionUITests", "testNoRowIsTheCurrentOneWhileInDoubt"),
+    ("iPhone", "SessionTests", "testATurnAsksForTheKeyboardAgain"),
     ("iPhone", "SessionUITests", "testTheKeyboardOfTheIPadLeavesTheExtraKeysWhole"),
 }
 

@@ -21,10 +21,21 @@ public protocol SSHConnection: AnyObject, Sendable {
     func probe() throws(SSHCode)
     func openTerminal(command: [UInt8], columns: Int32, rows: Int32) throws(SSHCode) -> any SSHChannel
     func run(_ command: [UInt8]) throws(SSHCode) -> any SSHChannel
-    func openFiles() throws(SSHCode) -> any SSHFiles
+    func seedQuery()
+    func fileOpening() -> any SSHFileOpening
     func openLoopback() throws(SSHCode) -> any SSHChannel
     /// Returns when all of its work has stopped. Again is harmless.
     func close()
+}
+
+/// Created without network work. Cancellation applies to this request alone.
+public protocol SSHFileOpening: Sendable {
+    func start() throws(SSHCode) -> any SSHFiles
+    func cancel()
+}
+
+extension SSHConnection {
+    public func openFiles() throws(SSHCode) -> any SSHFiles { try fileOpening().start() }
 }
 
 public enum SSHEvent: Sendable, Equatable {

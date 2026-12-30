@@ -34,5 +34,6 @@ generate() {
     cd ios
     "$work/xcodegen/bin/xcodegen" generate --no-env
     plutil -lint Generated/Info.plist
-    build=(xcodebuild -project Tailterm.xcodeproj -scheme Tailterm -derivedDataPath "$work/DerivedData" -jobs 2)
+    build=(xcodebuild -project Tailterm.xcodeproj -scheme Tailterm -derivedDataPath "$work/DerivedData" -jobs 2
+           -skipPackagePluginValidation) # SwiftTerm stamps its version with a build plugin
 }

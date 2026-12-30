@@ -255,6 +255,7 @@ final class TrustMemory: TrustStorage {
     let registrations = MachineRegistrations(store: Memory<Data>())
     func synchronize() {}
     /// Runs inside each write.
+    let reading = Shared<@Sendable () -> Void>({})
     let writing = Shared<@Sendable () -> Void>({})
 
     var fault: Fault? {
@@ -269,6 +270,7 @@ final class TrustMemory: TrustStorage {
     var instant: ContinuousClock.Instant { .now }
 
     func read() throws -> TrustContainer {
+        reading.withLock { $0 }()
         let (record, fault, _) = state.withLock { $0 }
         if fault == .locked { throw StorageFailure.load }
         return TrustContainer(

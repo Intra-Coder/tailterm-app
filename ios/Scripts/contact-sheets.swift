@@ -154,12 +154,12 @@ for family in ["iPhone", "iPad"] {
     let list = directory.appendingPathComponent("ui-classes-" + family)
     if batched && !FileManager.default.fileExists(atPath: list.path) { continue }
     let chosen = batched ? try String(contentsOf: list, encoding: .utf8) : selection
-    if chosen.isEmpty || (family == "iPhone" && chosen == "WorkspaceWindowUITests") { continue }
+    if chosen.isEmpty { continue }
     let classes = Set(chosen.split(separator: ",").map(String.init))
     func includes(_ name: String) -> Bool { chosen == "all" || classes.contains(name) }
     let recorded = try String(contentsOf: directory.appendingPathComponent("ui-clips-" + family), encoding: .utf8)
     for clip in recorded.split(separator: ",") {
-        recordings.append((clip == "connect" ? family + "-" : "") + clip)
+        recordings.append((["connect", "files", "files-retry", "session"].contains(clip) ? family + "-" : "") + clip)
     }
     let folder = directory.appendingPathComponent(family, isDirectory: true)
     let manifest = folder.appendingPathComponent("manifest.json")
@@ -195,20 +195,14 @@ for family in ["iPhone", "iPad"] {
     if includes("ConnectionUITests") {
         screens += ["identity", "open", "disconnected", "open-landscape", "identity-dark", "refused", "mismatch",
                     "cedro", "duna", "fiorde", "approval-page", "approval", "approval-denied", "large-identity",
-                    "large-fingerprint", "large-fingerprint-end", "large-failure", "release"].map { "connection-" + $0 }
-        if family == "iPad" { screens += ["connection-narrow-identity", "connection-narrow-open"] }
+                    "large-fingerprint", "large-fingerprint-end", "large-failure", "release", "choose"].map { "connection-" + $0 }
+        if family == "iPad" { screens += ["connection-narrow-identity", "connection-narrow-open", "connection-doubt"] }
     }
-    if includes(batched ? "ConnectionGalleryTests" : "ConnectionUITests") {
-        screens += ["gallery-large-policy", "gallery-large-elsewhere"]
-        for theme in ["light", "dark"] {
-            for name in ["vpn", "unreachable", "outside", "login", "policy", "user", "declined", "unanswered", "denied",
-                             "expired", "approval-dropped", "question-dropped", "seed-question-dropped", "dropped", "removed", "replaced", "closed", "connecting", "question", "mismatch-login", "mismatch-open",
-                         "elsewhere", "page-failed", "unreadable", "unverified", "unsaved", "changed", "early-drop",
-                         "removal-changed", "removal-failed", "removal-unfinished", "removal-unconfirmed", "removal-stopped",
-                         "removal-notices", "removal-changed-texts", "removal-changed-part", "removal-unidentified", "removal-identified"] {
-                screens.append("gallery-" + theme + "-" + name)
-            }
-        }
+    if includes("SessionUITests") {
+        screens += ["open", "output", "history", "landscape", "keyboard", "menu", "exit", "dropped", "question", "selection", "row",
+                    "latched"]
+            .map { "session-" + $0 }
+        screens += (family == "iPad" ? ["opened-landscape", "reopened-landscape"] : ["landscape-closed"]).map { "session-" + $0 }
     }
     if includes("HomonymUITests") {
         screens += ["list", "search", "options", "large-list", "large-options", "narrow-list", "narrow-options", "identity",
@@ -223,6 +217,37 @@ for family in ["iPhone", "iPad"] {
     if includes("WorkspaceWindowUITests") && family == "iPad" {
         screens += ["connection-windows-waiting", "connection-windows-shown", "connection-windows-passed",
                     "connection-windows-before-removal", "connection-windows-after-removal"]
+    }
+    if includes("FilesUITests") {
+        screens += ["home", "details", "links", "permission", "jump-error", "dropped", "empty",
+                    "hidden", "landscape", "approval", "sftp", "choose", "choose-scrolled"].map { "files-" + $0 }
+        if family == "iPad" { screens += ["files-beside", "files-narrow", "files-doubt", "files-protection"] }
+        if family == "iPhone" { screens += ["files-large-approval", "files-large-approval-end"] }
+    }
+    if !batched || includes("FilesGalleryTests") {
+        screens += ["large", "dark", "mismatch", "large-details", "large-error", "large-jump", "large-approval", "dark-drop", "mismatch-list", "long", "long-wide", "invisible", "two-errors",
+                    "approval-wide", "choose", "dark-choose", "large-choose"].map { "gallery-files-" + $0 }
+    }
+    // Without a plan of the Mac, the hosted tests always run.
+    if !batched || includes("SessionGalleryTests") {
+        screens += ["check", "late-copy", "exit", "dropped", "no-status", "away", "identity", "replaced", "elsewhere",
+                    "signal", "refused", "removed", "missing", "choose", "coming", "coming-stuck", "large-coming-stuck", "lost", "copied", "new-output", "large-terminal", "large-exit", "large-elsewhere"].map { "panel-" + $0 }
+    }
+    if !batched || includes("ListGalleryTests") {
+        screens += ["homonyms", "homonyms-dark", "ended", "empty", "notice", "large"].map { "list-outside-" + $0 }
+    }
+    if !batched || includes("ConnectionGalleryTests") {
+        screens += ["gallery-large-policy", "gallery-large-elsewhere", "gallery-large-choose"]
+        for theme in ["light", "dark"] {
+            for name in ["vpn", "unreachable", "outside", "login", "policy", "user", "declined", "unanswered", "denied",
+                         "expired", "approval-dropped", "question-dropped", "seed-question-dropped", "dropped", "removed", "replaced", "closed", "connecting", "question",
+                         "mismatch-login", "mismatch-open", "elsewhere", "page-failed", "unreadable", "unverified", "unsaved",
+                         "changed", "early-drop", "missing", "choose", "choose-short", "terminal-refused", "terminal-closed",
+                         "removal-changed", "removal-failed", "removal-unfinished", "removal-unconfirmed", "removal-stopped",
+                         "removal-notices", "removal-changed-texts", "removal-changed-part", "removal-unidentified", "removal-identified"] {
+                screens.append("gallery-" + theme + "-" + name)
+            }
+        }
     }
     for name in screens {
         guard present(family + "-" + name, has(name, in: attachments)) else { continue }
