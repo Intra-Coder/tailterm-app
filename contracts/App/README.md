@@ -522,7 +522,10 @@ variants. The app reads the same JetBrains Mono font and OFL as Android.
 
 ## Xcode checks
 
-GitHub-hosted macOS 26 runs Xcode 26.5 in parallel for iPhone and iPad.
+GitHub-hosted macOS 26 runs Xcode 26.5 in parallel for iPhone and iPad. A draft pull
+request asks for those Macs only with the `ios-full` label, and until then `macos` fails
+saying so. Marking it ready or adding the label runs the same commit, without a push.
+Main and a run started by hand always ask for them.
 
 Each device has one to six jobs, such as `simulator (iPhone, 1)` and `simulator (iPhone, 2)`.
 Linux decides before asking for a Mac: it reads the stored results, and divides the

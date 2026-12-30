@@ -178,7 +178,10 @@ def previous(env):
                 expression = any(job["name"].startswith("needs.directory.result ==")
                                  and "'macos'" in job["name"] and job["conclusion"] == "skipped"
                                  for job in entries)
-                if not (ignored or not_started or expression):
+                # The Macs were not asked for, as on a draft: the matrix was skipped before it had names.
+                unasked = any(job["name"].startswith("simulator (${{") and job["conclusion"] == "skipped"
+                              for job in entries)
+                if not (ignored or not_started or expression or unasked):
                     return "missing"
             elif any(executed(env, number, attempt, job) for job in found):
                 if not family:

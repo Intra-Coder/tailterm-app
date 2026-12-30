@@ -2,7 +2,7 @@ name: iOS
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened, labeled, ready_for_review]
   merge_group:
   workflow_dispatch:
   schedule:
@@ -21,7 +21,10 @@ concurrency:
     ${{ github.workflow }}-${{ github.event_name == 'push' && github.run_id ||
     github.event.action == 'labeled' &&
     github.event.label.name != 'ios-full' && github.run_id || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' }}
+  # Neither a label nor leaving draft stops a run: its Macs may already be at work on this same commit.
+  cancel-in-progress: >-
+    ${{ github.event_name == 'pull_request' && github.event.action != 'labeled' &&
+    github.event.action != 'ready_for_review' }}
 
 jobs:
   directory:
@@ -31,6 +34,10 @@ jobs:
       mac: ${{ steps.mac.outputs.run }}
       full: ${{ steps.mac.outputs.full }}
       matrix: ${{ steps.split.outputs.matrix }}
+      # A draft asks for Macs only with the label. Everything that is not a pull request asks for them.
+      macs: >-
+        ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft ||
+        contains(github.event.pull_request.labels.*.name, 'ios-full') }}
     runs-on: ubuntu-latest
     # Above the time of every package together. Each one has its own limit in test-packages.sh.
     timeout-minutes: 45
@@ -315,7 +322,9 @@ jobs:
 
   simulator:
     needs: directory
-    if: needs.directory.result == 'success' && (github.event_name != 'schedule' || needs.directory.outputs.mac == 'true')
+    if: >-
+      needs.directory.result == 'success' && needs.directory.outputs.macs == 'true' &&
+      (github.event_name != 'schedule' || needs.directory.outputs.mac == 'true')
     name: simulator (${{ matrix.family }}, ${{ matrix.part }})
     runs-on: macos-26
     timeout-minutes: 96
@@ -540,7 +549,12 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - run: test "${{ needs.directory.result }}" = success && test "${{ needs.simulator.result }}" = success
+      - run: |
+          if [[ "${{ needs.directory.result }}" == success && "${{ needs.directory.outputs.macs }}" != true ]]; then
+            echo "::error::Macs não pedidos: rascunho sem ios-full"
+            exit 1
+          fi
+          test "${{ needs.directory.result }}" = success && test "${{ needs.simulator.result }}" = success
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false

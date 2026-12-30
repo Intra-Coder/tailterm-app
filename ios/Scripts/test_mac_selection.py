@@ -290,6 +290,85 @@ targets:
         self.assertTrue(macos["steps"][-1]["run"].endswith("mac_results.py verify"))
         self.assertNotIn("if", macos["steps"][-1])
 
+    def test_a_draft_asks_for_macs_only_with_the_label(self):
+        workflow = yaml.safe_load((Path(__file__).resolve().parents[2] / ".github/workflows/ios.yml").read_text())
+        jobs = workflow["jobs"]
+        # YAML 1.1 reads the key `on` as true.
+        types = workflow[True]["pull_request"]["types"]
+        self.assertEqual(set(types), {"opened", "synchronize", "reopened", "labeled", "ready_for_review"})
+
+        def evaluate(expression, event, action="", draft=False, labels=(), label=""):
+            """The value of a GitHub expression made of comparisons, !, && and || over the event."""
+            text = " ".join(expression.split()).removeprefix("${{").removesuffix("}}")
+            text = text.replace("contains(github.event.pull_request.labels.*.name, 'ios-full')", str("ios-full" in labels))
+            for name, value in [("github.event.pull_request.draft", draft), ("github.event.label.name", label),
+                                ("github.event_name", event), ("github.event.action", action)]:
+                text = text.replace(name, repr(value))
+            text = re.sub(r"!(?!=)", " not ", text.replace("&&", " and ").replace("||", " or "))
+            return eval(text.strip(), {"__builtins__": {}})
+
+        directory = jobs["directory"]
+        asks = directory["outputs"]["macs"]
+        cancels = workflow["concurrency"]["cancel-in-progress"]
+        pr = "pull_request"
+        for case, asked, context in [
+            ("draft", False, dict(event=pr, action="synchronize", draft=True)),
+            ("draft, another label", False, dict(event=pr, action="opened", draft=True, labels=["docs"])),
+            ("draft with the label", True, dict(event=pr, action="labeled", draft=True, labels=["ios-full"], label="ios-full")),
+            ("push to a draft with the label", True, dict(event=pr, action="synchronize", draft=True, labels=["ios-full"])),
+            ("marked ready", True, dict(event=pr, action="ready_for_review")),
+            ("ready", True, dict(event=pr, action="synchronize")),
+            ("main", True, dict(event="push")),
+            ("by hand", True, dict(event="workflow_dispatch")),
+            ("daily", True, dict(event="schedule")),
+            ("merge queue", True, dict(event="merge_group")),
+        ]:
+            with self.subTest(case):
+                self.assertEqual(evaluate(asks, **context), asked)
+        # Marking as ready or adding the label runs the same commit again, behind whatever is running.
+        for case, stops, context in [
+            ("push", True, dict(event=pr, action="synchronize")),
+            ("marked ready", False, dict(event=pr, action="ready_for_review")),
+            ("any label", False, dict(event=pr, action="labeled", label="docs")),
+        ]:
+            with self.subTest(case):
+                self.assertEqual(evaluate(cancels, **context), stops)
+        # Another label asks nothing of Linux either, in a group of its own.
+        self.assertFalse(evaluate(directory["if"], event=pr, action="labeled", label="docs"))
+        self.assertTrue(evaluate(directory["if"], event=pr, action="labeled", label="ios-full"))
+        self.assertTrue(evaluate(directory["if"], event=pr, action="ready_for_review"))
+        self.assertIn("github.event.label.name != 'ios-full' && github.run_id", workflow["concurrency"]["group"])
+
+        self.assertIn("needs.directory.outputs.macs == 'true'", jobs["simulator"]["if"])
+        step = jobs["macos"]["steps"][0]["run"]
+
+        def macos(directory_result, macs, simulator):
+            script = step
+            for name, value in [("needs.directory.result", directory_result), ("needs.directory.outputs.macs", macs),
+                                ("needs.simulator.result", simulator)]:
+                script = script.replace("${{ %s }}" % name, value)
+            return subprocess.run(["bash", "-eo", "pipefail", "-c", script], capture_output=True, text=True, timeout=30)
+
+        refused = macos("success", "false", "skipped")
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("::error::Macs não pedidos: rascunho sem ios-full", refused.stdout)
+        self.assertEqual(macos("success", "true", "success").returncode, 0)
+        for failed in [("failure", "", "skipped"), ("success", "true", "skipped"), ("success", "true", "failure")]:
+            result = macos(*failed)
+            self.assertNotEqual(result.returncode, 0, failed)
+            self.assertNotIn("Macs não pedidos", result.stdout)
+
+    def test_history_passes_over_a_run_that_asked_for_no_mac(self):
+        env = dict(GITHUB_RUN_ID="300", GITHUB_RUN_ATTEMPT="1", GITHUB_HEAD_REF="feature", FAMILY="iPhone")
+        ran = dict(name="simulator (iPhone, 1)", conclusion="success", runner_id=7, steps=[{}],
+                   started_at="10", completed_at="11")
+        unasked = dict(name="simulator (${{ matrix.family }}, ${{ matrix.part }})", conclusion="skipped")
+        entries = {200: [unasked, dict(name="macos", conclusion="failure")], 100: [ran]}
+        runs = [{"id": 200, "run_attempt": 1}, {"id": 100, "run_attempt": 1}]
+        with patch.object(history, "runs", return_value=runs), patch.object(
+                history, "jobs", side_effect=lambda env, run, attempt: entries[run]):
+            self.assertEqual(history.previous(env).split(",")[0], "100-1")
+
     def test_main_concurrency(self):
         # A shared group can evict a pending push even with cancellation disabled.
         workflow = Path(__file__).resolve().parents[2] / ".github/workflows/ios.yml"
