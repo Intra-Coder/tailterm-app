@@ -153,9 +153,20 @@ final class SessionUITests: XCTestCase {
     @MainActor
     private func menu(_ action: String) {
         tap("session-actions")
-        let button = app.buttons[action].firstMatch
+        // The keyboard of an iPad has a key with the name of an item of this menu. Only the menu is meant.
+        let button = app.collectionViews.buttons[action].firstMatch
         XCTAssertTrue(button.waitForExistence(timeout: 5), "Missing \(action)")
         button.tap()
+        XCTAssertTrue(button.waitForNonExistence(timeout: 5), "The menu stayed open")
+    }
+
+    /// A keyboard that was put away may stay in the tree, with no height.
+    @MainActor
+    private func expectKeyboard(out: Bool, line: UInt = #line) {
+        let keyboard = app.keyboards.firstMatch, limit = Date().addingTimeInterval(5)
+        func isOut() -> Bool { keyboard.exists && keyboard.frame.height > 0 }
+        while isOut() != out && Date() < limit { Thread.sleep(forTimeInterval: 0.1) }
+        XCTAssertEqual(isOut(), out, out ? "No keyboard" : "The keyboard stayed", line: line)
     }
 
     @MainActor
@@ -265,8 +276,36 @@ final class SessionUITests: XCTestCase {
         tapForKeyboard()
         expectWholeKeys()
         shot("reopened-landscape")
+        // The key of the system puts the keyboard away and leaves the focus in the terminal. One tap brings it
+        // back, with Ctrl still latched and nothing sent to the Machine.
+        tap("extra-ctrl")
+        let before = screen
+        app.keyboards.buttons["Ocultar teclado"].firstMatch.tap()
+        expectKeyboard(out: false)
+        expectWholeKeys()
+        tapTerminal()
+        expectKeyboard(out: true)
+        expectWholeKeys()
+        XCTAssertEqual(app.buttons["extra-ctrl"].firstMatch.value as? String, "Travada para a próxima tecla")
+        XCTAssertEqual(screen, before)
+        shot("back-after-the-key")
+        tap("extra-ctrl")
         app.typeText("ola\n")
         expect("Olá do servidor de teste.")
+        // Put away by the key again, the touch of a word still chooses it. The first tap only puts the selection
+        // away, and the one after it brings the keyboard.
+        app.keyboards.buttons["Ocultar teclado"].firstMatch.tap()
+        expectKeyboard(out: false)
+        terminal.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(dx: 20, dy: 10)).press(forDuration: 1)
+        XCTAssertTrue(app.menuItems["Copiar"].waitForExistence(timeout: 5), "The press chose nothing")
+        expectKeyboard(out: false)
+        tapTerminal()
+        XCTAssertTrue(app.menuItems["Copiar"].waitForNonExistence(timeout: 5))
+        // A fixed window on purpose: nothing announces that the keyboard will not come, and it is already away.
+        Thread.sleep(forTimeInterval: 1)
+        expectKeyboard(out: false)
+        tapTerminal()
+        expectKeyboard(out: true)
     }
 
     /// Each new terminal replaces the page that asked for it. The third time, with two taps in a row.

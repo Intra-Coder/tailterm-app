@@ -56,6 +56,8 @@ final class TerminalCanvas: UIView {
     /// The system does not always say that no result comes. The keyboard waits for one only so long.
     var patience = Duration.seconds(10)
     private var expecting: Task<Void, Never>?
+    /// Only a test puts something else here.
+    lazy var hasHardwareKeyboard: @MainActor () -> Bool = { HardwareKeyboard.shared.isConnected }
     /// What the system says of the keyboard. Only a test puts something else here.
     lazy var isDictating: @MainActor () -> Bool = { [weak self] in self?.textInputMode?.primaryLanguage == "dictation" }
     /// While the system changes the provisional text by itself.
@@ -89,6 +91,9 @@ final class TerminalCanvas: UIView {
     lazy var askKeyboard: @MainActor () -> Void = { [weak self] in self?.reloadInputViews() }
     /// The keyboard went away and left the focus here.
     private var keyboardLeft = false
+    /// Once somebody puts the keyboard of an iPad away with its own key, only a touch that the system's own text
+    /// interaction receives brings it back, not a request of the app. It is here only for that while.
+    private(set) var systemTouch: UITextInteraction?
     static let inset = CGFloat(8)
 
     init(_ live: LiveSession, window: SceneID) {
@@ -213,10 +218,24 @@ final class TerminalCanvas: UIView {
 
     @objc private func keyboardCame() {
         keyboardLeft = false
+        dropSystemTouch()
         fitKeyboard()
     }
 
-    @objc private func keyboardWent() { keyboardLeft = isFirstResponder }
+    @objc private func keyboardWent() {
+        keyboardLeft = isFirstResponder
+        guard keyboardLeft, systemTouch == nil, !hasHardwareKeyboard() else { return }
+        let touch = UITextInteraction(for: .editable)
+        touch.textInput = self
+        touch.delegate = self
+        addInteraction(touch)
+        systemTouch = touch
+    }
+
+    private func dropSystemTouch() {
+        if let systemTouch { removeInteraction(systemTouch) }
+        systemTouch = nil
+    }
 
     @objc private func modeChanged() {
         if !isDictating() { leftDictation = true }
@@ -388,6 +407,7 @@ final class TerminalCanvas: UIView {
 
     override func resignFirstResponder() -> Bool {
         let done = super.resignFirstResponder()
+        if done { dropSystemTouch() }
         noteKeyboard()
         stopRepeating()
         rightOption = false
@@ -755,6 +775,11 @@ final class TerminalCanvas: UIView {
     }
 }
 
+extension TerminalCanvas: UITextInteractionDelegate {
+    /// With a selection, the tap only puts it away. The one after it brings the keyboard.
+    func interactionShouldBegin(_ interaction: UITextInteraction, at point: CGPoint) -> Bool { input.selection == nil }
+}
+
 extension TerminalCanvas: UIGestureRecognizerDelegate, @preconcurrency UIEditMenuInteractionDelegate {
     /// A touch on a handle moves only that end.
     func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -763,6 +788,12 @@ extension TerminalCanvas: UIGestureRecognizerDelegate, @preconcurrency UIEditMen
             handle.pressedAt = touch.location(in: self)
         } else if touch.type == .indirectPointer { pressedAt = touch.location(in: self) }
         return true
+    }
+
+    /// The system's touch, while it is here, answers together with those of the terminal. Those of the terminal stay
+    /// one at a time among themselves, or a tap would undo what a press has just chosen.
+    func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
+        systemTouch != nil && other.name?.hasPrefix("UITextInteractionName") == true
     }
 
     /// The menu stays off the text that it is about, and off its handles.
