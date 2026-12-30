@@ -913,10 +913,9 @@ extension TerminalCanvas: UIGestureRecognizerDelegate, @preconcurrency UIEditMen
             self?.paste(nil)
         }
         guard input.selection != nil else {
-            var actions: [UIMenuElement] = [
-                UIAction(title: "Copiar tela") { [weak self] _ in self?.live.copyVisible() },
-            ]
+            var actions: [UIMenuElement] = [UIAction(title: "Copiar", attributes: .disabled) { _ in }]
             if live.status.canWrite { actions.append(paste) }
+            actions.append(UIAction(title: "Copiar tela") { [weak self] _ in self?.live.copyVisible() })
             if let openFiles { actions.append(UIAction(title: "Arquivos") { _ in openFiles() }) }
             return UIMenu(children: actions)
         }
