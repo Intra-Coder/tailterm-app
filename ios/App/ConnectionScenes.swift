@@ -32,7 +32,10 @@ final class ConnectionScenes {
         let id = scene.session.persistentIdentifier
         let window = tabs.window(id)
         window.scene = scene
-        sessions[ObjectIdentifier(scene)] = { [weak tabs] in tabs?.closeWindow(id) }
+        sessions[ObjectIdentifier(scene)] = { [weak tabs, weak window, weak scene] in
+            guard let window, window.scene === scene else { return }
+            tabs?.closeWindow(id)
+        }
         return window
     }
 

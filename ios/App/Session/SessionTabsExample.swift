@@ -360,6 +360,7 @@ private final class TabsExampleOrigin {
 
     func releasePaste() { slow?.release(); slow = nil }
 
+    private var moving: [String: UInt64] = [:]
     static let activityType = "tech.intrador.tailterm.example.tabs"
 
     func activateWindow() { requestWindow(tab: nil) }
@@ -368,14 +369,21 @@ private final class TabsExampleOrigin {
     private func requestWindow(tab: UInt64?) {
         guard UIApplication.shared.supportsMultipleScenes else { return }
         let activity = NSUserActivity(activityType: Self.activityType)
-        if let tab { activity.userInfo = ["tab": NSNumber(value: tab)] }
+        let token = UUID().uuidString
+        if let tab {
+            moving[token] = tab
+            activity.userInfo = ["move": token]
+        }
         let request = UISceneSessionActivationRequest(role: .windowApplication, userActivity: activity, options: nil)
-        UIApplication.shared.activateSceneSession(for: request, errorHandler: nil)
+        UIApplication.shared.activateSceneSession(for: request) { [weak self] _ in
+            Task { @MainActor in self?.moving[token] = nil }
+        }
     }
 
     func receiveMove(_ activity: NSUserActivity, in window: SessionTabWindow) {
         guard activity.activityType == Self.activityType,
-              let id = activity.userInfo?["tab"] as? NSNumber, let tab = tabs.tab(id.uint64Value) else { return }
+              let token = activity.userInfo?["move"] as? String,
+              let id = moving.removeValue(forKey: token), let tab = tabs.tab(id) else { return }
         tabs.move(tab, to: window)
     }
 }
