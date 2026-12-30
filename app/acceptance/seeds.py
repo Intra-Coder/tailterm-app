@@ -50,15 +50,18 @@ def screen(predicate, expected="the next screen state", rotation=None):
     nodes = []
     while time.monotonic() < deadline:
         try:
-            dump = shell("uiautomator dump /sdcard/tailterm-ui.xml >/dev/null && cat /sdcard/tailterm-ui.xml")
-        except subprocess.CalledProcessError:
+            dump = shell(
+                "rm -f /sdcard/tailterm-ui.xml; "
+                "uiautomator dump /sdcard/tailterm-ui.xml >/dev/null && cat /sdcard/tailterm-ui.xml"
+            )
+            tree = ET.fromstring(dump)
+        except (subprocess.CalledProcessError, ET.ParseError):
             continue
-        tree = ET.fromstring(dump)
         nodes = [node for node in tree.iter("node") if node.get("package") == PACKAGE]
         if (rotation is None or tree.get("rotation") == str(rotation)) and predicate(nodes):
             return nodes
     labels = [node.get("text") or node.get("content-desc") for node in nodes]
-    raise AssertionError(f"Expected {expected}; visible labels: {list(filter(None, labels))}")
+    raise AssertionError(f"Expected {expected}. Visible labels: {list(filter(None, labels))}")
 
 
 def has(nodes, text):
@@ -69,14 +72,28 @@ def require(text):
     return screen(lambda nodes: has(nodes, text), text)
 
 
-def tap(node):
+def center(node):
     x1, y1, x2, y2 = map(int, re.findall(r"\d+", node.attrib["bounds"]))
-    shell("input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2))
+    return (x1 + x2) // 2, (y1 + y2) // 2
 
 
-def press(text, last=False):
+def tap(node):
+    x, y = center(node)
+    shell("input", "tap", str(x), str(y))
+
+
+def press(text):
     candidates = [node for node in require(text) if matching(node, text)]
-    tap(candidates[-1] if last else candidates[0])
+    exact = [node for node in candidates if text in (node.get("text"), node.get("content-desc"))]
+    tap((exact or candidates)[0])
+
+
+def configure_from_notice():
+    nodes = require(NOTICE)
+    buttons = [node for node in nodes if matching(node, CONFIGURE)]
+    # The toolbar and the notice share a spoken label. The notice button is below the toolbar.
+    assert len(buttons) >= 2
+    tap(max(buttons, key=lambda node: center(node)[1]))
 
 
 def editables(nodes):
@@ -141,14 +158,14 @@ def verify_settings_round_trip(output):
     reset()
     start()
     assert_unconfigured()
-    press(CONFIGURE, last=True)
-    screen(lambda nodes: any(node.get("focused") == "true" and
-                             node.get("class") == "android.widget.EditText" for node in nodes))
+    configure_from_notice()
     wait_for_ime()
+    screen(lambda nodes: any(node.get("focused") == "true" for node in editables(nodes)),
+           "the focused Seed name field")
     press("Voltar")
     assert_unconfigured()
 
-    press(CONFIGURE, last=True)
+    configure_from_notice()
     field(0)
     shell("input", "text", "servidor.exemplo")
     press(SAVE)
@@ -158,7 +175,7 @@ def verify_settings_round_trip(output):
     press("Descartar")
     assert_unconfigured()
 
-    press(CONFIGURE, last=True)
+    configure_from_notice()
     tap(field(0))
     shell("input", "text", "cedar")
     press(SAVE)
@@ -251,11 +268,11 @@ def capture_states(output):
                     shell("input", "keyevent", "KEYCODE_HOME")
                     start()
                     assert_unconfigured()
-                    press(CONFIGURE, last=True)
+                    configure_from_notice()
                     require("Ex.: servidor")
                     screenshot(output, f"campo-seeds-{theme}-{layout}")
                 else:
-                    press(CONFIGURE, last=True)
+                    configure_from_notice()
                     wait_for_ime()
                     shell("input", "keyevent", "KEYCODE_BACK")
                     require("Ex.: servidor")
@@ -283,7 +300,7 @@ def record_save(output):
             if time.monotonic() >= until or recorder.poll() is not None:
                 raise RuntimeError("The recorder did not start")
             time.sleep(0.2)
-        press(CONFIGURE, last=True)
+        configure_from_notice()
         require("Ex.: servidor")
         shell("input", "text", "cedar")
         press(SAVE)
