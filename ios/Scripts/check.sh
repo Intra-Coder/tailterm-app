@@ -47,7 +47,7 @@ else
 fi
 
 # A failure on one device does not hide the other one. It is kept here, and the last line of this script tells it.
-failed="" code=0
+failed="" code=0 debug_ready=true
 broke() {
     batch_failed=true
     echo "::error::$family: $1"
@@ -57,6 +57,7 @@ broke() {
 clean() { python3 "$ios/Scripts/simulator-owner.py" clean "$work"; }
 
 families=(iPhone iPad)
+shared_clips=(connect session)
 case ${2:-} in
     iPhone|iPad) families=("$2") ;;
     "") ;;
@@ -86,6 +87,17 @@ for family in "${families[@]}"; do
     TEST_RUNNER_TAILTERM_TEST_PORTS=$(cat "$work/ports")
     [[ -n $TEST_RUNNER_TAILTERM_TEST_PORTS ]] || { echo "The test server did not start" >&2; exit 1; }
     export TEST_RUNNER_TAILTERM_TEST_PORTS
+    if [[ $family == iPhone ]]; then
+        "$ios/Scripts/terminal.sh" "$simulator" "$work" 9>&- || {
+            status=$?
+            if (( status > 128 )); then exit "$status"; fi
+            # No class of this device runs, so none can be reused and the next run comes back here.
+            broke "the terminal tests ended with status $status" "$status"
+            debug_ready=false
+            clean || clean
+            continue
+        }
+    fi
     for folder in "$output/first" "$output/rest" "$output"; do
         if [[ $folder == "$output" ]]; then
             [[ -z ${MAC_RESULTS:-} ]] || continue
@@ -98,28 +110,48 @@ for family in "${families[@]}"; do
         fi
         batch_failed=false
         adjusted_minimum=""
+        rm -f "$folder"/{ok,partial,sheets-ok,printed}-"$family"
         bundle="$work/$family-${folder##*/}.xcresult"
         test_command=("${build[@]}")
         clips=$(cat "$folder/ui-clips-$family")
         if [[ -n $clips ]]; then
-            test_command=(env "TAILTERM_CLIPS=$clips" python3 -B "$ios/Scripts/record-ipad.py" "$simulator" "$folder" "${build[@]}")
+            incomplete="$folder/incomplete-recordings-$family"
+            rm -f "$incomplete"
+            IFS=, read -r -a batch_clips <<< "$clips"
+            for clip in "${batch_clips[@]}"; do rm -f "$folder/$clip.mp4"; done
+            for clip in "${shared_clips[@]}"; do
+                if [[ ,$clips, == *",$clip,"* ]]; then rm -f "$folder/$family-$clip.mp4"; fi
+            done
+            test_command=(env "TAILTERM_CLIPS=$clips" "TAILTERM_INCOMPLETE_RECORDINGS=$incomplete"
+                          python3 -B "$ios/Scripts/record-ipad.py" "$simulator" "$folder" "${build[@]}")
         fi
         while IFS= read -r arg; do test_command+=("$arg"); done < "$args"
         "${test_command[@]}" -configuration Debug -destination "platform=iOS Simulator,id=$simulator" \
+            -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
             -parallel-testing-enabled NO -resultBundlePath "$bundle" test 9>&- 2>&1 | tee "$folder/$family.log" 9>&- || {
             status=$?
             # Killed by a signal: someone is cancelling the run.
             if (( status > 128 )); then exit "$status"; fi
-            broke "the tests ended with status $status" "$status"
-            if [[ -n ${MAC_RESULTS:-} && $status == 65 ]] &&
-                adjusted_minimum=$(python3 -B "$ios/Scripts/mac_results.py" failed-batch "$folder" "$family"); then
+            if [[ -n $clips && $status == 1 && -s $incomplete ]]; then
+                broke "missing recordings: $(cat "$incomplete")" "$status"
+                # xcodebuild passed. Only the media printed for each class can prove it.
                 batch_failed=false
                 touch "$folder/partial-$family"
+            else
+                broke "the tests ended with status $status" "$status"
+                if [[ -n ${MAC_RESULTS:-} && $status == 65 ]] &&
+                    adjusted_minimum=$(python3 -B "$ios/Scripts/mac_results.py" failed-batch "$folder" "$family"); then
+                    debug_ready=false
+                    batch_failed=false
+                    touch "$folder/partial-$family"
+                fi
             fi
         }
         if [[ -n $selected ]]; then
-            # Both families record this one.
-            if [[ -f "$folder/connect.mp4" ]]; then mv "$folder/connect.mp4" "$folder/$family-connect.mp4"; fi
+            # Both families record these.
+            for clip in "${shared_clips[@]}"; do
+                if [[ -f "$folder/$clip.mp4" ]]; then mv "$folder/$clip.mp4" "$folder/$family-$clip.mp4"; fi
+            done
             xcrun xcresulttool export attachments --path "$bundle" --output-path "$folder/$family" || {
                 status=$?
                 if (( status > 128 )); then exit "$status"; fi
@@ -144,7 +176,11 @@ for family in "${families[@]}"; do
                 broke "Expected at least $minimum screenshots for $family, exported $images" 1
             fi
         fi
-        if [[ $batch_failed == false ]]; then touch "$folder/ok-$family"; fi
+        if [[ $batch_failed == false ]]; then
+            touch "$folder/ok-$family"
+        else
+            debug_ready=false
+        fi
     done
     if ! clean; then
         echo "::warning::Simulator cleanup failed, trying again"
@@ -157,8 +193,10 @@ if [[ -n $failed ]]; then
         xcrun swift "$ios/Scripts/contact-sheets.swift" "$output" partial || echo "::warning::The contact sheets are incomplete"
     fi
     echo "::error::Failed on: $failed"
-    exit "$code"
 fi
-touch "$output/debug-started"
-"$ios/Scripts/test-code.sh" "$work/DerivedData/Build/Products/Debug-iphonesimulator/Tailterm.app" present
-touch "$output/debug-ok"
+if [[ $debug_ready == true ]]; then
+    touch "$output/debug-started"
+    "$ios/Scripts/test-code.sh" "$work/DerivedData/Build/Products/Debug-iphonesimulator/Tailterm.app" present
+    touch "$output/debug-ok"
+fi
+exit "$code"

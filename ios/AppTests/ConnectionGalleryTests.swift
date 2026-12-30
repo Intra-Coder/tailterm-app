@@ -28,10 +28,14 @@ final class ConnectionGalleryTests: XCTestCase {
         ("removed", .failed(.machineRemoved, machine: "aurora", wasOpen: true)),
         ("replaced", .failed(.identityReplaced, machine: "aurora", wasOpen: true)),
         ("closed", .disconnected("aurora")),
+        ("missing", .missing(Machine(manual: "aurora"))),
+        ("choose", .choose(Machine(manual: "aurora"))),
         ("unreadable", .failed(.trust(.unavailableNow), machine: "aurora")),
         ("unverified", .failed(.trust(.corrupt), machine: "aurora")),
         ("unsaved", .failed(.trust(.writeFailed), machine: "aurora")),
         ("changed", .failed(.trustWithdrawn, machine: "aurora")),
+        ("terminal-refused", .failed(.channelRefused, machine: "aurora")),
+        ("terminal-closed", .failed(.channelEnded, machine: "aurora")),
         ("early-drop", .failed(.dropped, machine: "aurora")),
     ]
 

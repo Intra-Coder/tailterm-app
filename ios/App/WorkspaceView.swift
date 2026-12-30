@@ -25,7 +25,7 @@ struct WorkspaceView: View {
             let layout = workspace.placement(metrics)
             let page = Page(route: workspace.route)
             // Only a terminal on its own overrides the window's normal appearance.
-            let darkTop = page != .connection && WorkspacePalette.light.lightSystemIcons(
+            let darkTop = (page != .connection || connection.session != nil) && WorkspacePalette.light.lightSystemIcons(
                 on: workspace.route, sidebar: layout.sidebar, fullScreenImage: false
             )
             Group {
@@ -42,6 +42,9 @@ struct WorkspaceView: View {
                 }
             }
             .preferredColorScheme(darkTop ? .dark : theme)
+            .onChange(of: connection.phase) { _, phase in
+                if page == .connection, case .ended = phase { workspace.connectionEnded() }
+            }
             .onChange(of: geometry.size, initial: true) { _, _ in
                 // Commit the new window size so Workspace resets an explicit overlay choice.
                 _ = workspace.arrange(metrics)
@@ -66,8 +69,7 @@ struct WorkspaceView: View {
 
     private func retry() {
         guard let services = machinesWindow.services else { return }
-        connection.retry(in: machinesWindow.state?.machines ?? [], user: services.user, access: services.access,
-                         trust: services.trust)
+        connection.retry(user: services.user, access: services.access, trust: services.trust, reopening: services.reopening)
     }
 
     private func panels(_ page: Page, layout: Placement) -> some View {
@@ -125,19 +127,37 @@ struct WorkspaceView: View {
 
     private func select(_ page: Page) {
         if page != .connection { connection.leave() }
-        workspace.route = page.route
-        workspace.selection = page.machine
-        if page != .machines { workspace.closeSidebar() }
+        workspace.show(page)
     }
 
     private var machines: some View {
         MachinesView(window: machinesWindow, selected: workspace.selection,
-                     connected: connection.machine?.rowID, open: select, connect: connect)
+                     connected: connection.machine, shown: connection.session, open: select,
+                     connect: { connect($0, again: false) }, goBack: {
+                         endSearch()
+                         if connection.goBack(to: $0) { select(.connection) }
+                     })
     }
 
-    private func connect(_ machine: Machine) {
+    /// A sheet of the app, or the alert about the trust.
+    private var isCovered: Bool { machinesWindow.sheet != nil || machinesWindow.reset.question.asking }
+
+    /// The Machine of a Session outside the list has no options to show.
+    private var hasOptions: Bool {
+        guard let live = connection.session, let state = machinesWindow.state else { return true }
+        return !Sessions.shared.outside(state).contains(live)
+    }
+
+    /// The search did its work. If somebody goes back to it meanwhile, the terminal leaves the keyboard there.
+    private func endSearch() {
+        guard machinesWindow.browser.query != nil else { return }
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+    }
+
+    private func connect(_ machine: Machine, again: Bool) {
         guard let services = machinesWindow.services else { return }
-        connection.connect(machine, user: services.user(machine), access: services.access, trust: services.trust)
+        endSearch()
+        connection.connect(machine, user: services.user(machine), access: services.access, trust: services.trust, again: again)
         select(.connection)
     }
 
@@ -149,10 +169,16 @@ struct WorkspaceView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color("Surface"))
         case .connection:
-            ConnectionView(window: connection, retry: retry,
-                           back: { select(.machines) },
-                           options: { machinesWindow.sheet = connection.machine.map(PreferencePage.options) },
-                           show: { ConnectionScenes.shared.showAsker(of: connection) })
+            let back = { select(.machines) }
+            let options = { machinesWindow.sheet = connection.machine.map(PreferencePage.options) }
+            if let live = connection.session {
+                SessionScreen(live: live, window: connection, keys: machinesWindow.services?.keys,
+                              covered: isCovered, retry: retry, back: back, options: hasOptions ? options : nil)
+                    .id(live.id)
+            } else {
+                ConnectionView(window: connection, retry: retry, back: back, options: options,
+                               show: { ConnectionScenes.shared.showAsker(of: connection) })
+            }
         #if DEBUG
         case .session(let id):
             TerminalExample(id: id)
@@ -221,8 +247,10 @@ private struct ConnectionSheets: ViewModifier {
         case .question(let question):
             IdentityQuestionSheet(question: question, names: names, trust: { window.trust(question) }, refuse: { window.refuse(question) })
         case .mismatch(let mismatch):
+            // After an open Session, its last output is under this sheet.
             IdentityMismatchSheet(mismatch: mismatch, names: names, list: list,
-                                  removable: { await removable(mismatch.machine) }, close: backToList)
+                                  removable: { await removable(mismatch.machine) },
+                                  close: mismatch.wasOpen ? { window.closeIdentity() } : backToList)
         case .approval(let page):
             ApprovalPage(url: page.url) { window.close(page, failed: $0) }
         }

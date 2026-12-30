@@ -7,6 +7,12 @@ final class ConnectionUITests: XCTestCase {
     @MainActor private lazy var app = XCUIApplication()
     @MainActor private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
 
+    /// What was on the page when it failed goes to the log.
+    override func tearDownWithError() throws {
+        guard let testRun, testRun.totalFailureCount > 0 else { return }
+        MainActor.assumeIsolated { print(XCUIApplication().debugDescription) }
+    }
+
     @MainActor
     private func launch(theme: String = "light", flags: [String] = [], reset: Bool = true, stillness: Int? = nil,
                         width: Int? = nil) {
@@ -34,6 +40,34 @@ final class ConnectionUITests: XCTestCase {
         XCTAssertTrue(text.exists || text.waitForExistence(timeout: 12), "Missing: \(title). On screen: \(app.staticTexts.allElementsBoundByIndex.map(\.label))", line: line)
     }
 
+    @MainActor private var terminal: XCUIElement { app.descendants(matching: .any)["session-terminal"].firstMatch }
+
+    /// Until the window stands still in its new shape. Halfway through, a touch goes astray.
+    @MainActor
+    private func turn(_ orientation: UIDeviceOrientation, line: UInt = #line) {
+        XCUIDevice.shared.orientation = orientation
+        let window = app.windows.firstMatch, limit = Date().addingTimeInterval(8)
+        func turned() -> Bool {
+            let frame = window.frame
+            return frame.origin == .zero && (frame.width > frame.height) == orientation.isLandscape
+        }
+        while !turned() && Date() < limit { Thread.sleep(forTimeInterval: 0.1) }
+        XCTAssertTrue(turned(), "It did not turn: \(window.frame)", line: line)
+    }
+
+    @MainActor
+    private func expectTerminal(line: UInt = #line) {
+        XCTAssertTrue(terminal.exists || terminal.waitForExistence(timeout: 12), "No terminal", line: line)
+    }
+
+    @MainActor
+    private func disconnect() {
+        tap("session-actions")
+        let action = app.buttons["Desconectar"].firstMatch
+        XCTAssertTrue(action.waitForExistence(timeout: 5))
+        action.tap()
+    }
+
     @MainActor
     private func expectSheet(_ title: String, line: UInt = #line) {
         let text = app.staticTexts["sheet-title"].firstMatch
@@ -55,11 +89,8 @@ final class ConnectionUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["connection-title"].exists, line: line)
     }
 
-    private func mark(_ phase: String) throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("tailterm-connect-" + phase)
-        if phase == "stop" { Thread.sleep(forTimeInterval: 2) }
-        try Data().write(to: file)
-        if phase == "start" { Thread.sleep(forTimeInterval: 2) }
+    private func mark(_ phase: String, clip: String = "connect") throws {
+        try ClipRecording.mark(clip + "-" + phase)
     }
 
     @MainActor
@@ -76,31 +107,29 @@ final class ConnectionUITests: XCTestCase {
         shot("identity")
         Thread.sleep(forTimeInterval: 1)
         tap("identity-trust")
-        expect("Conectado a aurora")
+        expectTerminal()
         // The new title is already behind the sheet while it closes.
-        XCTAssertTrue(app.staticTexts["sheet-title"].waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["sheet-title"].firstMatch.waitForNonExistence(timeout: 5))
         shot("open")
         Thread.sleep(forTimeInterval: 1)
-        tap("disconnect")
+        disconnect()
         expect("Desconectado de aurora")
         shot("disconnected")
         try mark("stop")
 
         // The key is known now. Turning the device keeps the connection.
         tap("connection-retry")
-        expect("Conectado a aurora")
-        XCUIDevice.shared.orientation = .landscapeLeft
-        let window = app.windows.firstMatch
-        let turned = Date().addingTimeInterval(8)
-        while window.frame.width < window.frame.height && Date() < turned { Thread.sleep(forTimeInterval: 0.1) }
-        expect("Conectado a aurora")
+        expectTerminal()
+        turn(.landscapeLeft)
+        expectTerminal()
         shot("open-landscape")
-        XCUIDevice.shared.orientation = .portrait
-        expect("Conectado a aurora")
-        if pad { tap("disconnect") } else {
-            // Leaving the page ends the connection.
+        turn(.portrait)
+        expectTerminal()
+        if pad { disconnect() } else {
+            // Leaving the page keeps the Session, and the row says so.
             app.navigationBars.buttons.firstMatch.tap()
             expectList()
+            XCTAssertTrue(app.buttons["row-aurora"].firstMatch.label.contains("sessão aberta"))
         }
         guard pad else { return }
         // A third of the window: one page at a time, as on an iPhone.
@@ -110,7 +139,7 @@ final class ConnectionUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1)
         shot("narrow-identity")
         tap("identity-trust")
-        expect("Conectado a aurora")
+        expectTerminal()
         XCTAssertTrue(app.staticTexts["sheet-title"].waitForNonExistence(timeout: 5))
         shot("narrow-open")
     }
@@ -135,7 +164,7 @@ final class ConnectionUITests: XCTestCase {
         app.typeKey(.return, modifierFlags: [])
         waitForKeyboardNotice()
         XCTAssertTrue(app.staticTexts["sheet-title"].exists, "A drag or Enter closed the question")
-        XCTAssertFalse(app.staticTexts["Conectado a aurora"].exists)
+        XCTAssertFalse(terminal.exists)
         shot("identity-dark")
         // The other form of Esc. XCTest's own Esc and Enter reach no app as a key press, so the
         // real ones remain to be checked on a device.
@@ -158,8 +187,8 @@ final class ConnectionUITests: XCTestCase {
         expectSheet("Confirmar a identidade de brisa")
         Thread.sleep(forTimeInterval: 1)
         tap("identity-trust")
-        expect("Conectado a brisa")
-        tap("disconnect")
+        expectTerminal()
+        disconnect()
         tap("connection-retry")
         let close = app.buttons["mismatch-close"].firstMatch
         XCTAssertTrue(close.waitForExistence(timeout: 12))
@@ -168,7 +197,7 @@ final class ConnectionUITests: XCTestCase {
         shot("mismatch")
         close.tap()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
-        XCTAssertFalse(app.staticTexts["Conectado a brisa"].exists)
+        XCTAssertFalse(terminal.exists)
         if !pad { expectList() }
     }
 
@@ -220,15 +249,30 @@ final class ConnectionUITests: XCTestCase {
         tap("approval-open")
         XCTAssertTrue(close.waitForExistence(timeout: 8))
         try TestSignal.send("grant")
-        expect("Conectado a eco")
+        expectTerminal()
         XCTAssertTrue(close.waitForNonExistence(timeout: 5))
-        tap("disconnect")
+        disconnect()
         expect("Desconectado de eco")
 
-        tap("connection-retry")
+        // With another Session open, giving up the approval still leads to Machines and not to it.
+        if pad { showList() } else {
+            tap("connection-back")
+            expectList()
+        }
+        tap("row-aurora")
+        expectSheet("Confirmar a identidade de aurora")
+        Thread.sleep(forTimeInterval: 1)
+        tap("identity-trust")
+        expectTerminal()
+        if pad { showList() } else {
+            app.navigationBars.buttons.firstMatch.tap()
+            expectList()
+        }
+        tap("row-eco")
         XCTAssertTrue(close.waitForExistence(timeout: 12))
         close.tap()
         tap("connection-cancel")
+        XCTAssertTrue(terminal.waitForNonExistence(timeout: 5), "Another Session took the place of the approval")
         if !pad { expectList() } else { XCTAssertTrue(app.staticTexts["Escolha uma máquina"].waitForExistence(timeout: 5)) }
 
         if pad { showList() }

@@ -28,6 +28,10 @@ packages:
     path: Packages/Access
   TransportBridge:
     path: Packages/TransportBridge
+  Shell:
+    path: Packages/Shell
+  TerminalInput:
+    path: Packages/TerminalInput
 targets:
   Tailterm:
     type: application
@@ -80,6 +84,8 @@ targets:
       - package: FileListing
       - package: Access
       - package: TransportBridge
+      - package: Shell
+      - package: TerminalInput
     scheme:
       testTargets: [TailtermTests, TailtermUITests]
   TailtermTests:

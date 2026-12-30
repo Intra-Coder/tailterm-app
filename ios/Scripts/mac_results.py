@@ -14,7 +14,7 @@ from simulator import select
 # UI and composition tests launch the app. Narrow only hosted tests with a known boundary.
 APP = "WorkspaceLayout Machines Drafts KeySettings FileListing Access TransportBridge TailtermKit"
 UI = set("""MachineUITests WorkspaceUITests ListStateUITests ManualNoticeUITests PreferenceFailureUITests
-ProtectionUITests ConnectionUITests WorkspaceWindowUITests HomonymUITests RemovalUITests ProtectionInterruption""".split())
+ProtectionUITests ConnectionUITests WorkspaceWindowUITests HomonymUITests RemovalUITests SessionUITests ProtectionInterruption""".split())
 MODULES = {name: APP for name in UI}
 MODULES.update({
     "ConnectionGalleryTests": APP, "DeviceCompositionTests": APP, "RecoveryScreenTests": APP,
@@ -22,11 +22,15 @@ MODULES.update({
     "BridgeTests": "TransportBridge Drafts", "ConnectionTests": "Access",
     "ConnectionScenesTests": APP, "ConnectionWindowTests": APP, "EndedShellTests": APP,
     "QuestionDropTests": APP, "PreferenceTests": APP,
+    # Shell and TerminalInput stay out of APP: their manifests name SwiftTerm, so any change there runs every class.
+    "InputPromiseTests": APP, "ListGalleryTests": APP, "SessionGalleryTests": APP, "SessionLoginTests": APP,
+    "SessionRowTests": APP, "SessionTableTests": APP, "SessionTests": APP, "SessionWindowsTests": APP,
     "WorkspaceTests": "WorkspaceLayout Machines", "publishedVectors": "Drafts",
 })
-SUPPORT = {"ios/AppTests/MachineFixture.swift", "ios/UITests/RenderedContrast.swift", "ios/UITests/TestSignal.swift"}
-GALLERY = "ConnectionGalleryTests"
-MEDIA = (UI - {"ProtectionInterruption"}) | {GALLERY}
+SUPPORT = {"ios/AppTests/MachineFixture.swift", "ios/AppTests/ScriptedTerminal.swift", "ios/UITests/ClipRecording.swift",
+           "ios/UITests/RenderedContrast.swift", "ios/UITests/TestSignal.swift"}
+GALLERIES = {"ConnectionGalleryTests", "ListGalleryTests", "SessionGalleryTests"}
+MEDIA = (UI - {"ProtectionInterruption"}) | GALLERIES
 
 
 def source(name):
@@ -193,6 +197,7 @@ NOT_APPLICABLE = {
     ("iPhone", "FilesUITests", "testNoRowIsTheCurrentOneWhileInDoubt"),
     ("iPhone", "FilesUITests", "testProtectionNoticeBesideAnOpenFolder"),
     ("iPhone", "ConnectionUITests", "testNoRowIsTheCurrentOneWhileInDoubt"),
+    ("iPhone", "SessionTests", "testATurnAsksForTheKeyboardAgain"),
     ("iPhone", "SessionUITests", "testTheKeyboardOfTheIPadLeavesTheExtraKeysWhole"),
 }
 

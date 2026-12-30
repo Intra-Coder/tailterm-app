@@ -42,6 +42,19 @@ final class ConnectionTests: XCTestCase {
             XCTAssertNotEqual(ending(error, wasOpen: true).title, "A conexão com aurora caiu")
             XCTAssertFalse(ending(error, wasOpen: true).text?.contains("rede") ?? true)
         }
+        // Only the terminal ended. The connection was still up.
+        for open in [false, true] {
+            let ended = ending(.channelEnded, wasOpen: open)
+            for words in ["caiu", "rede"] { XCTAssertFalse("\(ended.title) \(ended.text ?? "")".contains(words), words) }
+            XCTAssertEqual(ended.title, open ? "Sessão encerrada" : "O terminal de aurora não abriu")
+        }
+        XCTAssertEqual(ending(.channelEnded).text, "A máquina fechou o terminal antes de responder. O comando pode ter sido executado.")
+        XCTAssertEqual(ending(.channelRefused).title, "O terminal de aurora não abriu")
+        XCTAssertEqual(ending(.channelRefused).text, "A máquina recusou abrir o terminal.")
+        for error in [AccessError.channelEnded, .channelRefused] {
+            XCTAssertEqual(ending(error).retry, "Tentar de novo")
+            XCTAssertEqual(ending(error).second, .back)
+        }
         XCTAssertEqual(ConnectionEnding.disconnected("aurora").title, "Desconectado de aurora")
     }
 

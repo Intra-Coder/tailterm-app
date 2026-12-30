@@ -60,28 +60,28 @@ BY_CLASS["PreferenceFailureUITests"] = {
 
 }
 
+FAMILIES = ("iPhone", "iPad")
 PROTECTION = {
-    f"{family}-protection-{name}.png" for family in ("iPhone", "iPad")
+    f"{family}-protection-{name}.png" for family in FAMILIES
     for name in ("damage", "question", "after", "storage", "registry-dark", "registry-landscape", "large", "large-question", "large-question-end")
 }
 PROTECTION.update(["iPad-protection-narrow.png", "reset.mp4"])
 BY_CLASS["ProtectionUITests"] = PROTECTION
 
-CONNECTION = set()
-CONNECTION.update(f"{family}-connection-{name}.png" for family in ("iPhone", "iPad")
-                for name in ("identity", "open", "disconnected", "open-landscape", "identity-dark", "refused", "mismatch",
-                "cedro", "duna", "fiorde", "approval-page", "approval", "approval-denied", "large-identity",
-                "large-fingerprint", "large-fingerprint-end", "large-failure", "release"))
+CONNECTION = {f"{family}-connection-{name}.png" for family in FAMILIES
+              for name in ("identity", "open", "disconnected", "open-landscape", "identity-dark", "refused", "mismatch",
+                    "cedro", "duna", "fiorde", "approval-page", "approval", "approval-denied", "large-identity",
+                    "large-fingerprint", "large-fingerprint-end", "large-failure", "release")}
 CONNECTION.update(["iPad-connection-narrow-identity.png", "iPad-connection-narrow-open.png"])
-CONNECTION.update(f"{family}-gallery-large-{name}.png" for family in ("iPhone", "iPad") for name in ("policy", "elsewhere"))
-CONNECTION.update(f"{family}-gallery-{theme}-{name}.png" for family in ("iPhone", "iPad") for theme in ("light", "dark")
-                for name in ("vpn", "unreachable", "outside", "login", "policy", "user", "declined", "unanswered", "denied",
-                         "expired", "approval-dropped", "question-dropped", "seed-question-dropped", "dropped", "removed", "replaced", "closed", "connecting", "question", "mismatch-login", "mismatch-open",
-                         "elsewhere", "page-failed", "unreadable", "unverified", "unsaved", "changed", "early-drop",
-                         "removal-changed", "removal-failed", "removal-unfinished", "removal-unconfirmed", "removal-stopped",
-                         "removal-notices", "removal-changed-texts", "removal-changed-part", "removal-unidentified", "removal-identified"))
-CONNECTION.update(['iPhone-connect.mp4', 'iPad-connect.mp4'])
+CONNECTION.update(["iPhone-connect.mp4", "iPad-connect.mp4"])
 BY_CLASS["ConnectionUITests"] = CONNECTION
+
+SESSION = {f"{family}-session-{name}.png" for family in FAMILIES
+           for name in ("open", "output", "history", "landscape", "keyboard", "menu", "exit", "dropped", "question", "selection",
+                        "row", "latched")}
+SESSION.update(["iPhone-session.mp4", "iPad-session.mp4", "iPhone-session-landscape-closed.png",
+                "iPad-session-opened-landscape.png", "iPad-session-reopened-landscape.png"])
+BY_CLASS["SessionUITests"] = SESSION
 
 HOMONYM = {"list", "search", "options", "large-list", "large-options", "narrow-list", "narrow-options", "identity",
            "large-identity", "unavailable", "large-unavailable", "add-one", "add-two", "large-add-one", "large-add-two",
@@ -98,13 +98,30 @@ BY_CLASS["WorkspaceWindowUITests"] = {
     "iPad-connection-windows-before-removal.png", "iPad-connection-windows-after-removal.png", "taken.mp4",
 }
 
-EXPECTED = set().union(*BY_CLASS.values())
+# From the hosted tests. Without a plan of the Mac they run with any choice of classes.
+HOSTED_BY_CLASS = {"SessionGalleryTests": {f"{family}-panel-{name}.png" for family in FAMILIES
+          for name in ("check", "late-copy", "exit", "dropped", "no-status", "away", "identity", "replaced", "elsewhere",
+                "signal", "refused", "removed", "missing", "choose", "coming", "coming-stuck", "large-coming-stuck", "lost", "copied", "new-output", "large-terminal", "large-exit", "large-elsewhere")}}
+GALLERY = set()
+GALLERY.update(f"{family}-gallery-large-{name}.png" for family in FAMILIES for name in ("policy", "elsewhere"))
+GALLERY.update(f"{family}-gallery-{theme}-{name}.png" for family in FAMILIES for theme in ("light", "dark")
+              for name in ("vpn", "unreachable", "outside", "login", "policy", "user", "declined", "unanswered", "denied",
+                     "expired", "approval-dropped", "question-dropped", "seed-question-dropped", "dropped", "removed", "replaced", "closed", "connecting", "question",
+                     "mismatch-login", "mismatch-open", "elsewhere", "page-failed", "unreadable", "unverified", "unsaved",
+                     "changed", "early-drop", "missing", "choose", "terminal-refused", "terminal-closed",
+                     "removal-changed", "removal-failed", "removal-unfinished", "removal-unconfirmed", "removal-stopped",
+                     "removal-notices", "removal-changed-texts", "removal-changed-part", "removal-unidentified", "removal-identified"))
+HOSTED_BY_CLASS["ConnectionGalleryTests"] = GALLERY
+HOSTED_BY_CLASS["ListGalleryTests"] = {f"{family}-list-outside-{name}.png" for family in FAMILIES
+              for name in ("homonyms", "homonyms-dark", "ended", "empty", "notice", "large")}
+HOSTED = set().union(*HOSTED_BY_CLASS.values())
+
+EXPECTED = HOSTED.union(*BY_CLASS.values())
 
 
 def media_for(family, classes):
     from ui_selection import RECORDINGS
-    gallery = {item for item in CONNECTION if "-gallery-" in item}
-    media = dict(BY_CLASS, ConnectionGalleryTests=gallery, ConnectionUITests=CONNECTION - gallery)
+    media = BY_CLASS | HOSTED_BY_CLASS
     single = {clip + ".mp4" for clip in RECORDINGS[family]}
     return {item for name in classes for item in media[name] if item.startswith(family + "-") or item in single}
 
@@ -125,7 +142,7 @@ def extract(lines, partial=False):
                     family, names = batch.split(":")
                     expected.update(media_for(family, names.split(",")))
             else:
-                expected = set().union(*(BY_CLASS[c] for c in classes.split(",")))
+                expected = HOSTED.union(*(BY_CLASS[c] for c in classes.split(",")))
             continue
         _, marker, record = line.rstrip().partition("TAILTERM-MEDIA ")
         if not marker:

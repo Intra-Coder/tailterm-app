@@ -2,7 +2,7 @@ import Machines
 import SwiftUI
 import WorkspaceLayout
 
-/// The page of a connection. Session replaces what it shows while the connection is open.
+/// The page of a Machine before its Session opens, or after it closes.
 struct ConnectionView: View {
     let window: ConnectionWindow
     let retry: () -> Void
@@ -41,7 +41,7 @@ struct ConnectionView: View {
         }
     }
 
-    private static let showFailed = "Não foi possível mostrar a outra janela."
+    static let showFailed = "Não foi possível mostrar a outra janela."
 
     private var page: some View {
         VStack(spacing: 12) {
@@ -75,7 +75,7 @@ struct ConnectionView: View {
         case .connecting where window.elsewhere != nil: Image(systemName: "macwindow.on.rectangle")
         case .connecting where window.approval == nil: ProgressView().controlSize(.large)
         case .connecting: Image(systemName: "person.badge.key")
-        case .open: Image(systemName: "checkmark.circle")
+        case .open: EmptyView()
         case .unavailable: Image(systemName: "lock")
         case .ended: Image(systemName: "xmark.circle")
         }
@@ -88,7 +88,7 @@ struct ConnectionView: View {
         case .connecting where window.pageFailed: "Não foi possível abrir a página"
         case .connecting where window.approval != nil: "\(name) pede sua aprovação"
         case .connecting: "Conectando a \(name)…"
-        case .open: "Conectado a \(name)"
+        case .open: name
         case .ended(let ending): ending.title
         }
     }
@@ -101,8 +101,7 @@ struct ConnectionView: View {
         case .connecting where window.pageFailed: "Abra este endereço em outro aparelho:"
         case .connecting where window.approval != nil:
             "Entre no Tailscale e aprove o acesso. A conexão continua sozinha. Pode levar até 30 minutos."
-        case .connecting: nil
-        case .open: "O terminal ainda não está disponível nesta versão."
+        case .connecting, .open: nil
         case .ended(let ending): ending.text
         }
     }
@@ -118,11 +117,12 @@ struct ConnectionView: View {
                 action(window.pageFailed ? "Tentar abrir" : "Abrir página", "approval-open", prominent: true) { window.openPage() }
                 action("Cancelar", "connection-cancel", back)
             case .connecting: action("Cancelar", "connection-cancel", back)
-            case .open: action("Desconectar", "disconnect") { window.disconnect() }
+            case .open: EmptyView()
             case .ended(let ending):
                 if let text = ending.retry { action(text, "connection-retry", prominent: true, retry) }
                 switch ending.second {
                 case .back: action("Voltar", "connection-back", back)
+                case .list: action("Ver máquinas", "connection-list", prominent: true, back)
                 case .options: action("Opções da máquina", "connection-options", options)
                 }
             }
