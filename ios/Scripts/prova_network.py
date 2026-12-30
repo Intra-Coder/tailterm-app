@@ -1,4 +1,5 @@
 """A temporary loopback address for the disposable GitHub-hosted Mac only."""
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, ExitStack
 import os
 from pathlib import Path
@@ -95,6 +96,28 @@ def running(command, **options):
         process.wait(timeout=5)
 
 
+def compile_lookup(source, binary):
+    developer = Path(os.environ["DEVELOPER_DIR"])
+    clang = developer / "Toolchains/XcodeDefault.xctoolchain/usr/bin/clang"
+    sdk = developer / "Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator.sdk"
+    with timed("compile lookup"):
+        subprocess.run([clang, "-isysroot", sdk, "-target", os.uname().machine + "-apple-ios26.0-simulator",
+                        source, "-o", binary], check=True, timeout=150)
+
+
+def lookup(simulator, binary):
+    result = subprocess.run(["xcrun", "simctl", "spawn", simulator, binary], timeout=90)
+    if result.returncode:
+        reasons = {
+            1: "getaddrinfo failed or returned no addresses",
+            2: "getaddrinfo returned a non-IPv4 address",
+            3: "getaddrinfo returned an IPv4 address other than 100.64.0.1",
+            4: "TCP socket creation or connection to port 22 failed",
+        }
+        reason = reasons.get(result.returncode, "unexpected simulator error")
+        raise SystemExit(f"Prova: lookup exit {result.returncode}: {reason}")
+
+
 def probe(work, family):
     guard()
     scripts = Path(__file__).parent
@@ -103,32 +126,30 @@ def probe(work, family):
     binary = work / "lookup"
     with ExitStack() as cleanup:
         # Start CoreSimulator immediately. A bind error cancels even a cold inventory.
-        with timed("simctl list and selection"):
-            with running([*simctl, "list", "-j"], stdout=subprocess.PIPE) as inventory:
-                listener = cleanup.enter_context(network())
-                data, _ = inventory.communicate(timeout=90)
-                if inventory.returncode:
-                    raise SystemExit("Simulator inventory failed")
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with timed("simctl list"):
+                with running([*simctl, "list", "-j"], stdout=subprocess.PIPE) as inventory:
+                    listener = cleanup.enter_context(network())
+                    compiled = pool.submit(compile_lookup, scripts / "prova_lookup.c", binary)
+                    data, _ = inventory.communicate(timeout=150)
+                    if inventory.returncode:
+                        raise SystemExit("Simulator inventory failed")
+            compiled.result()
+        with timed("simulator selection"):
             kind, runtime = subprocess.check_output(
-                [sys.executable, scripts / "simulator.py", family], input=data, timeout=10).decode().split()
+                [sys.executable, scripts / "simulator.py", family], input=data, timeout=30).decode().split()
         with timed("reservation"):
             subprocess.run([sys.executable, scripts / "simulator-owner.py", "reserve", work, name],
-                           check=True, timeout=30)
+                           check=True, timeout=75)
         with timed("simulator creation"):
             with (work / "simulator.udid").open("w") as output:
-                subprocess.run([*simctl, "create", name, kind, runtime], stdout=output, check=True, timeout=60)
+                subprocess.run([*simctl, "create", name, kind, runtime], stdout=output, check=True, timeout=120)
             simulator = (work / "simulator.udid").read_text().strip()
         with timed("simulator boot"):
-            with running([*simctl, "bootstatus", simulator, "-b"]) as boot:
-                with timed("compile lookup"):
-                    subprocess.run(["xcrun", "--sdk", "iphonesimulator", "clang", "-target",
-                                    os.uname().machine + "-apple-ios26.0-simulator",
-                                    scripts / "prova_lookup.c", "-o", binary], check=True, timeout=60)
-                if boot.wait(timeout=240):
-                    raise SystemExit("Simulator boot failed")
+            subprocess.run([*simctl, "bootstatus", simulator, "-b"], check=True, timeout=240)
         with timed("simulator getaddrinfo and TCP"):
-            subprocess.run([*simctl, "spawn", simulator, binary], check=True, timeout=30)
-            listener.settimeout(5)
+            lookup(simulator, binary)
+            listener.settimeout(15)
             connection, _ = listener.accept()
             connection.close()
             print("Prova: simulator getaddrinfo and TCP connection succeeded", flush=True)
