@@ -12,20 +12,28 @@ final class ConnectionScenes {
         weak var connection: ConnectionWindow?
         weak var files: FilesModel?
     }
-    private var searches: [UUID: (scene: ObjectIdentifier, close: @MainActor () -> Void)] = [:]
+    struct SearchEntry {
+        let scene: ObjectIdentifier
+        let activate: @MainActor (@escaping @MainActor () -> Void) -> Void
+        let close: @MainActor () -> Void
+    }
+    private var searches: [UUID: SearchEntry] = [:]
 
     func keep(_ scene: UIWindowScene, for window: ListAsker.Window, services: MachineServices) {
-        searches[window.scene] = (ObjectIdentifier(scene), {
+        keep(SearchEntry(scene: ObjectIdentifier(scene), activate: { [weak scene] failed in
+            guard let scene, UIApplication.shared.connectedScenes.contains(scene) else { return failed() }
+            Self.show(scene, failed: failed)
+        }, close: {
             services.asker?.update(window, active: false, showsList: false)
             Task { await services.asker?.close(window, list: services.list) }
-        })
+        }), for: window.scene)
     }
 
+    func keep(_ entry: SearchEntry, for id: UUID) { searches[id] = entry }
+
     func showSearch(_ id: UUID, failed: @escaping @MainActor () -> Void) {
-        guard let entry = searches[id],
-              let scene = UIApplication.shared.connectedScenes.first(where: { ObjectIdentifier($0) == entry.scene }) as? UIWindowScene
-        else { return failed() }
-        Self.show(scene, failed: failed)
+        guard let entry = searches[id] else { return failed() }
+        entry.activate(failed)
     }
 
     private var entries: [UUID: Entry] = [:]

@@ -37,7 +37,11 @@ final class ConnectionScenesTests: XCTestCase {
         let old = UUID()
         scenes.showSearch(old) { waiting.failedToShow(old) }
         XCTAssertFalse(waiting.showFailed)
-        scenes.showSearch(asker) { waiting.failedToShow(asker) }
+        let entry = ConnectionScenes.SearchEntry(scene: ObjectIdentifier(try scene()), activate: { failed in
+            failed()
+        }, close: {})
+        scenes.keep(entry, for: asker)
+        scenes.showAsker(of: waiting)
         XCTAssertTrue(waiting.showFailed)
         XCTAssertEqual(ConnectionView.showFailed, "Não foi possível mostrar a outra janela.")
     }
