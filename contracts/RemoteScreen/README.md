@@ -99,8 +99,12 @@ deve soltar quadros antigos. Em qualquer fim o motor descarta o quadro interno e
 o pendente, retira o acesso aos pixels do último `ScreenFrame` entregue e
 deixa apenas o evento final. Ao recebê-lo, a vista deve liberar suas próprias
 cópias. No fundo real, chamar `background()`. No limite são 32 MiB por matriz, até 64 MiB
-para o quadro em edição e o pendente, mais 32 MiB do quadro exibido.
-Esta é uma conta de pixels, não uma medição no aparelho.
+para o quadro em edição e o pendente, mais 32 MiB do quadro entregue à
+vista e 32 MiB da cópia mantida pelo `CGDataProvider`. A vista libera sua
+referência ao provedor anterior antes de criar a cópia nova. Os quatro
+buffers explícitos somam até 128 MiB. A conta exclui quadros em trânsito
+entre vistas e alocações retidas pelo renderizador ou pelo transporte.
+O máximo total precisa ser medido em aparelho.
 
 ## Apresentação iOS
 

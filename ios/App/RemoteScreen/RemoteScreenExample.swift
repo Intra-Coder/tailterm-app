@@ -97,7 +97,7 @@ struct RemoteScreenExample: View {
         })
         let identityWindow = UUID()
         let actions = RemoteScreenActions(back: back, openSession: back, openTailscale: {},
-                                          vpn: { scenario == "route" ? .absent : .present }, identity: {
+                                          vpn: { demoNetwork.vpn }, identity: {
             guard case .present(let stored) = await trust.state(), let keys = stored.pins[id], !keys.isEmpty else { return nil }
             let displayed = keys.keys.map(\.display).sorted { $0.fingerprint < $1.fingerprint }
             return RemoteIdentity(keys: displayed) {
@@ -185,7 +185,7 @@ struct RemoteScreenExample: View {
                     Button("Descartar composição") { scene.control?.handle(.focusLost) }.remoteTarget()
                 }
                 Button("Interromper conexão") {
-                    network.end(network.scenario == "route" ? .unreachable : .dropped)
+                    network.drop()
                 }.remoteTarget()
                 Button("Trocar chave") { network.changeKey() }.remoteTarget()
             }
@@ -239,6 +239,8 @@ private final class RemoteDemoNetwork: SSHDialer, AddressResolver {
     static let key = [UInt8(0), 0, 0, 11] + Array("ssh-ed25519".utf8) + [0, 0, 0, 32] + Array(repeating: 1, count: 32)
     let scenario: String
     private let current = Mutex<RemoteDemoSSH?>(nil)
+    private let vpnStatus = Mutex(VPNRoute.present)
+    var vpn: VPNRoute { vpnStatus.withLock { $0 } }
 
     init(_ scenario: String) { self.scenario = scenario }
 
@@ -256,6 +258,11 @@ private final class RemoteDemoNetwork: SSHDialer, AddressResolver {
     func holdWrites() { current.withLock { $0 }?.channel.holdWrites() }
     func end(_ code: SSHCode) { current.withLock { $0 }?.end(code) }
     func changeKey() { current.withLock { $0 }?.changeKey() }
+
+    func drop() {
+        if scenario == "route" { vpnStatus.withLock { $0 = .absent } }
+        end(.dropped)
+    }
 }
 
 /// Access runs the blocking transport methods on its own queues. The fixture shares no

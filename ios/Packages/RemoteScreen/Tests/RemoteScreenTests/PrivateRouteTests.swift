@@ -428,3 +428,39 @@ extension PrivateRouteTests {
         #expect(ssh.blockedCalls == 0 && channel.closeCalls == 1)
     }
 }
+
+extension PrivateRouteTests {
+    @Test(arguments: [false, true]) func liveFrameIsInvalidatedBeforeSSHRelease(_ rekey: Bool) async throws {
+        let lab = ScreenLab()
+        lab.transport.script.loopback = { $0.send(success + setup(1, 1)) }
+        let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui)
+        let screen = try #require(await RemoteScreen.open(link))
+        try #require(await screen.next() == .passwordRequired)
+        await submit(screen)
+        try #require(await screen.next() == .connected(width: 1, height: 1))
+        let ssh = try #require(lab.transport.connections.first)
+        ssh.channels[0].send(update(raw(1, 1, [0xabcdef])))
+        guard case .frame(let snapshot) = await screen.next() else {
+            Issue.record("Expected an image")
+            return
+        }
+        try #require(snapshot.pixels != nil)
+        ssh.holdsClosing = true
+        defer { ssh.holdsClosing = false }
+        let received = Mutex<ScreenEvent?>(nil)
+        let consumer = Task {
+            let event = await screen.next()
+            received.withLock { $0 = event }
+        }
+        defer { consumer.cancel() }
+
+        if rekey { ssh.present(FakeKey.b, rekey: true) } else { ssh.end(.dropped) }
+        try await withinVisit { ssh.closeCalls == 1 && received.withLock { $0 != nil } }
+        #expect(received.withLock { $0 } == .closed(rekey ? .hostKeyMismatch : .routeLost))
+        #expect(snapshot.pixels == nil)
+        #expect(ssh.holdsClosing)
+
+        ssh.holdsClosing = false
+        await link.waitForRelease()
+    }
+}

@@ -3,7 +3,7 @@ import Synchronization
 /// The one place that says why an attempt ended: its login, its link and the route over it write
 /// here, from the tap to the end of the connection. The first failure recorded stays, whoever
 /// reports it. There is one exception: another host key replaces any other cause, for as long as
-/// the connection is still closing. Recording never waits and calls nobody back.
+/// the connection is still closing. Recording never waits or calls application code.
 @_spi(PrivateRoute) public final class EndRecord: Sendable {
     public enum Cause: Sendable, Equatable {
         case access(AccessError)
@@ -50,8 +50,14 @@ import Synchronization
     }
 
     private let state = Mutex(State())
+    private let news = AsyncStream<Cause>.makeStream(bufferingPolicy: .bufferingNewest(2))
 
     public init() {}
+
+    /// The route has one consumer. The record is already updated when it wakes.
+    public var changes: AsyncStream<Cause> { news.stream }
+
+    deinit { news.continuation.finish() }
 
     public var cause: Cause? { state.withLock { $0.cause } }
 
@@ -59,7 +65,7 @@ import Synchronization
     @discardableResult
     public func record(_ cause: Cause) -> Cause {
         state.withLock { state in
-            state.record(cause)
+            store(cause, in: &state)
             return state.cause!
         }
     }
@@ -67,9 +73,15 @@ import Synchronization
     /// The cause that stands, counting a limit that ran out and whose alarm is late.
     public func check() -> Cause? {
         state.withLock { state in
-            if let limit = state.limit, limit.now() >= limit.end { state.record(limit.cause()) }
+            if let limit = state.limit, limit.now() >= limit.end { store(limit.cause(), in: &state) }
             return state.cause
         }
+    }
+
+    private func store(_ cause: Cause, in state: inout State) {
+        let previous = state.cause
+        state.record(cause)
+        if let standing = state.cause, standing != previous { news.continuation.yield(standing) }
     }
 
     /// Replaces the limit under way. `now` and `cause` must not come back to this record.

@@ -102,3 +102,26 @@ extension ScreenLab {
         }
     }
 }
+
+extension RouteTests {
+    @Test func revokingTheResponseDoesNotRecordLostCancellation() async throws {
+        let lab = ScreenLab()
+        let losses = Mutex<[RouteError]>([])
+        let link = try await PrivateRoute(access: lab.access).connect(RouteAttempt(lab.machine), ui: lab.ui) { _, error in
+            losses.withLock { $0.append(error) }
+        }
+        let stream = try #require(link.consume())
+        _ = await stream.attach { _ in }
+        await stream.passwordSupplied()
+
+        // Access represents a revoked response as a local cancellation. There is no SSH loss.
+        await #expect(throws: RouteError.access(.cancelled)) {
+            try await stream.writeResponse { _ in throw CancellationError() }
+        }
+        #expect(await link.loss == nil)
+        #expect(losses.withLock { $0.isEmpty })
+        #expect(lab.transport.connections.first?.closeCalls == 0)
+        await stream.close()
+        #expect(losses.withLock { $0.isEmpty })
+    }
+}

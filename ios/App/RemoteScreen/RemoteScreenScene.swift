@@ -20,7 +20,7 @@ struct RemoteScreenSource: Sendable {
 
     init(route: PrivateRoute) {
         connect = { attempt, window, changed throws(RouteError) in
-            try await route.connect(attempt, ui: window, changed: changed)
+            try await route.connect(attempt, ui: window, changed: changed) { _, _ in changed() }
         }
     }
 }
@@ -181,7 +181,11 @@ final class RemoteScreenScene: CustomReflectable, CustomStringConvertible, Custo
                 link = try await connect(route, window) { [weak self] in
                     Task { @MainActor in
                         guard let self, let attempt = self.current, attempt.route === route else { return }
-                        self.refresh(attempt)
+                        if self.stage == .ended, let mismatch = self.severeEnding(attempt), mismatch.closeOnly {
+                            self.finish(attempt, mismatch, keepControl: false)
+                        } else if route.failure == nil {
+                            self.refresh(attempt)
+                        }
                     }
                 }
             } catch {
@@ -303,6 +307,7 @@ final class RemoteScreenScene: CustomReflectable, CustomStringConvertible, Custo
     func closeWindow() {
         queued = false
         identityTask?.cancel()
+        clearSurface()
         stop(.back)
         stage = .leaving
         unsentText = ""
@@ -310,7 +315,7 @@ final class RemoteScreenScene: CustomReflectable, CustomStringConvertible, Custo
     }
 
     private func stop(_ exit: Exit) {
-        guard let attempt = current else { clearSurface(); return }
+        guard let attempt = current else { return }
         guard attempt.exit == nil, stage != .ended else { return }
         attempt.exit = exit
         let finishReason = severeEnding(attempt) ?? ownerEnding(exit)
@@ -351,7 +356,7 @@ final class RemoteScreenScene: CustomReflectable, CustomStringConvertible, Custo
             }
         }
         if reason.closeOnly || ending?.closeOnly == true { unsentText = "" }
-        if !keepControl { attempt.control = nil }
+        attempt.control = nil
         guard stage != .leaving, ending == nil || reason.closeOnly && ending?.closeOnly != true else { return }
         clearSurface()
         if reason.securityStop {
@@ -506,7 +511,7 @@ final class RemoteScreenScene: CustomReflectable, CustomStringConvertible, Custo
         if reason == .routeLost || reason == .dropped || reason == .unreachable {
             let loss = attempt.route.failure ?? .access(.dropped)
             if isBackgroundEnd(loss, attempt) { return ownerEnding(.background) }
-            if reason == .routeLost, loss == .access(.unreachable), case .absent = actions.vpn() {
+            if reason == .routeLost, case .absent = actions.vpn() {
                 return .vpn
             }
         }

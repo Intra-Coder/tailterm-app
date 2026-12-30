@@ -1,3 +1,4 @@
+import CoreFoundation
 import RemoteControl
 import RemoteScreen
 import SwiftUI
@@ -70,6 +71,7 @@ final class Surface: UIView, UITextInput {
     func show(_ snapshot: ScreenFrame, in viewport: Viewport) {
         if frame !== snapshot {
             frame = snapshot
+            image = nil
             image = Self.image(snapshot)
         }
         self.viewport = viewport
@@ -77,12 +79,15 @@ final class Surface: UIView, UITextInput {
     }
 
     private static func image(_ frame: ScreenFrame) -> CGImage? {
-        guard let pixels = frame.pixels,
-              let data = CGDataProvider(data: pixels.withUnsafeBytes({ Data($0) }) as CFData) else { return nil }
+        guard let pixels = frame.pixels else { return nil }
+        let bytes = pixels.withUnsafeBufferPointer {
+            CFDataCreate(nil, UnsafeRawPointer($0.baseAddress)?.assumingMemoryBound(to: UInt8.self), $0.count * 4)
+        }
+        guard let bytes, let provider = CGDataProvider(data: bytes) else { return nil }
         return CGImage(width: frame.width, height: frame.height, bitsPerComponent: 8, bitsPerPixel: 32,
                        bytesPerRow: frame.width * 4, space: CGColorSpaceCreateDeviceRGB(),
                        bitmapInfo: [.byteOrder32Little, CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipFirst.rawValue)],
-                       provider: data, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
     }
 
     override func draw(_ rect: CGRect) {
