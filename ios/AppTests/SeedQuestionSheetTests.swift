@@ -1,6 +1,7 @@
 @testable import Access
 @testable import Machines
 import SwiftUI
+import UIKit
 import XCTest
 @testable import Tailterm
 
@@ -19,7 +20,7 @@ final class SeedQuestionSheetTests: XCTestCase {
             shown.append($0)
             firstShown.fulfill()
         } answered: { question, _ in answers.append(question) }
-        let second = SeedQuestionPresentation(prompt: try prompt("nas.tail1234.ts.net"), attempt: AttemptID(), now: { now }) {
+        let second = SeedQuestionPresentation(prompt: try prompt("pine.example.ts.net"), attempt: AttemptID(), now: { now }) {
             shown.append($0)
             secondShown.fulfill()
         } answered: { question, _ in answers.append(question) }
@@ -78,6 +79,63 @@ final class SeedQuestionSheetTests: XCTestCase {
         XCTAssertEqual(replies, [presentation.question])
     }
 
+    func testReplacingQuestionInTheSameSheetStartsANewAppearance() async throws {
+        let scene = try activeScene()
+        let previous = scene.keyWindow
+        let prompt = try prompt("aurora")
+        let attempt = AttemptID()
+        let firstShown = expectation(description: "first question shown")
+        let secondShown = expectation(description: "replacement question shown")
+        var shown: [SeedQuestion] = []
+        func question(fulfilling expectation: XCTestExpectation) -> SeedQuestionPresentation {
+            SeedQuestionPresentation(prompt: prompt, attempt: attempt, shown: {
+                shown.append($0)
+                expectation.fulfill()
+            }, answered: { _, _ in XCTFail("No answer") })
+        }
+
+        let first = question(fulfilling: firstShown)
+        let second = question(fulfilling: secondShown)
+        let slot = QuestionSlot(first)
+        let window = window(in: scene, showing: QuestionModal(slot: slot))
+        defer {
+            window.isHidden = true
+            previous?.makeKey()
+        }
+        try await waitForAppearance(firstShown)
+        let sheet = try XCTUnwrap(window.rootViewController?.presentedViewController)
+
+        slot.presentation = second
+        try await waitForAppearance(secondShown)
+        XCTAssertTrue(window.rootViewController?.presentedViewController === sheet)
+        XCTAssertEqual(shown, [first.question, second.question])
+    }
+
+    func testDismissingSheetWithdrawsItsUnansweredQuestion() async throws {
+        let scene = try activeScene()
+        let previous = scene.keyWindow
+        let appeared = expectation(description: "question shown")
+        let disappeared = expectation(description: "sheet dismissed")
+        var now = ContinuousClock.now
+        var replies: [SeedQuestionPresentation.Answer] = []
+        let presentation = SeedQuestionPresentation(prompt: try prompt("aurora"), attempt: AttemptID(), now: { now },
+                                                    shown: { _ in appeared.fulfill() }, answered: { _, answer in replies.append(answer) })
+        let slot = QuestionSlot(presentation)
+        let window = window(in: scene, showing: QuestionModal(slot: slot, disappeared: { disappeared.fulfill() }))
+        defer {
+            window.isHidden = true
+            previous?.makeKey()
+        }
+        try await waitForAppearance(appeared)
+        now += .milliseconds(500)
+
+        slot.open = false
+        try await waitForAppearance(disappeared)
+        presentation.answer(.trust)
+        presentation.answer(.refuse)
+        XCTAssertTrue(replies.isEmpty)
+    }
+
     func testModalKeepsTheQuestionAndOnlyCancelKeysAnswer() async throws {
         let scene = try activeScene()
         let previous = scene.keyWindow
@@ -115,7 +173,7 @@ final class SeedQuestionSheetTests: XCTestCase {
 
         for (name, style) in [("claro", UIUserInterfaceStyle.light), ("escuro", .dark)] {
             let shown = expectation(description: "gallery shown")
-            let presentation = SeedQuestionPresentation(prompt: try prompt("nas.tail1234.ts.net"), attempt: AttemptID(),
+            let presentation = SeedQuestionPresentation(prompt: try prompt("acorn.example.ts.net"), attempt: AttemptID(),
                                                         shown: { _ in shown.fulfill() }, answered: { _, _ in XCTFail("No answer") })
             XCTAssertEqual(presentation.question.key.groups.replacing(" ", with: ""),
                            String(key.fingerprint.dropFirst("SHA256:".count)))
@@ -140,15 +198,23 @@ final class SeedQuestionSheetTests: XCTestCase {
             let scroll = try XCTUnwrap(scrollView(in: host.view))
             XCTAssertEqual(host.view.bounds.width, 320)
             XCTAssertGreaterThan(scroll.bounds.height, 120)
-            let first = -scroll.adjustedContentInset.top
-            let last = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+            let insets = scroll.adjustedContentInset
+            let visibleHeight = scroll.bounds.height - insets.top - insets.bottom
+            XCTAssertGreaterThanOrEqual(insets.bottom, 44, "The inset includes the fixed refusal bar")
+            XCTAssertGreaterThan(visibleHeight, 24)
+            let first = -insets.top
+            let last = scroll.contentSize.height - scroll.bounds.height + insets.bottom
             XCTAssertGreaterThan(last - first, scroll.bounds.height)
-            // Consecutive captures overlap, so the entire fingerprint and the end are available.
-            let step = max(1, scroll.bounds.height - 44)
+            // Reserve room for the fixed bar before overlapping the visible content.
+            let step = max(1, visibleHeight - 24)
             let offsets = Array(stride(from: first, to: last, by: step)) + [last]
+            var covered = CGFloat.zero
             for (index, offset) in offsets.enumerated() {
                 scroll.setContentOffset(CGPoint(x: 0, y: offset), animated: false)
                 XCTAssertEqual(scroll.contentOffset.y, offset, accuracy: 1)
+                let top = scroll.contentOffset.y + insets.top
+                XCTAssertLessThanOrEqual(top, covered + 1, "A section is missing between captures")
+                covered = top + visibleHeight
                 let image = UIGraphicsImageRenderer(bounds: viewport).image { _ in
                     XCTAssertTrue(host.view.drawHierarchy(in: viewport, afterScreenUpdates: true))
                 }
@@ -157,6 +223,7 @@ final class SeedQuestionSheetTests: XCTestCase {
                 capture.lifetime = .keepAlways
                 add(capture)
             }
+            XCTAssertEqual(covered, scroll.contentSize.height, accuracy: 1)
         }
     }
 
@@ -166,7 +233,7 @@ final class SeedQuestionSheetTests: XCTestCase {
         var refused = 0, trusted = 0
         let appeared = expectation(description: "connection sheet shown")
         let window = window(in: scene, showing: Modal {
-            IdentityQuestionSheet(question: .init(machine: "nas.tail1234.ts.net", key: key),
+            IdentityQuestionSheet(question: .init(machine: "elm.example.ts.net", key: key),
                                   trust: { trusted += 1 }, refuse: { refused += 1 })
                 .background(Appearance { appeared.fulfill() })
         })
@@ -218,9 +285,10 @@ final class SeedQuestionSheetTests: XCTestCase {
     }
 
     private func send(_ input: String, modifiers: UIKeyModifierFlags = [], in sheet: UIViewController) throws {
-        let (target, command) = try XCTUnwrap(keyHandler(for: input, modifiers: modifiers, in: sheet))
+        let (responder, command) = try XCTUnwrap(keyHandler(for: input, modifiers: modifiers, in: sheet))
+        XCTAssertTrue(responder.isFirstResponder)
         XCTAssertTrue(command.wantsPriorityOverSystemBehavior)
-        XCTAssertTrue(UIApplication.shared.sendAction(command.action, to: target, from: command, for: nil))
+        XCTAssertTrue(UIApplication.shared.sendAction(command.action, to: nil, from: command, for: nil))
     }
 
     private func scrollView(in view: UIView) -> UIScrollView? {
@@ -232,6 +300,24 @@ final class SeedQuestionSheetTests: XCTestCase {
     }
 
     private struct MissingAppearance: Error {}
+
+    @Observable private final class QuestionSlot {
+        var open = true
+        var presentation: SeedQuestionPresentation
+
+        init(_ presentation: SeedQuestionPresentation) { self.presentation = presentation }
+    }
+
+    private struct QuestionModal: View {
+        @Bindable var slot: QuestionSlot
+        var disappeared: () -> Void = {}
+
+        var body: some View {
+            Color.clear.sheet(isPresented: $slot.open) {
+                SeedQuestionSheet(presentation: slot.presentation).onDisappear(perform: disappeared)
+            }
+        }
+    }
 
     private struct Modal<Content: View>: View {
         @State private var open = true

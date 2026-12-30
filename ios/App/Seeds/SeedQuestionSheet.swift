@@ -79,6 +79,7 @@ struct SeedQuestionSheet: View {
             .accessibilityIdentifier("seed-check")
         } safe: {
             WideButton(title: "Não confiar") { presentation.answer(.refuse) }
+                .keyboardShortcut(.cancelAction)
                 .accessibilityIdentifier("seed-refuse")
         } action: {
             WideButton(title: "Confiar e buscar a lista") { presentation.answer(.trust) }
