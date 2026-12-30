@@ -168,6 +168,8 @@ private struct FileWindowResolver: AddressResolver {
         #expect(app.navigation.visibleFiles?.model.state.folder == folder)
         if hidden { app.navigation.select(.connection, keepingFiles: true) }
         app.navigation.disconnect(session)
+        // Before anything else: going back to the list would close the folder too.
+        #expect(app.navigation.files == nil)
         try await app.until("Session closed") { session.isClosed }
         app.navigation.connection.closed()
         app.navigation.connectionEnded()

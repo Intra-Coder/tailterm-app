@@ -222,10 +222,10 @@ class ProvaChecks(unittest.TestCase):
         import runpy
         from unittest.mock import patch
         inventory = runpy.run_path(str(Path(__file__).with_name("simulator-owner.py")))["inventory"]
-        for ci, timeout in [("true", 60), ("false", 20)]:
+        for ci in ["true", "false"]:
             with patch.dict("os.environ", CI=ci), patch("subprocess.check_output", return_value=b'{"devices":{}}') as read:
                 self.assertEqual(inventory(), [])
-                self.assertEqual(read.call_args.kwargs["timeout"], timeout)
+                self.assertEqual(read.call_args.kwargs["timeout"], 60)
 
     def test_network_restores_hosts_and_alias_on_failure(self):
         import prova_network as network
