@@ -39,7 +39,8 @@ MODULES.update({
 # Prova runs separately on a fresh simulator, with the full app and no cached passes.
 PROVA = {"ios/AppTests/Prova/ProvaUITests.swift": APP}
 SUPPORT = {"ios/AppTests/MachineFixture.swift", "ios/AppTests/ScriptedTerminal.swift", "ios/UITests/ClipRecording.swift",
-           "ios/UITests/RenderedContrast.swift", "ios/UITests/TestSignal.swift"}
+           "ios/UITests/RenderedContrast.swift", "ios/UITests/SheetDrag.swift",
+           "ios/UITests/SheetScroll.swift", "ios/UITests/TestSignal.swift"}
 GALLERIES = {"ConnectionGalleryTests", "FilesGalleryTests", "ListGalleryTests", "SessionGalleryTests"}
 MEDIA = (UI - {"ProtectionInterruption"}) | GALLERIES
 
@@ -319,17 +320,19 @@ def batch(folder, family, names, complete):
 # Seconds that each class took on the arm64 runners.
 TIMES = {
     "iPhone": {
-        "RemovalUITests": 1368, "HomonymUITests": 560, "PreferenceFailureUITests": 303, "ConnectionUITests": 212,
-        "ListStateUITests": 210, "ManualNoticeUITests": 164, "ProtectionUITests": 147, "MachineUITests": 132,
-        "ProtectionInterruption": 70, "WorkspaceUITests": 43, "WorkspaceWindowUITests": 0,
-        "BridgeTests": 35, "ConnectionGalleryTests": 27,
+        "HomonymUITests": 505, "ConnectionUITests": 392, "PreferenceFailureUITests": 248, "ListStateUITests": 210,
+        "ManualNoticeUITests": 188, "ProtectionUITests": 178, "MachineUITests": 99, "ProtectionInterruption": 73,
+        "SessionRowTests": 61, "WorkspaceUITests": 59, "SessionTests": 43, "ConnectionGalleryTests": 43,
+        "BridgeTests": 31, "SessionGalleryTests": 24, "SessionTableTests": 14, "FilesGalleryTests": 13,
+        "WorkspaceWindowUITests": 0,
+        # No complete green run yet: these leave room for what did not finish or did not exist.
+        "RemovalUITests": 900, "FilesUITests": 330, "SessionUITests": 300,
         # Estimated from the number of tests, not yet measured.
-        "FilesUITests": 360, "SessionUITests": 240, "SessionTests": 40, "SessionRowTests": 30,
         "FilesWindowsTests": 20, "ReopeningTests": 15,
     },
     "iPad": {
-        # Removal is the complete run of the iPhone: the iPad one stopped before its end.
-        "RemovalUITests": 1368, "HomonymUITests": 795, "PreferenceFailureUITests": 317, "ConnectionUITests": 315,
+        # Removal is the figure of the iPhone: the iPad run stopped before its end.
+        "RemovalUITests": 900, "HomonymUITests": 795, "PreferenceFailureUITests": 317, "ConnectionUITests": 315,
         "ListStateUITests": 306, "MachineUITests": 190, "ProtectionUITests": 164, "ManualNoticeUITests": 129,
         "ProtectionInterruption": 76, "BridgeTests": 35, "ConnectionGalleryTests": 90,
         # Not yet measured on the iPad.
@@ -345,7 +348,8 @@ UI.add("TransferUITests")
 MODULES["TransferUITests"] = APP + " Transfers"
 TIMES["iPhone"]["TransferUITests"] = TIMES["iPad"]["TransferUITests"] = UNMEASURED_UI
 # From the start of the build step to the first test, and the share of it that only Release takes.
-SETUP, RELEASE = 13 * 60, 3 * 60
+# Measured on the iPhone: 20 to 25 minutes. The iPad was not measured yet.
+SETUP, RELEASE = {"iPhone": 23 * 60, "iPad": 13 * 60}, {"iPhone": 60, "iPad": 3 * 60}
 # A job should end by TARGET. Another Mac that saves less than GAIN beyond that is not asked for.
 TARGET, GAIN, JOBS = 45 * 60, 5 * 60, 3
 
@@ -355,7 +359,7 @@ TARGET, GAIN, JOBS = 45 * 60, 5 * 60, 3
 ONCE = frozenset({"Release", "Debug", "Prova"})
 # Prova installs and tests the app on both devices. The first iPhone job also
 # builds the configurations whose Swift compiler settings are compared.
-PROVA_SECONDS = {"iPhone": 12 * 60, "iPad": 6 * 60}
+PROVA_SECONDS = {"iPhone": 2 * 60, "iPad": 6 * 60}
 
 
 def seconds(family, name):
@@ -368,7 +372,7 @@ def estimate(family, pending):
     if not pending:
         return 0
     names = pending - ONCE
-    return ((SETUP if "Release" in pending else SETUP - RELEASE)
+    return ((SETUP[family] if "Release" in pending else SETUP[family] - RELEASE[family])
             + (PROVA_SECONDS[family] if "Prova" in pending else 0)
             + sum(seconds(family, n) for n in names))
 
@@ -376,7 +380,7 @@ def estimate(family, pending):
 def share(family, pending, modules, jobs):
     """Longest first to the lighter job, then the classes without a number, then those not pending."""
     parts = [set(ONCE), *(set() for _ in range(jobs - 1))]
-    cost = [SETUP - RELEASE] * jobs
+    cost = [SETUP[family] - RELEASE[family]] * jobs
     cost[0] = estimate(family, pending & ONCE) or cost[0]
     measured = TIMES[family]
     for names in (modules & pending, modules - pending):
