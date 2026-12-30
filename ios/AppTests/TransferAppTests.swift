@@ -63,14 +63,56 @@ struct TransferAppTests {
         }
     }
 
-    @Test func countsCanvasForEveryGIFFrame() async throws {
+    @Test func opensFullScreenGIFRecording() async throws {
         try await withImage({
-            let red = try raster(width: 4, height: 4, blue: false)
-            let blue = try raster(width: 4, height: 4, blue: true)
-            var gif = try encode(.gif, frames: (0..<32).map { $0.isMultiple(of: 2) ? red : blue })
-            // A small patch on each frame leaves the logical canvas in use for all 32.
-            gif.replaceSubrange(6..<10, with: [0, 8, 0, 8])
+            var gif = try alternatingGIF(frames: 100, delay: 0.1)
+            // A 1920×1080 canvas with small changed areas over ten seconds.
+            gif.replaceSubrange(6..<10, with: [128, 7, 56, 4])
             return gif
+        }) { reader in
+            let playback = try await reader.playback()
+            #expect(playback.delays.count == 100)
+            _ = try await reader.thumbnail(at: 99, viewport: CGSize(width: 320, height: 180))
+        }
+    }
+
+    @Test func gifAboveFrameLimitShowsTheFirstFrame() async throws {
+        try await withImage({ try alternatingGIF(frames: 1025) }) { reader in
+            let playback = try await reader.playback()
+            #expect(playback.delays.count == 1)
+            _ = try await reader.thumbnail(at: 0, viewport: CGSize(width: 160, height: 120))
+        }
+    }
+
+    @Test func gifFramesOpenWithTrailingBytesOrNoTrailer() async throws {
+        for missingTrailer in [false, true] {
+            try await withImage({
+                let gif = try alternatingGIF(frames: 3)
+                return missingTrailer ? Data(gif.dropLast()) : gif + Data([0, 0x2C, 0, 0])
+            }) { reader in
+                let playback = try await reader.playback()
+                #expect(playback.delays.count == 3)
+                _ = try await reader.thumbnail(at: 2, viewport: CGSize(width: 160, height: 120))
+            }
+        }
+    }
+
+    @Test func rotatesJPEGFromEXIFBeforeFittingViewport() async throws {
+        try await withImage({
+            try encode(.jpeg, frames: [raster(width: 1800, height: 1200)], orientation: 6)
+        }) { reader in
+            let image = try await reader.thumbnail(at: 0, viewport: CGSize(width: 300, height: 100))
+            #expect(image.width < image.height)
+            #expect((480...500).contains(image.height))
+        }
+    }
+
+    @Test func rejectsOversizedEncodedFileBeforeDecoding() async throws {
+        try await withImageFile({ url in
+            try encode(.png, frames: [raster(width: 8, height: 8)]).write(to: url)
+            let file = try FileHandle(forWritingTo: url)
+            defer { try? file.close() }
+            try file.truncate(atOffset: 128 * 1024 * 1024 + 1)
         }) { reader in
             await #expect(throws: TransferImageReader.Failure.exceedsLimits) { try await reader.playback() }
         }
@@ -90,9 +132,14 @@ struct TransferAppTests {
 
 private func withImage(_ contents: @escaping @Sendable () throws -> Data,
                        verify: (TransferImageReader) async throws -> Void) async throws {
+    try await withImageFile({ url in try contents().write(to: url) }, verify: verify)
+}
+
+private func withImageFile(_ prepare: @escaping @Sendable (URL) throws -> Void,
+                           verify: (TransferImageReader) async throws -> Void) async throws {
     let url = try await imageDisk {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
-        try contents().write(to: file)
+        try prepare(file)
         return file
     }
     do {
@@ -128,7 +175,13 @@ private func raster(width: Int, height: Int, blue: Bool = false) throws -> CGIma
     return try #require(context.makeImage())
 }
 
-private func encode(_ type: UTType, frames: [CGImage]) throws -> Data {
+private func alternatingGIF(frames: Int, delay: Double = 0.07) throws -> Data {
+    let red = try raster(width: 4, height: 4, blue: false)
+    let blue = try raster(width: 4, height: 4, blue: true)
+    return try encode(.gif, frames: (0..<frames).map { $0.isMultiple(of: 2) ? red : blue }, delay: delay)
+}
+
+private func encode(_ type: UTType, frames: [CGImage], delay: Double = 0.07, orientation: Int? = nil) throws -> Data {
     let data = NSMutableData()
     let destination = try #require(CGImageDestinationCreateWithData(data as CFMutableData, type.identifier as CFString,
                                                                        frames.count, nil))
@@ -138,10 +191,10 @@ private func encode(_ type: UTType, frames: [CGImage]) throws -> Data {
         ]] as CFDictionary)
     }
     for frame in frames {
-        let options: CFDictionary? = type == .gif
-            ? [kCGImagePropertyGIFDictionary: [kCGImagePropertyGIFDelayTime: 0.07]] as CFDictionary
-            : nil
-        CGImageDestinationAddImage(destination, frame, options)
+        var options: [CFString: Any] = [:]
+        if type == .gif { options[kCGImagePropertyGIFDictionary] = [kCGImagePropertyGIFDelayTime: delay] }
+        if let orientation { options[kCGImagePropertyOrientation] = orientation }
+        CGImageDestinationAddImage(destination, frame, options as CFDictionary)
     }
     try #require(CGImageDestinationFinalize(destination))
     return data as Data

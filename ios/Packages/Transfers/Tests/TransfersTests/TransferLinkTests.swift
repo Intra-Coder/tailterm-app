@@ -234,3 +234,69 @@ private func startCancelledReplacement(_ slot: isolated SFTPTransferLink, with n
         return installed
     }
 }
+
+@available(macOS 26, iOS 26, *)
+@Test func onlyNewestDistinctReplacementInstallsAfterTheOldLinkEnds() async throws {
+    try await withFolder { folder in
+        let first = try await channels([1])
+        let earlier = try await channels([2])
+        let later = try await channels([3])
+        let slot = SFTPTransferLink()
+        let cache = await TransferCache(in: folder, privacy: Privacy())
+        let visit = Transfers(cache: cache, source: slot.adapter.source)
+        let end = Gate()
+        defer { Task { await end.release() } }
+        try #require(await slot.replace(with: first, endingPrevious: .closed, for: visit))
+
+        let a = await replaceOnSlot(slot, with: earlier, visit: visit) { _ in await end.wait() }
+        try await eventually { await end.count == 1 }
+        let b = await replaceOnSlot(slot, with: later, visit: visit) { _ in
+            Issue.record("The old link ended twice")
+        }
+        await end.release()
+
+        #expect(await !a.value)
+        #expect(await b.value)
+        let download = slot.adapter.source(path("/foto.png"))
+        if case .bytes(let data) = try await download.read() { #expect(data == Data([3])) }
+        else { Issue.record("The accepted link did not read the file") }
+        await download.close()
+        await slot.invalidate()
+        await visit.send(.close)
+        await first.close()
+        await earlier.close()
+        await later.close()
+    }
+}
+
+@available(macOS 26, iOS 26, *)
+@Test func replacementNeedsAnActiveCallerAfterTheOldLinkEnds() async throws {
+    try await withFolder { folder in
+        let first = try await channels([1])
+        let next = try await channels([2])
+        let slot = SFTPTransferLink()
+        let cache = await TransferCache(in: folder, privacy: Privacy())
+        let visit = Transfers(cache: cache, source: slot.adapter.source)
+        let end = Gate()
+        defer { Task { await end.release() } }
+        try #require(await slot.replace(with: first, endingPrevious: .closed, for: visit))
+
+        let a = await replaceOnSlot(slot, with: next, visit: visit) { _ in await end.wait() }
+        try await eventually { await end.count == 1 }
+        let b = await replaceOnSlot(slot, with: next, visit: visit) { _ in
+            Issue.record("The old link ended twice")
+        }
+        a.cancel()
+        b.cancel()
+        await end.release()
+
+        #expect(await !a.value)
+        #expect(await !b.value)
+        let download = slot.adapter.source(path("/foto.png"))
+        await #expect(throws: FileError.ended(.dropped)) { try await download.read() }
+        await slot.invalidate()
+        await visit.send(.close)
+        await first.close()
+        await next.close()
+    }
+}

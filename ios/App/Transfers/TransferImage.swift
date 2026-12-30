@@ -1,4 +1,5 @@
 import SwiftUI
+import Transfers
 
 struct TransferImage: View {
     let url: URL
@@ -105,7 +106,7 @@ private final class ImageScrollView: UIScrollView, UIScrollViewDelegate {
         let relative = viewport == .zero ? 1 : zoomScale / minimumZoomScale
         viewport = bounds.size
         let fit = min(viewport.width / originalSize.width, viewport.height / originalSize.height)
-        let ceiling = fit * CGFloat(TransferImageReader.maximumZoom)
+        let ceiling = fit * CGFloat(TransferImageLimits.maximumZoom)
         maximumZoomScale = max(maximumZoomScale, ceiling)
         minimumZoomScale = fit
         maximumZoomScale = ceiling
