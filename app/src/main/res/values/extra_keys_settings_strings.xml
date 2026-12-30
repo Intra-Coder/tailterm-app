@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- "Teclas extras" (#59): choosing and ordering the keys under the terminal. -->
+<!-- "Teclas extras": choosing and ordering the keys under the terminal. -->
 <resources>
     <string name="extra_keys_settings">Teclas extras</string>
     <string name="extra_keys_explanation">Escolha as teclas mostradas sob o terminal e arraste para mudar a ordem. Vale para todas as sessões.</string>
