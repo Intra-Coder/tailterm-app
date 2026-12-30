@@ -41,7 +41,8 @@ class ManualMachinesTest {
     }
 
     /** A directory as the app builds one at startup; [answer] is what every Seed replies, null for none. */
-    private fun directory(answer: String? = status) = MachineDirectory(
+    private suspend fun directory(answer: String? = status) = MachineDirectory(
+        seedStore = savedSeeds("acorn", "pine", "elm"),
         seedQuery = SeedQuery { answer },
         cache = cache,
         machineOptions = options,
@@ -208,6 +209,7 @@ class ManualMachinesTest {
     fun theCurrentListReflectsAddsAndRemovalsWithoutAskingTheSeedsAgain() = runBlocking {
         var asked = 0
         val directory = MachineDirectory(
+            seedStore = savedSeeds("acorn"),
             seedQuery = SeedQuery { asked++; status },
             hostKeys = hostKeys,
             manualMachines = manual,

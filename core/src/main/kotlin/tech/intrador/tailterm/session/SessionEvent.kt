@@ -77,6 +77,9 @@ sealed interface CloseReason {
     /** The allowed Login user does not exist on the Machine. */
     data object UnknownLoginUser : CloseReason
 
+    /** The app has no configured account for the Machine. */
+    data object LoginUserRequired : CloseReason
+
     /** Tailscale ended the wait for the Approval without granting it. */
     data object ApprovalDenied : CloseReason
 

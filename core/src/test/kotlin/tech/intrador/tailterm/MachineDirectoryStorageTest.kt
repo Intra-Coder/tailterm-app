@@ -44,7 +44,7 @@ class MachineDirectoryStorageTest {
 
     @Test
     fun unreadableManualMachinesStillListWhatTheSeedReports() = runBlocking {
-        val directory = MachineDirectory(seedQuery = SeedQuery { status }, manualMachines = unreadableManualMachines)
+        val directory = MachineDirectory(seedStore = savedSeeds("acorn"), seedQuery = SeedQuery { status }, manualMachines = unreadableManualMachines)
 
         val found = directory.discover() as Discovery.Found
 
@@ -53,7 +53,7 @@ class MachineDirectoryStorageTest {
 
     @Test
     fun unreadableOptionsStillListMachinesWithTheirDefaultLoginUser() = runBlocking {
-        val directory = MachineDirectory(seedQuery = SeedQuery { status }, machineOptions = unreadableOptions)
+        val directory = MachineDirectory(seedStore = savedSeeds("acorn"), seedQuery = SeedQuery { status }, machineOptions = unreadableOptions)
 
         val found = directory.discover() as Discovery.Found
 
@@ -61,12 +61,67 @@ class MachineDirectoryStorageTest {
     }
 
     @Test
-    fun anUnreadableSeedListFailsTheDiscoveryInsteadOfThrowing() = runBlocking {
-        val directory = MachineDirectory(seedStore = unreadableSeeds, seedQuery = SeedQuery { status })
+    fun unreadableOptionsRequireAnAccountForListedMachinesAndOldSessions() = runBlocking {
+        var readsFail = false
+        val options = object : MachineOptionsStore by unreadableOptions {
+            override suspend fun read(): Map<String, MachineOptions> =
+                if (readsFail) unreadableOptions.read() else emptyMap()
+        }
+        val manualMachines = InMemoryManualMachineStore()
+        val directory = MachineDirectory(
+            seedStore = savedSeeds(),
+            seedQuery = SeedQuery { error("Unexpected Seed query") },
+            machineOptions = options,
+            manualMachines = manualMachines,
+            loginDefaults = { MachineLoginDefaults(sharedUser = "tester") },
+        )
+        val listed = checkNotNull(directory.addManual("homelab"))
+        val oldSession = checkNotNull(directory.addManual("spruce"))
+        manualMachines.save(listOf(listed.name))
 
-        val discovery = directory.discover()
+        assertEquals("tester", directory.current(listed).loginUser)
+        assertEquals("tester", directory.current(oldSession).loginUser)
 
-        assertTrue("Expected Failed but got $discovery", discovery is Discovery.Failed)
+        readsFail = true
+
+        assertEquals(
+            mapOf("list" to "", "listed Machine" to "", "old Session" to ""),
+            mapOf(
+                "list" to directory.machines().single().loginUser,
+                "listed Machine" to directory.current(listed).loginUser,
+                "old Session" to directory.current(oldSession).loginUser,
+            ),
+        )
+
+        readsFail = false
+
+        assertEquals("tester", directory.current(listed).loginUser)
+        assertEquals("tester", directory.current(oldSession).loginUser)
+    }
+
+    @Test
+    fun anUnreadableSeedListReportsItsOwnFailureAndAsksNobody() = runBlocking {
+        var readsFail = true
+        val saved = savedSeeds("acorn", loginUser = "tester")
+        val recovering = object : SeedStore by saved {
+            override suspend fun targets(): List<Machine> =
+                if (readsFail) unreadableSeeds.targets() else saved.targets()
+        }
+        val queried = mutableListOf<String>()
+        val directory = MachineDirectory(seedStore = recovering, seedQuery = SeedQuery { seed ->
+            queried += seed.name
+            status
+        })
+        val manual = checkNotNull(directory.addManual("homelab"))
+
+        val discovery = directory.discover { error("Started a query") }
+
+        assertEquals(Discovery.SeedsUnreadable(listOf(manual)), discovery)
+        assertTrue(queried.isEmpty())
+
+        readsFail = false
+        assertEquals("acorn", (directory.discover() as Discovery.Found).seed)
+        assertEquals(listOf("acorn"), queried)
     }
 
     @Test
@@ -88,7 +143,7 @@ class MachineDirectoryStorageTest {
                 remembered.remember(machine, keys)
             }
         }
-        val directory = MachineDirectory(seedQuery = SeedQuery { status }, hostKeys = hostKeys)
+        val directory = MachineDirectory(seedStore = savedSeeds("acorn"), seedQuery = SeedQuery { status }, hostKeys = hostKeys)
         val machine = checkNotNull(directory.addManual("new-box"))
         remembered.remember("new-box", listOf("ssh-ed25519 AAAA"))
         assertTrue(runCatching { directory.removeManual(machine) }.exceptionOrNull() is IOException)

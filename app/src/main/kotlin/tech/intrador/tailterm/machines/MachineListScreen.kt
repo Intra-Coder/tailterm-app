@@ -8,10 +8,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -20,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -30,6 +34,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -58,6 +63,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.pluralStringResource
@@ -123,6 +130,9 @@ fun MachineListScreen(
     onNewSession: (Machine) -> Unit,
     onAdd: () -> Unit,
     onSettings: () -> Unit = {},
+    onConfigure: () -> Unit = onSettings,
+    restoreConfigureFocus: Boolean = false,
+    onConfigureFocusRestored: () -> Unit = {},
     onRemove: (Machine) -> Unit = {},
     onFiles: (Machine) -> Unit = {},
     onRemote: (Machine) -> Unit = {},
@@ -202,17 +212,26 @@ fun MachineListScreen(
             onRefresh = onRetry,
             modifier = Modifier.fillMaxSize().padding(top = contentPadding.calculateTopPadding()),
         ) {
-            MachineList(
-                state,
-                state.list.source,
-                row,
-                recentCard = { machine -> RecentCard(machine, openCounts[machine.name] ?: 0, onOpen) },
-                onRetry,
-                contentPadding,
-                offlineExpanded,
-                onToggleOffline = { offlineExpanded = !offlineExpanded },
-                query = query.takeIf { searchOpen }.orEmpty(),
-            )
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                // In a short window the notice scrolls with the list, including its button.
+                val roomForCenteredNotice = maxHeight >= FabHeight +
+                    contentPadding.calculateBottomPadding() + (130 * LocalDensity.current.fontScale).dp
+                MachineList(
+                    state,
+                    state.list.source,
+                    row,
+                    recentCard = { machine -> RecentCard(machine, openCounts[machine.name] ?: 0, onOpen) },
+                    onRetry,
+                    onConfigure,
+                    restoreConfigureFocus,
+                    onConfigureFocusRestored,
+                    roomForCenteredNotice,
+                    contentPadding,
+                    offlineExpanded,
+                    onToggleOffline = { offlineExpanded = !offlineExpanded },
+                    query = query.takeIf { searchOpen }.orEmpty(),
+                )
+            }
         }
     }
     state.machines.firstOrNull { it.manual && it.name == removing }?.let { machine ->
@@ -301,6 +320,10 @@ private fun MachineList(
     row: @Composable (Machine) -> Unit,
     recentCard: @Composable (Machine) -> Unit,
     onRetry: () -> Unit,
+    onConfigure: () -> Unit,
+    restoreConfigureFocus: Boolean,
+    onConfigureFocusRestored: () -> Unit,
+    roomForCenteredNotice: Boolean,
     contentPadding: PaddingValues,
     offlineExpanded: Boolean,
     onToggleOffline: () -> Unit,
@@ -308,15 +331,39 @@ private fun MachineList(
 ) {
     val online = state.machines.filter { it.online }
     val offline = state.machines.filterNot { it.online }
+    val noSeeds = (state as? MachineListState.Discovered)?.discovery is Discovery.NoSeeds
+    val listState = rememberLazyListState()
+    val layoutDirection = LocalLayoutDirection.current
+    LaunchedEffect(noSeeds) {
+        // Cached rows can appear while Seed settings are still loading. Reveal the notice
+        // above those rows even when the lazy list has already anchored to the first row.
+        if (noSeeds) listState.scrollToItem(0)
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         // The floating Adicionar rises 16 dp above the navigation bar and is 56 dp tall: the last
         // card scrolls clear of it with the same 16 dp to spare.
         contentPadding = PaddingValues(
+            start = contentPadding.calculateStartPadding(layoutDirection),
+            end = contentPadding.calculateEndPadding(layoutDirection),
             bottom = contentPadding.calculateBottomPadding() + FabHeight + MaterialTheme.spacing.lg * 2,
         ),
         verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.sm),
     ) {
+        if (noSeeds) {
+            val center = state.machines.isEmpty() && roomForCenteredNotice
+            item(key = "no-seeds") {
+                NoSeedsNotice(
+                    center = center,
+                    noMachines = state.machines.isEmpty(),
+                    onConfigure = onConfigure,
+                    restoreFocus = restoreConfigureFocus,
+                    onFocusRestored = onConfigureFocusRestored,
+                    modifier = if (center) Modifier.fillParentMaxHeight() else Modifier,
+                )
+            }
+        }
         if (source != null) {
             item(key = "source") { SourceLine(source) }
         }
@@ -329,13 +376,18 @@ private fun MachineList(
             return@LazyColumn
         }
         when (state) {
+            is MachineListState.Reading -> Unit
             is MachineListState.Discovering -> item { Discovering() }
-            is MachineListState.Discovered -> when (val discovery = state.discovery) {
+            is MachineListState.Discovered -> when (val result = state.discovery) {
+                is Discovery.NoSeeds -> Unit
+                is Discovery.SeedsUnreadable -> item {
+                    DiscoveryFailed(stringResource(R.string.seeds_storage_error), onRetry)
+                }
                 is Discovery.VpnOff -> {
-                    items(discovery.seedsWithChangedKey, key = { "changed/$it" }) { SeedKeyChanged(it) }
+                    items(result.seedsWithChangedKey, key = { "changed/$it" }) { SeedKeyChanged(it) }
                     item {
                         VpnOffNotice(
-                            discovery.seedsTried.map(MachineDirectory::seedMachine),
+                            result.seedsTried.map(MachineDirectory::seedMachine),
                             onRetry,
                             Modifier
                                 .then(if (state.machines.isEmpty()) Modifier.fillParentMaxHeight() else Modifier)
@@ -345,11 +397,16 @@ private fun MachineList(
                     }
                 }
                 is Discovery.Failed -> {
-                    items(discovery.seedsWithChangedKey, key = { "changed/$it" }) { SeedKeyChanged(it) }
-                    item { DiscoveryFailed(discovery.seedsTried, onRetry) }
+                    items(result.seedsWithChangedKey, key = { "changed/$it" }) { SeedKeyChanged(it) }
+                    item {
+                        DiscoveryFailed(
+                            stringResource(R.string.machines_discovery_failed, result.seedsTried.joinToString(", ")),
+                            onRetry,
+                        )
+                    }
                 }
                 is Discovery.Found -> {
-                    items(discovery.seedsWithChangedKey, key = { "changed/$it" }) { SeedKeyChanged(it) }
+                    items(result.seedsWithChangedKey, key = { "changed/$it" }) { SeedKeyChanged(it) }
                     if (state.machines.isEmpty()) {
                         item {
                             EmptyState(
@@ -469,7 +526,49 @@ private fun Discovering() {
 }
 
 @Composable
-private fun DiscoveryFailed(seedsTried: List<String>, onRetry: () -> Unit) {
+private fun NoSeedsNotice(
+    center: Boolean,
+    noMachines: Boolean,
+    onConfigure: () -> Unit,
+    restoreFocus: Boolean,
+    onFocusRestored: () -> Unit,
+    modifier: Modifier,
+) {
+    val title = stringResource(R.string.seeds_empty)
+    val action = stringResource(R.string.machines_seeds_action)
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(restoreFocus) {
+        if (restoreFocus) {
+            focus.requestFocus()
+            onFocusRestored()
+        }
+    }
+    val configure: @Composable () -> Unit = {
+        val buttonModifier = Modifier.focusRequester(focus).semantics { contentDescription = action }
+        val label: @Composable () -> Unit = {
+            Text(stringResource(R.string.seeds_configure), Modifier.clearAndSetSemantics {})
+        }
+        if (noMachines) {
+            Button(onClick = onConfigure, modifier = buttonModifier) { label() }
+        } else {
+            FilledTonalButton(onClick = onConfigure, modifier = buttonModifier) { label() }
+        }
+    }
+    if (center) {
+        EmptyState(R.drawable.art_no_machines, title, modifier, action = configure)
+    } else {
+        Column(
+            modifier.fillMaxWidth().padding(horizontal = MaterialTheme.spacing.lg, vertical = MaterialTheme.spacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.sm),
+        ) {
+            Text(title, style = MaterialTheme.typography.titleMedium)
+            configure()
+        }
+    }
+}
+
+@Composable
+private fun DiscoveryFailed(message: String, onRetry: () -> Unit) {
     Surface(
         color = MaterialTheme.colorScheme.errorContainer,
         shape = MaterialTheme.shapes.medium,
@@ -477,8 +576,7 @@ private fun DiscoveryFailed(seedsTried: List<String>, onRetry: () -> Unit) {
     ) {
         Column(modifier = Modifier.padding(MaterialTheme.spacing.lg), verticalArrangement = Arrangement.spacedBy(MaterialTheme.spacing.md)) {
             Text(
-                if (seedsTried.isEmpty()) stringResource(R.string.seeds_empty)
-                else stringResource(R.string.machines_discovery_failed, seedsTried.joinToString(", ")),
+                message,
                 color = MaterialTheme.colorScheme.onErrorContainer,
             )
             Button(onClick = onRetry) { Text(stringResource(R.string.machines_retry)) }
@@ -641,15 +739,17 @@ private fun RecentCard(machine: Machine, openSessionCount: Int, onOpen: (Machine
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            val login = stringResource(R.string.machine_login_spoken, machine.loginUser)
-            Text(
-                machine.loginUser,
-                modifier = Modifier.semantics { contentDescription = login },
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            if (machine.loginUser.isNotBlank()) {
+                val login = stringResource(R.string.machine_login_spoken, machine.loginUser)
+                Text(
+                    machine.loginUser,
+                    modifier = Modifier.semantics { contentDescription = login },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
 }
@@ -747,10 +847,16 @@ private fun ManualTag() {
 @Composable
 private fun AccessLine(machine: Machine, font: FontFamily) {
     val address = machine.rowAddress
-    val spoken = if (address == null) stringResource(R.string.machine_login_spoken, machine.loginUser)
+    if (machine.loginUser.isBlank() && address == null) return
+    val spoken = if (machine.loginUser.isBlank()) address.orEmpty()
+    else if (address == null) stringResource(R.string.machine_login_spoken, machine.loginUser)
     else stringResource(R.string.machine_access_spoken, address, machine.loginUser)
     Text(
-        if (address == null) machine.loginUser else stringResource(R.string.machine_access, address, machine.loginUser),
+        when {
+            machine.loginUser.isBlank() -> address.orEmpty()
+            address == null -> machine.loginUser
+            else -> stringResource(R.string.machine_access, address, machine.loginUser)
+        },
         modifier = Modifier.semantics { contentDescription = spoken },
         style = MaterialTheme.typography.labelSmall.copy(fontFamily = font, letterSpacing = 0.sp),
         color = MaterialTheme.colorScheme.onSurfaceVariant,

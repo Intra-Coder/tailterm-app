@@ -225,6 +225,7 @@ fun closeReasonText(reason: CloseReason): String = when (reason) {
     is CloseReason.HostKeyMismatch -> stringResource(R.string.reason_host_key_mismatch)
     is CloseReason.LoginRefused -> stringResource(R.string.reason_login_refused)
     is CloseReason.PolicyDenied -> stringResource(R.string.reason_policy_denied)
+    CloseReason.LoginUserRequired -> stringResource(R.string.reason_login_user_required)
     is CloseReason.UnknownLoginUser -> stringResource(R.string.reason_unknown_login_user)
     is CloseReason.ApprovalDenied -> stringResource(R.string.reason_approval_denied)
     is CloseReason.ApprovalExpired -> stringResource(R.string.reason_approval_expired)
