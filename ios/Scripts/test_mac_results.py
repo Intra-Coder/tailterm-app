@@ -489,6 +489,35 @@ Test Suite 'EndedShellTests' passed at 12."""
             self.assertTrue(any(family in problem and ("planned" in problem or "part 1" in problem)
                                 for problem in problems))
 
+    def test_full_matrix_cannot_be_proven_by_parts_numbered_two(self):
+        shifted = {"include": [{"family": family, "part": 2, "classes": ",".join(sorted(self.FAMILY_KEYS))}
+                               for family in mac.RECORDINGS]}
+        proofs = {f"{family}_2": json.dumps({"sha": "head", "assigned": sorted(self.FAMILY_KEYS),
+                                            "proven": sorted(self.FAMILY_KEYS), "unfiltered": False})
+                  for family in mac.RECORDINGS}
+        problems = mac.verify(self.files, shifted, proofs, "head")
+        for family in mac.RECORDINGS:
+            self.assertIn(f"{family}: expected exactly one part 1", problems)
+            self.assertIn(f"{family}_2: unexpected checks for this part", problems)
+
+    def test_unfiltered_jobs_still_need_a_prova_result_for_each_device(self):
+        files = {**self.files, "ios/UITests/Unknown.swift": b"class Unknown: XCTestCase {}"}
+        planned = mac.matrix(files, {}, False)
+        proofs = {}
+        for entry in planned["include"]:
+            self.assertEqual(entry["part"], 1)
+            proofs[entry["family"] + "_1"] = json.dumps({
+                "sha": "head", "assigned": entry["classes"].split(","),
+                "proven": sorted(mac.ONCE), "unfiltered": True,
+            })
+        self.assertEqual(mac.verify(files, planned, proofs, "head"), [])
+        for family in mac.RECORDINGS:
+            label = f"{family}_1"
+            failed = json.loads(proofs[label])
+            failed["proven"].remove("Prova")
+            problems = mac.verify(files, planned, dict(proofs, **{label: json.dumps(failed)}), "head")
+            self.assertIn(f"{label}: without proof Prova", problems)
+
     def test_part_one_remains_when_all_debug_and_release_results_are_reused(self):
         _, plan = self.make_plan({"passes": {}, "failures": []})
         if not plan["supported"]:

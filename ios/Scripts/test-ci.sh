@@ -746,3 +746,23 @@ for scenario in ci-class ci-incomplete ci-xcode ci-video ci-recordings ci-few ci
     fi
     echo "Mac receipts passed: $scenario"
 done
+
+# With all class results warm, each part 1 still runs Prova, and part 2 never does.
+for family in iPhone iPad; do
+    rm -rf -- "$TAILTERM_WORK_ROOT"
+    mkdir "$TAILTERM_WORK_ROOT"
+    results="$TAILTERM_WORK_ROOT/results"
+    MAC_PART=1 MAC_CLASSES=Debug,Prova,Release ./check.sh "$results" "$family" > "$sandbox/log" 2>&1 ||
+        { cat "$sandbox/log"; exit 1; }
+    test -f "$results/prova-ok"
+    [[ ! -e $results/first && ! -e $results/rest && ! -e $TAILTERM_WORK_ROOT/tests ]]
+    if [[ $family == iPhone ]]; then
+        printf '%s\n' device-settings iPhone shared-checks | diff -u - "$TAILTERM_WORK_ROOT/prova"
+    else
+        printf '%s\n' iPad | diff -u - "$TAILTERM_WORK_ROOT/prova"
+    fi
+    rm -f "$TAILTERM_WORK_ROOT/prova"
+    MAC_PART=2 MAC_CLASSES=ManualNoticeUITests ./check.sh "$TAILTERM_WORK_ROOT/part-two" "$family" \
+        > "$sandbox/log" 2>&1 || { cat "$sandbox/log"; exit 1; }
+    test ! -e "$TAILTERM_WORK_ROOT/prova"
+done
