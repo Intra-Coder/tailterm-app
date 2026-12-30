@@ -17,6 +17,7 @@
 @class TransportDownload;
 @class TransportEntry;
 @class TransportEvent;
+@class TransportFileOpening;
 @class TransportFiles;
 @class TransportListing;
 @class TransportOutput;
@@ -108,6 +109,7 @@ several connections here and close the losers before any SSH byte.
  * End waits until the connection ends and returns the first cause.
  */
 - (NSString* _Nonnull)end;
+- (TransportFileOpening* _Nullable)fileOpening;
 /**
  * Login starts the SSH handshake and returns. The only method offered is none.
  */
@@ -133,6 +135,11 @@ the background. An error means the connection has ended.
  */
 - (BOOL)probe:(NSError* _Nullable* _Nullable)error;
 - (TransportChannel* _Nullable)run:(NSData* _Nullable)command error:(NSError* _Nullable* _Nullable)error;
+/**
+ * SeedQuery allows the longer first confirmation of a list search.
+Access counts the wait from delivery to the window.
+ */
+- (void)seedQuery;
 @end
 
 /**
@@ -183,6 +190,22 @@ or an error it is already closed.
 @property (nonatomic) int64_t question;
 @property (nonatomic) BOOL rekey;
 @property (nonatomic) NSString* _Nonnull code;
+@end
+
+/**
+ * FileOpening owns one request for a subsystem, never the connection.
+ */
+@interface TransportFileOpening : NSObject <goSeqRefInterface> {
+}
+@property(strong, readonly) _Nonnull id _ref;
+
+- (nonnull instancetype)initWithRef:(_Nonnull id)ref;
+- (nonnull instancetype)init;
+/**
+ * Cancel releases Start even if the peer never answers.
+ */
+- (void)cancel;
+- (TransportFiles* _Nullable)start:(NSError* _Nullable* _Nullable)error;
 @end
 
 /**

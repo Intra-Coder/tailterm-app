@@ -3,7 +3,12 @@
 import Foundation
 import PackageDescription
 
+// The app is built on a Mac, always with the emulator. The Linux job runs offline, without it.
+#if os(macOS)
+let emulator = true
+#else
 let emulator = ProcessInfo.processInfo.environment["TERMINAL_SWIFTTERM"] == "1"
+#endif
 let package = Package(
     name: "TerminalInput",
     platforms: [.iOS("26.0"), .macOS(.v15)],

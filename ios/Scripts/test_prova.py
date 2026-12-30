@@ -1,0 +1,176 @@
+"""Exercise Prova's build and file protection checks without Apple tools."""
+import json
+from pathlib import Path
+import plistlib
+import subprocess
+from tempfile import TemporaryDirectory
+import unittest
+
+from prova import APP, IOS, compare, driver_settings, protection_source
+
+
+class ProvaChecks(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.work = Path(folder.name)
+        self.release = {
+            "CONFIGURATION": "Release",
+            "PLATFORM_NAME": "iphonesimulator",
+            "PRODUCT_BUNDLE_IDENTIFIER": "tech.intrador.tailterm",
+            "SUPPORTED_PLATFORMS": "iphoneos iphonesimulator",
+            "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "",
+            "SWIFT_OPTIMIZATION_LEVEL": "-O",
+            "SWIFT_COMPILATION_MODE": "wholemodule",
+            "TAILTERM_DISPLAY_NAME": "Tailterm",
+            "TARGET_BUILD_DIR": "/Build/Products/Release-iphonesimulator",
+            # Xcode's derived setting shapes, with a synthetic DerivedData root.
+            "FRAMEWORK_SEARCH_PATHS": (
+                '"/Build/Products/Release-iphonesimulator" '
+                '/Build/Products/Release-iphonesimulator/PackageFrameworks '
+                '"/Build/Intermediates.noindex/Tailterm.build/Release.build/Frameworks"'
+            ),
+            "SWIFT_RESPONSE_FILE_PATH_normal_arm64": (
+                "/Build/Intermediates.noindex/Tailterm.build/Release-iphonesimulator/Tailterm.build/"
+                "Objects-normal/arm64/Tailterm.SwiftFileList"
+            ),
+            "TEMP_DIR": "/Build/Intermediates.noindex/Tailterm.build/Release-iphonesimulator/Tailterm.build",
+            "TEMP_FILES_DIR": "/Build/Intermediates.noindex/Tailterm.build/Release.build/Tailterm.build",
+            "TEMP_FILE_DIR": "/Build/Intermediates.noindex/Tailterm.build/Release.build/Tailterm.build",
+        }
+        self.prova = dict(self.release, CONFIGURATION="Prova",
+                          PRODUCT_BUNDLE_IDENTIFIER="tech.intrador.tailterm.prova",
+                          SUPPORTED_PLATFORMS="iphonesimulator", TAILTERM_DISPLAY_NAME="Tailterm Prova")
+        for key in ("TARGET_BUILD_DIR", "FRAMEWORK_SEARCH_PATHS", "SWIFT_RESPONSE_FILE_PATH_normal_arm64",
+                    "TEMP_DIR", "TEMP_FILES_DIR", "TEMP_FILE_DIR"):
+            self.prova[key] = self.release[key].replace("Release", "Prova")
+        self.device = dict(self.release, PLATFORM_NAME="iphoneos")
+
+    def compare(self, *, device=None, package_optimization="-O", **drift):
+        for name, app in [("ReleaseSimulator", self.release), ("ReleaseDevice", self.device | (device or {})),
+                          ("Prova", self.prova | drift)]:
+            (self.work / f"{name}.json").write_text(json.dumps([{"target": APP, "buildSettings": app}]))
+            path = self.work / f"{name}.log"
+            machine_optimization = package_optimization if name == "Prova" else "-O"
+            path.write_text(f"""    builtin-SwiftDriver -- swiftc -module-name Tailterm -O -whole-module-optimization
+    builtin-SwiftDriver -- swiftc -module-name Machines {machine_optimization} -D SWIFT_PACKAGE -D RELEASE -Xcc -DCLANG_ONLY -wmo
+    builtin-SwiftDriver -- swiftc -module-name TailtermUITests -Onone
+""")
+            modules = driver_settings(path)
+            self.assertEqual(modules["Machines"]["conditions"], ["RELEASE", "SWIFT_PACKAGE"])
+            (self.work / f"{name}.swift.json").write_text(json.dumps(modules))
+        compare(self.work)
+
+    def test_release_settings_with_simulator_identity_and_paths_pass(self):
+        self.compare()
+
+    def test_drift_fails_even_for_an_allowed_path(self):
+        for key, value in {
+            "SWIFT_OPTIMIZATION_LEVEL": "-Onone",
+            "SWIFT_COMPILATION_MODE": "singlefile",
+            "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "TAILTERMTEST",
+            "TARGET_BUILD_DIR": "/Another/Prova-iphonesimulator",
+            "FRAMEWORK_SEARCH_PATHS": self.prova["FRAMEWORK_SEARCH_PATHS"].replace("/PackageFrameworks", "/OtherFrameworks"),
+            "OTHER_SWIFT_FLAGS": "-D SAMPLE",
+            "PRODUCT_BUNDLE_IDENTIFIER": "tech.intrador.tailterm",
+        }.items():
+            with self.subTest(key=key), self.assertRaises(SystemExit):
+                self.compare(**{key: value})
+
+    def test_unlisted_differences_print_one_line_per_setting_with_both_values(self):
+        changed = self.prova["FRAMEWORK_SEARCH_PATHS"].replace("/Frameworks", "/OtherFrameworks")
+        with self.assertRaises(SystemExit) as result:
+            self.compare(FRAMEWORK_SEARCH_PATHS=changed, OTHER_SWIFT_FLAGS="-D SAMPLE")
+        self.assertEqual(str(result.exception).splitlines()[1:], [
+            "FRAMEWORK_SEARCH_PATHS: Release=" + json.dumps(self.release["FRAMEWORK_SEARCH_PATHS"])
+            + " Prova=" + json.dumps(changed),
+            'OTHER_SWIFT_FLAGS: Release=null Prova="-D SAMPLE"',
+        ])
+
+    def test_unoptimized_machines_package_is_rejected(self):
+        with self.assertRaisesRegex(SystemExit, 'Machines: ReleaseDevice=.*"-O".*Prova=.*"-Onone"'):
+            self.compare(package_optimization="-Onone")
+
+    def test_device_only_release_overrides_are_rejected(self):
+        for key, value in [
+            ("SWIFT_OPTIMIZATION_LEVEL", "-Onone"),
+            ("SWIFT_ACTIVE_COMPILATION_CONDITIONS", "DEVICE_ONLY"),
+        ]:
+            with self.subTest(key=key), self.assertRaises(SystemExit):
+                self.compare(device={key: value})
+
+    def test_protection_probe_marks_the_complete_class_checks(self):
+        for module, source in protection_source().items():
+            with self.subTest(module=module):
+                self.assertIn("as? FileProtectionType == .complete else {\n            requireCompleteProtection()",
+                              source)
+
+    def test_complete_protection_functions_reject_all_three_bypasses(self):
+        protect = Path("Packages/Machines/Sources/Machines/DurableFile.swift")
+        probe = Path("App/Protection/DeviceStorage.swift")
+        marker = "        let marker = url(file)"
+        requirement = "        #if !targetEnvironment(simulator)"
+        for changed, before, after in [
+            (protect, "        #if os(iOS)\n        var file = url",
+             '        if ProcessInfo.processInfo.environment["RELAXED"] != nil { return }\n'
+             "        #if os(iOS)\n        var file = url"),
+            (probe, marker, marker + '\n        if UserDefaults.standard.bool(forKey: "RELAXED") { return }'),
+            (probe, requirement, requirement + "\n        #if !RELAXED"),
+        ]:
+            with self.subTest(after=after):
+                for path in (protect, probe):
+                    target = self.work / path
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    source = (IOS / path).read_text()
+                    if path == changed:
+                        self.assertIn(before, source)
+                        source = source.replace(before, after, 1)
+                        if after.endswith("#if !RELAXED"):
+                            source = source.replace("        #endif\n        _ = try Data(contentsOf: marker)",
+                                                    "        #endif\n        #endif\n        _ = try Data(contentsOf: marker)", 1)
+                    target.write_text(source)
+                with self.assertRaisesRegex(SystemExit, "Unexpected protection function"):
+                    protection_source(self.work)
+
+    def test_release_and_prova_require_keychain_and_reject_test_storage_and_runner(self):
+        app = self.work / "Tailterm.app"
+        app.mkdir()
+        binary = app / "Tailterm"
+        declared = dict(MinimumOSVersion="26.0", UIDeviceFamily=[1, 2], CFBundleLocalizations=["pt-BR"])
+        (app / "Info.plist").write_bytes(plistlib.dumps(declared))
+        resource = app / "Resource"
+        transport = "tailterm.local/transport.NewConnection TransportDialer"
+        for variant in ([], ["release"]):
+            command = [str(IOS / "Scripts/test-code.sh"), str(app), "absent", *variant]
+            binary.write_text(transport)
+            missing = subprocess.run(command, capture_output=True, text=True, timeout=5)
+            self.assertIn("Device Keychain service missing", missing.stderr)
+            self.assertNotEqual(missing.returncode, 0)
+            binary.write_text(transport + " tech.intrador.tailterm.device")
+            for marker in ("TrustMemory", "InMemoryTrustStorage", "SimulatorProbe", "DiskTrustFixture",
+                           "TAILTERM_PROTECTION_TEST", "test.tailterm.", "TailtermUITests"):
+                resource.write_text(marker)
+                self.assertNotEqual(subprocess.run(command, capture_output=True, timeout=5).returncode, 0, marker)
+            resource.unlink()
+            self.assertEqual(subprocess.run(command, capture_output=True, timeout=5).returncode, 0)
+            for key, value in [("CFBundleURLTypes", []), ("MinimumOSVersion", "18.0"), ("UIDeviceFamily", [1]),
+                               ("CFBundleLocalizations", ["pt-BR", "en"])]:
+                (app / "Info.plist").write_bytes(plistlib.dumps(declared | {key: value}, fmt=plistlib.FMT_BINARY))
+                result = subprocess.run(command, capture_output=True, text=True, timeout=5)
+                self.assertIn("Unexpected in Info.plist: " + key, result.stderr)
+                self.assertNotEqual(result.returncode, 0, key)
+            (app / "Info.plist").write_bytes(plistlib.dumps(declared))
+            for folder, accepted in [("pt-BR.lproj", True), ("Base.lproj", True), ("en.lproj", False)]:
+                (app / folder).mkdir()
+                result = subprocess.run(command, capture_output=True, text=True, timeout=5)
+                self.assertEqual(result.returncode == 0, accepted, folder + result.stderr)
+                if not accepted:
+                    self.assertIn("Unexpected localization in the app: " + folder, result.stderr)
+                (app / folder).rmdir()
+            resource.write_text("com.apple.developer.associated-domains")
+            self.assertNotEqual(subprocess.run(command, capture_output=True, timeout=5).returncode, 0)
+            resource.unlink()
+
+
+if __name__ == "__main__":
+    unittest.main()

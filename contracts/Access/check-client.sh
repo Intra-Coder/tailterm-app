@@ -19,7 +19,7 @@ check 'let access = SSHAccess(trust: trust, resolver: resolver, dialer: dialer, 
        let link = try await access.connect(target, purpose: .session, ui: ui)
        _ = try await link.openPTY()
        _ = await link.end()
-       let _: MachineList.Query = access.listQuery { (ui, false) }'
+       let _: MachineList.Query = access.listQuery()'
 reject() {
     if output=$(check "$1" 2>&1) || ! grep -Eq "$2" <<< "$output"; then
         printf 'Unexpected result for %s\n%s\n' "$1" "$output" >&2

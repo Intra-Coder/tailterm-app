@@ -156,7 +156,7 @@ public final class FakeConnection: SSHConnection, @unchecked Sendable {
             lock.broadcast()
             return opened
         }
-        for channel in channels { channel.finish(.ended(reason)) }
+        for channel in channels { channel.connectionEnded(reason) }
     }
 
     // MARK: SSHConnection
@@ -235,7 +235,7 @@ public final class FakeConnection: SSHConnection, @unchecked Sendable {
             opened.append(channel)
             return code
         }
-        if let late { channel.finish(.ended(late)) }
+        if let late { channel.connectionEnded(late) }
         return channel
     }
 
@@ -260,8 +260,33 @@ public final class FakeConnection: SSHConnection, @unchecked Sendable {
         return try open(.loopback, script.loopback)
     }
 
-    public func openFiles() throws(SSHCode) -> any SSHFiles {
-        locked { openings += 1 }
+    public func seedQuery() {}
+    public func fileOpening() -> any SSHFileOpening { Opening(self) }
+    private var holdFiles = false
+    public var holdsFileOpenings: Bool {
+        get { locked { holdFiles } }
+        set { locked { holdFiles = newValue; lock.broadcast() } }
+    }
+
+    private final class Opening: SSHFileOpening, @unchecked Sendable {
+        let connection: FakeConnection
+        var cancelled = false // guarded by the connection lock
+        init(_ connection: FakeConnection) { self.connection = connection }
+        func start() throws(SSHCode) -> any SSHFiles { try connection.open(self) }
+        func cancel() {
+            connection.locked { cancelled = true; connection.lock.broadcast() }
+        }
+    }
+
+    private func open(_ opening: Opening) throws(SSHCode) -> any SSHFiles {
+        let cancelled = locked {
+            openings += 1
+            blocked += 1
+            defer { blocked -= 1 }
+            while holdFiles && !opening.cancelled && code == nil { lock.wait() }
+            return opening.cancelled
+        }
+        if cancelled { throw .closed }
         if let ended { throw ended }
         guard forwardPort == 0 else { throw .wrongState }
         try script.opening(self)
@@ -345,6 +370,13 @@ public final class FakeChannel: SSHChannel, @unchecked Sendable {
         }
     }
     public func send(_ text: String) { send(Array(text.utf8)) }
+
+    fileprivate func connectionEnded(_ reason: SSHCode) {
+        locked {
+            if last == nil || last == .eof { last = .ended(reason) }
+            lock.broadcast()
+        }
+    }
 
     /// The Machine ends the channel. Output already sent is read first.
     public func finish(_ end: SSHOutput) {

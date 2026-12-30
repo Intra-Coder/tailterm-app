@@ -22,6 +22,14 @@ final class ConnectionScenesTests: XCTestCase {
         XCTAssertFalse(waiting.showFailed)
     }
 
+    /// The same for the window that has a Session.
+    func testShowingAClosedWindowDoesNothing() async throws {
+        let before = UIApplication.shared.openSessions
+        ConnectionScenes.show(nil) { XCTFail("There was nothing to show") }
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(UIApplication.shared.openSessions, before)
+    }
+
     func testAClosedWindowLeavesItsPage() throws {
         let scenes = ConnectionScenes()
         let window = ConnectionWindow(example: Machine(manual: "aurora"), phase: .connecting)

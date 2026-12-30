@@ -172,7 +172,7 @@ struct RefreshTests {
         #expect(recovered?.phase == failed.phase)
     }
 
-    @Test func queryCancellationSkipsOnlyThatSeed() async throws {
+    @Test func queryCancellationStopsDiscovery() async throws {
         let calls = Memory<[String]>()
         let list = Stores().list { seed in
             try calls.save((calls.load() ?? []) + [seed.name])
@@ -180,8 +180,9 @@ struct RefreshTests {
             return macAnswer
         }
         await list.refresh()
-        #expect(try calls.load() == ["acorn", "pine"])
-        #expect(await list.state.source?.seed == "pine")
+        #expect(try calls.load() == ["acorn"])
+        #expect(await list.state.stopped?.reason == .cancelled)
+        #expect(await list.state.source?.seed == nil)
     }
 
     @Test func minuteBoundaryPublishesWithoutAnotherAction() async throws {

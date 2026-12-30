@@ -39,3 +39,26 @@ private struct Safari: UIViewControllerRepresentable {
         }
     }
 }
+
+#if TAILTERMTEST && targetEnvironment(simulator)
+/// Stands in for the Tailscale page. It loads nothing: the test decides through the server.
+private struct TestApprovalPage: View {
+    let close: (_ failed: Bool) -> Void
+
+    var body: some View {
+        NavigationStack {
+            ContentUnavailableView("Página de exemplo", systemImage: "globe",
+                                   description: Text("No aparelho, aqui abre a página do Tailscale."))
+                .background(Color("Surface"))
+                .toolbar {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Fechar") { close(false) }.accessibilityIdentifier("approval-page-close")
+                    }
+                }
+        }
+        .onAppear {
+            if ProcessInfo.processInfo.arguments.contains("-sample-page-fails") { close(true) }
+        }
+    }
+}
+#endif
