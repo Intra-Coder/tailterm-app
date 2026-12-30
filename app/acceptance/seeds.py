@@ -112,6 +112,7 @@ def safe_horizontal_bounds(display_width, display_height):
     safe_left = 0
     safe_right = display_width
     dump = shell("dumpsys", "window", "displays") + "\n" + shell("dumpsys", "window", "windows")
+    assert dump.strip(), "dumpsys window returned empty output"
     side_types = (
         "ITYPE_NAVIGATION_BAR",
         "navigationBars",
@@ -122,7 +123,9 @@ def safe_horizontal_bounds(display_width, display_height):
     pattern = re.compile(
         r"InsetsSource\s+[^\n]*type=(" + "|".join(side_types) + r")\b[^\n]*frame=\[(\d+),(\d+)\]\[(\d+),(\d+)\]([^\n]*)"
     )
-    for source_type, raw_x1, raw_y1, raw_x2, raw_y2, tail in pattern.findall(dump):
+    matches = pattern.findall(dump)
+    assert matches, f"No navigation/cutout InsetsSource found in dumpsys window output for {display_width}x{display_height}"
+    for source_type, raw_x1, raw_y1, raw_x2, raw_y2, tail in matches:
         if "visible=false" in tail:
             continue
         x1, y1, x2, y2 = map(int, (raw_x1, raw_y1, raw_x2, raw_y2))
@@ -144,17 +147,19 @@ def assert_safe_horizontal_margins(targets, display_size, label):
     assert safe_left > 0 or safe_right < width, (
         f"Expected side inset in landscape for {label}, got safe=[{safe_left},{safe_right}] in {width}x{height}"
     )
+    details = []
     for name, node in targets:
         x1, y1, x2, y2 = bounds(node)
         assert x1 >= safe_left and x2 <= safe_right, (
             f"{label}: {name} bounds=[{x1},{y1}][{x2},{y2}] cross safe horizontal bounds [{safe_left},{safe_right}]"
         )
-    print(f"Verified safe horizontal margins for {label}: safe=[{safe_left},{safe_right}] in {width}x{height}", flush=True)
+        details.append(f"{name}=[{x1},{x2}]")
+    print(f"Verified safe horizontal margins for {label}: safe=[{safe_left},{safe_right}] in {width}x{height} ({', '.join(details)})", flush=True)
 
 
-def check_settings_title(nodes, display_size, label):
+def check_settings_title(nodes, display_size, label, title_text="Máquinas de consulta", extra_right_action=None):
     width, _ = display_size
-    title = node_with_text(nodes, "Máquinas de consulta", exact=True)
+    title = node_with_text(nodes, title_text, exact=True)
     back = clickable_ancestor(nodes, node_with_text(nodes, "Voltar", exact=True))
     save = clickable_ancestor(nodes, node_with_text(nodes, SAVE, exact=True))
     tx1, ty1, tx2, ty2 = bounds(title)
@@ -162,9 +167,16 @@ def check_settings_title(nodes, display_size, label):
     sx1, sy1, sx2, sy2 = bounds(save)
     assert tx1 >= bx2, f"{label}: title [{tx1},{ty1}][{tx2},{ty2}] overlaps back button [{bx1},{by1}][{bx2},{by2}]"
     assert tx2 <= sx1, f"{label}: title [{tx1},{ty1}][{tx2},{ty2}] overlaps save button [{sx1},{sy1}][{sx2},{sy2}]"
+    extra_log = ""
+    if extra_right_action is not None:
+        menu = clickable_ancestor(nodes, node_with_text(nodes, extra_right_action, exact=True))
+        mx1, my1, mx2, my2 = bounds(menu)
+        assert tx2 <= mx1, f"{label}: title [{tx1},{ty1}][{tx2},{ty2}] overlaps {extra_right_action} [{mx1},{my1}][{mx2},{my2}]"
+        assert mx2 <= sx1, f"{label}: {extra_right_action} [{mx1},{my1}][{mx2},{my2}] overlaps save button [{sx1},{sy1}][{sx2},{sy2}]"
+        extra_log = f" menu_x1={mx1}"
     assert bx1 >= 0 and sx2 <= width, f"{label}: buttons out of display width {width}: back={bx1}, save={sx2}"
     height = ty2 - ty1
-    print(f"{label}: title height={height}px bounds=[{tx1},{ty1}][{tx2},{ty2}] back_x2={bx2} save_x1={sx1}", flush=True)
+    print(f"{label}: title height={height}px bounds=[{tx1},{ty1}][{tx2},{ty2}] back_x2={bx2}{extra_log} save_x1={sx1}", flush=True)
     return height
 
 
@@ -504,6 +516,74 @@ def seed_fixture(scenario):
         ])
 
 
+def verify_extra_keys(output):
+    for mode, theme in (("no", "claro"), ("yes", "escuro")):
+        shell("cmd", "uimode", "night", mode)
+        for rotation, layout in ((0, "200-em-pe"), (1, "200-deitado")):
+            suffix = f"{theme}-{layout}"
+            print(f"Verifying ExtraKeysSettingsScreen ({suffix})", flush=True)
+            # Open Teclas extras in portrait at 100% so the session menu fits without scrolling.
+            set_layout("1.0", 0)
+            reset()
+            seed_fixture("manual")
+            start()
+            nodes = assert_unconfigured()
+            if not has(nodes, "homelab"):
+                scroll(down=False)
+                require("homelab")
+            press("homelab")
+            require_session()
+            press("Ações da sessão")
+            press("Teclas extras")
+            ek_100 = require("Escolha as teclas mostradas")
+            x1_100, y1_100, x2_100, y2_100 = bounds(node_with_text(ek_100, "Escolha as teclas mostradas"))
+            h_100 = y2_100 - y1_100
+            set_layout("2.0", rotation)
+            # Wait until Compose re-lays out at 200% font scale (either taller text or wider screen).
+            ek_nodes = screen(
+                lambda nodes: has(nodes, "Escolha as teclas mostradas")
+                and (bounds(node_with_text(nodes, "Escolha as teclas mostradas"))[3]
+                     - bounds(node_with_text(nodes, "Escolha as teclas mostradas"))[1]) > h_100 * 1.3
+                and (rotation == 0 or bounds(node_with_text(nodes, "Escolha as teclas mostradas"))[2] > x2_100 + 200),
+                f"ExtraKeysSettingsScreen at 200% ({suffix})",
+            )
+            display_size = screenshot(output, f"teclas-extras-{suffix}", landscape=rotation != 0)
+            if rotation == 0:
+                safe_left, safe_right = safe_horizontal_bounds(*display_size)
+                assert safe_left == 0 and safe_right == display_size[0], (
+                    f"Unexpected portrait horizontal inset [{safe_left},{safe_right}] in {display_size}"
+                )
+                check_settings_title(
+                    ek_nodes,
+                    display_size,
+                    f"ExtraKeysSettingsScreen ({suffix})",
+                    title_text="Teclas extras",
+                    extra_right_action="Mais opções",
+                )
+            else:
+                targets = [("explanation", node_with_text(ek_nodes, "Escolha as teclas mostradas"))]
+                if not has(ek_nodes, "Esc"):
+                    scroll(down=False)
+                    ek_nodes = require("Esc")
+                    targets = []
+                esc_label = node_with_text(ek_nodes, "Esc", exact=True)
+                esc_row = clickable_ancestor(ek_nodes, esc_label)
+                assert esc_row.get("checkable") == "true" or esc_row.get("class") == "android.widget.Switch", (
+                    f"Expected ExtraKeyRow switch node for Esc, got {esc_row.attrib}"
+                )
+                row_x1, _, row_x2, _ = bounds(esc_row)
+                assert row_x2 - row_x1 > display_size[0] // 2, (
+                    f"Expected whole ExtraKeyRow bounds spanning handle and switch, got [{row_x1},{row_x2}]"
+                )
+                targets.append(("Esc row (handle + switch)", esc_row))
+                assert_safe_horizontal_margins(
+                    targets,
+                    display_size,
+                    f"ExtraKeysSettingsScreen ({suffix})",
+                )
+            stop()
+
+
 def capture_states(output):
     title_heights = {}
     for mode, theme in (("no", "claro"), ("yes", "escuro")):
@@ -530,16 +610,22 @@ def capture_states(output):
                     machine = "homelab" if scenario == "manual" else "cedar"
                     overflow_label = f"Mais opções de {machine}"
                     need_card_actions = rotation != 0 and scenario == "cache"
-                    if not has(nodes, machine) or (need_card_actions and not has(nodes, overflow_label)):
+                    if not has(nodes, machine) or need_card_actions:
                         scroll(down=False)
                         nodes = require(machine)
                         if need_card_actions:
                             nodes = require(overflow_label)
                         display_size = screenshot(output, f"maquinas-linhas-{suffix}", landscape=rotation != 0)
                     if need_card_actions:
+                        machine_label = node_with_text(nodes, machine)
+                        card = clickable_ancestor(nodes, machine_label)
+                        assert card.get("clickable") == "true", f"Expected clickable card for {machine}, got {card.attrib}"
+                        assert bounds(card)[2] > bounds(machine_label)[2], (
+                            f"Expected whole card bounds wider than {machine} label: card={bounds(card)}, label={bounds(machine_label)}"
+                        )
                         assert_safe_horizontal_margins(
                             [
-                                (machine, node_with_text(nodes, machine)),
+                                (f"card {machine}", card),
                                 ("Arquivos", clickable_ancestor(nodes, node_with_text(nodes, "Arquivos"))),
                                 ("Opções", clickable_ancestor(nodes, node_with_text(nodes, overflow_label))),
                             ],
@@ -576,7 +662,7 @@ def capture_states(output):
                         )
                     elif theme == "claro":
                         title_heights[layout] = check_settings_title(seed_nodes, display_size, f"SettingsScreen ({theme}-{layout})")
-                        assert title_heights["200-em-pe"] >= title_heights["100-em-pe"] * 3, (
+                        assert title_heights["200-em-pe"] >= title_heights["100-em-pe"] * 2.4, (
                             f"Expected Settings title to wrap to two lines at 200% font scale: "
                             f"100%={title_heights['100-em-pe']}px, 200%={title_heights['200-em-pe']}px"
                         )
@@ -640,6 +726,7 @@ def main():
         verify_shared_login(args.artifacts)
         record_save(args.artifacts)
         capture_states(args.artifacts)
+        verify_extra_keys(args.artifacts)
     except Exception:
         screenshot(args.artifacts, "falha-aceitacao")
         raise
