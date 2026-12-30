@@ -1,9 +1,11 @@
 """Exercise the actual Mac inputs, plus damaged receipts and interrupted Xcode output."""
+import io
 import json
 import os
 import re
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -511,6 +513,103 @@ Test Suite 'EndedShellTests' passed at 12."""
             planned, parts, _, _, warnings = self.divide(["HugeTests", "SmallTests"])
         self.assertIn("iPhone: HugeTests alone is expected to pass 45 minutes", warnings)
         self.assertEqual([p - mac.ONCE for p in parts["iPhone"] if "HugeTests" in p], [{"HugeTests"}])
+
+    def package(self, sha="head", xcode="Xcode 1", parts=("testserver", "DerivedData/Build/Products/a.xctestrun")):
+        """The folder that the build job uploads, and its hash."""
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        source, folder, work, output = (root / n for n in ("source", "package", "work", "output"))
+        for directory in (source / "DerivedData/Build/Products", folder, work, output):
+            directory.mkdir(parents=True)
+        for part in parts:
+            (source / part).write_text("built")
+        with patch.object(mac, "xcode_version", return_value=xcode), redirect_stdout(io.StringIO()), \
+                patch.dict(os.environ, GITHUB_SHA=sha, GITHUB_OUTPUT=str(root / "github"),
+                           GITHUB_STEP_SUMMARY=str(root / "summary")):
+            mac.pack(source, folder, 600)
+        value = (root / "github").read_text().strip().removeprefix("hash=")
+        self.assertRegex((root / "summary").read_text(), r"produtos \S+, servidor \S+, arquivo \S+\. Compilação em 600 s")
+        return folder, work, output, value
+
+    def use(self, folder, work, output, value, xcode="Xcode 1"):
+        summary = output / "summary"
+        with patch.object(mac, "xcode_version", return_value=xcode), redirect_stdout(io.StringIO()), \
+                patch.dict(os.environ, GITHUB_SHA="head", PACKAGE_HASH=value, GITHUB_STEP_SUMMARY=str(summary)):
+            status = mac.use_package(folder, work, output)
+        return status, summary.read_text()
+
+    def test_a_package_that_checks_out_is_tested(self):
+        folder, work, output, value = self.package()
+        # Prova ran first in this job and left a test run of its own.
+        (work / "DerivedData/Build/Products").mkdir(parents=True)
+        (work / "DerivedData/Build/Products/prova.xctestrun").write_text("Prova")
+        status, summary = self.use(folder, work, output, value)
+        self.assertEqual(status, 0)
+        self.assertTrue((work / "testserver").is_file())
+        self.assertEqual(json.loads((output / "package.json").read_text()), {"sha": "head", "hash": value})
+        self.assertIn("Testa o pacote compilado uma vez", summary)
+
+    def test_a_bad_package_makes_the_job_compile_and_say_so(self):
+        def damaged(folder, value):
+            with (folder / mac.ARCHIVE).open("ab") as archive:
+                archive.write(b"x")
+            return value
+        for reason, options, spoil, xcode in [
+            ("não há pacote", {}, lambda folder, value: (folder / mac.MANIFEST).unlink() or value, "Xcode 1"),
+            ("outra versão do Xcode", {}, lambda folder, value: value, "Xcode 2"),
+            ("o hash do pacote não confere", {}, damaged, "Xcode 1"),
+            ("o hash do pacote não confere", {}, lambda folder, value: "0" * 64, "Xcode 1"),
+            ("o pacote está incompleto", {"parts": ("testserver",)}, lambda folder, value: value, "Xcode 1"),
+        ]:
+            with self.subTest(reason):
+                folder, work, output, value = self.package(**options)
+                value = spoil(folder, value)
+                status, summary = self.use(folder, work, output, value, xcode)
+                self.assertEqual(status, 1)
+                self.assertIn("Este job compila sozinho", summary)
+                self.assertIn(reason, summary)
+                self.assertFalse((output / "package.json").exists())
+
+    def test_a_package_of_another_commit_is_refused(self):
+        folder, work, output, value = self.package(sha="other")
+        status, summary = self.use(folder, work, output, value)
+        self.assertEqual(status, 3)
+        self.assertIn("é do commit other", summary)
+        self.assertEqual(list(work.iterdir()), [])
+        with patch.object(mac, "recognized", return_value=True), patch("builtins.print"):
+            planned = mac.matrix(self.files, {}, True)
+            good = self.proofs(planned)
+            first = json.loads(good["iPhone_1"])
+            for package, accepted in [(None, True), ({"sha": "head", "hash": "h"}, True),
+                                      ({"sha": "other", "hash": "h"}, False), ({"sha": "head", "hash": "x"}, False)]:
+                proof = dict(first, **({"package": package} if package else {}))
+                problems = mac.verify(self.files, planned, dict(good, iPhone_1=json.dumps(proof)), "head", "h")
+                self.assertEqual(problems, [] if accepted else ["iPhone_1: tested a package of another build"], package)
+
+    def test_the_receipt_and_the_proof_name_the_package_that_was_tested(self):
+        with tempfile.TemporaryDirectory() as temp:
+            out = Path(temp)
+            (out / "plan.json").write_text(json.dumps(dict(keys=dict.fromkeys(
+                [*mac.once("iPhone"), *("iPhone/" + n for n in mac.MODULES)], "key"),
+                reused={}, supported=True, expected={})))
+            (out / "package.json").write_text(json.dumps({"sha": "head", "hash": "h"}))
+            with patch.dict(os.environ, GITHUB_RUN_ID="456", GITHUB_STEP_SUMMARY=str(out / "summary"), FAMILY="iPhone",
+                            MAC_PART="1", GITHUB_OUTPUT=str(out / "github"), GITHUB_SHA="head", MAC_PLAN="p",
+                            GITHUB_SERVER_URL="https://github.com", GITHUB_REPOSITORY="sample/repo"):
+                with self.assertRaises(SystemExit):
+                    mac.finish(out, out / "receipt", "ref")
+            self.assertEqual(mac.read(out / "receipt", "ref")["package"], {"sha": "head", "hash": "h"})
+            proof = json.loads((out / "github").read_text().partition("=")[2])
+            self.assertEqual(proof["package"], {"sha": "head", "hash": "h"})
+
+    def test_a_package_is_compiled_only_for_two_or_more_jobs(self):
+        def planned(*pending):
+            return {"include": [{"pending": value} for value in pending]}
+        self.assertFalse(mac.worth_a_package(planned("Prova,Release,Terminal", "Prova")))
+        self.assertFalse(mac.worth_a_package(planned("BridgeTests", "Prova")))
+        self.assertTrue(mac.worth_a_package(planned("BridgeTests", "Debug")))
+        self.assertTrue(mac.worth_a_package(planned("BridgeTests,Prova", "SessionTests")))
 
     def test_the_terminal_tests_are_asked_of_one_iphone_job(self):
         self.assertEqual(mac.once("iPhone") - mac.once("iPad"), {"Terminal"})

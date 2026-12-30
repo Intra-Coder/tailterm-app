@@ -291,7 +291,7 @@ unset GITHUB_STEP_SUMMARY UI_DRAFT MAC_RESULTS
 cat > "$sandbox/bin/xcodebuild" <<'SH'
 #!/bin/bash
 if [[ $1 == -version ]]; then echo Xcode; exit 0; fi
-if [[ ${!#} != test ]]; then
+if [[ ${!#} != test && ${!#} != test-without-building ]]; then
     app="$work/DerivedData/Build/Products/Release-iphoneos/Tailterm.app"
     mkdir -p "$app"
     printf '%s\n' tech.intrador.tailterm.device tailterm.local/transport.NewConnection TransportDialer > "$app/Tailterm"
@@ -306,6 +306,7 @@ for arg in "$@"; do
     case $arg in -only-testing:*) runs+=" ${arg#-only-testing:}" ;; esac
 done
 echo "$family${runs:- all} | ${TAILTERM_CLIPS:-direct}" >> "$TAILTERM_WORK_ROOT/tests"
+printf '%s\n' "$*" >> "$TAILTERM_WORK_ROOT/invocations"
 case "$scenario" in
     ci-recordings|ci-session-recording|ci-stale-session) ;;
     ci-video)
@@ -980,4 +981,40 @@ for case in iPhone:Terminal iPhone:Debug,Terminal iPhone:Debug iPad:Debug; do
     # The app is built for Debug only when that check is pending.
     if [[ $classes == *Debug* ]]; then test -f "$results/debug-ok"; else test ! -e "$results/debug-ok"; fi
     echo "Terminal tests passed: $case"
+done
+# The job tests what was compiled once when the package checks out, compiles by itself when it does not, and
+# refuses a package of another commit.
+export GITHUB_SHA=head
+cat > "$sandbox/bin/du" <<'SH'
+#!/bin/bash
+echo "1M $2"
+SH
+chmod +x "$sandbox/bin/du"
+package="$sandbox/package" built="$sandbox/built"
+mkdir -p "$package" "$built/DerivedData/Build/Products"
+printf '#!/bin/bash\necho $$ >> "$TAILTERM_WORK_ROOT/servers"\necho "{}"\nexec cat > /dev/null\n' > "$built/testserver"
+chmod +x "$built/testserver"
+touch "$built/DerivedData/Build/Products/a.xctestrun"
+GITHUB_OUTPUT="$sandbox/hash" GITHUB_STEP_SUMMARY="$sandbox/packed" python3 -B mac_results.py pack "$built" "$package" 1
+hash=$(cut -d= -f2 "$sandbox/hash")
+for case in good bad foreign; do
+    rm -rf -- "$TAILTERM_WORK_ROOT"
+    mkdir "$TAILTERM_WORK_ROOT"
+    expected=$hash sha=head
+    if [[ $case == bad ]]; then expected=0; fi
+    if [[ $case == foreign ]]; then sha=another; fi
+    status=0
+    GITHUB_SHA=$sha PACKAGE_DIR="$package" PACKAGE_HASH=$expected MAC_RESULTS="$TAILTERM_WORK_ROOT/cold.json" \
+        MAC_PART=2 MAC_CLASSES=EndedShellTests ./check.sh "$TAILTERM_WORK_ROOT/results" iPhone \
+        > "$sandbox/log" 2>&1 || status=$?
+    case $case in
+        good) grep -q -- '-xctestrun .*a.xctestrun .*test-without-building$' "$TAILTERM_WORK_ROOT/invocations"
+            test -f "$TAILTERM_WORK_ROOT/results/package.json" ;;
+        bad) grep -q -- ' test$' "$TAILTERM_WORK_ROOT/invocations"
+            test ! -e "$TAILTERM_WORK_ROOT/results/package.json"
+            grep -q "Este job compila sozinho" "$sandbox/log" ;;
+        foreign) [[ $status == 3 ]]
+            test ! -e "$TAILTERM_WORK_ROOT/invocations" ;;
+    esac
+    echo "Package tests passed: $case"
 done

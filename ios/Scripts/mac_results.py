@@ -7,6 +7,7 @@ import re
 import runpy
 import subprocess
 import sys
+import time
 
 from ui_selection import ROOT, RECORDINGS, clips, marked, owners, shares_code
 from simulator import select
@@ -524,12 +525,18 @@ def matrix(files, records, full):
     return {"include": [dict(entry, plan=identifier) for entry in entries]}
 
 
+def worth_a_package(planned):
+    """Compiling apart saves time only when two or more jobs would compile the app to test it."""
+    other = {"Release", "Prova", "Terminal"}
+    return sum(bool(set(entry["pending"].split(",")) - other - {""}) for entry in planned["include"]) >= 2
+
+
 def plan_id(entries):
     """Names one division, so that a proof of another one is refused."""
     return digest([[e["family"], e["part"], e["classes"]] for e in entries])[:16]
 
 
-def verify(files, planned, proofs, sha):
+def verify(files, planned, proofs, sha, package=""):
     """Problems that keep `macos` red. Every planned job must prove its classes, each class in one job."""
     problems = []
     supported = recognized(files)
@@ -562,6 +569,8 @@ def verify(files, planned, proofs, sha):
                 problems.append(f"{label}: proof of another commit")
             if proof.get("plan") != identifier or entry.get("plan") != identifier:
                 problems.append(f"{label}: proof of another division")
+            if (used := proof.get("package")) is not None and used != {"sha": sha, "hash": package}:
+                problems.append(f"{label}: tested a package of another build")
             if assigned != set(entry["classes"].split(",")):
                 problems.append(f"{label}: the job did not run the planned classes")
             if assigned & ONCE != expected_once:
@@ -580,6 +589,98 @@ def verify(files, planned, proofs, sha):
         if twice := {name for name in seen if seen.count(name) > 1}:
             problems.append(f"{family}: in two jobs " + ", ".join(sorted(twice)))
     return problems
+
+
+# The test products that one job compiles for the others: the archive and, beside it, where it came from.
+ARCHIVE, MANIFEST = "products.tar.gz", "package.json"
+
+
+class ForeignPackage(Exception):
+    """A package of another commit. No job may test it."""
+
+
+def file_hash(path):
+    value = hashlib.sha256()
+    with path.open("rb") as content:
+        for block in iter(lambda: content.read(1 << 20), b""):
+            value.update(block)
+    return value.hexdigest()
+
+
+def xcode_version():
+    return subprocess.check_output(["xcodebuild", "-version"], text=True, timeout=60).strip()
+
+
+def note(line):
+    print(line, flush=True)
+    if path := os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(path, "a") as summary:
+            print("- " + line, file=summary)
+
+
+def megabytes(path):
+    return subprocess.check_output(["du", "-sh", str(path)], text=True, timeout=60).split()[0]
+
+
+def pack(work, folder, built_in):
+    """Archive what `test-without-building` needs, and hand its hash to the jobs that test."""
+    started = time.monotonic()
+    contents = ["testserver", "DerivedData/Build/Products"]
+    archive = folder / ARCHIVE
+    subprocess.run(["tar", "-czf", str(archive), "-C", str(work), *contents], check=True, timeout=600)
+    manifest = {"sha": os.environ["GITHUB_SHA"], "xcode": xcode_version(), "hash": file_hash(archive)}
+    (folder / MANIFEST).write_text(json.dumps(manifest))
+    note(f"Pacote de testes: produtos {megabytes(work / contents[1])}, servidor {megabytes(work / contents[0])}, "
+         f"arquivo {megabytes(archive)}. Compilação em {built_in} s, empacotamento em "
+         f"{round(time.monotonic() - started)} s.")
+    if path := os.environ.get("GITHUB_OUTPUT"):
+        with open(path, "a") as out:
+            print("hash=" + manifest["hash"], file=out)
+
+
+def unpack(folder, expected, work):
+    """Put the package in `work` and return its identity, or say why this job compiles by itself.
+
+    It opens in a folder of its own: the builds of Release and Prova leave test runs in DerivedData.
+    """
+    try:
+        manifest = json.loads((folder / MANIFEST).read_text())
+        sha, xcode, value = manifest["sha"], manifest["xcode"], manifest["hash"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None, "não há pacote"
+    if sha != os.environ["GITHUB_SHA"]:
+        raise ForeignPackage(f"O pacote é do commit {sha}, não deste")
+    if xcode != xcode_version():
+        return None, "o pacote é de outra versão do Xcode"
+    try:
+        if not expected or value != expected or file_hash(folder / ARCHIVE) != expected:
+            return None, "o hash do pacote não confere"
+        opened = work / "package"
+        opened.mkdir()
+        subprocess.run(["tar", "-xzf", str(folder / ARCHIVE), "-C", str(opened)], check=True, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        return None, "o pacote não abriu"
+    if len(list((opened / "DerivedData/Build/Products").glob("*.xctestrun"))) != 1 or not (opened / "testserver").is_file():
+        return None, "o pacote está incompleto"
+    (opened / "testserver").replace(work / "testserver")
+    return {"sha": sha, "hash": expected}, None
+
+
+def use_package(folder, work, output):
+    """Exit status 0 when the job can test the package, 1 when it compiles, 3 for another commit."""
+    started = time.monotonic()
+    (output / MANIFEST).unlink(missing_ok=True)
+    try:
+        package, reason = unpack(folder, os.environ.get("PACKAGE_HASH", ""), work)
+    except ForeignPackage as error:
+        note(str(error))
+        return 3
+    if not package:
+        note(f"Este job compila sozinho: {reason}.")
+        return 1
+    (output / MANIFEST).write_text(json.dumps(package))
+    note(f"Testa o pacote compilado uma vez, conferido e aberto em {round(time.monotonic() - started)} s.")
+    return 0
 
 
 def plan(output, files, xcode, inventory, previous, full, selected=None, assigned=None):
@@ -719,13 +820,16 @@ def finish(output, cache, ref):
         # Keep the named checks in this job's proof even when the class
         # inventory cannot certify a receipt for later reuse.
         result = {"passes": {}, "skips": {}, "failures": sorted(ONCE & set(plan["assigned"]) - fresh_passes)}
+    # Written by `use_package` when this job tested products that another one compiled.
+    used = output / MANIFEST
+    package = {"package": json.loads(used.read_text())} if used.is_file() else {}
     save(cache, ref, dict(result, failures=failed_tests or result["failures"],
-                          environment=plan.get("environment", {})))
+                          environment=plan.get("environment", {}), **package))
     mine = set(plan.get("assigned", plan["keys"]))
     if family and os.environ.get("MAC_PART"):
         proven = mine & fresh_passes
         proof = {"sha": os.environ.get("GITHUB_SHA"), "plan": os.environ.get("MAC_PLAN"), "assigned": sorted(n.split("/")[-1] for n in mine), "unfiltered": not plan["supported"],
-                 "proven": sorted(n.split("/")[-1] for n in proven)}
+                 "proven": sorted(n.split("/")[-1] for n in proven), **package}
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:
             print(f"{family}_{os.environ['MAC_PART']}=" + json.dumps(proof, separators=(",", ":")), file=out)
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
@@ -759,6 +863,12 @@ if __name__ == "__main__":
     if sys.argv[1] == "failed-batch":
         failed_batch(Path(sys.argv[2]), sys.argv[3])
         sys.exit(0)
+    if sys.argv[1] == "pack":
+        pack(Path(sys.argv[2]), Path(sys.argv[3]), int(sys.argv[4]))
+        sys.exit(0)
+    if sys.argv[1] == "unpack":
+        folder, work, output = map(Path, sys.argv[2:])
+        sys.exit(use_package(folder, work, output))
     if sys.argv[1] == "split":
         folder = Path(sys.argv[2])
         records = {family: receipts(folder, family, os.environ.get("MAC_SCOPE_" + family) or os.environ["GITHUB_REF"])
@@ -769,12 +879,14 @@ if __name__ == "__main__":
             print(f"{entry['family']} {entry['part']}: {', '.join(sorted(names))}", flush=True)
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:
             print("matrix=" + json.dumps(planned, separators=(",", ":")), file=out)
+            print("package=" + str(worth_a_package(planned)).lower(), file=out)
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as out:
             print(summary(inputs(), planned), file=out)
         sys.exit(0)
     if sys.argv[1] == "verify":
         problems = verify(inputs(), json.loads(os.environ.get("MATRIX") or "{}"),
-                          json.loads(os.environ.get("PROOFS") or "{}") or {}, os.environ["GITHUB_SHA"])
+                          json.loads(os.environ.get("PROOFS") or "{}") or {}, os.environ["GITHUB_SHA"],
+                          os.environ.get("PACKAGE_HASH", ""))
         for problem in problems:
             print("::error::" + problem)
         sys.exit(1 if problems else 0)

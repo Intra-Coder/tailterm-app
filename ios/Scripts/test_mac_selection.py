@@ -251,7 +251,7 @@ targets:
         simulator, directory = jobs["simulator"], jobs["directory"]
         self.assertEqual(simulator["strategy"]["matrix"], "${{ fromJSON(needs.directory.outputs.matrix) }}")
         self.assertFalse(simulator["strategy"]["fail-fast"])
-        self.assertEqual(simulator["timeout-minutes"], 96)
+        self.assertEqual(simulator["timeout-minutes"], 101)
         build = next(s for s in simulator["steps"] if s.get("name") == "Build unsigned and run simulator tests")
         self.assertEqual((build["timeout-minutes"], build["env"]["MAC_CLASSES"]), (70, "${{ matrix.classes }}"))
         import mac_results
@@ -357,6 +357,31 @@ targets:
             result = macos(*failed)
             self.assertNotEqual(result.returncode, 0, failed)
             self.assertNotIn("Macs não pedidos", result.stdout)
+
+    def test_one_job_compiles_for_the_others_and_its_failure_stops_nothing(self):
+        jobs = yaml.safe_load((Path(__file__).resolve().parents[2] / ".github/workflows/ios.yml").read_text())["jobs"]
+        build, simulator, macos = jobs["build"], jobs["simulator"], jobs["macos"]
+        self.assertTrue(build["continue-on-error"])
+        self.assertIn("needs.directory.outputs.macs == 'true'", build["if"])
+        self.assertIn("needs.directory.outputs.package == 'true'", build["if"])
+        limits = sum(step.get("timeout-minutes", 0) for step in build["steps"])
+        self.assertGreater(build["timeout-minutes"], limits)
+        upload, = [s for s in build["steps"] if s.get("uses", "").startswith("actions/upload-artifact@")]
+        self.assertEqual((upload["with"]["name"], upload["with"]["retention-days"]), ("test-products", 1))
+        self.assertEqual(build["outputs"]["hash"], "${{ steps.pack.outputs.hash }}")
+        # A build that failed or was skipped still lets every job test.
+        self.assertEqual(simulator["needs"], ["directory", "build"])
+        self.assertIn("!cancelled()", simulator["if"])
+        self.assertNotIn("needs.build", simulator["if"])
+        fetch, = [s for s in simulator["steps"] if s.get("uses", "").startswith("actions/download-artifact@")]
+        self.assertTrue(fetch["continue-on-error"])
+        self.assertEqual(fetch["with"]["name"], "test-products")
+        run = next(s for s in simulator["steps"] if s.get("name") == "Build unsigned and run simulator tests")
+        self.assertEqual(run["env"]["PACKAGE_HASH"], "${{ needs.build.outputs.hash }}")
+        self.assertIn(fetch["with"]["path"], run["env"]["PACKAGE_DIR"])
+        self.assertIn("build", macos["needs"])
+        self.assertNotIn("needs.build.result", macos["steps"][0]["run"])
+        self.assertEqual(macos["steps"][-1]["env"]["PACKAGE_HASH"], "${{ needs.build.outputs.hash }}")
 
     def test_history_passes_over_a_run_that_asked_for_no_mac(self):
         env = dict(GITHUB_RUN_ID="300", GITHUB_RUN_ATTEMPT="1", GITHUB_HEAD_REF="feature", FAMILY="iPhone")

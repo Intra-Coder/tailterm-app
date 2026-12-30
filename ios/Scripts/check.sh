@@ -70,18 +70,41 @@ if [[ -e $output/prova && ${MAC_PART:-1} == 1 ]]; then
     fi
     if (( !prova_status )); then touch "$output/prova-ok"; fi
 fi
+# Test what another job compiled, when it is there and checks out. Otherwise this job compiles, as alone.
+package=false
+if [[ -n ${PACKAGE_DIR:-} ]] && [[ -d $output/first || -d $output/rest || -e $output/debug ]]; then
+    status=0
+    python3 -B "$ios/Scripts/mac_results.py" unpack "$PACKAGE_DIR" "$work" "$output" || status=$?
+    if (( status == 0 )); then
+        package=true
+    elif (( status != 1 )); then
+        exit "$status"
+    fi
+fi
 # Without a batch of tests, the app is only built for Debug when that check is pending.
 app_built=true
 if [[ -n ${MAC_RESULTS:-} && ! -d $output/first && ! -d $output/rest ]]; then
     [[ -e $output/debug || -e $output/terminal ]] || exit "$prova_status"
-    "$ios/Scripts/transport.sh" "$work" test
-    if [[ -e $output/debug ]]; then
-        "${build[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' build
-    else
-        app_built=false
+    if [[ $package == false ]]; then
+        "$ios/Scripts/transport.sh" "$work" test
+        if [[ -e $output/debug ]]; then
+            "${build[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' build
+        else
+            app_built=false
+        fi
     fi
-else
+elif [[ $package == false ]]; then
     "$ios/Scripts/transport.sh" "$work" test
+fi
+# How xcodebuild is asked to run a batch: the project, or the products of the package.
+if [[ $package == true ]]; then
+    products="$work/package/DerivedData/Build/Products"
+    runner=(xcodebuild "${xcode_options[@]}" -xctestrun "$(echo "$products"/*.xctestrun)")
+    action=test-without-building
+else
+    products="$work/DerivedData/Build/Products"
+    runner=("${build[@]}" -configuration Debug)
+    action=test
 fi
 
 # A failure on one device does not hide the other one. It is kept here, and the last line of this script tells it.
@@ -154,7 +177,7 @@ for family in "${families[@]}"; do
         adjusted_minimum=""
         rm -f "$folder"/{ok,partial,sheets-ok,printed}-"$family"
         bundle="$work/$family-${folder##*/}.xcresult"
-        test_command=("${build[@]}")
+        test_command=("${runner[@]}")
         clips=$(cat "$folder/ui-clips-$family")
         if [[ -n $clips ]]; then
             incomplete="$folder/incomplete-recordings-$family"
@@ -165,12 +188,12 @@ for family in "${families[@]}"; do
                 if [[ ,$clips, == *",$clip,"* ]]; then rm -f "$folder/$family-$clip.mp4"; fi
             done
             test_command=(env "TAILTERM_CLIPS=$clips" "TAILTERM_INCOMPLETE_RECORDINGS=$incomplete"
-                          python3 -B "$ios/Scripts/record-ipad.py" "$simulator" "$folder" "${build[@]}")
+                          python3 -B "$ios/Scripts/record-ipad.py" "$simulator" "$folder" "${runner[@]}")
         fi
         while IFS= read -r arg; do test_command+=("$arg"); done < "$args"
-        "${test_command[@]}" -configuration Debug -destination "platform=iOS Simulator,id=$simulator" \
+        "${test_command[@]}" -destination "platform=iOS Simulator,id=$simulator" \
             -test-timeouts-enabled YES -default-test-execution-time-allowance 300 \
-            -parallel-testing-enabled NO -resultBundlePath "$bundle" test 9>&- 2>&1 | tee "$folder/$family.log" 9>&- || {
+            -parallel-testing-enabled NO -resultBundlePath "$bundle" "$action" 9>&- 2>&1 | tee "$folder/$family.log" 9>&- || {
             status=$?
             # Killed by a signal: someone is cancelling the run.
             if (( status > 128 )); then exit "$status"; fi
@@ -238,7 +261,7 @@ if [[ -n $failed ]]; then
 fi
 if [[ $debug_ready == true && $app_built == true ]]; then
     touch "$output/debug-started"
-    "$ios/Scripts/test-code.sh" "$work/DerivedData/Build/Products/Debug-iphonesimulator/Tailterm.app" present
+    "$ios/Scripts/test-code.sh" "$products/Debug-iphonesimulator/Tailterm.app" present
     touch "$output/debug-ok"
 fi
 if (( prova_status )); then exit "$prova_status"; fi

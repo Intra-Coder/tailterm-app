@@ -34,6 +34,7 @@ jobs:
       mac: ${{ steps.mac.outputs.run }}
       full: ${{ steps.mac.outputs.full }}
       matrix: ${{ steps.split.outputs.matrix }}
+      package: ${{ steps.split.outputs.package }}
       # A draft asks for Macs only with the label. Everything that is not a pull request asks for them.
       macs: >-
         ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft ||
@@ -320,14 +321,61 @@ jobs:
                   target = url + "/" + str(int(entry["id"]))
                   urllib.request.urlopen(urllib.request.Request(target, headers=headers, method="DELETE"), timeout=20).close()
 
-  simulator:
+  # Compile once what the Mac jobs test. They compile by themselves when this gives them nothing usable,
+  # so its failure costs time and is not a failure of the run.
+  build:
     needs: directory
     if: >-
       needs.directory.result == 'success' && needs.directory.outputs.macs == 'true' &&
+      needs.directory.outputs.package == 'true' &&
+      (github.event_name != 'schedule' || needs.directory.outputs.mac == 'true')
+    runs-on: macos-26
+    timeout-minutes: 45
+    continue-on-error: true
+    outputs:
+      hash: ${{ steps.pack.outputs.hash }}
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.5.app/Contents/Developer
+      JOB_FOLDER: tailterm-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 3
+        with:
+          path: ${{ env.JOB_FOLDER }}/source
+          persist-credentials: false
+      - name: Build the app and its tests once
+        id: pack
+        timeout-minutes: 35
+        shell: bash
+        run: |
+          cd "$GITHUB_WORKSPACE/$JOB_FOLDER/source"
+          export TAILTERM_WORK_ROOT="$GITHUB_WORKSPACE/$JOB_FOLDER"
+          ios/Scripts/package.sh "$TAILTERM_WORK_ROOT/package"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 5
+        with:
+          name: test-products
+          overwrite: true
+          path: ${{ env.JOB_FOLDER }}/package
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
+      - name: Remove checkout and package
+        if: always()
+        shell: bash
+        run: |
+          folder="${GITHUB_WORKSPACE:?}/${JOB_FOLDER:?}"
+          if [[ -d $folder ]]; then chmod -R u+w "$folder" || true; fi
+          rm -rf -- "$folder"
+
+  simulator:
+    needs: [directory, build]
+    if: >-
+      !cancelled() && needs.directory.result == 'success' && needs.directory.outputs.macs == 'true' &&
       (github.event_name != 'schedule' || needs.directory.outputs.mac == 'true')
     name: simulator (${{ matrix.family }}, ${{ matrix.part }})
     runs-on: macos-26
-    timeout-minutes: 96
+    timeout-minutes: 101
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.directory.outputs.matrix) }}
@@ -449,8 +497,18 @@ jobs:
         if: steps.restore_6.outputs.cache-hit == 'true'
         shell: bash
         run: mv -- .mac-results.json ".mac-results-$FAMILY-6.json"
+      - name: Fetch the test products that were compiled once
+        if: needs.build.outputs.hash != ''
+        continue-on-error: true
+        timeout-minutes: 5
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: test-products
+          path: ${{ env.JOB_FOLDER }}/package
       - name: Build unsigned and run simulator tests
         env:
+          PACKAGE_DIR: ${{ github.workspace }}/${{ env.JOB_FOLDER }}/package
+          PACKAGE_HASH: ${{ needs.build.outputs.hash }}
           FULL: ${{ needs.directory.outputs.full }}
           MAC_SCOPE: ${{ steps.history.outputs.scope }}
           MAC_CLASSES: ${{ matrix.classes }}
@@ -539,7 +597,7 @@ jobs:
           rm -rf -- "$folder"
 
   macos:
-    needs: [directory, simulator]
+    needs: [directory, build, simulator]
     name: >-
       ${{ github.event.action == 'labeled' && github.event.label.name != 'ios-full' && 'Mac (etiqueta ignorada)' ||
       github.event_name == 'schedule' && needs.directory.result == 'success' && needs.directory.outputs.mac != 'true' && 'Mac (sem alterações)' || 'macos' }}
@@ -562,4 +620,5 @@ jobs:
         env:
           MATRIX: ${{ needs.directory.outputs.matrix }}
           PROOFS: ${{ toJSON(needs.simulator.outputs) }}
+          PACKAGE_HASH: ${{ needs.build.outputs.hash }}
         run: python3 -B ios/Scripts/mac_results.py verify
