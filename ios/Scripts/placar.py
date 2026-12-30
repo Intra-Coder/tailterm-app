@@ -57,6 +57,11 @@ ALLOWED_VERIFIER_ROLES = frozenset({"responsável", "proprietário", "mantenedor
 
 REGEX_PRECEDING_CHARS = frozenset("=([{,:;?!&|+-*<>~^\n")
 REGEX_PRECEDING_KEYWORDS = frozenset({"return", "case", "in", "where", "try", "await", "throw"})
+RAW_TYPE_DECL_RE = re.compile(
+    r"^(?:@\w+(?:\([^)]*\))?[ \t]+)*"
+    r"(?:(?:private|fileprivate|internal|public|open|final)[ \t]+)*"
+    r"(?:class[ \t]+(?!(?:func|var|let)\b)|extension[ \t]+)(\w+)\b"
+)
 RAW_FUNC_DECL_RE = re.compile(
     r"(?:^|\{)[ \t]*(?:@\w+(?:\([^)]*\))?[ \t]+)*"
     r"(?:(?:private|fileprivate|internal|public|open|override|final)[ \t]+)*"
@@ -642,9 +647,10 @@ def _strip_swift_comments_and_strings(text: str) -> str:
 
 
 def _simple_tagged_methods(text: str, valid_ids: set[str] | dict[str, str]) -> set[str]:
-    """Busca simples por declarações `func test…_PNNN` para impedir que sintaxe Swift esconda testes."""
+    """Busca simples por declarações `Classe/func test…_PNNN` para impedir que sintaxe Swift esconda testes."""
     found: set[str] = set()
     in_block_comment = False
+    current_type: str | None = None
     for line in text.splitlines():
         stripped = line.lstrip()
         if in_block_comment:
@@ -657,11 +663,19 @@ def _simple_tagged_methods(text: str, valid_ids: set[str] | dict[str, str]) -> s
             if "*/" not in stripped[2:]:
                 in_block_comment = True
             continue
+        type_match = RAW_TYPE_DECL_RE.match(line)
+        if type_match:
+            current_type = type_match.group(1)
+        elif line.startswith("}"):
+            current_type = None
         for match in RAW_FUNC_DECL_RE.finditer(line):
             method_name = match.group(1)
             tags = parse_tags(method_name, valid_ids)
             if tags:
-                found.add(method_name)
+                key = f"{current_type}/{method_name}" if current_type else method_name
+                found.add(key)
+        if type_match and "{" in line and line.rstrip().endswith("}") and line.count("{") == line.count("}"):
+            current_type = None
     return found
 
 
@@ -758,7 +772,7 @@ def scan_ui_tests(
                     if key in marked:
                         raise PlacarError(f"Método de teste duplicado nos fontes: {key}")
                     marked[key] = tags
-                    found_in_file.add(method_name)
+                    found_in_file.add(key)
 
         missing = expected_methods - found_in_file
         if missing:
@@ -844,11 +858,14 @@ def _validate_devices(devices: object, expected_family: str | None, source_label
     for entry in devices:
         if not isinstance(entry, dict):
             raise PlacarError(f"Entrada de aparelho inválida em {source_label}")
-        fields = " ".join(
-            str(entry.get(k, "")) for k in ("modelName", "deviceName", "deviceType")
-        ).lower()
-        has_expected = expected_family.lower() in fields
-        has_opposite = opposite.lower() in fields
+        model_name = entry.get("modelName")
+        if not isinstance(model_name, str) or not model_name.strip():
+            raise PlacarError(
+                f"Campo 'modelName' ausente ou inválido em {source_label}; esperado {expected_family}"
+            )
+        model_lower = model_name.lower()
+        has_expected = expected_family.lower() in model_lower
+        has_opposite = opposite.lower() in model_lower
         if not has_expected or has_opposite:
             raise PlacarError(
                 f"Resultado de {source_label} não corresponde à família esperada {expected_family}"
@@ -1226,6 +1243,10 @@ def run_plan(args: argparse.Namespace) -> int:
 def run_score(args: argparse.Namespace) -> int:
     if not args.iphone and not args.ipad:
         raise PlacarError("Informe ao menos um resultado de aparelho (--iphone ou --ipad)")
+    if not args.iphone_meta or not args.ipad_meta:
+        raise PlacarError(
+            "Metadados de execução obrigatórios (--iphone-meta e --ipad-meta) para comparar os commits"
+        )
     if args.iphone and args.ipad and Path(args.iphone).resolve() == Path(args.ipad).resolve():
         raise PlacarError("Os caminhos de iPhone e iPad apontam para o mesmo arquivo")
 
@@ -1249,14 +1270,14 @@ def run_score(args: argparse.Namespace) -> int:
     if args.scan_project_tests:
         source_marked = scan_project_tests(project_path, project, catalog)
 
-    iphone_meta = load_result_metadata(Path(args.iphone_meta), "iPhone") if args.iphone_meta else None
-    ipad_meta = load_result_metadata(Path(args.ipad_meta), "iPad") if args.ipad_meta else None
+    iphone_meta = load_result_metadata(Path(args.iphone_meta), "iPhone")
+    ipad_meta = load_result_metadata(Path(args.ipad_meta), "iPad")
 
     expected_commit = args.commit or os.environ.get("GITHUB_SHA")
     commit = verify_result_commits(
         expected_commit,
-        iphone_meta["commit"] if iphone_meta else None,
-        ipad_meta["commit"] if ipad_meta else None,
+        iphone_meta["commit"],
+        ipad_meta["commit"],
     )
     if commit is None:
         commit = _resolve_head_commit(repo_root)
@@ -1264,8 +1285,8 @@ def run_score(args: argparse.Namespace) -> int:
     execucao = (
         args.execucao
         or os.environ.get("GITHUB_RUN_ID")
-        or (iphone_meta.get("execucao") if iphone_meta else None)
-        or (ipad_meta.get("execucao") if ipad_meta else None)
+        or iphone_meta.get("execucao")
+        or ipad_meta.get("execucao")
     )
 
     iphone_results = (

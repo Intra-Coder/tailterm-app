@@ -291,6 +291,22 @@ class PlacarRepositoryTests(unittest.TestCase):
         self.assertEqual(report_job["needs"], ["plan", "simulator"])
         self.assertIn("github.event_name != 'pull_request'", report_job["if"])
 
+    def test_workflow_pr_triggers_on_uitests_and_apptests_linux_only(self):
+        raw_text = (ROOT / ".github/workflows/ios-placar.yml").read_text(encoding="utf-8")
+        workflow = yaml.safe_load(raw_text)
+        triggers = workflow[True] if True in workflow else workflow["on"]
+        pr_paths = triggers["pull_request"]["paths"]
+        self.assertIn("ios/UITests/**", pr_paths)
+        self.assertIn("ios/AppTests/**", pr_paths)
+
+        jobs = workflow["jobs"]
+        self.assertEqual(jobs["plan"]["runs-on"], "ubuntu-latest")
+        self.assertNotIn("if", jobs["plan"])
+        for name, job in jobs.items():
+            if name == "plan":
+                continue
+            self.assertIn("github.event_name != 'pull_request'", job.get("if", ""), name)
+
 
 class PlacarRulesTests(unittest.TestCase):
     @classmethod
@@ -718,16 +734,412 @@ extension TrickyUITests {
             project_path = root / "project.yml"
             project_path.write_text(yaml.safe_dump(make_project()), encoding="utf-8")
             same_file = self.write_json(root, "iphone.json", make_xcresult("iPhone", cases))
-            with patch("sys.stderr", new=io.StringIO()):
+            iphone_meta = self.write_json(
+                root, "iPhone.meta.json", {"commit": DEFAULT_COMMIT, "execucao": "77", "aparelho": "iPhone"}
+            )
+            ipad_meta = self.write_json(
+                root, "iPad.meta.json", {"commit": DEFAULT_COMMIT, "execucao": "77", "aparelho": "iPad"}
+            )
+            stderr = io.StringIO()
+            with patch("sys.stderr", new=stderr):
                 rc = placar.main([
                     "score",
                     "--paridade", str(ROOT / "ios/paridade.json"),
                     "--project", str(project_path),
                     "--configuration", "Prova",
                     "--iphone", str(same_file),
+                    "--iphone-meta", str(iphone_meta),
                     "--ipad", str(same_file),
+                    "--ipad-meta", str(ipad_meta),
                 ])
             self.assertEqual(rc, 1)
+            self.assertIn("mesmo arquivo", stderr.getvalue())
+
+    def test_real_xcode_json_model_name_repetitions_and_skipped(self):
+        """Valida _validate_devices apenas por modelName e o formato real de testes do Xcode 26.5."""
+        real_iphone_device = {
+            "architecture": "arm64",
+            "deviceId": "sim-iphone-exemplo",
+            "deviceName": "Tailterm-Exemplo0-iPhone",
+            "modelName": "iPhone SE (3rd generation)",
+            "osBuildNumber": "23F77",
+            "osVersion": "26.5",
+            "platform": "iOS Simulator",
+        }
+        real_ipad_device = {
+            "architecture": "arm64",
+            "deviceId": "sim-ipad-exemplo",
+            "deviceName": "Tailterm-Exemplo0-iPad",
+            "modelName": "iPad Pro 13-inch (M5) (16GB)",
+            "osBuildNumber": "23F77",
+            "osVersion": "26.5",
+            "platform": "iOS Simulator",
+        }
+
+        def make_xcode26_payload(device: dict, cases: list[dict]) -> dict:
+            return {
+                "devices": [device],
+                "testNodes": [
+                    {
+                        "name": "Tailterm",
+                        "nodeType": "Test Plan",
+                        "result": "Passed",
+                        "children": [
+                            {
+                                "name": "TailtermUITests",
+                                "nodeIdentifierURL": "test://com.apple.xcode/Tailterm/TailtermUITests",
+                                "nodeType": "UI test bundle",
+                                "result": "Passed",
+                                "children": [
+                                    {
+                                        "name": "RemovalUITests",
+                                        "nodeIdentifierURL": "test://com.apple.xcode/Tailterm/TailtermUITests/RemovalUITests",
+                                        "nodeType": "Test Suite",
+                                        "result": "Passed",
+                                        "children": cases,
+                                    }
+                                ],
+                            }
+                        ],
+                    }
+                ],
+                "testPlanConfigurations": [
+                    {"configurationId": "1", "configurationName": "Test Scheme Action"}
+                ],
+            }
+
+        unmarked_iphone_cases = [
+            {
+                "duration": "24s",
+                "durationInSeconds": 24.422,
+                "name": "testAnEditOutlivesTheRowTakenOutElsewhere()",
+                "nodeIdentifier": "RemovalUITests/testAnEditOutlivesTheRowTakenOutElsewhere()",
+                "nodeIdentifierURL": "test://com.apple.xcode/Tailterm/TailtermUITests/RemovalUITests/testAnEditOutlivesTheRowTakenOutElsewhere",
+                "nodeType": "Test Case",
+                "result": "Passed",
+            },
+            {
+                "duration": "48s",
+                "durationInSeconds": 48.581,
+                "name": "testBothWaysOutOfTheList()",
+                "nodeIdentifier": "RemovalUITests/testBothWaysOutOfTheList()",
+                "nodeIdentifierURL": "test://com.apple.xcode/Tailterm/TailtermUITests/RemovalUITests/testBothWaysOutOfTheList",
+                "nodeType": "Test Case",
+                "result": "Passed",
+            },
+        ]
+        unmarked_ipad_cases = [
+            {
+                "children": [
+                    {"duration": "26s", "durationInSeconds": 26.302, "name": "Repetition 1", "nodeIdentifier": "1", "nodeType": "Repetition", "result": "Passed"},
+                    {"duration": "24s", "durationInSeconds": 24.907, "name": "Repetition 2", "nodeIdentifier": "2", "nodeType": "Repetition", "result": "Passed"},
+                    {"duration": "24s", "durationInSeconds": 24.780, "name": "Repetition 3", "nodeIdentifier": "3", "nodeType": "Repetition", "result": "Passed"},
+                ],
+                "duration": "25s",
+                "durationInSeconds": 25.330,
+                "name": "testAnEditOutlivesTheRowTakenOutElsewhere()",
+                "nodeIdentifier": "RemovalUITests/testAnEditOutlivesTheRowTakenOutElsewhere()",
+                "nodeIdentifierURL": "test://com.apple.xcode/Tailterm/TailtermUITests/RemovalUITests/testAnEditOutlivesTheRowTakenOutElsewhere",
+                "nodeType": "Test Case",
+                "result": "Passed",
+            },
+            {
+                "children": [{"name": "Test skipped", "nodeType": "Failure Message"}],
+                "duration": "0,067s",
+                "durationInSeconds": 0.067,
+                "name": "testBothWaysOutOfTheList()",
+                "nodeIdentifier": "RemovalUITests/testBothWaysOutOfTheList()",
+                "nodeIdentifierURL": "test://com.apple.xcode/Tailterm/TailtermUITests/RemovalUITests/testBothWaysOutOfTheList",
+                "nodeType": "Test Case",
+                "result": "Skipped",
+            },
+        ]
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            iphone_unmarked = self.write_json(
+                root, "iphone_unmarked.json", make_xcode26_payload(real_iphone_device, unmarked_iphone_cases)
+            )
+            ipad_unmarked = self.write_json(
+                root, "ipad_unmarked.json", make_xcode26_payload(real_ipad_device, unmarked_ipad_cases)
+            )
+            self.assertEqual(
+                placar.parse_xcresult_tests(
+                    iphone_unmarked, self.catalog, expected_family="iPhone", allowed_targets={"TailtermUITests"}
+                ),
+                {},
+            )
+            self.assertEqual(
+                placar.parse_xcresult_tests(
+                    ipad_unmarked, self.catalog, expected_family="iPad", allowed_targets={"TailtermUITests"}
+                ),
+                {},
+            )
+
+            # deviceName nunca decide a família: só modelName vale.
+            for label, bad_device, expected in (
+                (
+                    "deviceName iPhone sem modelName",
+                    {k: v for k, v in real_iphone_device.items() if k != "modelName"},
+                    "iPhone",
+                ),
+                (
+                    "deviceName iPhone com modelName vazio",
+                    {**real_iphone_device, "modelName": ""},
+                    "iPhone",
+                ),
+                (
+                    "deviceName iPhone com modelName Apple Watch",
+                    {**real_iphone_device, "modelName": "Apple Watch"},
+                    "iPhone",
+                ),
+                (
+                    "deviceName iPad com modelName iPhone",
+                    {**real_iphone_device, "deviceName": "Tailterm-Exemplo0-iPad"},
+                    "iPad",
+                ),
+                (
+                    "deviceName iPhone com modelName iPad",
+                    {**real_ipad_device, "deviceName": "Tailterm-Exemplo0-iPhone"},
+                    "iPhone",
+                ),
+            ):
+                with self.subTest(case=label), self.assertRaises(placar.PlacarError):
+                    p = self.write_json(root, "bad_dev.json", make_xcode26_payload(bad_device, unmarked_iphone_cases))
+                    placar.parse_xcresult_tests(
+                        p, self.catalog, expected_family=expected, allowed_targets={"TailtermUITests"}
+                    )
+
+            # modelName correto deve passar mesmo que deviceName contenha a outra família.
+            swapped_name_iphone = self.write_json(
+                root,
+                "swapped_iphone.json",
+                make_xcode26_payload({**real_iphone_device, "deviceName": "Tailterm-Exemplo0-iPad"}, unmarked_iphone_cases),
+            )
+            self.assertEqual(
+                placar.parse_xcresult_tests(
+                    swapped_name_iphone, self.catalog, expected_family="iPhone", allowed_targets={"TailtermUITests"}
+                ),
+                {},
+            )
+            swapped_name_ipad = self.write_json(
+                root,
+                "swapped_ipad.json",
+                make_xcode26_payload({**real_ipad_device, "deviceName": "Tailterm-Exemplo0-iPhone"}, unmarked_ipad_cases),
+            )
+            self.assertEqual(
+                placar.parse_xcresult_tests(
+                    swapped_name_ipad, self.catalog, expected_family="iPad", allowed_targets={"TailtermUITests"}
+                ),
+                {},
+            )
+
+            # No formato real com repetições e pulado:
+            # repetição não conta como teste novo; falha em uma repetição não passa; pulado não prova a função.
+            tagged_iphone = make_xcode26_payload(
+                real_iphone_device,
+                [
+                    {
+                        "duration": "24s",
+                        "durationInSeconds": 24.422,
+                        "name": "testRepetidoPassou_P001()",
+                        "nodeIdentifier": "RemovalUITests/testRepetidoPassou_P001()",
+                        "nodeType": "Test Case",
+                        "result": "Passed",
+                    },
+                    {
+                        "duration": "21s",
+                        "durationInSeconds": 21.043,
+                        "name": "testRepetidoFalhou_P002()",
+                        "nodeIdentifier": "RemovalUITests/testRepetidoFalhou_P002()",
+                        "nodeType": "Test Case",
+                        "result": "Passed",
+                    },
+                    {
+                        "duration": "48s",
+                        "durationInSeconds": 48.581,
+                        "name": "testPulado_P003()",
+                        "nodeIdentifier": "RemovalUITests/testPulado_P003()",
+                        "nodeType": "Test Case",
+                        "result": "Passed",
+                    },
+                ],
+            )
+            tagged_ipad = make_xcode26_payload(
+                real_ipad_device,
+                [
+                    {
+                        "children": [
+                            {"duration": "26s", "durationInSeconds": 26.3, "name": "Repetition 1", "nodeIdentifier": "1", "nodeType": "Repetition", "result": "Passed"},
+                            {"duration": "24s", "durationInSeconds": 24.9, "name": "Repetition 2", "nodeIdentifier": "2", "nodeType": "Repetition", "result": "Passed"},
+                            {"duration": "24s", "durationInSeconds": 24.7, "name": "Repetition 3", "nodeIdentifier": "3", "nodeType": "Repetition", "result": "Passed"},
+                        ],
+                        "duration": "25s",
+                        "durationInSeconds": 25.3,
+                        "name": "testRepetidoPassou_P001()",
+                        "nodeIdentifier": "RemovalUITests/testRepetidoPassou_P001()",
+                        "nodeType": "Test Case",
+                        "result": "Passed",
+                    },
+                    {
+                        "children": [
+                            {"duration": "22s", "durationInSeconds": 22.4, "name": "Repetition 1", "nodeIdentifier": "1", "nodeType": "Repetition", "result": "Passed"},
+                            {"duration": "22s", "durationInSeconds": 22.1, "name": "Repetition 2", "nodeIdentifier": "2", "nodeType": "Repetition", "result": "Failed"},
+                            {"duration": "21s", "durationInSeconds": 21.4, "name": "Repetition 3", "nodeIdentifier": "3", "nodeType": "Repetition", "result": "Passed"},
+                        ],
+                        "duration": "22s",
+                        "durationInSeconds": 22.0,
+                        "name": "testRepetidoFalhou_P002()",
+                        "nodeIdentifier": "RemovalUITests/testRepetidoFalhou_P002()",
+                        "nodeType": "Test Case",
+                        "result": "Passed",
+                    },
+                    {
+                        "children": [{"name": "Test skipped", "nodeType": "Failure Message"}],
+                        "duration": "0,067s",
+                        "durationInSeconds": 0.067,
+                        "name": "testPulado_P003()",
+                        "nodeIdentifier": "RemovalUITests/testPulado_P003()",
+                        "nodeType": "Test Case",
+                        "result": "Skipped",
+                    },
+                ],
+            )
+            ipad_path = self.write_json(root, "tagged_ipad.json", tagged_ipad)
+            ipad_outcomes = placar.parse_xcresult_tests(
+                ipad_path, self.catalog, expected_family="iPad", allowed_targets={"TailtermUITests"}
+            )
+            self.assertEqual(len(ipad_outcomes), 3)
+            self.assertTrue(ipad_outcomes["TailtermUITests/RemovalUITests/testRepetidoPassou_P001"].passed)
+            self.assertFalse(ipad_outcomes["TailtermUITests/RemovalUITests/testRepetidoFalhou_P002"].passed)
+            self.assertFalse(ipad_outcomes["TailtermUITests/RemovalUITests/testPulado_P003"].passed)
+
+            score = self.score_from_dicts(tagged_iphone, tagged_ipad)
+            self.assertEqual(score["simulador"], {"total": 1, "ids": ["P-001"]})
+            self.assertEqual(len(score["testes_marcados"]), 3)
+
+    def test_score_requires_iphone_meta_and_ipad_meta(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project_path = root / "project.yml"
+            project_path.write_text(yaml.safe_dump(make_project()), encoding="utf-8")
+            cases = {"TailtermProvaUITests": {"ProvaUITests": [{"name": "testA_P001()", "result": "Passed"}]}}
+            iphone_path = self.write_json(root, "iPhone.json", make_xcresult("iPhone", cases))
+            ipad_path = self.write_json(root, "iPad.json", make_xcresult("iPad", cases))
+            iphone_meta = self.write_json(
+                root, "iPhone.meta.json", {"commit": DEFAULT_COMMIT, "execucao": "88", "aparelho": "iPhone"}
+            )
+            ipad_meta = self.write_json(
+                root, "iPad.meta.json", {"commit": DEFAULT_COMMIT, "execucao": "88", "aparelho": "iPad"}
+            )
+
+            base_cmd = [
+                "score",
+                "--paridade", str(ROOT / "ios/paridade.json"),
+                "--project", str(project_path),
+                "--configuration", "Prova",
+                "--commit", DEFAULT_COMMIT,
+                "--iphone", str(iphone_path),
+                "--ipad", str(ipad_path),
+            ]
+            for label, extra in (
+                ("sem ambos os metadados", []),
+                ("sem --ipad-meta", ["--iphone-meta", str(iphone_meta)]),
+                ("sem --iphone-meta", ["--ipad-meta", str(ipad_meta)]),
+            ):
+                with self.subTest(case=label):
+                    stderr = io.StringIO()
+                    with patch("sys.stderr", new=stderr):
+                        rc = placar.main(base_cmd + extra)
+                    self.assertEqual(rc, 1)
+                    self.assertIn("--iphone-meta", stderr.getvalue())
+                    self.assertIn("--ipad-meta", stderr.getvalue())
+
+            with patch("sys.stdout", new=io.StringIO()):
+                rc_ok = placar.main(
+                    base_cmd + ["--iphone-meta", str(iphone_meta), "--ipad-meta", str(ipad_meta)]
+                )
+            self.assertEqual(rc_ok, 0)
+
+    def test_simple_crosscheck_tracks_class_and_method(self):
+        swift_source = """
+import XCTest
+
+final class FirstUITests: XCTestCase {
+    private final class Helper {
+        var count = 0
+    }
+
+    func testComum_P001() {}
+    func testAposHelper_P002() {}
+}
+
+final class SecondUITests: XCTestCase {
+    func testComum_P001() {}
+}
+
+extension SecondUITests {
+    func testNaExtensao_P003() {}
+}
+"""
+        simple = placar._simple_tagged_methods(swift_source, self.catalog)
+        self.assertEqual(
+            simple,
+            {
+                "FirstUITests/testComum_P001",
+                "FirstUITests/testAposHelper_P002",
+                "SecondUITests/testComum_P001",
+                "SecondUITests/testNaExtensao_P003",
+            },
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            swift_file = root / "MultiClassUITests.swift"
+            swift_file.write_text(swift_source, encoding="utf-8")
+
+            found = placar.scan_ui_tests([swift_file], self.catalog)
+            self.assertEqual(
+                found,
+                {
+                    "FirstUITests/testComum_P001": ("P-001",),
+                    "FirstUITests/testAposHelper_P002": ("P-002",),
+                    "SecondUITests/testComum_P001": ("P-001",),
+                    "SecondUITests/testNaExtensao_P003": ("P-003",),
+                },
+            )
+
+            # Se o analisador principal perder SecondUITests/testComum_P001 mantendo
+            # FirstUITests/testComum_P001, a conferência por classe+método deve acusar erro.
+            dropped_second = """
+final class FirstUITests: XCTestCase {
+    func testComum_P001() {}
+    func testAposHelper_P002() {}
+}
+extension SecondUITests {
+    func testNaExtensao_P003() {}
+}
+"""
+            with patch.object(placar, "_strip_swift_comments_and_strings", return_value=dropped_second):
+                with self.assertRaises(placar.PlacarError) as ctx:
+                    placar.scan_ui_tests([swift_file], self.catalog)
+                self.assertIn("SecondUITests/testComum_P001", str(ctx.exception))
+
+            # Se o analisador principal atribuir um método à classe errada, também deve acusar erro.
+            wrong_class = """
+final class FirstUITests: XCTestCase {
+    func testComum_P001() {}
+    func testAposHelper_P002() {}
+    func testNaExtensao_P003() {}
+}
+final class SecondUITests: XCTestCase {
+    func testComum_P001() {}
+}
+"""
+            with patch.object(placar, "_strip_swift_comments_and_strings", return_value=wrong_class):
+                with self.assertRaises(placar.PlacarError) as ctx:
+                    placar.scan_ui_tests([swift_file], self.catalog)
+                self.assertIn("SecondUITests/testNaExtensao_P003", str(ctx.exception))
 
     # P2.6: JSON and Markdown include commit and run ID; mismatched commits between iPhone and iPad fail
     def test_p2_commit_and_run_id_reported_and_mismatch_rejected(self):
