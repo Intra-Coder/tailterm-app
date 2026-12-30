@@ -101,9 +101,9 @@ struct PresentationTests {
         let list = stores.list()
         for name in ["a", "b", "c", "d", "e"].map(id) {
             try await list.addManual(name.name)
-            await list.opened(Machine(manual: name))
+            let row = try #require(await list.state.machines.first { $0.id == name })
+            await list.opened(row)
         }
-        try stores.recent.save([id("e"), id("d"), id("c"), id("b")])
         #expect(await list.state.lastOpened.map(\.name) == ["e", "d", "c", "b"])
         try stores.recent.save([id("gone"), id("e"), id("c"), id("b")])
         #expect(await list.state.lastOpened.map(\.name) == ["e", "c", "b"])

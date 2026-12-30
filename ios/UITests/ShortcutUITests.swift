@@ -120,7 +120,8 @@ final class ShortcutUITests: XCTestCase {
         let notice = app.staticTexts["shortcut-notice"].firstMatch
         XCTAssertTrue(notice.waitForExistence(timeout: 10))
         let keyboard = app.keyboards.firstMatch
-        if keyboard.exists { XCTAssertLessThanOrEqual(notice.frame.maxY, keyboard.frame.minY) }
+        XCTAssertTrue(keyboard.waitForExistence(timeout: 5), "Without a keyboard on the screen there is nothing to stay above")
+        XCTAssertLessThanOrEqual(notice.frame.maxY, keyboard.frame.minY)
         XCTAssertTrue(app.buttons["save"].firstMatch.isHittable)
         shot("adding")
     }

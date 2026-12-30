@@ -1389,8 +1389,9 @@ Notas 15 a 18 do parecer do PR, sem correção aqui:
 
 O ícone do app oferece até quatro atalhos, um para cada Máquina aberta por último, da mais recente
 para a mais antiga. O título é o nome curto e o subtítulo é "Abrir sessão em {nome}". Quando duas
-Máquinas da lista têm o mesmo nome curto, o subtítulo usa o nome completo. O atalho leva só o nome,
-nunca endereço nem usuário de acesso.
+Máquinas da lista têm o mesmo nome curto, o subtítulo usa o nome completo. O atalho leva só o nome da
+Máquina, que numa adicionada pelo IPv4 é o próprio endereço, como no Android. Não leva usuário de
+acesso.
 
 `MachineListState.lastOpened` traz as Máquinas guardadas em Recentes que estão na lista, até quatro,
 e a lista mostra as três primeiras em `recent`. Tocar na linha e tocar no atalho gravam a Máquina em

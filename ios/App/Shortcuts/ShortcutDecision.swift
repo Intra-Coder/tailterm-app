@@ -8,7 +8,8 @@ enum ShortcutItemFormat {
     static let machine = "machine"
 }
 
-/// One shortcut of the icon. It carries the name of the Machine only: never an address or a Login user.
+/// One shortcut of the icon. It carries the name of the Machine only, which is the address of one added by
+/// its address, and never a Login user.
 struct ShortcutEntry: Equatable {
     static let limit = 4
 
