@@ -239,6 +239,8 @@ NOT_APPLICABLE = {
     ("iPhone", "FilesUITests", "testFilesWidths"),
     ("iPhone", "FilesUITests", "testNoRowIsTheCurrentOneWhileInDoubt"),
     ("iPhone", "FilesUITests", "testProtectionNoticeBesideAnOpenFolder"),
+    ("iPhone", "FilesUITests", "testSwitchingToSessionKeepsTheOpenFolder"),
+    ("iPhone", "ConnectionUITests", "testDisconnectClearsTheSelectedMachineInTheSidebar"),
     ("iPhone", "ConnectionUITests", "testNoRowIsTheCurrentOneWhileInDoubt"),
     ("iPhone", "SessionTests", "testATurnAsksForTheKeyboardAgain"),
     ("iPhone", "SessionUITests", "testTheKeyboardOfTheIPadLeavesTheExtraKeysWhole"),

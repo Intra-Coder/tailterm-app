@@ -73,7 +73,8 @@ struct SessionTabsScreen: View {
                     .accessibilityIdentifier("tabs-failure")
                 }
                 if let live = tab.live, live.holder == window.terminal.id {
-                    SessionScreen(live: live, window: window.terminal, keys: keys, covered: covered || showsPicker,
+                    SessionScreen(live: live, window: window.terminal, keys: keys,
+                                  covered: covered || showsPicker || confirmation != nil,
                                   retry: { tabs.reconnect(tab) }, closeTab: { confirmClose(tab) },
                                   machines: actions.machines, options: nil,
                                   disconnect: { tabs.disconnect(tab) }, tabStatus: tab.status)
