@@ -72,7 +72,7 @@ final class PreferenceFailureUITests: XCTestCase {
             app.buttons["settings"].tap()
             app.buttons["edit-seeds"].tap()
             let field = app.textFields["seed-name"]
-            XCTAssertTrue(field.waitForExistence(timeout: 5))
+            app.waitForFocused(field, within: 5)
             XCTAssertEqual(field.label, "Nome na tailnet")
             let silent = app.staticTexts["silent-seed"].firstMatch
             app.scrollSheet(to: silent)

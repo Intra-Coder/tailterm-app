@@ -223,6 +223,18 @@ SWIFT
     "$sandbox/drag/check"
 }
 
+# The Options and the seeds focus a field by themselves. The UI tests only run on a Mac: this keeps, on any system,
+# the wait for that keyboard before a test scrolls the sheet.
+test_sheet_keyboard_wait() {
+    sed -n '/func waitForFocused(/,/^    }/p' ../UITests/SheetScroll.swift | grep -q 'keyboards\.firstMatch\.waitForExistence'
+    grep -q 'app\.waitForFocused(field, within: 5)' ../UITests/PreferenceFailureUITests.swift
+    if grep -n 'textFields\["login-user"\]\.firstMatch\.waitForExistence' ../UITests/RemovalUITests.swift; then
+        echo "Wait for the Options with waitForFocused, which also waits for the keyboard." >&2
+        return 1
+    fi
+}
+
+test_sheet_keyboard_wait
 # Run the real check and EXIT trap in isolation. No Apple tools, network or signing.
 if [[ $(uname) != Linux ]]; then
     # Linux runs this script without AppKit, see test_sheets.py.
