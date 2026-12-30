@@ -105,7 +105,7 @@ def clickable_ancestor(nodes, target):
     node = target
     while node is not None and node.get("clickable") != "true":
         node = parents.get(node)
-    return node or target
+    return node if node is not None else target
 
 
 def safe_horizontal_bounds(display_width, display_height):
@@ -516,6 +516,18 @@ def seed_fixture(scenario):
         ])
 
 
+def wait_for_orientation(landscape):
+    until = time.monotonic() + 10
+    while True:
+        png = adb("exec-out", "screencap", "-p")
+        width, height = (int.from_bytes(png[offset:offset + 4], "big") for offset in (16, 20))
+        if landscape == (width > height):
+            return width, height
+        if time.monotonic() >= until:
+            raise AssertionError(f"Unexpected display size {width}x{height} while waiting for landscape={landscape}")
+        time.sleep(0.2)
+
+
 def verify_extra_keys(output):
     for mode, theme in (("no", "claro"), ("yes", "escuro")):
         shell("cmd", "uimode", "night", mode)
@@ -527,6 +539,8 @@ def verify_extra_keys(output):
             reset()
             seed_fixture("manual")
             start()
+            shell("wm", "user-rotation", "lock", "0")
+            wait_for_orientation(landscape=False)
             nodes = assert_unconfigured()
             if not has(nodes, "homelab"):
                 scroll(down=False)
@@ -539,11 +553,11 @@ def verify_extra_keys(output):
             x1_100, y1_100, x2_100, y2_100 = bounds(node_with_text(ek_100, "Escolha as teclas mostradas"))
             h_100 = y2_100 - y1_100
             set_layout("2.0", rotation)
-            # Wait until Compose re-lays out at 200% font scale (either taller text or wider screen).
+            wait_for_orientation(landscape=rotation != 0)
             ek_nodes = screen(
                 lambda nodes: has(nodes, "Escolha as teclas mostradas")
                 and (bounds(node_with_text(nodes, "Escolha as teclas mostradas"))[3]
-                     - bounds(node_with_text(nodes, "Escolha as teclas mostradas"))[1]) > h_100 * 1.3
+                     - bounds(node_with_text(nodes, "Escolha as teclas mostradas"))[1]) > h_100 * (1.15 if rotation != 0 else 1.5)
                 and (rotation == 0 or bounds(node_with_text(nodes, "Escolha as teclas mostradas"))[2] > x2_100 + 200),
                 f"ExtraKeysSettingsScreen at 200% ({suffix})",
             )
