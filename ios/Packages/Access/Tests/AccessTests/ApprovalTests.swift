@@ -81,7 +81,8 @@ private let page = "https://login.tailscale.com/a/1234abcd"
         world.last.banner(page)
         world.last.banner(page + "2")
         // The second page waits its second, so the first one is in the queue.
-        await until { world.clock.waits == [.seconds(1)] }
+        defer { login.cancel(); ui.release() }
+        try await waitForSecondPageTimer(world.clock)
         switch end {
         case .none:
             // It is there: without an end it comes.
@@ -99,12 +100,24 @@ private let page = "https://login.tailscale.com/a/1234abcd"
         }
     }
 
-    @Test func aSecondPageWaitsOneSecond() async {
+    private func waitForSecondPageTimer(_ clock: TestNetworkClock) async throws {
+        // The dial or login may still be removing its cancelled timer. The deadline only
+        // ends a failed wait and never advances the test clock.
+        let deadline = ContinuousClock.now + .seconds(2)
+        while clock.waits != [.seconds(1)], ContinuousClock.now < deadline {
+            await Task.yield()
+        }
+        try #require(clock.waits == [.seconds(1)])
+    }
+
+    @Test func aSecondPageWaitsOneSecond() async throws {
         let ui = TestUI(), (world, login) = await held(ui)
+        defer { login.cancel() }
         world.last.banner(page)
         world.last.banner(page)
         world.last.banner(page + "2")
-        await until { world.clock.waits == [.seconds(1)] && ui.approvals.map(\.text) == [page] }
+        try await waitForSecondPageTimer(world.clock)
+        await until { ui.approvals.map(\.text) == [page] }
         world.clock.advance(.milliseconds(999))
         #expect(world.clock.waits == [.milliseconds(1)])
         #expect(ui.approvals.map(\.text).contains(page + "2") == false)
@@ -117,7 +130,9 @@ private let page = "https://login.tailscale.com/a/1234abcd"
         let other = TestUI(), (closing, ended) = await held(other)
         closing.last.banner(page)
         closing.last.banner(page + "2")
-        await until { closing.clock.waits == [.seconds(1)] && other.approvals.map(\.text) == [page] }
+        defer { ended.cancel() }
+        try await waitForSecondPageTimer(closing.clock)
+        await until { other.approvals.map(\.text) == [page] }
         closing.last.end(.dropped)
         #expect(await ended.value == .dropped)
         closing.clock.advance(.seconds(2))

@@ -19,6 +19,13 @@ final class AddMachine {
     var failure: AddFailure? {
         if case .pending(let name) = refusal, !unfinished.contains(name) { nil } else { refusal }
     }
+    /// Keep a confirmation in the same place as the pending warning while this name is still typed.
+    var completedMessage: String? {
+        guard case .pending(let name) = refusal, !unfinished.contains(name),
+              saved?.contains(name) == true else { return nil }
+        return "\(name) já está na lista."
+    }
+
     /// "Já existe uma máquina chamada…", until the person chooses one or adds the name anyway.
     var homonyms: HomonymQuestion?
     private var accepted: [MachineID] = []

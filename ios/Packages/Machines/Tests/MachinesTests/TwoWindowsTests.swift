@@ -363,6 +363,32 @@ private final class Flaky: MachineStore {
         #expect(await reopened.state.machines.map(\.id) == (stillFails ? [] : [mac]))
     }
 
+    @Test func removingDiscardsAnUnreadableArchive() async throws {
+        let site = Site(), stores = site.stores(), reply = Memory<String>()
+        let list = site.list(stores, reply: reply)
+        try site.seeds.save([first.name])
+        try await list.addManual(desk.name)
+        try reply.save(answer([(desk.name, nil, [a]), (mac.name, nil, [a])]))
+        await list.refresh()
+        #expect(try site.cache.load()?.machines.count == 2)
+
+        // The newer trust answer omits desk. A fresh process has only the older archive.
+        site.cache.failWrites.withLock { $0 = true }
+        try reply.save(nobody)
+        await list.refresh()
+        site.cache.failWrites.withLock { $0 = false }
+        site.cache.failReads.withLock { $0 = true }
+        let offline = site.list(site.stores(), reply: Memory())
+        try await offline.remove(offline.removal(of: desk)) { _, _ in }
+
+        site.cache.failReads.withLock { $0 = false }
+        let reopened = site.list(site.stores(), reply: Memory())
+        await reopened.refresh()
+        // The entire unreadable answer is gone, including the other cached row.
+        #expect(await reopened.state.machines.isEmpty)
+        #expect(try site.cache.load() == nil)
+    }
+
     /// The Seeds change on the actor of the list, while another one checks them and erases.
     @Test func seedsSavedDuringTheErasingComeAfterIt() async throws {
         let site = Site(), (_, list) = try await omitted(site)

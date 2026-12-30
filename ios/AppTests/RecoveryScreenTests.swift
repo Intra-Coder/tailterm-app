@@ -103,8 +103,9 @@ struct RecoveryScreenTests {
                     #expect(text.contains("não pôde ser lida agora") == (manual == .unavailableNow))
                     #expect(text.contains("adicionar de novo à mão") == (manual != .intact))
                     #expect(text.contains("Pode haver textos não salvos que não abrem agora. Nenhum é apagado.") == (drafts != .intact))
-                    #expect(text.contains("rascunhos continuam") == (scope == .trust && manual == .intact && drafts == .intact))
-                    #expect(text.contains("Se houver textos não salvos, eles continuam neste aparelho.") == (scope == .trustAndRegistrations && drafts == .intact))
+                    #expect(text.contains("Se houver textos não salvos, eles continuam neste aparelho.") == (scope == .trust && drafts == .intact))
+                    #expect(text.contains("Se houver textos não salvos, eles continuam neste aparelho, mas não vão mais abrir pela máquina.")
+                            == (scope == .trustAndRegistrations && drafts == .intact))
                     #expect(!text.contains("em Ajustes"))
                     #expect(!text.contains("  ") && text.hasSuffix("."))
                 }
@@ -566,6 +567,34 @@ struct RecoveryScreenTests {
         #expect(events.problem == nil && !events.locked)
     }
 
+    @Test(arguments: [false, true])
+    func aLockBeforeOrDuringTrustReadingPreventsListUpdates(_ duringRead: Bool) async throws {
+        let adapter = Unsteady(fails: nil)
+        let trust = TrustStore(testing: adapter, registrations: MachineRegistrations(store: StoredValue()),
+                               manual: Unconfirmed())
+        let unlocked = LockedFlag(false)
+        let composition = DeviceComposition(arguments: [], support: support, service: service)
+        let events = DeviceEvents(available: { unlocked.value }, composition: composition, trust: trust, prepare: {})
+        await events.start()
+        var updates = 0
+        events.attach(reread: { updates += 1 }, refresh: { updates += 1 })
+
+        unlocked.value = true
+        if duringRead {
+            adapter.onRead.withLock { $0 = { unlocked.value = false } }
+        }
+        let event = try #require(events.changed())
+        if !duringRead { unlocked.value = false }
+        await event.value
+
+        #expect(!unlocked.value)
+        #expect(adapter.reads.withLock { $0 == (duringRead ? 1 : 0) })
+        #expect(events.problem == nil && updates == 0)
+        unlocked.value = true
+        await events.changed()?.value
+        #expect(updates == 1)
+    }
+
     /// The device locks and the notice of it is still on the way. What the reading found waits for the next event.
     @Test func aLockNotToldYetHidesWhatTheReadingFound() async throws {
         defer { clean() }
@@ -713,8 +742,58 @@ struct RecoveryScreenTests {
             #expect(state.manualCondition == .unavailableNow && state.unfinished.isEmpty)
             first.know(state)
             #expect(first.failure == nil && first.entry == "desk")
-            #expect(await list.state.manualCondition == .intact)
+            #expect(first.completedMessage == nil)
+            let recovered = await list.state
+            #expect(recovered.manualCondition == .intact)
+            first.know(recovered)
+            #expect(first.completedMessage == "desk já está na lista.")
         }
+    }
+
+    @Test func aRepairedListCannotTurnReplacementIntoAddition() async throws {
+        let names = Unconfirmed()
+        names.confirms.value = true
+        names.replaceAll(["sol"])
+        let list = inMemoryList(names)
+        let adding = AddMachine()
+        adding.entry = "desk"
+
+        // Reading the form sees the damage. At the write, another window's list is already readable.
+        names.nextDamage.withLock { $0 = ManualDamage(identity: Data([1])) }
+        #expect(await adding.save(in: list) == .failed)
+        #expect(adding.failure == .conflict("desk"))
+        #expect(try names.load() == ["sol"])
+    }
+
+    @Test func pendingAdditionSurvivesDamageAndShowsWhenTheNameIsConfirmed() async throws {
+        let names = Unconfirmed(), first = AddMachine(), second = AddMachine()
+        let list = inMemoryList(names)
+        first.entry = "desk"
+        #expect(await first.save(in: list) == .failed)
+        #expect(first.failure == .pending("desk") && first.completedMessage == nil)
+
+        names.reading.withLock { $0 = ManualDamage(identity: Data([1])) }
+        let damaged = await list.state
+        #expect(damaged.manualCondition == .damaged)
+        first.know(damaged)
+        #expect(first.failure == .pending("desk") && !first.losesText && first.completedMessage == nil)
+
+        names.reading.withLock { $0 = nil }
+        names.confirms.value = true
+        second.entry = "desk"
+        #expect(await second.save(in: list) == .added)
+        first.know(await list.state)
+        #expect(first.failure == nil && first.completedMessage == "desk já está na lista.")
+        #expect(first.entry == "desk" && !first.losesText)
+        first.entry = "sol"
+        #expect(first.completedMessage == nil && first.losesText)
+    }
+
+    private func inMemoryList(_ names: Unconfirmed) -> MachineList {
+        let trust = TrustStore(testing: Unsteady(fails: nil), registrations: MachineRegistrations(store: StoredValue()),
+                               manual: names)
+        return MachineList(stores: MachineStores(trust: trust, recent: StoredValue(), options: StoredValue(), seeds: StoredValue()),
+                           clock: Date.init, query: { _ in nil })
     }
 
     private func withManualNames(_ names: Unconfirmed) async throws -> MachineList {
@@ -795,7 +874,7 @@ struct RecoveryScreenTests {
             let machine = try #require(MachineID("nas.tail1234.ts.net"))
             let cache = DeviceStorage.Cache(storage: app.device)
             let disk = DiskDesk()
-            let oldAnswer = #"{"Self":{},"Peer":{"0":{"DNSName":"nas.tail1234.ts.net.","OS":"linux","Online":true,"TailscaleIPs":["100.64.0.41"]}}}"#
+            let oldAnswer = #"{"Self":{},"Peer":{"0":{"DNSName":"nas.tail1234.ts.net.","OS":"linux","Online":true,"TailscaleIPs":["100.64.0.21"]}}}"#
             let online = MachineList(stores: app.composition.files.machines(trust: app.trust), clock: Date.init,
                                      query: { _ in oldAnswer })
             try await online.addManual(machine.name)
@@ -1002,15 +1081,23 @@ private struct Steps: RandomNumberGenerator {
     }
 }
 
+private final class StoredValue<Value: Sendable>: MachineStore {
+    private let value = Mutex<Value?>(nil)
+    func load() throws -> Value? { value.withLock { $0 } }
+    func save(_ newValue: Value) throws { value.withLock { $0 = newValue } }
+}
+
 /// One reading in so many fails.
 private final class Unsteady: TrustStorage, RegistrationProtection {
     func openRegistrations(_ bytes: Data) -> Data? { bytes }
     func sealRegistrations(_ bytes: Data) -> Data { bytes }
     let reads = Mutex(0)
+    let onRead = Mutex<(@Sendable () -> Void)?>(nil)
     private let fails: Int?
     init(fails: Int?) { self.fails = fails }
     func read() throws -> TrustContainer {
         let count = reads.withLock { $0 += 1; return $0 }
+        onRead.withLock { hook in defer { hook = nil }; return hook }?()
         if let fails, count % fails == 0 { throw StorageFailure.load }
         return TrustContainer(marker: false, record: .missing, integrityKey: false, matchesInstallation: true,
                               contentIdentity: Data())
@@ -1024,6 +1111,7 @@ private final class Unconfirmed: RecoverableNames {
     let confirms = LockedFlag(false)
     private let names = Mutex<[String]?>(nil)
     let reading = Mutex<(any Error)?>(nil)
+    let nextDamage = Mutex<ManualDamage?>(nil)
     let failedReads = Mutex(0)
     /// Refuses to write, with nothing changed.
     let full = LockedFlag(false)
@@ -1034,6 +1122,7 @@ private final class Unconfirmed: RecoverableNames {
             return true
         }
         if unavailable { throw StorageFailure.load }
+        if let damage = nextDamage.withLock({ value in defer { value = nil }; return value }) { throw damage }
         if let error = reading.withLock({ $0 }) { throw error }
         return names.withLock { $0 }
     }

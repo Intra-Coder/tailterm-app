@@ -94,7 +94,8 @@ private final class Names: RecoverableNames {
         get throws { try site.options.load()?[desk] == owner && names.load() == [desk.name] && erasures.withLock { $0 } == 0 }
     }
     func sheet(now: Date = Date(timeIntervalSince1970: 200), repeated: Bool = false) throws -> RemovalText.Sheet {
-        RemovalText.sheet(removal.step, try #require(removal.shown), changed: removal.changed, repeated: repeated, now: now)
+        RemovalText.sheet(removal.step, try #require(removal.shown), changed: removal.changed,
+                          failedAgain: removal.failedAgain, repeated: repeated, now: now)
     }
 }
 
@@ -519,6 +520,12 @@ private final class Names: RecoverableNames {
         #expect(sheet.actions.map(RemovalText.label) == ["Fechar", "Terminar remoção"])
         #expect(sheet.paragraphs == ["Parte do que havia dela pode já ter sido apagada deste aparelho. Tente terminar a remoção."])
         #expect(await d.list.state.machines.contains { $0.id == desk })
+        let revision = r.revision
+        await r.remove()
+        #expect(r.step == .unfinished && r.revision > revision)
+        #expect(try d.sheet().notice == "Ainda não foi possível.")
+        #expect(try d.sheet().actions == [.close, .finish])
+
         // Failing before the first change of a new attempt does not bring back what is gone.
         d.readable = false
         await r.remove()
@@ -544,6 +551,37 @@ private final class Names: RecoverableNames {
         #expect(await !d.list.state.machines.contains { $0.id == desk })
     }
 
+    @Test(arguments: [false, true])
+    func takingOutTheManualMarkDoesNotFinishAnInterruptedRemoval(_ optionsRemain: Bool) async throws {
+        let d = try await Desk(), r = d.removal!
+        if optionsRemain {
+            try await d.search(bare)
+            await r.open()
+        } else {
+            try await d.opened()
+        }
+        d.site.options.failWrites.withLock { $0 = optionsRemain }
+        d.site.memory.failWrites = !optionsRemain
+        await r.remove()
+        try #require(r.step == .unfinished)
+        try await d.list.removeManualMark(d.list.removal(of: desk))
+        await r.refresh()
+        #expect(r.outcome == nil && r.shown != nil && r.step == .unfinished)
+        #expect(await !d.list.state.machines.contains { $0.id == desk })
+        let sheet = try d.sheet()
+        #expect(sheet.actions == [.close, .finish])
+        #expect(sheet.paragraphs == ["Parte do que havia dela pode já ter sido apagada deste aparelho. Tente terminar a remoção."])
+        let remainder = try await d.list.removal(of: desk)
+        #expect(remainder.hasOptions == optionsRemain && remainder.hasIdentity == !optionsRemain && !remainder.isManual)
+
+        d.site.options.failWrites.withLock { $0 = false }
+        d.site.memory.failWrites = false
+        await r.remove()
+        #expect(r.outcome == .removed)
+        let finished = try await d.list.removal(of: desk)
+        #expect(!finished.hasIdentity && !finished.hasOptions)
+    }
+
     @Test func removalWaitsWhenTheOldCacheCannotBeInvalidated() async throws {
         let d = try await Desk(), r = d.removal!
         try await d.search(named)
@@ -554,15 +592,42 @@ private final class Names: RecoverableNames {
         await r.remove()
         #expect(r.step == .cachePending && r.outcome == nil)
         let notice = try d.sheet()
-        #expect(notice.paragraphs == ["Não foi possível atualizar a lista guardada neste aparelho. Tente terminar a remoção."])
-        #expect(notice.actions == [.close, .finish])
+        #expect(notice.title == "A remoção de \(desk.name) não terminou")
+        #expect(notice.paragraphs == ["Parte do que havia dela pode já ter sido apagada deste aparelho. "
+                                      + "Falta gravar a mudança na lista de máquinas. Se continuar, verifique o espaço livre."])
+        #expect(notice.actions.map(RemovalText.label) == ["Fechar", "Terminar remoção"])
         #expect(try d.names.load() == [desk.name])
 
-        d.site.cache.failWrites.withLock { $0 = false }
+        try await d.list.removeManualMark(d.list.removal(of: desk))
+        await r.refresh()
+        try #require(r.step == .cachePending && r.outcome == nil && r.shown != nil)
+        let revision = r.revision
+        await r.remove()
+        #expect(r.step == .cachePending && r.revision > revision)
+        #expect(try d.sheet().notice == "Ainda não foi possível.")
+        #expect(r.outcome == nil && r.shown != nil)
+
+        func reopened() -> MachineList {
+            let site = d.site
+            let trust = TrustStore(testing: site.memory, registrations: MachineRegistrations(store: site.ledger),
+                                   manual: d.names, cache: site.cache)
+            let stores = MachineStores(trust: trust, recent: site.recent, options: site.options, seeds: site.seeds)
+            return site.list(stores, reply: Memory())
+        }
+        // The archive still exists. The durable removal mark hides the stale row offline.
+        #expect(try d.site.cache.load()?.machines.contains { $0.id == desk } == true)
+        let offline = reopened()
+        #expect(await !offline.state.machines.contains { $0.id == desk })
+        await offline.refresh()
+        #expect(await !offline.state.machines.contains { $0.id == desk })
+
         d.site.cache.failInvalidation.withLock { $0 = false }
         await r.remove()
         #expect(r.outcome == .removed)
-        #expect(try d.site.cache.load()?.machines.contains { $0.id == desk } == false)
+        #expect(try d.site.cache.load() == nil)
+        let finished = reopened()
+        await finished.refresh()
+        #expect(await !finished.state.machines.contains { $0.id == desk })
     }
 
     @Test func finishingNeverErasesWhatCameAfter() async throws {
@@ -864,7 +929,8 @@ private final class Names: RecoverableNames {
         #expect(await r.afterGone(editing: true) == .ask)
         #expect(RemovalText.discarding(left: desk.name) == "\(desk.name) já saiu da lista. O que você mudou nas opções não foi salvo.")
         try await d.list.save(draft)
-        #expect(try d.site.options.load()?[desk]?.loginUserOverride == "piloto")
+        let saved = try d.site.options.load()?[desk]
+        #expect(saved?.loginUserOverride == "piloto")
         // It came back by hand, and the same happens again: the window hears about it again.
         try await d.list.addManual(desk.name)
         await r.open()

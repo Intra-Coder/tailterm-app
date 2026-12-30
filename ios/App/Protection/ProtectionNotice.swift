@@ -77,18 +77,19 @@ extension ResetQuestion {
         let added = manual == .intact ? "as que adicionou à mão" : "as que adicionar de novo à mão"
         let start = "O Tailterm vai esquecer a identidade de todas as máquinas e a lista atual. "
             + "Você vai conferir de novo a primeira máquina de consulta e \(added). "
-        let texts: String? = if drafts != .intact {
+        let texts = if drafts != .intact {
             "Pode haver textos não salvos que não abrem agora. Nenhum é apagado."
         } else if scope == .trustAndRegistrations {
+            "Se houver textos não salvos, eles continuam neste aparelho, mas não vão mais abrir pela máquina."
+        } else {
             "Se houver textos não salvos, eles continuam neste aparelho."
-        } else { nil }
+        }
         let kept = switch manual {
-        case .intact: texts == nil ? "Suas máquinas adicionadas, opções e rascunhos continuam."
-                                   : "Suas máquinas adicionadas e opções continuam."
+        case .intact: "Suas máquinas adicionadas e opções continuam."
         case .damaged: "As opções continuam. A lista das máquinas que você adicionou já está ilegível e não muda agora."
         case .unavailableNow: "As opções continuam. A lista das máquinas que você adicionou não pôde ser lida agora e não muda."
         }
-        return start + kept + (texts.map { " " + $0 } ?? "")
+        return start + kept + " " + texts
     }
 }
 

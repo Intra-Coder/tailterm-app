@@ -193,6 +193,12 @@ private struct PreferenceEditor: View {
                     guard !Task.isCancelled else { return }
                     warned = true
                 }
+                .onChange(of: adding.completedMessage) {
+                    guard let message = adding.completedMessage else { return }
+                    reader.scrollTo("add-warning", anchor: .top)
+                    warned = true
+                    AccessibilityNotification.Announcement(message).post()
+                }
                 .onChange(of: homonymAttempt) {
                     reader.scrollTo("homonyms", anchor: .top)
                     onHomonyms = true
@@ -235,7 +241,7 @@ private struct PreferenceEditor: View {
             else if !ready { loadError }
             else {
                 if feedback.failed { warning(saveError) }
-                if let failure = adding.failure { addWarning(failure) }
+                if let title = adding.completedMessage ?? adding.failure?.title { addStatus(title) }
                 if let question = adding.homonyms { homonyms(question) }
                 if damage != nil {
                     Text(kind.file == .options ? "As opções ilegíveis só serão substituídas quando você salvar." :
@@ -531,7 +537,7 @@ private struct PreferenceEditor: View {
 
     private var removalNow: RemovalText.Sheet? {
         guard let removal, let shown = removal.shown else { return nil }
-        return RemovalText.sheet(removal.step, shown, changed: removal.changed,
+        return RemovalText.sheet(removal.step, shown, changed: removal.changed, failedAgain: removal.failedAgain,
                                  repeated: window.names(open: nil)?.isRepeated(removal.machine) ?? false, now: Date())
     }
 
@@ -707,15 +713,19 @@ private struct PreferenceEditor: View {
         }
     }
 
-    @ViewBuilder private func addWarning(_ failure: AddFailure) -> some View {
+    private func addStatus(_ title: String) -> some View {
         Section {
-            Text(failure.title).font(.headline)
+            Text(title).font(.headline)
                 .accessibilityAddTraits(.isHeader).accessibilityFocused($warned)
                 .accessibilityIdentifier("add-warning")
                 .id("add-warning")
-            Text(failure.text)
-            Button("Tentar de novo") { submit() }.accessibilityIdentifier("add-again")
-            if case .pending = failure { Button("Fechar") { close() } }
+            if let failure = adding.failure {
+                Text(failure.text)
+                Button("Tentar de novo") { submit() }.accessibilityIdentifier("add-again")
+            }
+            if adding.completedMessage != nil || adding.failure == .pending(adding.name) {
+                Button("Fechar") { close() }
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
     }
