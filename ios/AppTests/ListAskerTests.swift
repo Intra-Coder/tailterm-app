@@ -64,12 +64,14 @@ final class ListAskerTests: XCTestCase {
                 throw SearchFailure.approvalDropped
             }
             do {
-                let ticket = try await trust.verifySeed(opening, key: key, retry: request.retry, configured: true) { prompt in
+                let ticket = try await trust.verifySeed(
+                    opening, key: key, retry: request.retry, request: request,
+                    delivered: { request.waiting == .asking(request.name, ui.scene) }
+                ) { prompt in
                     guard request.deliverQuestion() else { return false }
                     return await self.ask(prompt, ui: ui, attempt: attempt)
                 }
                 await trust.invalidate(ticket)
-                request.answered(confirmed: true)
                 return nil
             } catch {
                 if dropped { throw SearchFailure.interrupted }
