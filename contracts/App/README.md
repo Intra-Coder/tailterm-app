@@ -129,7 +129,7 @@ o resolvedor e a confiança de produto. A saída restaura os nomes e remove o ap
 saída do comando no terminal. C1, C28, C29 e C36 seguem abertos. Este ensaio não prova
 Chaves, bloqueio, assinatura nem Tailscale reais.
 
-Na parte 1 de cada simulador, antes do build, o CI reserva até seis minutos para
+Na parte 1 de cada simulador, antes do build, o CI reserva até nove minutos para
 conferir a resolução da primeira Seed e a conexão à porta 22 no apelido local do
 Mac descartável. C1, C28, C29 e C36 seguem abertos. Essa verificação não prova
 Chaves, bloqueio, assinatura nem Tailscale reais.

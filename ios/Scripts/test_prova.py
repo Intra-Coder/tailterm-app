@@ -170,36 +170,62 @@ class ProvaChecks(unittest.TestCase):
             inventory.kill.assert_called_once_with()
             admin.assert_called_with("/sbin/ifconfig", "lo0", "-alias", network.ADDRESS)
 
-    def test_lookup_compiles_during_boot_and_runs_afterwards(self):
+    def test_direct_clang_overlaps_inventory_only(self):
         import prova_network as network
+        from threading import Event
         from unittest.mock import MagicMock, patch
         events = []
-        inventory, boot = MagicMock(), MagicMock()
-        inventory.communicate.return_value = (b"{}", None)
-        inventory.returncode = 0
+        inventory = MagicMock(returncode=0)
+        compiling = Event()
+        developer = self.work
 
-        def start(command, **options):
-            events.append(command[2])
-            return inventory if command[2] == "list" else boot
+        def communicate(timeout):
+            self.assertTrue(compiling.wait(5))
+            events.append("inventory")
+            return b"{}", None
 
         def run(command, **options):
-            events.append(command[2])
-            if command[2] == "create":
-                options["stdout"].write("simulator")
+            if command[1] == "-isysroot":
+                self.assertEqual(command[0], developer / "Toolchains/XcodeDefault.xctoolchain/usr/bin/clang")
+                self.assertEqual(command[2], developer / "Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator.sdk")
+                self.assertEqual(options["timeout"], 150)
+                events.append("clang")
+                compiling.set()
+            else:
+                events.append(command[2])
+                if command[2] == "create":
+                    options["stdout"].write("simulator")
+                if command[2] == "bootstatus":
+                    self.assertEqual(options["timeout"], 240)
+            return MagicMock(returncode=0)
 
-        def wait(timeout):
-            if timeout != 5:
-                events.append("ready")
-            return 0
-
-        boot.wait.side_effect = wait
-        with patch.object(network, "guard"), patch.object(network, "network") as setup, \
-                patch.object(network.subprocess, "Popen", side_effect=start), \
+        inventory.communicate.side_effect = communicate
+        with patch.dict(network.os.environ, DEVELOPER_DIR=str(developer)), \
+                patch.object(network, "guard"), patch.object(network, "network") as setup, \
+                patch.object(network.subprocess, "Popen", return_value=inventory), \
                 patch.object(network.subprocess, "check_output", return_value=b"device runtime"), \
                 patch.object(network.subprocess, "run", side_effect=run):
             setup.return_value.__enter__.return_value.accept.return_value = (MagicMock(), None)
-            network.probe(self.work, "iPad")
-        self.assertEqual(events, ["list", "reserve", "create", "bootstatus", "iphonesimulator", "ready", "spawn"])
+            network.probe(developer, "iPad")
+        self.assertEqual(events, ["clang", "inventory", "reserve", "create", "bootstatus", "spawn"])
+
+    def test_lookup_failure_explains_each_exit(self):
+        import prova_network as network
+        from unittest.mock import patch
+        for code, reason in enumerate(("no addresses", "non-IPv4", "other than 100.64.0.1", "port 22"), 1):
+            with patch.object(network.subprocess, "run") as run:
+                run.return_value.returncode = code
+                with self.assertRaisesRegex(SystemExit, f"lookup exit {code}: .*{reason}"):
+                    network.lookup("simulator", "lookup")
+
+    def test_inventory_allows_a_cold_simulator_service_in_ci(self):
+        import runpy
+        from unittest.mock import patch
+        inventory = runpy.run_path(str(Path(__file__).with_name("simulator-owner.py")))["inventory"]
+        for ci, timeout in [("true", 60), ("false", 20)]:
+            with patch.dict("os.environ", CI=ci), patch("subprocess.check_output", return_value=b'{"devices":{}}') as read:
+                self.assertEqual(inventory(), [])
+                self.assertEqual(read.call_args.kwargs["timeout"], timeout)
 
     def test_network_restores_hosts_and_alias_on_failure(self):
         import prova_network as network
