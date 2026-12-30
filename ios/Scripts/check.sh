@@ -26,15 +26,15 @@ if [[ ! -e $output/release && ! -e $output/debug && ! -e $output/prova &&
       ! -d $output/first && ! -d $output/rest ]]; then exit 0; fi
 generate
 if [[ -e $output/release ]]; then
-    "${build[@]}" -configuration Release -destination 'generic/platform=iOS' \
-        -showBuildSettings -json > "$work/archive-settings.json"
-    python3 -B "$ios/Scripts/archive_login.py" "$work/archive-settings.json" \
-        Tailterm.xcodeproj/xcshareddata/xcschemes/Tailterm.xcscheme
     "$ios/Scripts/transport.sh" "$work" product
     python3 -B "$ios/Scripts/prova.py" slice \
         "$ios/Packages/TransportBridge/build/Transport.xcframework/Info.plist" product arm64
     "${build[@]}" -configuration Release -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO build \
         2>&1 | tee "$work/ReleaseDevice.log"
+    "${build[@]}" -configuration Release -destination 'generic/platform=iOS' \
+        -showBuildSettings -json > "$work/archive-settings.json"
+    python3 -B "$ios/Scripts/archive_login.py" "$work/archive-settings.json" \
+        Tailterm.xcodeproj/xcshareddata/xcschemes/Tailterm.xcscheme "$work/ReleaseDevice.log"
     "$ios/Scripts/test-code.sh" "$work/DerivedData/Build/Products/Release-iphoneos/Tailterm.app" absent release
     touch "$output/release-ok"
 fi

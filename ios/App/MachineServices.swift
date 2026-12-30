@@ -39,7 +39,7 @@ struct MachineServices: Sendable {
     static func reach(_ composition: DeviceComposition, trust: TrustStore,
                       resolver: any AddressResolver = SystemResolver(), dialer: any SSHDialer = TransportDialer())
         -> (sample: Bool, query: MachineList.Query, access: (any Access)?, asker: ListAsker?) {
-        #if DEBUG
+        #if DEBUG || PROVA
         let enabled = true
         #else
         let enabled = false
