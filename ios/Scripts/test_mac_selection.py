@@ -289,6 +289,8 @@ targets:
         self.assertIn('needs.simulator.result }}" = success', macos["steps"][0]["run"])
         self.assertTrue(macos["steps"][-1]["run"].endswith("mac_results.py verify"))
         self.assertNotIn("if", macos["steps"][-1])
+        for place in (macos, macos["steps"][-1]):
+            self.assertNotIn("continue-on-error", place)
 
     def test_a_draft_asks_for_macs_only_with_the_label(self):
         workflow = yaml.safe_load((Path(__file__).resolve().parents[2] / ".github/workflows/ios.yml").read_text())

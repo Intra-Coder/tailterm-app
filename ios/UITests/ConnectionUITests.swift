@@ -149,6 +149,7 @@ final class ConnectionUITests: XCTestCase {
     }
 
     /// A third of the window: one page at a time, as on an iPhone.
+    @MainActor
     func testTrustInAThirdOfTheWindow() throws {
         try XCTSkipUnless(pad)
         launch(width: 375)
