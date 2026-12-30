@@ -45,7 +45,7 @@ def matching(node, text):
     return any(text in node.get(attribute, "") for attribute in ("text", "content-desc"))
 
 
-def screen(predicate, expected="the next screen state", rotation=None):
+def screen(predicate, expected="the next screen state"):
     deadline = time.monotonic() + 30
     nodes = []
     while time.monotonic() < deadline:
@@ -58,7 +58,7 @@ def screen(predicate, expected="the next screen state", rotation=None):
         except (subprocess.CalledProcessError, ET.ParseError):
             continue
         nodes = [node for node in tree.iter("node") if node.get("package") == PACKAGE]
-        if (rotation is None or tree.get("rotation") == str(rotation)) and predicate(nodes):
+        if predicate(nodes):
             return nodes
     labels = [node.get("text") or node.get("content-desc") for node in nodes]
     raise AssertionError(f"Expected {expected}. Visible labels: {list(filter(None, labels))}")
@@ -105,8 +105,8 @@ def field(index):
     return editables(nodes)[index]
 
 
-def assert_unconfigured(rotation=None):
-    nodes = screen(lambda nodes: has(nodes, NOTICE), NOTICE, rotation=rotation)
+def assert_unconfigured():
+    nodes = require(NOTICE)
     assert has(nodes, CONFIGURE)
     assert not has(nodes, SEARCHING)
     assert not has(nodes, "Tentar de novo")
@@ -141,8 +141,18 @@ def private_file(name, payload):
     assert adb("shell", "-T", "run-as", PACKAGE, "cat", path) == payload, f"Incomplete fixture: {name}"
 
 
-def screenshot(output, name):
-    (output / f"{name}.png").write_bytes(adb("exec-out", "screencap", "-p"))
+def screenshot(output, name, landscape=None):
+    until = time.monotonic() + 10
+    while True:
+        png = adb("exec-out", "screencap", "-p")
+        # PNG stores the actual display width and height in its IHDR chunk.
+        width, height = (int.from_bytes(png[offset:offset + 4], "big") for offset in (16, 20))
+        if landscape is None or landscape == (width > height):
+            (output / f"{name}.png").write_bytes(png)
+            return
+        if time.monotonic() >= until:
+            raise AssertionError(f"Unexpected display size {width}x{height} for {name}")
+        time.sleep(0.2)
 
 
 def wait_for_ime():
@@ -251,16 +261,17 @@ def capture_states(output):
                 reset()
                 seed_fixture(scenario)
                 start()
-                nodes = assert_unconfigured(rotation=rotation)
+                shell("wm", "user-rotation", "lock", str(rotation))
+                nodes = assert_unconfigured()
                 explanation = "Configure uma para ver aqui as máquinas da sua tailnet."
                 assert has(nodes, explanation) == (scenario == "vazio")
-                screenshot(output, f"maquinas-{suffix}")
+                screenshot(output, f"maquinas-{suffix}", landscape=rotation != 0)
                 if scenario != "vazio":
                     machine = "homelab" if scenario == "manual" else "cedar"
                     if not has(nodes, machine):
                         scroll(down=False)
                         require(machine)
-                        screenshot(output, f"maquinas-linhas-{suffix}")
+                        screenshot(output, f"maquinas-linhas-{suffix}", landscape=rotation != 0)
                     if scenario == "cache" and rotation == 0:
                         assert has(nodes, "Lista obtida de acorn")
                 elif rotation == 0 and font_scale == "1.0":
@@ -271,13 +282,13 @@ def capture_states(output):
                     assert_unconfigured()
                     configure_from_notice()
                     require("Ex.: servidor")
-                    screenshot(output, f"campo-seeds-{theme}-{layout}")
+                    screenshot(output, f"campo-seeds-{theme}-{layout}", landscape=rotation != 0)
                 else:
                     configure_from_notice()
                     wait_for_ime()
                     shell("input", "keyevent", "KEYCODE_BACK")
                     require("Ex.: servidor")
-                    screenshot(output, f"campo-seeds-{theme}-{layout}")
+                    screenshot(output, f"campo-seeds-{theme}-{layout}", landscape=rotation != 0)
                 stop()
 
 
@@ -330,6 +341,7 @@ def main():
     assert shell("pm", "path", PACKAGE).startswith("package:")
     args.artifacts.mkdir(parents=True, exist_ok=True)
     shell("cmd", "uimode", "night", "no")
+    shell("wm", "fixed-to-user-rotation", "enabled")
     set_layout("1.0", 0)
     try:
         verify_settings_round_trip(args.artifacts)
