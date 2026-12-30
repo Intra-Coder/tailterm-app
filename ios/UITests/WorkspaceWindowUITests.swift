@@ -41,9 +41,7 @@ final class WorkspaceWindowUITests: XCTestCase {
     }
 
     private func mark(_ phase: String, clip: String = "windows") throws {
-        if phase == "stop" { Thread.sleep(forTimeInterval: 1) }
-        try Data().write(to: FileManager.default.temporaryDirectory.appendingPathComponent("tailterm-" + clip + "-" + phase))
-        if phase == "start" { Thread.sleep(forTimeInterval: 2) }
+        try ClipRecording.mark(clip + "-" + phase)
     }
 
     @MainActor

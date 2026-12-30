@@ -89,11 +89,8 @@ final class ConnectionUITests: XCTestCase {
         XCTAssertFalse(app.staticTexts["connection-title"].exists, line: line)
     }
 
-    private func mark(_ phase: String) throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("tailterm-connect-" + phase)
-        if phase == "stop" { Thread.sleep(forTimeInterval: 2) }
-        try Data().write(to: file)
-        if phase == "start" { Thread.sleep(forTimeInterval: 2) }
+    private func mark(_ phase: String, clip: String = "connect") throws {
+        try ClipRecording.mark(clip + "-" + phase)
     }
 
     @MainActor

@@ -167,22 +167,12 @@ final class SessionUITests: XCTestCase {
         XCTAssertTrue(app.staticTexts["ending-text"].firstMatch.label.contains(text))
     }
 
-    private static func marker(_ phase: String) -> URL {
-        FileManager.default.temporaryDirectory.appendingPathComponent("tailterm-session-" + phase)
-    }
-
-    private func mark(_ phase: String) throws {
-        if phase == "stop" { Thread.sleep(forTimeInterval: 1) }
-        try Data().write(to: Self.marker(phase))
-        if phase == "start" { Thread.sleep(forTimeInterval: 2) }
-    }
-
     @MainActor
     func testCommandHistoryTurnAndEnds() throws {
-        // A failure in the middle must not leave the recording open, which would end the whole run.
-        addTeardownBlock { try? Data().write(to: Self.marker("stop")) }
+        // Close the recording even if the test fails before it reaches the stop marker.
+        addTeardownBlock { try? ClipRecording.mark("session-stop") }
         launch()
-        try mark("start")
+        try ClipRecording.mark("session-start")
         open()
         shot("open")
         app.typeText("ola\n")
@@ -196,7 +186,7 @@ final class SessionUITests: XCTestCase {
         shot("history")
         tap("scroll-end")
         expect("linha 200")
-        try mark("stop")
+        try ClipRecording.mark("session-stop")
 
         // The size and the kind of terminal, as the Machine got them. Turning loses nothing.
         turn(.landscapeLeft)
