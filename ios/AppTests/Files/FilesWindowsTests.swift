@@ -51,17 +51,8 @@ private struct FileWindowResolver: AddressResolver {
         return try #require(await services.list.state.machines.first { $0.id == MachineID(name) })
     }
 
-    func browse(_ machine: Machine) throws -> FilePresentation {
-        if let files = navigation.files, files.canResume(on: machine) { return files }
-        let files = try #require(FilePresentation(machine, services: services))
-        navigation.replaceFiles(with: files)
-        navigation.select(.files(1, fromSession: false))
-        files.model.send(.start)
-        return files
-    }
-
     func open(_ machine: Machine) async throws -> FilePresentation {
-        let files = try browse(machine)
+        let files = try #require(navigation.browse(machine, services: services))
         try await until("Identity question") { files.login.window.sheet != nil }
         guard case .question(let question) = files.login.window.sheet else {
             throw AccessError.cancelled
@@ -181,7 +172,7 @@ private struct FileWindowResolver: AddressResolver {
         defer { app.navigation.closeFiles() }
         let machine = try await app.machine("cedar")
         let before = await app.services.trust.state()
-        let files = try app.browse(machine)
+        let files = try #require(app.navigation.browse(machine, services: app.services))
         if hidden { app.navigation.select(.connection, keepingFiles: true) }
         try await app.until("Identity question") { files.login.window.sheet != nil }
         guard case .question(let question) = files.login.window.sheet else { Issue.record("Missing question"); return }
@@ -206,7 +197,7 @@ private struct FileWindowResolver: AddressResolver {
         app.transport.script.trusted = {
             $0.banner("# Tailscale SSH requires an additional check.\n# To authenticate, visit: https://login.tailscale.com/a/exemplo\n")
         }
-        let files = try app.browse(machine)
+        let files = try #require(app.navigation.browse(machine, services: app.services))
         app.navigation.select(.connection, keepingFiles: true)
         try await app.until("Approval page") { files.login.window.approval != nil }
         guard case .approval = files.login.window.sheet else { Issue.record("Missing Approval page"); return }
@@ -238,7 +229,7 @@ private struct FileWindowResolver: AddressResolver {
         let before = await app.services.trust.state()
         // The transport can accept the TCP connection without having sent a host key.
         app.transport.script.login = { _ in }
-        let files = try app.browse(machine)
+        let files = try #require(app.navigation.browse(machine, services: app.services))
         app.navigation.select(.connection, keepingFiles: true)
         try await app.until("SSH handshake") { app.transport.connections.first?.loginUsers.isEmpty == false }
         let link = try #require(app.transport.connections.first)
@@ -327,6 +318,8 @@ private struct FileWindowResolver: AddressResolver {
         let address = try #require(rows.first { $0.id == MachineID("100.64.0.7") })
         let named = try #require(rows.first { $0.id == MachineID("acorn.example.ts.net") })
         let files = try await app.open(address)
+        let same = try #require(app.navigation.browse(address, services: app.services))
+        #expect(same.model === files.model)
         #expect(!files.isFor(named))
         #expect(app.transport.connections.last?.address == "100.64.0.7")
         app.transport.connections.last?.end(.dropped)
@@ -335,14 +328,16 @@ private struct FileWindowResolver: AddressResolver {
         try await app.until("Choice") { files.model.state.phase == .ended(.chooseMachine) }
         #expect(app.transport.connections.count == 1)
         #expect(files.login.window.isInDoubt)
-        let chosen = try app.browse(address)
+        let chosen = try #require(app.navigation.browse(address, services: app.services))
+        #expect(chosen.model !== files.model)
         try await app.until("Address login") { chosen.model.state.phase == .ready }
         #expect(chosen.model.target.machine == address.id)
         #expect(app.transport.connections.count == 2)
         app.transport.connections.last?.end(.dropped)
         try await app.until("Dropped again") { chosen.model.state.phase == .ended(.dropped) }
         app.transport.script.login = { $0.present(FakeKey.b) }
-        let changed = try app.browse(address)
+        let changed = try #require(app.navigation.browse(address, services: app.services))
+        #expect(changed.model !== chosen.model)
         try await app.until("Changed key refused") { changed.model.state.phase == .ended(.identityMismatch) }
         #expect(app.liveLinks == 0)
     }

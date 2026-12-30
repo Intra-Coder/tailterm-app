@@ -25,6 +25,8 @@ final class LiveSession: Identifiable {
     let machine: Machine
     let input: TerminalInput
     private(set) var state = State.open
+    /// Survives leaving the page for the list. One tap answers the question, even if login fails.
+    var awaitingAddressChoice = false
     /// Over with nothing left to show: the owner disconnected, or the shell left with zero.
     private(set) var isClosed = false
     /// The window that has it.

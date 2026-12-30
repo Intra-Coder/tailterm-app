@@ -203,20 +203,8 @@ struct WorkspaceView: View {
     }
 
     private func browse(_ machine: Machine) {
-        guard machine.mark != nil, let services = machinesWindow.services else { return }
-        let fromSession = connection.session?.isOf(machine) == true
-        if let files, files.canResume(on: machine) {
-            select(.files(fromSession ? .max : 1, fromSession: fromSession))
-            return
-        }
-        guard let next = FilePresentation(machine, services: services) else { return }
-        navigation.replaceFiles(with: next)
-        var example = false
-        #if TAILTERMTEST && targetEnvironment(simulator)
-        example = ProcessInfo.processInfo.arguments.contains("-sample-files-panel")
-        #endif
-        select(.files(fromSession ? .max : 1, fromSession: fromSession || example))
-        next.model.send(.start)
+        guard let services = machinesWindow.services else { return }
+        navigation.browse(machine, services: services)
     }
 
     /// A sheet of the app, or the alert about the trust.

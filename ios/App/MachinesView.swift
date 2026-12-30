@@ -556,9 +556,10 @@ struct MachinesView: View {
             let user = machine.knowsOptions ? window.services?.user(machine) ?? machine.loginUser : nil
             let manual = machine.status == .unknown
             let status = manual ? "adicionada manualmente" : machine.status == .online ? "online" : "offline"
-            let live = machine.mark == nil ? nil : Sessions.shared[machine]
+            let row = SessionRow(machine)
+            let live = row.live
             let session = live.map { $0.hasEnded ? "Sessão encerrada" : "Sessão aberta" }
-            let action = session != nil ? "Voltar a" : demo || connects ? "Conectar a" : "Opções de"
+            let action = row.action(connects: connects, demo: demo)
             let sampleID = text.isRepeated ? machine.rowID : machine.name
             let layout = size.isAccessibilitySize ? AnyLayout(VStackLayout(alignment: .leading)) : AnyLayout(HStackLayout())
             layout {

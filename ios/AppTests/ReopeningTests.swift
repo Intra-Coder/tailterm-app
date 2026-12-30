@@ -241,6 +241,73 @@ private let terminalAddress = "100.64.0.21"
         #expect(Sessions.shared.has(live))
     }
 
+    @MainActor @Test(arguments: [true, false])
+    func theAddressReturnsToTheOutputUnlessChoosing(_ cancelled: Bool) async throws {
+        let app = Reopened(), address = cancelled ? "100.64.0.9" : "100.64.0.10"
+        app.world = World(added: [address])
+        await app.services.list.refresh()
+        let row = try #require(await app.services.list.state.machines.first)
+        let terminal = ScriptedTerminal(), live = LiveSession(row, terminal)
+        let window = ConnectionWindow()
+        Sessions.shared.add(live)
+        defer { window.leave(); Sessions.shared.remove(live); live.disconnect() }
+
+        func announced() -> String {
+            let action = SessionRow(row).action(connects: true, demo: false)
+            return MachineText(row, among: nil).rowLabel(action: action, status: "adicionada manualmente", user: nil)
+        }
+        func output() -> String {
+            guard let input = window.session?.input else { return "" }
+            return (0..<input.rows).compactMap { input.visibleLine($0)?.text }.joined()
+        }
+        func wait(_ condition: () -> Bool) async throws {
+            let deadline = ContinuousClock.now + .seconds(8)
+            while !condition() && ContinuousClock.now < deadline { await Task.yield() }
+            try #require(condition())
+        }
+        func tap() { window.connect(row, user: "demo", access: app.access) }
+        func reconnect() {
+            window.retry(user: app.services.user, access: app.access, reopening: app.services.reopening)
+        }
+
+        #expect(announced().hasPrefix("Voltar a " + address))
+        tap()
+        terminal.say("demo")
+        try await wait { output().contains("demo") }
+        terminal.end(.dropped)
+        try await wait { live.hasEnded }
+        window.leave()
+        #expect(announced().hasPrefix("Voltar a " + address))
+        tap()
+        try #require(window.session === live)
+        #expect(output().contains("demo"))
+        #expect(app.access.calls.isEmpty)
+
+        app.world = World(added: [address], reported: ["aurora.exemplo.ts.net"], address: address)
+        await app.services.list.refresh()
+        reconnect()
+        try await wait { window.isInDoubt }
+        window.leave()
+        #expect(announced().hasPrefix("Conectar a " + address))
+        #expect(app.access.calls.isEmpty)
+        app.access.failure = cancelled ? .cancelled : .loginRefused
+        tap()
+        try await wait { if case .ended = window.phase { return true }; return false }
+        #expect(app.access.calls.count == 1)
+        window.leave()
+        #expect(announced().hasPrefix("Voltar a " + address))
+        tap()
+        try #require(window.session === live)
+        #expect(output().contains("demo"))
+        #expect(app.access.calls.count == 1)
+
+        app.world = World(added: [address])
+        await app.services.list.refresh()
+        reconnect()
+        try await wait { app.access.calls.count == 2 }
+        #expect(app.access.calls.last?.0.machine == row.id)
+    }
+
     @MainActor @Test(arguments: [true, false]) func aTapChoosesOnlyTheAddressRowOnce(_ inFiles: Bool) async throws {
         let app = Reopened(), address = "100.64.0.22"
         let id = try #require(MachineID(address))

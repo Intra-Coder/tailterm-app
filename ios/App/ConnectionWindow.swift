@@ -4,6 +4,27 @@ import Machines
 import Observation
 import Shell
 
+/// The Session shown in a row and what a tap on that row will do.
+@MainActor
+struct SessionRow {
+    let live: LiveSession?
+
+    init(_ machine: Machine) {
+        live = machine.mark == nil ? nil : Sessions.shared[machine]
+    }
+
+    var returnsTo: LiveSession? {
+        guard let live, !live.awaitingAddressChoice else { return nil }
+        return live
+    }
+
+    func action(connects: Bool, demo: Bool) -> String {
+        if demo { return "Conectar a" }
+        guard connects else { return "Opções de" }
+        return returnsTo == nil ? "Conectar a" : "Voltar a"
+    }
+}
+
 /// What the page of a Machine shows in one window. Leaving it ends an attempt. An open Session
 /// belongs to the app and goes on.
 @Observable @MainActor
@@ -95,10 +116,12 @@ final class ConnectionWindow {
     func connect(_ machine: Machine, user: String, access: (any Access)?, trust: TrustStore? = nil, again: Bool = false, replacing: LiveSession? = nil) {
         leave()
         self.machine = machine
-        if machine.mark != nil, let live = Sessions.shared[machine], !(live.hasEnded && (again || machine.id?.isAddress == true)) {
+        let row = SessionRow(machine)
+        if let live = row.returnsTo, !(again && live.hasEnded) {
             if let replacing, replacing !== live { Sessions.shared.remove(replacing) }
             return show(live)
         }
+        row.live?.awaitingAddressChoice = false
         guard let access else {
             phase = .unavailable
             return
@@ -192,6 +215,7 @@ final class ConnectionWindow {
                reopening: @escaping @MainActor (Machine) async -> Reopening) {
         guard let last = session?.identity ?? machine else { return }
         let ended = session.flatMap { $0.hasEnded ? $0 : nil }
+        ended?.awaitingAddressChoice = false
         if ended == nil {
             leave()
             machine = last
@@ -206,7 +230,9 @@ final class ConnectionWindow {
             switch answer {
             case .open(let now):
                 connect(now, user: user(now), access: access, trust: trust, again: true, replacing: ended)
-            case .choose: stay(.choose(last))
+            case .choose:
+                ended?.awaitingAddressChoice = last.id?.isAddress == true
+                stay(.choose(last))
             case .removed: stay(.missing(last))
             }
         }

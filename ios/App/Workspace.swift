@@ -1,4 +1,5 @@
 import CoreText
+import Machines
 import Observation
 import UIKit
 import WorkspaceLayout
@@ -114,9 +115,24 @@ final class WorkspaceNavigation {
 
     var visibleFiles: FilePresentation? { Page(route: workspace.route).showsFiles ? files : nil }
 
-    func replaceFiles(with next: FilePresentation) {
+    @discardableResult
+    func browse(_ machine: Machine, services: MachineServices) -> FilePresentation? {
+        guard machine.mark != nil else { return nil }
+        let fromSession = connection.session?.isOf(machine) == true
+        if let files, files.canResume(on: machine) {
+            select(.files(fromSession ? .max : 1, fromSession: fromSession))
+            return files
+        }
+        guard let next = FilePresentation(machine, services: services) else { return nil }
         closeFiles()
         files = next
+        var example = false
+        #if TAILTERMTEST && targetEnvironment(simulator)
+        example = ProcessInfo.processInfo.arguments.contains("-sample-files-panel")
+        #endif
+        select(.files(fromSession ? .max : 1, fromSession: fromSession || example))
+        next.model.send(.start)
+        return next
     }
 
     func closeFiles() {
