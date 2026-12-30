@@ -20,6 +20,94 @@ final class SystemResolverTests: XCTestCase {
         }
     }
 
+    func testSystemNumericAliasesAreRejectedBeforeNameLookup() async throws {
+        let value: UInt32 = 0x64400007
+        let aliases: [(name: String, address: String, scope: UInt32?)] = [
+            ("0x64400007", "100.64.0.7", nil),
+            (String(value), "100.64.0.7", nil),
+            ("0" + String(value, radix: 8), "100.64.0.7", nil),
+            ("100.4194311", "100.64.0.7", nil),
+            ("100.64.000.007", "100.64.0.7", nil),
+            ("fe80::1%1", "fe80::1", 1),
+        ]
+        // Establish what libc returns with the same hints as an unguarded lookup.
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            DispatchQueue.global(qos: .utility).async {
+                for alias in aliases {
+                    Self.assertUnprotectedAddress(alias.address, scope: alias.scope, for: alias.name)
+                }
+                done.resume()
+            }
+        }
+
+        let resolver = SystemResolver { _, _, _ in
+            XCTFail("An address alias reached the name lookup")
+            return EAI_NONAME
+        }
+        for alias in aliases {
+            do {
+                _ = try await resolver.addresses(for: alias.name)
+                XCTFail("Accepted address alias: \(alias.name)")
+            } catch let failure as SystemResolver.Failure {
+                XCTAssertEqual(failure, .unsupportedLiteral, alias.name)
+            }
+        }
+    }
+
+    func testNumericLookingNameReachesNameLookup() async throws {
+        let calls = Mutex<[String]>([])
+        let resolver = SystemResolver { name, hints, result in
+            calls.withLock { $0.append(name) }
+            XCTAssertEqual(hints.pointee.ai_flags, 0)
+            var numeric = hints.pointee
+            numeric.ai_flags = AI_NUMERICHOST
+            return getaddrinfo("127.0.0.1", nil, &numeric, result)
+        }
+        let name = "0x64400007-lab"
+        let answers = try await resolver.addresses(for: name)
+        XCTAssertEqual(answers, [try XCTUnwrap(IPAddress(literal: "127.0.0.1"))])
+        XCTAssertEqual(calls.withLock { $0 }, [name])
+    }
+
+    func testEmbeddedNULIsRejectedBeforeNameLookup() async throws {
+        let resolver = SystemResolver { _, _, _ in
+            XCTFail("A name containing NUL reached the name lookup")
+            return EAI_NONAME
+        }
+        do {
+            _ = try await resolver.addresses(for: "::1\0brisa")
+            XCTFail("Accepted an input that libc would truncate")
+        } catch let failure as SystemResolver.Failure {
+            XCTAssertEqual(failure, .invalidName)
+        }
+    }
+
+    func testLookupWithoutAddressesReturnsAnEmptyList() async throws {
+        for status in [EAI_NONAME, EAI_NODATA, 0] {
+            let resolver = SystemResolver { _, _, _ in status }
+            let answers = try await resolver.addresses(for: "brisa")
+            XCTAssertEqual(answers, [], "getaddrinfo status: \(status)")
+        }
+    }
+
+    func testLookupFailuresReportClosedReasons() async throws {
+        let failures: [(Int32, SystemResolver.Failure)] = [
+            (EAI_AGAIN, .temporary), (EAI_FAIL, .permanent), (EAI_SYSTEM, .system), (EAI_MEMORY, .memory),
+            (EAI_ADDRFAMILY, .unexpected), (EAI_BADFLAGS, .unexpected), (EAI_FAMILY, .unexpected),
+            (EAI_SERVICE, .unexpected), (EAI_SOCKTYPE, .unexpected), (EAI_BADHINTS, .unexpected),
+            (EAI_PROTOCOL, .unexpected), (EAI_OVERFLOW, .unexpected), (Int32.max, .unexpected),
+        ]
+        for (status, expected) in failures {
+            let resolver = SystemResolver { _, _, _ in status }
+            do {
+                _ = try await resolver.addresses(for: "brisa")
+                XCTFail("Returned addresses instead of throwing for getaddrinfo status \(status)")
+            } catch let failure as SystemResolver.Failure {
+                XCTAssertEqual(failure, expected, "getaddrinfo status: \(status)")
+            }
+        }
+    }
+
     func testLocalhostReturnsLoopbackInSystemOrder() async throws {
         let order = Mutex<[IPAddress]>([])
         let resolver = SystemResolver { name, hints, result in
@@ -172,6 +260,8 @@ final class SystemResolverTests: XCTestCase {
         let name = "brisa.invalid."
         let output = try await Self.console {
             _ = try? await SystemResolver().addresses(for: name)
+            let resolver = SystemResolver { _, _, _ in EAI_SYSTEM }
+            _ = try? await resolver.addresses(for: name)
         }
         XCTAssertFalse(output.contains(name))
     }
@@ -187,6 +277,32 @@ final class SystemResolverTests: XCTestCase {
             XCTFail("The product Seed query should be unavailable")
         } catch {
             XCTAssertEqual(String(describing: error), "transport")
+        }
+    }
+
+    private static func assertUnprotectedAddress(_ address: String, scope: UInt32?, for name: String) {
+        var hints = addrinfo()
+        hints.ai_family = AF_UNSPEC
+        hints.ai_socktype = SOCK_STREAM
+        var head: UnsafeMutablePointer<addrinfo>?
+        let status = getaddrinfo(name, nil, &hints, &head)
+        XCTAssertEqual(status, 0, name)
+        guard let head else { return XCTFail("No unprotected answer for \(name)") }
+        defer { freeaddrinfo(head) }
+        let item = head.pointee
+        var text = [CChar](repeating: 0, count: Int(NI_MAXHOST))
+        let code = getnameinfo(item.ai_addr, item.ai_addrlen, &text, socklen_t(text.count), nil, 0, NI_NUMERICHOST)
+        XCTAssertEqual(code, 0, name)
+        let host = String(decoding: text.prefix { $0 != 0 }.map(UInt8.init(bitPattern:)), as: UTF8.self)
+        XCTAssertEqual(host.split(separator: "%").first.map(String.init), address, name)
+        if let scope {
+            guard item.ai_family == AF_INET6, let socket = item.ai_addr else {
+                return XCTFail("Expected a scoped IPv6 answer for \(name)")
+            }
+            let scopeID = socket.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee.sin6_scope_id }
+            XCTAssertEqual(scopeID, scope, name)
+        } else {
+            XCTAssertEqual(item.ai_family, AF_INET, name)
         }
     }
 
