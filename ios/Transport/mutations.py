@@ -17,6 +17,8 @@ import sys
 import tempfile
 
 SFTP = "build/sftp/conn.go"
+READ = "build/sftp/client.go"
+WINDOW = "download_window.go"
 SSH = "build/crypto/ssh/channel.go"
 MUX = "build/crypto/ssh/mux.go"
 # The two ways for the server of the tests to send on a closed channel. Reopening it answers the
@@ -112,7 +114,7 @@ cases = [
     # Files.
     (SFTP, "TestReplies/stat/status-ok", "if code == sshFxOk && want", "if false && code == sshFxOk && want", "want fileFailed"),
     (SFTP, "TestReplies/list", "if code == sshFxOk && want", "if false && code == sshFxOk && want", "want name-two status-ok: fileFailed"),
-    (f"{SFTP} files.go", "TestDownloadReplies/window/last/status-ok", "if code == sshFxOk && want", "if false && code == sshFxOk && want", "err == nil && n != blockSize", "false", "complete with"),
+    (f"{SFTP} {WINDOW}", "TestDownloadReplies/window/last/status-ok", "if code == sshFxOk && want", "if false && code == sshFxOk && want", "err == nil && n != len(data)", "false", "complete with"),
     (SFTP, "TestReplies/write/status-ok-cut", "if _, data, err = unmarshalStringSafe(data); err != nil {\n\t\t\t\treturn err\n\t\t\t}\n\t\t}\n\tcase sshFxpHandle", "if _, data, err = unmarshalStringSafe(data); err != nil {\n\t\t\t\treturn nil\n\t\t\t}\n\t\t}\n\tcase sshFxpHandle", "success"),
     (SFTP, "TestReplies/create/handle-empty", 'if handle == "" {', 'if false && handle == "" {', "success"),
     (SFTP, "TestReplies/create/handle-long", "if len(handle) > 256 {", "if false {", "success"),
@@ -124,27 +126,33 @@ cases = [
     (SFTP, "TestDownloadReplies/window/last/data-long", "if length > p.(*sshFxpReadPacket).Len {", "if false {", "corrupted"),
     (SFTP, "TestDownloadReplies/reversed/first/data-extra", "if len(data) != 0 {", "if false {", "corrupted"),
     ("files.go", "TestEndBeforeData/middle", "next.err = d.complete()", "next.err = nil", "want fileFailed"),
-    ("files.go", "TestEndBeforeData/newest", "\t\tlast = ended.Load()\n\t\tresult", "\t\tfor len(d.blocks) == cap(d.blocks) && !ended.Load() {\n\t\t\ttime.Sleep(time.Millisecond)\n\t\t}\n\t\tif ended.Load() {\n\t\t\treturn\n\t\t}\n\t\tresult", "want fileFailed"),
+    # The first block is alone, so it is also the newest when it declares EOF.
+    (WINDOW, "TestEndBeforeData/first", "ended = ended || sample.ended", "if sample.ended && len(pending) == 0 { return }; ended = ended || sample.ended", "want fileFailed"),
     ("files.go", "TestEndBeforeData/then-failure", "case next.err != nil && next.err != io.EOF:", "case false:", "want permission"),
     ("files.go", "TestEndBeforeData/then-bytes-and-failure", "case len(next.data) > 0:", "case len(next.data) > 0 && (next.err == nil || next.err == io.EOF):", "got error permission, want fileFailed"),
-    ("files.go", "TestEndAfterGrowth/last-block", "at the latest\n\t\t}", "at the latest\n\t\t\tlast = ended.Load()\n\t\t}", "got error <nil>, want fileFailed"),
-    ("files.go", "TestEndAfterGrowth/no-size", "at the latest\n\t\t}", "at the latest\n\t\t\tlast = ended.Load()\n\t\t}", "want fileFailed"),
+    (WINDOW, "TestEndAfterGrowth/last-block", "if !hasSize || offset > size {", "if !hasSize || offset > size { if ended { return }", "want fileFailed"),
+    (WINDOW, "TestEndAfterGrowth/no-size", "if !hasSize || offset > size {", "if !hasSize || offset > size { if ended { return }", "want fileFailed"),
     ("files.go", "TestEndAfterGrowth/inside-block", "next.err = d.complete()", "next.err = nil", "got 100, want 0"),
     # Cancelled downloads.
-    ("files.go", "TestCancelRepeatedly/unanswered", "ReadAtContext(d.open,", "ReadAtContext(context.Background(),", "leaked"),
-    ("files.go", "TestCancelRepeatedly/unanswered", "d.file.CloseContext(d.open)", "d.file.Close()", "leaked"),
-    ("files.go", "TestCancelRepeatedly/answered", "\td.free()\n}", "}", "if d.open.Err() != nil {", "if false {", "memory held"),
+    (WINDOW, "TestCancelRepeatedly/unanswered", "readAt(d.open,", "readAt(context.Background(),", "leaked"),
+    ("files.go", "TestCancelRepeatedly/unanswered", "file.CloseContext(d.open)", "file.Close()", "leaked"),
+    (f"files.go {WINDOW}", "TestCancelRepeatedly/answered", "\td.free()\n}", "}", "if d.open.Err() != nil {", "if false {", "memory held"),
     ("files.go", "TestCloseFreesBlocks/closed-before", "\td.free()\n}", "\td.f.c.spawn(func() {\n\t\tfor range d.blocks {\n\t\t}\n\t})\n}", "held 15 blocks with 491520 bytes"),
     ("files.go", "TestCloseFreesBlocks/dropped-before", "\td.free()\n}", "\td.f.c.spawn(func() {\n\t\tfor range d.blocks {\n\t\t}\n\t})\n}", "held 15 blocks with 491520 bytes"),
     ("files.go", "TestCloseFreesBlocks/at-once", "\td.free()\n}", "\td.f.c.spawn(func() {\n\t\tfor range d.blocks {\n\t\t}\n\t})\n}", "blocks with"),
     ("files.go", "TestCloseFreesBlocks/error", "\t\td.Close()\n\t\treturn nil, err", "\t\treturn nil, err", "blocks with"),
     ("files.go", "TestCloseFreesBlocks/error", "\t\td.Close()\n\t\treturn nil, err", "\t\td.free()\n\t\treturn nil, err", "got error dropped, want closed"),
-    ("files.go", "TestCloseFreesBlocks/alive", "if d.open.Err() != nil {", "if false {", "blocks with"),
+    (WINDOW, "TestCloseFreesBlocks/alive", "if d.open.Err() != nil {", "if false {", "blocks with"),
     (SFTP, "TestCancelRepeatedly/late", "case <-ctx.Done():\n", "case <-ctx.Done():\n\t\tc.getRequest(p.id())\n", "filesUnavailable"),
     ("files.go", "TestReplies/realpath/handle", "var none T\n\t\t\treturn none, f.classify(err)", "return value, f.classify(err)", "got false, want true"),
     ("files.go", "TestDownload/short1000001", "blockSize = 32 << 10", "blockSize = 64 << 10", "sftp.MaxPacket(blockSize)", "sftp.MaxPacket(32<<10)", "fileFailed"),
-    ("files.go", "TestDownload/short1000001", "blockSize = 32 << 10", "blockSize = 64 << 10", "sftp.MaxPacket(blockSize)", "sftp.MaxPacket(32<<10)", "ReadAtContext(d.open, data", "ReadAt(data", "next.err = d.complete()", "next.err = nil", "corrupted"),
-    ("files.go", "TestWindow", "chan block, window-1)", "chan block, 1000)", "reads in flight"),
+    ("files.go", "TestDownload/short1000001", "blockSize = 32 << 10", "blockSize = 64 << 10", "sftp.MaxPacket(blockSize)", "sftp.MaxPacket(32<<10)", "d.read(file.ReadAtContext, now)", "d.read(func(_ context.Context, data []byte, at int64) (int, error) { return file.ReadAt(data, at) }, now)", "next.err = d.complete()", "next.err = nil", "corrupted"),
+    # The scheduler enforces the in-flight cap independently of the delivery queue.
+    (WINDOW, "TestAdaptiveDownload/fast", "limit := target", "limit := target; if limit == window { limit++ }", "got 17, want 16"),
+    (WINDOW, "TestAdaptiveDownload/slow", "max(1, blocks)", "max(2, blocks)", "got 2, want 1"),
+    (WINDOW, "TestAdaptiveDownload/fast", "return window", "return window - 1", "min(window, max", "min(window-1, max", "got 15, want 16"),
+    (READ, "TestAdaptiveDownloadShortReply", "n += copy(b[n:], data)", "copy(b[n:], data); return len(b), nil", "download differed from source"),
+    (WINDOW, "TestAdaptiveDownload/fast", "target, offset, ended :=", "completed := make(chan block, window); target, offset, ended :=", "result = make(chan block, 1)", "result = completed", "download differed from source"),
     ("files.go", "TestFiles", "f.client.RemoveFile(name)", "f.client.Remove(name)", "want fileFailed"),
     ("files.go", "TestFiles", "if found.Kind != KindFile {", "if false {", "want notFile"),
     (SFTP, "TestDownload/empty-100-from-0", "if length == 0 {", "if false {", "stuck: call"),

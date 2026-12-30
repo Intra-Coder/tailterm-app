@@ -53,10 +53,12 @@ func TestAdaptiveDownload(t *testing.T) {
 				}
 				requests := make(chan request, window+1)
 				open, stop := context.WithCancel(context.Background())
+				// Leave room to observe a scheduler that exceeds the request limit.
+				blocks := make(chan chan block, window+1)
 				d := &Download{
 					Attributes: &Attributes{HasSize: mode != "unknown-size", Size: int64(34*blockSize + 17)},
 					f:          &Files{c: &Connection{done: make(chan struct{})}, closed: make(chan struct{})},
-					open:       open, stop: stop, blocks: make(chan chan block, window-1),
+					open:       open, stop: stop, blocks: blocks,
 				}
 				defer d.Close()
 				var elapsed atomic.Int64
@@ -107,8 +109,11 @@ func TestAdaptiveDownload(t *testing.T) {
 				}
 				first := take(1)[0]
 				equal(t, first.offset, 0)
-				if mode == "slow" || mode == "slow-cancel" {
+				switch mode {
+				case "slow", "slow-cancel":
 					advance(4 * time.Second)
+				case "fast":
+					advance(100 * time.Millisecond)
 				}
 				first.reply <- nil
 
@@ -173,10 +178,11 @@ func TestAdaptiveDownload(t *testing.T) {
 					synctest.Wait()
 					select {
 					case got := <-finished:
-						check(t, got.err)
-						if !bytes.Equal(got.data, content) {
+						if !bytes.HasPrefix(content, got.data) {
 							t.Fatal("download differed from source")
 						}
+						check(t, got.err)
+						equal(t, len(got.data), len(content))
 						return
 					default:
 						if len(requests) == 0 {
