@@ -264,7 +264,7 @@ final class ConnectionWindow {
         cancelTabAttempt = nil
     }
 
-    func prepareTab(_ machine: Machine, live: LiveSession?, cancel: @escaping () -> Void) {
+    func prepareTab(_ machine: Machine, live: LiveSession?, choosingAddress: Bool = false, cancel: @escaping () -> Void) {
         clearTabQuestion()
         self.machine = machine
         current = UUID()
@@ -272,7 +272,7 @@ final class ConnectionWindow {
         sheet = nil
         unanswered = false
         phase = .connecting
-        connectingAddress = live != nil
+        connectingAddress = live != nil || choosingAddress
         cancelTabAttempt = cancel
     }
 
@@ -284,6 +284,13 @@ final class ConnectionWindow {
         } else {
             phase = .ended(ending)
         }
+    }
+
+    /// Each restored notice gets its own action; taps from the earlier notice cannot dial again.
+    func restoreTabChoice(_ machine: Machine, live: LiveSession?) {
+        current = UUID()
+        self.machine = machine
+        tabRefused(.choose(machine), live: live)
     }
 
     func tabOpened(_ live: LiveSession) {

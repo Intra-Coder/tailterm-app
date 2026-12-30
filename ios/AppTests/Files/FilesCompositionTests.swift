@@ -77,7 +77,7 @@ private struct FileResolver: AddressResolver {
         files.model.send(.start)
         try await wait("The first question") { files.login.window.sheet != nil }
         guard case .question(let question) = files.login.window.sheet else { Issue.record("Missing question"); return }
-        #expect(await app.services.list.state.recent.isEmpty)
+        #expect(await app.services.list.state.recent.map(\.id) == [machine.id])
         files.login.window.trust(question)
         try await wait("The folder") { files.model.state.phase == .ready }
 
@@ -160,6 +160,43 @@ private struct FileResolver: AddressResolver {
         #expect(tabs.machines.isEmpty)
         #expect(tabs.tabs.isEmpty)
         #expect(tabs.visible(in: window) == nil)
+    }
+
+    @MainActor @Test func slowFilesLoginKeepsItsPlaceInRecents() async throws {
+        let app = try FilesComposition()
+        defer { app.clean() }
+        try await app.services.list.addManual("aurora")
+        try await app.services.list.addManual("brisa")
+        let rows = await app.services.list.state.machines
+        let first = try #require(rows.first { $0.name == "aurora" })
+        let second = try #require(rows.first { $0.name == "brisa" })
+        let tabs = SessionTabs(source: .services { app.services })
+        let filesWindow = WorkspaceNavigation(.machines, tabs: tabs)
+        let sessionWindow = WorkspaceNavigation(.machines, tabs: tabs)
+        defer {
+            filesWindow.closeFiles()
+            for tab in tabs.tabs { tabs.close(tab) }
+        }
+
+        let files = try #require(filesWindow.browse(first, services: app.services))
+        let login = files.login.window
+        try await wait("Files waits for identity") { login.sheet != nil }
+        #expect(await app.services.list.state.recent.map(\.id) == [first.id])
+
+        sessionWindow.openOrResume(second)
+        let tab = try #require(sessionWindow.tab)
+        let terminal = tab.presentation
+        try await wait("Session waits for identity") { terminal.sheet != nil }
+        guard case .question(let filesQuestion) = login.sheet, case .question(let sessionQuestion) = terminal.sheet else {
+            Issue.record("Missing questions")
+            return
+        }
+        terminal.trust(sessionQuestion)
+        try await wait("The newer login finished") { tab.status == .connected }
+        #expect(await app.services.list.state.recent.map(\.id) == [second.id, first.id])
+        login.trust(filesQuestion)
+        try await wait("The older visit finished") { files.model.state.phase == .ready }
+        #expect(await app.services.list.state.recent.map(\.id) == [second.id, first.id])
     }
 
     @MainActor @Test func aSlowLoginDoesNotMoveItsMachineAheadOfTheNextRecent() async throws {

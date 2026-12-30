@@ -8,7 +8,7 @@ import Machines
 @MainActor
 final class FilesLogin {
     let window = ConnectionWindow()
-    var recentList: MachineList?
+    private let recentList: MachineList?
     private var location: ConnectionIdentity
     private var opening: UUID?
     private weak var visit: SFTPVisit?
@@ -19,11 +19,13 @@ final class FilesLogin {
     private let reopening: @MainActor (Machine) async -> Reopening
 
     init(machine: Machine, access: any Access, user: @escaping @MainActor (Machine) -> String = { $0.loginUser },
-         reopening: @escaping @MainActor (Machine) async -> Reopening = { .open($0) }, trust: TrustStore? = nil) {
+         reopening: @escaping @MainActor (Machine) async -> Reopening = { .open($0) }, trust: TrustStore? = nil,
+         recentList: MachineList? = nil) {
         location = ConnectionIdentity(machine)
         self.access = access
         self.user = user
         self.reopening = reopening
+        self.recentList = recentList
         removalObserver = trust?.observe { [weak self] event in
             guard case .removed(let id) = event else { return }
             Task { @MainActor in
@@ -63,6 +65,8 @@ final class FilesLogin {
         }
         let machine = location.opened
         guard let target = Target(machine, user: user(machine)) else { return await refuse(.outsideTailnet) }
+        await recentList?.opened(machine)
+        guard !Task.isCancelled, opening == attempt else { return .failure(.cancelled) }
         let login = window.fileLogin(machine, attempt: attempt) { await report(.approval) }
         let link: AuthenticatedLink
         do {
@@ -91,7 +95,6 @@ final class FilesLogin {
                 await window?.filesEnded(cause, attempt: attempt, wasOpen: true)
             }
             visit = remote
-            await recentList?.opened(machine)
             return .success(remote)
         } catch {
             await link.close()
@@ -109,8 +112,8 @@ struct FilePresentation {
     init?(_ machine: Machine, services: MachineServices) {
         guard machine.mark != nil, let access = services.access,
               let target = Target(machine, user: services.user(machine)) else { return nil }
-        let login = FilesLogin(machine: machine, access: access, user: services.user, reopening: services.reopening, trust: services.trust)
-        login.recentList = services.list
+        let login = FilesLogin(machine: machine, access: access, user: services.user, reopening: services.reopening,
+                               trust: services.trust, recentList: services.list)
         self.login = login
         model = FilesModel(target: target, onChoice: { login.window.restoreFilesNotice() }) { _, report in
             await login.open(report: report)

@@ -7,7 +7,7 @@ struct ConnectionView: View {
     let window: ConnectionWindow
     let retry: () -> Void
     let back: () -> Void
-    let options: () -> Void
+    let options: (() -> Void)?
     let machines: () -> Void
     /// Brings the window that asks to the front.
     let show: () -> Void
@@ -123,7 +123,8 @@ struct ConnectionView: View {
     @ViewBuilder private var buttons: some View {
         VStack(spacing: 8) {
             switch window.phase {
-            case .unavailable: action("Opções da máquina", "connection-options", options)
+            case .unavailable:
+                if let options { action("Opções da máquina", "connection-options", options) }
             case .connecting where window.elsewhere != nil:
                 action("Mostrar", "connection-show", prominent: true, show)
                 action("Cancelar", "connection-cancel", cancel)
@@ -137,7 +138,8 @@ struct ConnectionView: View {
                 switch ending.second {
                 case .back: action("Voltar", "connection-back", back)
                 case .list: action("Ver máquinas", "connection-list", prominent: true, machines)
-                case .options: action("Opções da máquina", "connection-options", options)
+                case .options:
+                    if let options { action("Opções da máquina", "connection-options", options) }
                 case .machines:
                     if let address, let connect = address.connect {
                         action(address.display(address.title), "connection-address", prominent: true, connect)

@@ -178,6 +178,12 @@ private struct Outcome: Equatable, CustomStringConvertible {
 /// What every row of these lists logs in with.
 private let linuxUser = Machine(manual: "aurora").defaultLoginUser
 
+@MainActor private func waitForTab(_ condition: () -> Bool) async throws {
+    let deadline = ContinuousClock.now + .seconds(8)
+    while !condition(), ContinuousClock.now < deadline { await Task.yield() }
+    try #require(condition())
+}
+
 /// A Mac, so that its default login user differs from the one of every row that is not it.
 private func opened(_ dns: String) throws -> Machine {
     let row = #"{"dns":"\#(dns)","addresses":["100.64.0.1"],"system":"macOS","online":true,"user":"demo"}"#
@@ -405,6 +411,122 @@ private let terminalAddress = "100.64.0.21"
         #expect(!next.hasEnded)
         #expect(!next.isOf(named))
         #expect(Sessions.shared.open(on: try #require(row.id)) == 1)
+    }
+
+    @MainActor @Test(arguments: [true, false], [true, false])
+    func cancellingOrFailingAnAddressLoginRestoresTheTabNotice(_ cancelled: Bool, _ hasOutput: Bool) async throws {
+        let app = Reopened(), address = "100.64.0.2"
+        app.world = World(added: [address])
+        await app.services.list.refresh()
+        let row = try #require(await app.services.list.state.machines.first)
+        let tabs = SessionTabs(source: .services { app.services })
+        let navigation = WorkspaceNavigation(.machines, tabs: tabs)
+        if hasOutput { app.access.failure = nil }
+        navigation.openOrResume(row)
+        let tab = try #require(navigation.tab)
+        defer { tabs.close(tab) }
+        let window = tab.presentation
+        if hasOutput {
+            try await waitForTab { tab.status == .connected }
+            app.access.transport.connections.first?.end(.dropped)
+        }
+        try await waitForTab { tab.status == .ended }
+        let previous = tab.live
+        #expect((previous != nil) == hasOutput)
+
+        app.world = World(added: [address], reported: ["acorn.example.ts.net"], address: address)
+        await app.services.list.refresh()
+        tabs.reconnect(tab)
+        try await waitForTab { window.isInDoubt }
+        let rows = await app.services.list.state.machines
+        let first = try #require(navigation.notice(in: window, rows: rows, services: app.services))
+        let connect = try #require(first.connect)
+        let before = app.access.calls.count
+        if cancelled {
+            app.access.failure = nil
+            app.access.transport.script.trusted = { _ in }
+        } else {
+            app.access.failure = .loginRefused
+        }
+        connect()
+        if cancelled {
+            try await waitForTab { app.access.calls.count == before + 1 && tab.status == .connecting }
+            #expect(window.connectingAddress)
+            window.cancelAddressLogin()
+        } else {
+            try await waitForTab { app.access.calls.count == before + 1 && tab.status == .ended }
+        }
+
+        #expect(navigation.tab === tab)
+        #expect(tab.status == .ended)
+        #expect(tab.live === previous)
+        let restored = try #require(navigation.notice(in: window, rows: rows, services: app.services))
+        #expect(restored.ending == first.ending)
+        #expect(restored.title == "Conectar a " + address)
+        app.access.failure = .loginRefused
+        try #require(restored.connect)()
+        try await waitForTab { app.access.calls.count == before + 2 && window.isInDoubt }
+        #expect(navigation.tab === tab)
+    }
+
+    @MainActor @Test func confirmingTheNewIdentityKeepsTheTabOnTheCurrentRow() async throws {
+        let app = Reopened(), address = "100.64.0.3"
+        app.world = World(added: [address], reported: ["acorn.example.ts.net"], address: address)
+        await app.services.list.refresh()
+        let list = await app.services.list.state
+        let row = try #require(list.machines.first { $0.id == MachineID(address) })
+        var old = row
+        old.mark = IdentityMark(epoch: nil, all: 0, own: 1)
+        try #require(old.mark != row.mark)
+        let tabs = SessionTabs(source: .services { app.services })
+        let navigation = WorkspaceNavigation(.machines, tabs: tabs)
+        app.access.failure = nil
+        navigation.openOrResume(old)
+        defer { for tab in tabs.tabs { tabs.close(tab) } }
+        let tab = try #require(navigation.tab)
+        try await waitForTab { tab.status == .connected }
+        let live = try #require(tab.live)
+        app.access.transport.connections.first?.end(.dropped)
+        try await waitForTab { tab.status == .ended }
+
+        tabs.reconnect(tab)
+        try await waitForTab { tab.presentation.isInDoubt }
+        let notice = try #require(navigation.notice(in: tab.presentation, rows: list.machines, services: app.services))
+        try #require(notice.connect)()
+        try await waitForTab { tab.status == .connected }
+        #expect(tab.live === live)
+        #expect(tabs.tabs(for: row).first === tab)
+        #expect(tabs.tabs(for: old).isEmpty)
+        let oldTarget = try #require(Target(old, user: app.services.user(old)))
+        let currentTarget = try #require(Target(row, user: app.services.user(row)))
+        #expect(app.access.calls.map(\.0) == [oldTarget, currentTarget])
+
+        navigation.select(.machines)
+        navigation.openOrResume(row)
+        #expect(navigation.tab === tab)
+        #expect(tabs.tabs.count == 1)
+        #expect(app.access.calls.count == 2)
+    }
+
+    @MainActor @Test func aTabOutsideTheListHasNoOptions() async throws {
+        let app = Reopened()
+        app.world = World(reported: ["acorn.example.ts.net"])
+        await app.services.list.refresh()
+        let listed = await app.services.list.state
+        let row = try #require(listed.machines.first)
+        let tabs = SessionTabs(source: .services { app.services })
+        let navigation = WorkspaceNavigation(.machines, tabs: tabs)
+        navigation.openOrResume(row)
+        let tab = try #require(navigation.tab)
+        defer { tabs.close(tab) }
+        try await waitForTab { tab.status == .ended }
+        #expect(tabs.hasOptions(for: tab, in: listed))
+
+        app.world = World()
+        await app.services.list.refresh()
+        let unlisted = await app.services.list.state
+        #expect(navigation.tab === tab)
+        #expect(!tabs.hasOptions(for: tab, in: unlisted))
     }
 
     @MainActor @Test func closingTheTabBesideFilesLeavesOnlyTheVisit() async throws {

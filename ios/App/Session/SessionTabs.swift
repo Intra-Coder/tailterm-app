@@ -46,8 +46,8 @@ final class SessionTab: Identifiable {
     }
 
     let id: UInt64
-    let name: String
-    let machineKey: String
+    var name: String { identity.opened.name }
+    var machineKey: String { identity.opened.rowID }
     let presentation = ConnectionWindow()
     fileprivate(set) var identity: ConnectionIdentity
     fileprivate(set) var machine: Machine
@@ -58,17 +58,20 @@ final class SessionTab: Identifiable {
     fileprivate(set) var used: UInt64 = 0
     fileprivate var connectionRevision = 0
     @ObservationIgnored fileprivate var attempt: UUID?
+    @ObservationIgnored fileprivate var addressChoice: Machine?
     @ObservationIgnored fileprivate var login: Task<Void, Never>?
 
     init(id: UInt64, machine: Machine) {
         self.id = id
         self.machine = machine
         identity = ConnectionIdentity(machine)
-        name = machine.name
-        machineKey = machine.rowID
     }
 
     var warnsBeforeClosing: Bool { status == .connected && !machine.autoTmux }
+
+    fileprivate func isFor(_ row: Machine) -> Bool {
+        identity.matches(row) && identity.opened.mark == row.mark
+    }
 }
 
 @MainActor @Observable
@@ -165,7 +168,7 @@ final class SessionTabs {
     func tab(_ id: UInt64?) -> SessionTab? { tabs.first { $0.id == id } }
     func visible(in window: SessionTabWindow) -> SessionTab? { tab(window.visibleSession) }
     func tabs(for machine: Machine) -> [SessionTab] {
-        tabs.filter { $0.identity.matches(machine) && $0.identity.machine.mark == machine.mark }
+        tabs.filter { $0.isFor(machine) }
     }
 
     func follow(_ rows: [Machine]) {
@@ -192,9 +195,16 @@ final class SessionTabs {
     }
 
     func outside(_ rows: [Machine]) -> [SessionTab] {
-        tabs.filter { tab in
-            !rows.contains { $0.mark != nil && tab.identity.matches($0) && tab.identity.machine.mark == $0.mark }
-        }
+        tabs.filter { !hasRow(for: $0, in: rows) }
+    }
+
+    func hasOptions(for tab: SessionTab, in list: MachineListState?) -> Bool {
+        guard let list, list.phase != .loading || !list.machines.isEmpty else { return true }
+        return hasRow(for: tab, in: list.machines)
+    }
+
+    private func hasRow(for tab: SessionTab, in rows: [Machine]) -> Bool {
+        rows.contains { $0.mark != nil && tab.isFor($0) }
     }
 
     func listActions(in window: SessionTabWindow) -> SessionListActions {
@@ -323,16 +333,21 @@ final class SessionTabs {
         guard self.tab(tab.id) === tab, tab.status == .ended else { return }
         let identity = tab.identity
         let resolve = source.currentMachine
+        let choice = machine == nil ? nil : tab.presentation.machine
         start(tab, after: record {
             if let machine { return .open(machine) }
             return await resolve(identity)
-        })
+        }, addressChoice: choice)
     }
 
     func cancelLogin(_ tab: SessionTab, restoring refusal: ConnectionEnding? = nil) {
         guard self.tab(tab.id) === tab, tab.status == .connecting else { return }
         let approval = tab.approval != nil || tab.presentation.approval != nil
-        if approval && tab.connectionRevision > 1 {
+        if let choice = tab.addressChoice {
+            cancel(tab)
+            tab.presentation.restoreTabChoice(choice, live: tab.live)
+            tab.status = .ended
+        } else if approval && tab.connectionRevision > 1 {
             cancel(tab)
             let ending = ConnectionEnding(title: "A aprovação foi cancelada.", retry: "Reconectar")
             tab.presentation.tabRefused(ending, live: tab.live)
@@ -411,7 +426,7 @@ final class SessionTabs {
         return pending
     }
 
-    private func start(_ tab: SessionTab, after recorded: Task<Reopening, Never>) {
+    private func start(_ tab: SessionTab, after recorded: Task<Reopening, Never>, addressChoice: Machine? = nil) {
         let refusal = tab.presentation.refusal
         cancel(tab)
         tab.connectionRevision += 1
@@ -419,7 +434,8 @@ final class SessionTabs {
         tab.failure = nil
         let attempt = UUID()
         tab.attempt = attempt
-        tab.presentation.prepareTab(tab.machine, live: tab.live) { [weak self, weak tab] in
+        tab.addressChoice = addressChoice
+        tab.presentation.prepareTab(tab.machine, live: tab.live, choosingAddress: addressChoice != nil) { [weak self, weak tab] in
             if let tab { self?.cancelLogin(tab, restoring: refusal) }
         }
         tab.login = Task { [weak self, weak tab, source] in
@@ -429,6 +445,7 @@ final class SessionTabs {
                 if tab.attempt == attempt {
                     tab.login = nil
                     tab.attempt = nil
+                    tab.addressChoice = nil
                     tab.approval = nil
                 }
             }
@@ -445,7 +462,6 @@ final class SessionTabs {
                 tab.status = .ended
                 return
             }
-            tab.machine = machine
             do {
                 let request = SessionTabSource.Request(tab: tab.id, machine: machine, grid: tab.live?.terminalGrid ?? Shell.Grid(),
                                                        presentation: tab.presentation, live: tab.live)
@@ -457,6 +473,8 @@ final class SessionTabs {
                     await terminal.close()
                     return
                 }
+                tab.machine = machine
+                tab.identity = ConnectionIdentity(machine)
                 let live: LiveSession
                 if let previous = tab.live {
                     live = previous
@@ -476,7 +494,9 @@ final class SessionTabs {
                 }
             } catch {
                 guard tab.attempt == attempt else { return }
-                if case .connecting = tab.presentation.phase {
+                if let addressChoice {
+                    tab.presentation.restoreTabChoice(addressChoice, live: tab.live)
+                } else if case .connecting = tab.presentation.phase {
                     let ending = ConnectionEnding(title: "A conexão não abriu",
                                                   text: "Verifique a rede e tente novamente.")
                     tab.presentation.tabRefused(ending, live: tab.live)
@@ -498,6 +518,7 @@ final class SessionTabs {
 
     private func cancel(_ tab: SessionTab) {
         tab.attempt = nil
+        tab.addressChoice = nil
         tab.login?.cancel()
         tab.login = nil
         tab.approval = nil

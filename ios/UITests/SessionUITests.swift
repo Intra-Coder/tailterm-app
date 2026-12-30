@@ -500,6 +500,14 @@ final class SessionUITests: XCTestCase {
         expectPrompt()
         XCTAssertFalse(screen.contains("Olá do servidor de teste."))
         tap("show-machines")
+        let sessions = app.buttons["resume-sessions"].firstMatch
+        XCTAssertTrue(sessions.waitForExistence(timeout: 5))
+        XCTAssertEqual(sessions.label, "Sessões (2)")
+        sessions.tap()
+        expectPrompt()
+        XCTAssertTrue(app.buttons["session-tab-2"].firstMatch.isSelected)
+
+        tap("show-machines")
         tap("recent-gaivota")
         expectPrompt()
         XCTAssertTrue(app.buttons["session-tab-2"].firstMatch.isSelected)

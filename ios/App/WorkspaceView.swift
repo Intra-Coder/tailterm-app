@@ -399,7 +399,7 @@ struct WorkspaceView: View {
     }
 
     /// The Machine of a Session outside the list has no options to show.
-    private var hasOptions: Bool {
+    private var hasStandaloneOptions: Bool {
         guard let live = connection.session, let state = machinesWindow.state else { return true }
         return !Sessions.shared.outside(state).contains(live)
     }
@@ -434,7 +434,8 @@ struct WorkspaceView: View {
                                          files: browse, extraKeys: { machinesWindow.sheet = .keys },
                                          move: UIApplication.shared.supportsMultipleScenes
                                             ? { ConnectionScenes.shared.move($0) } : nil,
-                                         options: hasOptions ? { machinesWindow.sheet = .options(tab.machine) } : nil))
+                                         options: tabs.hasOptions(for: tab, in: machinesWindow.state)
+                                            ? { machinesWindow.sheet = .options(tab.machine) } : nil))
     }
 
     @ViewBuilder
@@ -451,7 +452,7 @@ struct WorkspaceView: View {
             if let live = connection.displayedSession {
                 SessionScreen(live: live, window: connection, keys: machinesWindow.services?.keys,
                               covered: isCovered, retry: retry, closeTab: { navigation.closeTab(live) },
-                              machines: machines, options: hasOptions ? options : nil,
+                              machines: machines, options: hasStandaloneOptions ? options : nil,
                               disconnect: { navigation.disconnect(live) }, address: notice(connection))
                     .id(live.id)
             } else {

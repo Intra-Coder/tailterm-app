@@ -22,7 +22,9 @@ Não há Tela remota. Tirar da lista manual e
 Remover ficam em Opções, conforme
 [Machines](../Machines/README.md#homônimas-retirar-e-remover-na-tela).
 O cache serve à apresentação da lista. Não autoriza conexão. Abrir Opções nunca muda Recentes.
-A abertura do terminal ou do canal de Arquivos chama `MachineList.opened`, que confere a marca antes de gravar em Recentes.
+Abrir ou retomar uma Sessão, abrir Nova sessão ou reconectar registra a Máquina em Recentes.
+Abrir ou reconectar Arquivos faz o mesmo. Cada pedido de login registra uma vez antes do login.
+`MachineList.opened` confere a marca antes de gravar.
 
 ### Composição e persistência
 
@@ -483,8 +485,13 @@ Regras:
 - Se a Máquina encerra só o terminal, sem código (`eof` em `read()`, `channelEnded` ao abrir), a conexão continuava viva.
   Nenhum texto diz então que ela caiu (`testEachEndHasItsOwnWords`, `testEndingsSayWhatHappenedAndWhatToDo`).
 
-Diferenças do Android que o proprietário vai homologar: a cópia da Máquina que chega com a Sessão fora da tela espera um
-toque; identidade trocada não oferece Reconectar; a escolha de tmux nas opções ainda não tem efeito.
+Diferenças aceitas do Android
+
+- O botão Sessões (n) e Desconectar todas ficam dentro do app, sem notificação contínua nem pedido de permissão.
+- Quando a Sessão está fora da tela, o texto copiado pela Máquina espera um toque. A área de transferência só muda
+  quando a Sessão está à vista e a cópia pode ser anunciada, ou quando a pessoa aceita a oferta.
+
+A divergência de identidade segue o aviso e a regra de reabertura acima.
 
 Título, aviso e campainha vindos da Máquina não aparecem em lugar nenhum: a página mostra só o nome da Máquina. Se um dia
 aparecerem, serão texto simples, curto, de uma linha, sem controle nem troca de direção, e nunca link ou ação.

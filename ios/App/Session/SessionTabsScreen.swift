@@ -89,7 +89,7 @@ struct SessionTabsScreen: View {
                     ConnectionView(window: tab.presentation, retry: { tabs.reconnect(tab) }, back: {
                         if tab.status == .connecting { tabs.cancelLogin(tab) }
                         else { actions.machines() }
-                    }, options: { actions.options?() }, machines: actions.machines,
+                    }, options: actions.options, machines: actions.machines,
                                    show: { ConnectionScenes.shared.showAsker(of: tab.presentation) }, address: address)
                 } else {
                     Spacer()
