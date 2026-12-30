@@ -5,7 +5,7 @@ public enum SeedQueryFailure: Error { case vpnOff }
 
 /// Create once in the app composition root. Each window subscribes to this same actor.
 public actor MachineList {
-    private let queue = DiskQueue("tailterm.machines")
+    private let queue: DiskQueue
     public nonisolated var unownedExecutor: UnownedSerialExecutor { queue.asUnownedSerialExecutor() }
 
     public typealias Query = @Sendable (SeedRequest) async throws -> String?
@@ -46,7 +46,8 @@ public actor MachineList {
 
     // Package tests can model a fresh process over the same in-memory stores.
     package init(stores: MachineStores, clock: @escaping @Sendable () -> Date, window: Window? = nil, query: @escaping Query,
-                 beforeCache: @escaping @Sendable () async -> Void = {}) {
+                 queue: DiskQueue = DiskQueue("tailterm.machines"), beforeCache: @escaping @Sendable () async -> Void = {}) {
+        self.queue = queue
         self.stores = stores
         self.clock = clock
         self.window = window
@@ -149,6 +150,11 @@ public actor MachineList {
         }
     }
 
+    #if DEBUG
+    // Once the test store finishes its stream, all pending events must reach the windows.
+    func finishFollowingTrustEvents() async { await replacements?.value }
+    #endif
+
     private func publish(afterReset revision: UUID) { if revision != cacheRevision { publish() } }
 
     private func publish(unless shown: MachineListState) { if state != shown { publish() } }
@@ -228,19 +234,26 @@ public actor MachineList {
     }
 
     private func cancel(_ context: SearchContext, progress: SearchProgress, removed: String? = nil) {
-        let last = progress.state.withLock { state in state.cancelled = true; return state }
+        let last = progress.state.withLock { state in
+            state.cancelled = true
+            if removed != nil { state.seedsChanged = true }
+            return state
+        }
         request?.cancel()
         // Once the store owns the write, only its result can say whether the key was saved.
         if last.writing { return }
         request = nil
         self.progress = nil
-        if let name = last.current {
+        if case .approval = last.wait { needsTouch = true }
+        if let removed, context.origin == .touch {
+            stopped = SearchStop(context: context, waitingAtEnd: last.wait, name: removed,
+                                 reason: .seedsChanged, next: nil)
+        } else if let name = last.current {
             let reason: SearchFailure
             switch last.wait {
             case .asking: reason = .interrupted
-            case .approval:
-                needsTouch = true
-                reason = removed == nil ? .cancelled : .seedsChanged
+            case .approval: reason = removed == nil ? .cancelled : .seedsChanged
+            case nil where removed != nil: reason = .seedsChanged
             default: reason = last.confirmed ? .confirmedWithoutList : .cancelled
             }
             stopped = context.stop(name, reason, last.wait)
@@ -265,7 +278,7 @@ public actor MachineList {
         }
         if let progress {
             let replaced = progress.state.withLock { state in
-                guard owner != nil || (state.wait == nil && !state.cancelled) else { return false }
+                guard owner != nil || (state.wait == nil && !state.approvalRequested && !state.cancelled) else { return false }
                 state.cancelled = true
                 return true
             }
@@ -328,7 +341,9 @@ public actor MachineList {
                 let last = tracking.value
                 if let name = last.current {
                     let reason: SearchFailure = last.confirmed ? .confirmedWithoutList : .trust(.writeFailed)
-                    stopped = search.stop(name, reason)
+                    stopped = last.seedsChanged
+                        ? SearchStop(context: search, waitingAtEnd: nil, name: name, reason: reason, next: nil)
+                        : search.stop(name, reason)
                 }
                 progress = nil
                 request = nil
@@ -500,6 +515,10 @@ public actor MachineList {
     }
 
     public func save(_ draft: SeedDraft) async throws(StorageFailure) {
+        try saveSeeds(draft)
+    }
+
+    func saveSeeds(_ draft: SeedDraft) throws(StorageFailure) {
         try stores.trust.settlement.savingSeeds { [seeds = stores.seeds] () throws(StorageFailure) in
             // What cannot be read may be what another window saved. A list whose replacement was
             // confirmed reads as empty.
@@ -507,20 +526,23 @@ public actor MachineList {
             guard saved == draft.original || saved == draft.names else { throw .stale }
             try seeds.write(draft.names)
         }
-        // The sheet can close immediately. The list owns the replacement request.
-        if let progress, let wait = progress.value.wait, let context {
-            switch wait {
-            case .asking(let name, _), .approval(let name, _):
-                if !draft.names.contains(name) {
-                    cancel(context, progress: progress, removed: name)
-                }
-            case .deferred:
-                // No Seed has been attempted. Never take a removed name to the network.
+        if let progress, let context {
+            let last = progress.value
+            if context.origin == .touch || last.wait == .deferred {
+                // A fixed search cannot skip a withdrawn name or resume from its old order.
                 if let removed = context.seeds.first(where: { !draft.names.contains($0) }) {
                     cancel(context, progress: progress, removed: removed)
                 }
+                return
             }
-        } else if stopped?.next == nil { _ = beginRefresh(savedSeeds: draft.names) }
+            if last.wait != nil || last.approvalRequested {
+                if let name = last.current, !draft.names.contains(name) {
+                    cancel(context, progress: progress, removed: name)
+                }
+                return
+            }
+        }
+        if stopped?.next == nil { _ = beginRefresh(savedSeeds: draft.names) }
     }
 }
 
@@ -564,7 +586,11 @@ private actor SeedLookup {
 
     func ask(_ seed: Seed) async throws -> String? {
         try Task.checkCancellation()
-        progress.state.withLock { $0.current = seed.name; $0.resolution = nil }
+        try progress.state.withLock { state in
+            guard !state.cancelled else { throw CancellationError() }
+            state.current = seed.name
+            state.resolution = nil
+        }
         let request = SeedRequest(seed: seed, context: context, window: window, progress: progress)
         do {
             let answer = try await query(request)

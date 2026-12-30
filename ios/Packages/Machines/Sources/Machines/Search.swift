@@ -45,6 +45,7 @@ final class SearchProgress: Sendable {
         var approvalRequested = false
         // The last cancellation check and the decision to start writing are one turn.
         var writing = false
+        var seedsChanged = false
         var confirmed = false
         var resolution: SearchFailure?
         var current: String?

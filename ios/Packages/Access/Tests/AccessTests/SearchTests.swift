@@ -7,12 +7,13 @@ import Testing
 let approvalPage = "https://login.tailscale.com/a/1"
 
 func search(_ world: World, _ ui: any AccessUI, names: [String] = ["seed", "other"],
-                    window: MachineList.Window? = nil, query: MachineList.Query? = nil) -> MachineList {
+            queue: DiskQueue = DiskQueue("tailterm.machines"),
+            window: MachineList.Window? = nil, query: MachineList.Query? = nil) -> MachineList {
     let seeds = Memory<[String]>()
     seeds.save(names.map(full))
     let stores = MachineStores(trust: world.trust, recent: Memory(), options: Memory(), seeds: seeds)
     return MachineList(stores: stores, clock: { Date(timeIntervalSince1970: 0) },
-                       window: window ?? { ui }, query: query ?? world.access.listQuery())
+                       window: window ?? { ui }, query: query ?? world.access.listQuery(), queue: queue)
 }
 
 extension SeedTests {
