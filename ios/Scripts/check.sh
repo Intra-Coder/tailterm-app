@@ -76,7 +76,8 @@ if [[ -n ${MAC_RESULTS:-} && ! -d $output/first && ! -d $output/rest ]]; then
     [[ -e $output/debug || -e $output/terminal ]] || exit "$prova_status"
     "$ios/Scripts/transport.sh" "$work" test
     if [[ -e $output/debug ]]; then
-        "${build[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' build
+        # The simulator Transport contains the runner's architecture only.
+        "${build[@]}" -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS="$(uname -m)" build
     else
         app_built=false
     fi

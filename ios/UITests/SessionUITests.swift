@@ -356,18 +356,28 @@ final class SessionUITests: XCTestCase {
         shot("reopened-landscape")
         // The key of the system puts the keyboard away and leaves the focus in the terminal. One tap brings it
         // back, with Ctrl still latched and nothing sent to the Machine.
+        let ctrl = app.buttons["extra-ctrl"].firstMatch
+        let latched = "Travada para a próxima tecla"
+        XCTAssertEqual(ctrl.label, "Ctrl")
+        XCTAssertEqual(ctrl.value as? String, "Solta")
         tap("extra-ctrl")
+        XCTAssertEqual(ctrl.value as? String, latched, "After tapping Ctrl")
         let before = screen
         app.keyboards.buttons["Ocultar teclado"].firstMatch.tap()
         expectKeyboard(out: false)
         expectWholeKeys()
+        XCTAssertEqual(ctrl.value as? String, latched, "After hiding the keyboard")
         tapTerminal()
         expectKeyboard(out: true)
         expectWholeKeys()
-        XCTAssertEqual(app.buttons["extra-ctrl"].firstMatch.value as? String, "Travada para a próxima tecla")
+        XCTAssertEqual(ctrl.label, "Ctrl")
+        XCTAssertEqual(ctrl.value as? String, latched, "After reopening the keyboard")
         XCTAssertEqual(screen, before)
         shot("back-after-the-key")
-        tap("extra-ctrl")
+        app.typeText("c")
+        expect("^C")
+        XCTAssertEqual(ctrl.value as? String, "Solta", "After sending Ctrl+C")
+        shot("after-consuming-ctrl")
         app.typeText("ola\n")
         expect("Olá do servidor de teste.")
         // Put away by the key again, the touch of a word still chooses it. The first tap only puts the selection

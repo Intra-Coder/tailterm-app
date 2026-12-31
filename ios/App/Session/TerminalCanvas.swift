@@ -406,9 +406,12 @@ final class TerminalCanvas: UIView {
     }
 
     override func resignFirstResponder() -> Bool {
+        let hadFocus = isFirstResponder
         let done = super.resignFirstResponder()
-        if done { dropSystemTouch() }
         noteKeyboard()
+        // The iPad can dismiss its keyboard while this view keeps the focus.
+        guard hadFocus, !isFirstResponder else { return done }
+        dropSystemTouch()
         stopRepeating()
         rightOption = false
         // The question about a paste takes the focus too, and must stay open. What was being composed comes after it.
