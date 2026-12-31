@@ -317,6 +317,30 @@ private let six = "1\n2\n3\n4\n5\n6"
     #expect(await f.sent() == "d")
 }
 
+/// Dismissing the keyboard keeps Ctrl for the next key unless it belonged to input that was lost.
+@MainActor @Test func dismissingTheKeyboardKeepsAnUnusedModifier() async throws {
+    let f = await Fixture()
+    f.input.toggle(.control)
+    f.input.send(.keyboardDismissed)
+    #expect(f.input.latched == .control)
+    f.input.send(.text("c"))
+    #expect(f.input.latched.isEmpty)
+    #expect(await f.sent() == "\u{3}")
+
+    f.input.toggle(.control)
+    f.input.send(.marked("c"))
+    f.input.send(.keyboardDismissed)
+    #expect(f.input.markedText == nil)
+    #expect(f.input.latched.isEmpty)
+
+    let drop = try #require(f.input.expectText())
+    f.input.toggle(.control)
+    f.input.send(.keyboardDismissed)
+    drop.arrive("late")
+    f.input.send(.text("d"))
+    #expect(await f.sent() == "d")
+}
+
 /// The next key takes Ctrl with it, also when it only moves the selection or erases the provisional text.
 @MainActor @Test func aKeyThatStaysHereTakesCtrl() async {
     let f = await Fixture()

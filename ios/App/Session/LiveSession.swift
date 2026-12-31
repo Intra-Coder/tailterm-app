@@ -521,7 +521,7 @@ private extension InputEvent {
     /// Something that the owner expects to see on the Machine.
     var isTyped: Bool {
         switch self {
-        case .lostFocus, .cancel, .unmark, .answer, .paste(_, nil), .marked("", _): false
+        case .lostFocus, .keyboardDismissed, .cancel, .unmark, .answer, .paste(_, nil), .marked("", _): false
         default: true
         }
     }

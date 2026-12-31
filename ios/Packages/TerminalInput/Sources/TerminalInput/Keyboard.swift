@@ -35,7 +35,7 @@ public enum InputEvent: Sendable, CustomStringConvertible, CustomReflectable {
     case key(KeyStroke.Key, KeyStroke.Modifiers = [])
     case text(String, KeyStroke.Modifiers = [])
     /// `selected` is what the keyboard chose inside the provisional text, in UTF-16. nil is its end.
-    case dead(Accent), marked(String, selected: NSRange? = nil), unmark, cancel, lostFocus, dictation(String)
+    case dead(Accent), marked(String, selected: NSRange? = nil), unmark, cancel, lostFocus, keyboardDismissed, dictation(String)
     case paste(PasteOrigin, String?), answer(PasteRequest, Bool)
 
     public var description: String { "InputEvent" }
@@ -91,7 +91,7 @@ extension TerminalInput {
         latched = []
     }
 
-    private func cancel(all: Bool = false) {
+    private func cancel(all: Bool = false, keepModifier: Bool = false) {
         // A cancelled preedit does not revoke a dictation already committed
         // earlier in the same turn. Losing focus invalidates both.
         if !all && (keyboard.marked != nil || keyboard.dead != nil) {
@@ -101,7 +101,8 @@ extension TerminalInput {
         }
         if let place = queue.first(where: \.isOpen) { giveUp(place) }
         let composing = keyboard.marked != nil
-        forgetKeyboard()
+        keyboard = Keyboard()
+        if !keepModifier || composing { latched = [] }
         if composing { lost?(.typing) }
     }
 
@@ -112,6 +113,7 @@ extension TerminalInput {
         switch event {
         case .cancel: cancel()
         case .lostFocus: cancel(all: true)
+        case .keyboardDismissed: cancel(all: true, keepModifier: true)
         case .marked(let text, let selected):
             keyboard.dead = nil
             if text.isEmpty, keyboard.marked != nil { latched = [] }

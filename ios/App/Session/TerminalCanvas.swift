@@ -91,6 +91,8 @@ final class TerminalCanvas: UIView {
     lazy var askKeyboard: @MainActor () -> Void = { [weak self] in self?.reloadInputViews() }
     /// The keyboard went away and left the focus here.
     private var keyboardLeft = false
+    private var softwareKeyboardShown = false
+    private var dismissingKeyboard = false
     /// Once somebody puts the keyboard of an iPad away with its own key, only a touch that the system's own text
     /// interaction receives brings it back, not a request of the app. It is here only for that while.
     private(set) var systemTouch: UITextInteraction?
@@ -217,12 +219,14 @@ final class TerminalCanvas: UIView {
     // MARK: Size
 
     @objc private func keyboardCame() {
+        softwareKeyboardShown = true
         keyboardLeft = false
         dropSystemTouch()
         fitKeyboard()
     }
 
     @objc private func keyboardWent() {
+        softwareKeyboardShown = false
         keyboardLeft = isFirstResponder
         guard keyboardLeft, systemTouch == nil, !hasHardwareKeyboard() else { return }
         let touch = UITextInteraction(for: .editable)
@@ -407,6 +411,7 @@ final class TerminalCanvas: UIView {
 
     override func resignFirstResponder() -> Bool {
         let hadFocus = isFirstResponder
+        let hadSoftwareKeyboard = softwareKeyboardShown
         let done = super.resignFirstResponder()
         noteKeyboard()
         // The iPad can dismiss its keyboard while this view keeps the focus.
@@ -415,9 +420,32 @@ final class TerminalCanvas: UIView {
         stopRepeating()
         rightOption = false
         // The question about a paste takes the focus too, and must stay open. What was being composed comes after it.
-        if done, input.canWrite { live.send(input.pending == nil ? .lostFocus : .unmark, in: place) }
+        if done, input.canWrite {
+            if input.pending != nil {
+                live.send(.unmark, in: place)
+            } else if hadSoftwareKeyboard, !input.latched.isEmpty, traitCollection.userInterfaceIdiom == .pad,
+                      !hasHardwareKeyboard(), !dismissingKeyboard, window?.isKeyWindow == true,
+                      window?.windowScene?.activationState == .foregroundActive,
+                      live.canvas === self, live.holder == place, !live.isCovered, !isFieldInUse {
+                live.send(.keyboardDismissed, in: place)
+                // UIKit can install the next text responder after this resignation returns.
+                Task { [weak self] in
+                    guard let self, live.canvas === self, !isFirstResponder, isFieldInUse else { return }
+                    live.send(.lostFocus, in: place)
+                }
+            } else {
+                live.send(.lostFocus, in: place)
+            }
+        }
         setNeedsDisplay()
         return done
+    }
+
+    func hideKeyboard() {
+        guard isFirstResponder else { return }
+        dismissingKeyboard = true
+        defer { dismissingKeyboard = false }
+        _ = resignFirstResponder()
     }
 
     override func pressesBegan(_ presses: Set<UIPress>, with event: UIPressesEvent?) {

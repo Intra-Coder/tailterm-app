@@ -210,7 +210,7 @@ struct SessionScreen: View {
     private func hideKeyboard() {
         // Not an action for whoever has the focus: the terminal takes only those of its own menu, and it would go on
         // to something else of the page.
-        if let canvas = live.canvas, canvas.isFirstResponder { _ = canvas.resignFirstResponder() }
+        live.canvas?.hideKeyboard()
     }
 
     @ViewBuilder private var end: some View {
