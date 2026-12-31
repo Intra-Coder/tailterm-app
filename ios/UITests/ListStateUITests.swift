@@ -315,6 +315,12 @@ extension ListStateUITests {
             waitForExpectations(timeout: 5)
             XCTAssertTrue(user.isHittable)
             XCTAssertLessThanOrEqual(user.frame.maxY, app.keyboards.firstMatch.frame.minY)
+            let error = app.staticTexts["seed-login-error"].firstMatch
+            let keyboard = app.keyboards.firstMatch
+            // The sheet scrolls to it after the focus.
+            let deadline = ContinuousClock.now + .seconds(5)
+            while !(error.exists && error.frame.maxY <= keyboard.frame.minY), ContinuousClock.now < deadline {}
+            app.checkValidationAboveKeyboard("seed-login-error")
             XCTAssertEqual(user.label, "Usuário de login das máquinas de consulta")
             XCTAssertFalse(app.staticTexts["Usuário de login das máquinas de consulta"].firstMatch.exists)
             keep(look.prefix + "missing-user", of: app)
@@ -323,6 +329,34 @@ extension ListStateUITests {
             XCTAssertTrue(name.waitForNonExistence(timeout: 5))
             expectNotice(in: app)
         }
+    }
+
+    /// VoiceOver skips the labels, which the fields repeat. Here they are made reachable to be seen.
+    @MainActor
+    func testTheFieldLabelsStayAboveTheFields() {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        XCUIDevice.shared.orientation = .portrait
+        for look in looks {
+            start(app, theme: look.theme, ["-reset-sample", "-sample-unconfigured", "-show-field-labels"] + look.flags)
+            touch("configure-seeds", in: app)
+            expectLabel("Nome na tailnet", above: app.textFields["seed-name"].firstMatch, in: app)
+            app.typeText("farol")
+            app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'save'")).firstMatch.tap()
+            let user = app.textFields["seed-login"].firstMatch
+            XCTAssertTrue(user.waitForExistence(timeout: 5), "No field for the user")
+            expectation(for: NSPredicate(format: "hasKeyboardFocus == true"), evaluatedWith: user)
+            waitForExpectations(timeout: 5)
+            expectLabel("Usuário de login das máquinas de consulta", above: user, in: app)
+        }
+    }
+
+    @MainActor
+    private func expectLabel(_ text: String, above field: XCUIElement, in app: XCUIApplication, line: UInt = #line) {
+        XCTAssertTrue(field.waitForExistence(timeout: 5), line: line)
+        let label = app.staticTexts[text].firstMatch
+        XCTAssertTrue(label.waitForExistence(timeout: 5), "No label \(text)", line: line)
+        XCTAssertLessThanOrEqual(label.frame.maxY, field.frame.minY, line: line)
     }
 
     /// A Machine added by hand configures no Seed, and an emptied list keeps what was found.

@@ -719,6 +719,46 @@ private let terminalAddress = "100.64.0.21"
         #expect(app.access.calls.count == calls)
     }
 
+    /// A refusal for the user offers Options, and the same visit goes on with the one saved there.
+    @MainActor @Test(arguments: [AccessError.missingLoginUser, .unknownLoginUser])
+    func filesRefusedForTheUserOfferOptionsAndThenConnect(_ cause: AccessError) async throws {
+        let app = Reopened()
+        app.access.failure = nil
+        app.access.transport.script.files = FakeFiles(home: "/demo")
+        app.world = World(reported: ["aurora.exemplo.ts.net"])
+        await app.services.list.refresh()
+        let row = try #require(await app.services.list.state.machines.first)
+        let presentation = try #require(FilePresentation(row, services: app.services))
+        let model = presentation.model
+        defer { model.close() }
+        func wait(_ phase: BrowserState.Phase) async throws {
+            let deadline = ContinuousClock.now + .seconds(8)
+            while model.state.phase != phase, ContinuousClock.now < deadline { await Task.yield() }
+            try #require(model.state.phase == phase)
+        }
+        await model.perform(.start)
+        try await wait(.ready)
+        app.access.transport.connections.last?.end(.dropped)
+        try await wait(.ended(.dropped))
+        app.access.failure = cause
+        await model.perform(.reconnect)
+        try await wait(.ended(.refused))
+        let login = presentation.login.window
+        guard case .ended(let ending) = login.phase else { throw StorageFailure.load }
+        let notice = try #require(FilesNotice(model.state, machine: "aurora", cause: login.filesCause, ending: ending))
+        #expect(notice.text == ending.text)
+        #expect(notice.options)
+        #expect(notice.action == .reconnect("Reconectar"))
+        #expect(login.machine?.id == row.id)
+
+        app.world.options = [try #require(row.id): MachineOptions(loginUser: "operator")]
+        await app.services.list.refresh()
+        app.access.failure = nil
+        await model.perform(.reconnect)
+        try await wait(.ready)
+        #expect(app.access.transport.connections.last?.loginUsers == ["operator"])
+    }
+
     /// The same words in the connection page, with one button. Without a full name, the name it was added with.
     @MainActor @Test(arguments: [("aurora.exemplo.ts.net", "aurora.exemplo.ts.net"), ("aurora", "aurora"), ("100.64.0.1", "100.64.0.1")])
     func theConnectionPageSendsTheOwnerToTheList(_ added: String, _ shown: String) async throws {

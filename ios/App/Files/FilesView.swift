@@ -11,6 +11,7 @@ struct FilesView: View {
     let close: () -> Void
     let machines: () -> Void
     var address: AddressNotice?
+    var options: () -> Void = {}
     private func cancel() {
         if state.backLeavesVisit { close() } else { model.send(.cancelWait) }
     }
@@ -164,6 +165,9 @@ struct FilesView: View {
                         .accessibilityIdentifier("files-machines").layoutPriority(1)
                 }
             case nil: EmptyView()
+            }
+            if notice.options {
+                action("Opções da máquina", perform: options).accessibilityIdentifier("files-options")
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 8)

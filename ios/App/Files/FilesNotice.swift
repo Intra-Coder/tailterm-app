@@ -9,6 +9,8 @@ struct FilesNotice: Equatable {
     var target: String?
     var text: String?
     var action: Action?
+    /// The cause is the Login user, which Options of the Machine changes. The action stays, for after that.
+    var options = false
 
     /// VoiceOver and the announcement get the whole strip.
     var spoken: String { [title, target, text].compactMap { $0 }.joined(separator: "\n") }
@@ -40,6 +42,7 @@ struct FilesNotice: Equatable {
         } else if let ending {
             title = ending.title
             text = ending.text
+            options = ending.second == .options
             if ending.second == .machines || ending.second == .list { action = .machines } else { target = folder }
         } else {
             title = reason == .cancelled ? "Conexão cancelada." : "A conexão caiu."

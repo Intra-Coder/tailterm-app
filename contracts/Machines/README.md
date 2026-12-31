@@ -100,7 +100,10 @@ Máquina também reportada pela Seed continua aparecendo apenas com os dados del
   conserva as contas de cada sistema até a pessoa salvar um. Esvaziar a lista não apaga o
   usuário nem essas contas, e um campo vazio não apaga o usuário salvo. Uma Seed nova exige
   o usuário. Uma Máquina sem usuário abre Opções com o foco no campo e, ao salvar, segue para
-  a Sessão ou os Arquivos pedidos. Com as opções ilegíveis, a conta compartilhada não é usada.
+  a Sessão ou os Arquivos pedidos. Recusadas por falta de usuário ou por usuário
+  inexistente, a Sessão e os Arquivos oferecem as Opções da Máquina. Cada consulta leva o
+  usuário salvo quando é despachada: uma já despachada, ainda resolvendo o nome, segue com o
+  usuário de quando saiu. Sem usuário, a busca para na primeira Seed com `missingLoginUser`. Com as opções ilegíveis, a conta compartilhada não é usada.
   O arquivo das Seeds continua sendo a lista de nomes até um usuário ou essas contas antigas
   precisarem ser guardados. Voltar a uma versão anterior do app depois disso tem custo: ela
   trata o arquivo como danificado, e confirmar a substituição nela sobrescreve a lista e perde

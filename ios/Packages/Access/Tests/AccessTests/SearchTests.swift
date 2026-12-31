@@ -262,6 +262,21 @@ extension SeedTests {
         #expect(result.stopped?.reason == reason)
     }
 
+    /// Every Seed is asked as the same user: without one the search stops at the first, with that cause.
+    @Test func withoutALoginUserTheSearchStopsWithThatCause() async throws {
+        let world = World()
+        let ask = world.access.listQuery()
+        let list = search(world, TestUI(), names: ["seed", "other"], query: { request in
+            try await ask(SeedRequest(seed: Seed(name: request.name, loginUser: ""), context: request.context,
+                                      window: request.window, progress: request.progress))
+        })
+        await list.refresh()
+        let result = await list.state
+        #expect(result.stopped?.reason == .missingLoginUser)
+        #expect(result.stopped?.name == World.seed.name)
+        #expect(world.resolver.calls == [])
+    }
+
     @Test func theTwoWaitsGiveBackOnlyUnusedSeconds() async throws {
         let world = World(), tap = Tap(), ui = tap.ui
         world.transport.script.login = { _ in }

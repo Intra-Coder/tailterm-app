@@ -25,7 +25,7 @@ public enum SearchFailure: Error, Equatable {
     case unresolved, resolutionFailed, outsideTailnet, noAnswer, vpnOff
     case interrupted, seedsChanged, confirmedWithoutList, cancelled
     case approvalDenied, approvalExpired, approvalDropped
-    case policyDenied, loginRefused, unknownLoginUser, unreadableKey
+    case policyDenied, loginRefused, unknownLoginUser, missingLoginUser, unreadableKey
     case unanswered, trust(TrustError)
 }
 

@@ -423,7 +423,8 @@ struct WorkspaceView: View {
                 FilesView(model: files.model, login: files.login.window, stack: sidebar == .stack,
                           close: {
                               if navigation.files?.model === files.model { select(destination.back) }
-                          }, machines: { seeMachines(sidebar, from: files.login.window) }, address: notice(files.login.window))
+                          }, machines: { seeMachines(sidebar, from: files.login.window) }, address: notice(files.login.window),
+                          options: { machinesWindow.sheet = files.login.window.machine.map(PreferencePage.options) })
                     .id(files.model.id)
             } else {
                 #if DEBUG

@@ -65,6 +65,7 @@ public final class SSHAccess: Access {
                 case .policyDenied: throw SearchFailure.policyDenied
                 case .loginRefused: throw SearchFailure.loginRefused
                 case .unknownLoginUser: throw SearchFailure.unknownLoginUser
+                case .missingLoginUser: throw SearchFailure.missingLoginUser
                 case .declined: throw TrustError.declined
                 case .unanswered: throw SearchFailure.unanswered
                 case .trust(let cause): throw cause

@@ -528,7 +528,8 @@ struct MachinesView: View {
     /// Filled while it is the only thing to do, tonal beside the Machines already on this device.
     /// Alone, it is the empty state of the app.
     @ViewBuilder private func noSeeds(alone: Bool) -> some View {
-        let heading = Text(failure(.noSeeds)).font(.headline).accessibilityAddTraits(.isHeader)
+        // Alone, the title keeps the style of the empty state. Beside the Machines it is one of a band.
+        let heading = Text(failure(.noSeeds)).accessibilityAddTraits(.isHeader)
         let button = Button { window.configureSeeds() } label: {
             Text("Configurar").font(.body.weight(.medium)).frame(minHeight: 32)
                 .foregroundStyle(palette.color(alone ? .onPrimary : .primary))
@@ -549,7 +550,7 @@ struct MachinesView: View {
             .listRowBackground(Color("Surface"))
         } else {
             band {
-                heading
+                heading.font(.headline)
                 configure
             }
         }

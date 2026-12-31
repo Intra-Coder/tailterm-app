@@ -197,6 +197,10 @@ private struct PreferenceEditor: View {
                     try? await Task.sleep(for: .milliseconds(100))
                     guard !Task.isCancelled else { return }
                     loginField = true
+                    // The message is below the field. It is brought up once the keyboard is in place.
+                    try? await Task.sleep(for: .milliseconds(400))
+                    guard !Task.isCancelled else { return }
+                    reader.scrollTo("validation", anchor: .bottom)
                 }
                 .task(id: adding.failures) {
                     guard adding.failure != nil else { return }
@@ -584,8 +588,7 @@ private struct PreferenceEditor: View {
 
     @ViewBuilder private func seedsForm(_ draft: Binding<SeedDraft>) -> some View {
         Section {
-            // The field says the same to VoiceOver.
-            Text(EditingText.seedField).font(.headline).accessibilityHidden(true)
+            fieldLabel(EditingText.seedField)
             TextField(EditingText.seedExample, text: draft.input)
                 .accessibilityLabel(EditingText.seedField)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -630,7 +633,7 @@ private struct PreferenceEditor: View {
 
     private func seedLogin(_ draft: Binding<SeedDraft>) -> some View {
         Section {
-            Text(EditingText.seedLogin).font(.headline).accessibilityHidden(true)
+            fieldLabel(EditingText.seedLogin)
             TextField("Usuário", text: draft.loginUser)
                 .accessibilityLabel(EditingText.seedLogin)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
@@ -643,6 +646,17 @@ private struct PreferenceEditor: View {
             Text("Também vale para as máquinas sem usuário próprio.")
                 .foregroundStyle(palette.color(.onSurfaceVariant))
         }
+    }
+
+    /// Above a field that says the same to VoiceOver, so VoiceOver skips it. A screen test asks to
+    /// reach it, to see that it is there.
+    private func fieldLabel(_ text: String) -> some View {
+        #if DEBUG
+        let reachable = ProcessInfo.processInfo.arguments.contains("-show-field-labels")
+        #else
+        let reachable = false
+        #endif
+        return Text(text).font(.headline).accessibilityHidden(!reachable)
     }
 
     private var seedReason: String? { seeds.flatMap(EditingText.refusal) }
