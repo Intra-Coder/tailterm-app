@@ -37,6 +37,8 @@ public actor Transfers {
         self.identityChanged = identityChanged
     }
 
+    package var acceptsLinks: Bool { !terminal }
+
     public func states() -> AsyncStream<TransferState> {
         let id = UUID()
         let (stream, observer) = AsyncStream<TransferState>.makeStream(bufferingPolicy: .bufferingNewest(1))
@@ -113,14 +115,17 @@ public actor Transfers {
         case .ended(let reason):
             disconnected = true
             let failure = TransferFailure(.ended(reason))
-            if viewing != nil {
+            if viewing != nil || reconnecting {
                 await retirePreviews(failure).value
                 return
             }
             previewEnd = failure
             if current != nil {
-                if case .failed = state.phase { end = state.phase }
-                else { end = .failed(failure) }
+                if case .failed = state.phase {
+                    await retirePreviews(failure).value
+                    return
+                }
+                end = .failed(failure)
             }
         }
 
@@ -189,14 +194,11 @@ public actor Transfers {
         publish(reconnectFirst ? .reconnecting : .downloading)
         if reconnectFirst {
             reconnecting = true
-            let result = await reconnect { [weak self] wait in await self?.waiting(wait, id: id) }
-            if case .failure(.identityMismatch) = result {
-                if !terminal { await mismatch() }
-                return
-            }
+            let result = await waitForReconnect(id: id)
+            guard !terminal else { return }
             guard id == generation else { return }
             reconnecting = false
-            if Task.isCancelled { reset(); return }
+            guard let result, !Task.isCancelled else { reset(); return }
             if case .failure(let end) = result {
                 publish(.failed(.visit(end)))
                 return
@@ -208,6 +210,35 @@ public actor Transfers {
             await self.progress(bytes, id: id)
         }
         await finishDownload(download, file: file, id: id)
+    }
+
+    private func waitForReconnect(id: Int) async -> Result<Void, VisitEnd>? {
+        let (results, reply) = AsyncStream<Result<Void, VisitEnd>>.makeStream()
+        let work = Task { [weak self, reconnect] in
+            let result = await reconnect { [weak self] wait in await self?.waiting(wait, id: id) }
+            if case .failure(.identityMismatch) = result {
+                await self?.reconnectMismatch(id: id)
+            } else {
+                reply.yield(result)
+            }
+            reply.finish()
+        }
+        return await withTaskCancellationHandler {
+            var results = results.makeAsyncIterator()
+            return await results.next()
+        } onCancel: {
+            work.cancel()
+        }
+    }
+
+    private func reconnectMismatch(id: Int) async {
+        guard !terminal else { return }
+        if id == generation, reconnecting {
+            await mismatch()
+        } else {
+            // An obsolete dial can still invalidate the identity of this visit.
+            await send(.ended(.identityMismatch))
+        }
     }
 
     func finishDownload(_ download: Download, file: FileIntent, id: Int) async {

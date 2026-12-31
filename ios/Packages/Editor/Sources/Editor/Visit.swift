@@ -13,7 +13,17 @@ final class Claim: Sendable {
         let scope: DraftScope
         let path: Data
     }
-    private static let owners = Mutex<[Key: (id: UUID, scene: UUID)]>([:])
+    private struct Owner {
+        let id: UUID
+        let scene: UUID
+        weak var editor: TextEditor?
+    }
+    private struct Registry {
+        var owners: [Key: Owner] = [:]
+        /// Sends without an answer yet. They outlive the editor that began them.
+        var sends: [Key: Set<UUID>] = [:]
+    }
+    private static let registry = Mutex(Registry())
     private let keys: [Key]
     private let id = UUID()
 
@@ -22,18 +32,57 @@ final class Claim: Sendable {
     }
 
     func acquire(scene: UUID) -> UUID? {
-        Self.owners.withLock { owners in
+        Self.registry.withLock { registry in
             for key in keys {
-                if let owner = owners[key] { return owner.scene }
+                if let owner = registry.owners[key] { return owner.scene }
             }
-            for key in keys { owners[key] = (id, scene) }
+            for key in keys { registry.owners[key] = Owner(id: id, scene: scene) }
             return nil
         }
     }
 
+    func attach(_ editor: TextEditor) {
+        Self.registry.withLock { registry in
+            for key in keys where registry.owners[key]?.id == id { registry.owners[key]?.editor = editor }
+        }
+    }
+
+    func beginSend() {
+        Self.registry.withLock { registry in
+            for key in keys { registry.sends[key, default: []].insert(id) }
+        }
+    }
+
+    /// Another opening of this file still waits for the answer to its send. No
+    /// key or disk can hide that.
+    var besideASend: Bool {
+        Self.registry.withLock { registry in keys.contains { registry.sends[$0]?.contains { $0 != id } == true } }
+    }
+
+    /// Editors opened over either spelling since this claim was released, except
+    /// those already told. The send only ends when there is nobody left to tell.
+    /// Each editor leaves the lock alive, because the end of one takes the lock too.
+    func endSend(told: [TextEditor]) -> [TextEditor] {
+        Self.registry.withLock { registry in
+            var found: [TextEditor] = []
+            for key in keys {
+                guard let owner = registry.owners[key], owner.id != id, let editor = owner.editor,
+                      !(told + found).contains(where: { $0 === editor }) else { continue }
+                found.append(editor)
+            }
+            if found.isEmpty {
+                for key in keys {
+                    registry.sends[key]?.remove(id)
+                    if registry.sends[key]?.isEmpty == true { registry.sends[key] = nil }
+                }
+            }
+            return found
+        }
+    }
+
     func release() {
-        Self.owners.withLock { owners in
-            for key in keys where owners[key]?.id == id { owners[key] = nil }
+        Self.registry.withLock { registry in
+            for key in keys where registry.owners[key]?.id == id { registry.owners[key] = nil }
         }
     }
 
@@ -74,7 +123,9 @@ public final class EditorVisit: Sendable, PrivateValue {
         try await drafts.pending(scope)
     }
 
-    public func open(path: Data, destination: Data, listedSize: UInt64?, scene: UUID) async -> EditorOpen {
+    /// Reserve the file and return at once. Call load on the editor, which can
+    /// be closed while the Machine has not answered.
+    public func begin(path: Data, destination: Data, listedSize: UInt64?, scene: UUID) -> EditorOpen {
         guard [path, destination].allSatisfy({ $0.first == 47 && $0.last != 47 && !$0.contains(0) })
         else { return .refused(.failed) }
         let claim = Claim(scope: scope, path: path, destination: destination)
@@ -82,7 +133,14 @@ public final class EditorVisit: Sendable, PrivateValue {
         do { try TextBuffer.check(listedSize) }
         catch { return .refused(error) }
         let editor = TextEditor(visit: self, claim: claim, path: path, destination: destination)
-        await editor.start()
+        claim.attach(editor)
         return .opened(editor)
+    }
+
+    /// begin and load. Returns only after the Machine answers.
+    public func open(path: Data, destination: Data, listedSize: UInt64?, scene: UUID) async -> EditorOpen {
+        let result = begin(path: path, destination: destination, listedSize: listedSize, scene: scene)
+        if case .opened(let editor) = result { await editor.load() }
+        return result
     }
 }

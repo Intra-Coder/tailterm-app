@@ -228,10 +228,26 @@ public actor DraftStore {
         }
     }
 
+    /// Whether this record still keeps a text, even hidden by a missing key.
+    /// Throws when nobody can tell.
+    public func holds(_ origin: DraftOrigin) throws(DraftError) -> Bool {
+        try scan().entries.contains { entry in
+            guard entry.id == origin.record else { return false }
+            guard let failure = entry.failure else { return entry.payload?.edit != nil }
+            return failure.reason != .lost && failure.reason != .damaged
+        }
+    }
+
     /// Called only after Editor confirms the exact set shown. A continuation
     /// belongs to the selected copy and can change only its text.
     public func reconcile(_ scope: DraftScope, path: Data, seen: [DraftCopyRef],
                           keeping selected: DraftCopyRef, continuation: String? = nil) throws(DraftError) -> DraftOpen {
+        try choose(scope, path: path, seen: seen, keeping: selected, continuation: continuation).complete()
+    }
+
+    /// Like reconcile, but tells how far a failed choice went.
+    public func choose(_ scope: DraftScope, path: Data, seen: [DraftCopyRef],
+                       keeping selected: DraftCopyRef, continuation: String? = nil) throws(DraftError) -> DraftChoice {
         try resolve(scope, path: path, seen: seen, selected: selected, continuation: continuation, memory: nil)
     }
 
@@ -239,11 +255,16 @@ public actor DraftStore {
     /// source record to overwrite, so publish a fresh record before any unlink.
     public func reconcile(_ scope: DraftScope, path: Data, seen: [DraftCopyRef],
                           using memory: Edit) throws(DraftError) -> DraftOpen {
+        try choose(scope, path: path, seen: seen, using: memory).complete()
+    }
+
+    public func choose(_ scope: DraftScope, path: Data, seen: [DraftCopyRef],
+                       using memory: Edit) throws(DraftError) -> DraftChoice {
         try resolve(scope, path: path, seen: seen, selected: nil, continuation: nil, memory: memory)
     }
 
     private func resolve(_ scope: DraftScope, path: Data, seen: [DraftCopyRef], selected: DraftCopyRef?,
-                         continuation: String?, memory: Edit?) throws(DraftError) -> DraftOpen {
+                         continuation: String?, memory: Edit?) throws(DraftError) -> DraftChoice {
         let identity = Identity(scope, path)
         let snapshot = try scan()
         let copies = try snapshot.readable(identity)
@@ -263,10 +284,50 @@ public actor DraftStore {
         let resolved = Payload(edit: edit, pending: pending)
         // The atomic replacement is the first destructive step. A crash or
         // unlink failure may leave extra readable copies for a fresh choice.
-        _ = try commit(resolved, at: identity, replacing: winner, in: snapshot)
-        openings[identity] = nil
-        for copy in copies where copy.id != winner?.id { try delete(copy.id) }
-        return try load(scope, path: path)
+        let id = winner?.id ?? UUID()
+        let chosen = ChosenCopy(origin: DraftOrigin(record: id), edit: edit, pending: pending.map {
+            PendingRef(scope: scope, original: path, record: id, attempt: $0)
+        })
+        do {
+            _ = try commit(resolved, at: identity, replacing: winner, in: snapshot, creating: id)
+            openings[identity] = nil
+            for copy in copies where copy.id != winner?.id { try delete(copy.id) }
+        } catch {
+            // Sealing fails before the disk is touched, with its own reason.
+            guard error == .storage else { throw error }
+            // The write may have landed with only its confirmation missing. A key
+            // lost meanwhile may hide a record, so compare with the files too.
+            guard let found = try? scan().readable(identity), let files = try? disk.snapshot(),
+                  (copies.map(\.id) + [id]).allSatisfy({ item in
+                      files[item] == nil || found.contains { $0.id == item }
+                  }) else {
+                openings[identity] = nil
+                return .unknown(chosen, error)
+            }
+            guard found.contains(where: { $0.id == id && $0.reference != winner?.reference }) else {
+                guard Set(found.map(\.reference)) == Set(seen) else {
+                    openings[identity] = nil
+                    return .unknown(chosen, error)
+                }
+                throw error
+            }
+            openings[identity] = nil
+            if found.count > 1 {
+                return .leftovers(chosen, found.compactMap {
+                    $0.payload?.draft(for: scope, path: path, reference: $0.reference)
+                }, error)
+            }
+        }
+        do {
+            let opening = try load(scope, path: path)
+            // Without its index key the record is hidden, not gone. Another copy
+            // may have come into reach instead, and nobody chose that one.
+            guard let draft = opening.draft, opening.origin == chosen.origin, draft.edit == edit else {
+                openings[identity] = nil
+                return .unread(chosen, .unavailableNow)
+            }
+            return .done(opening)
+        } catch { return .unread(chosen, error) }
     }
 
     /// Whether there is a record, without taking it from the window that opened it.
@@ -481,5 +542,92 @@ public actor DraftStore {
         if case .published = evidence.result, ref.attempt.detached != true, openings[identity]?.record == old.id {
             openings[identity]?.publishedBase = edit.base
         }
+    }
+}
+
+/// The publication adapter can use the staging path, but cannot construct a
+/// reservation or change the file, opening or attempt it authorizes.
+@_spi(RemotePublication)
+public struct DraftPublication: Sendable, PrivateValue {
+    fileprivate var reference: PendingRef
+    fileprivate let generation: DraftGeneration
+    fileprivate let checking: Bool
+    fileprivate let sentSize: UInt64?
+    public var temporary: Data { reference.temporary }
+}
+
+@_spi(RemotePublication)
+public enum DraftPublicationResult: Sendable {
+    case notSent
+    case rejected
+    case published(Version)
+    case verified(Version)
+}
+
+extension DraftStore {
+    /// Durably retain the exact formatted edit before the transport opens a staging file.
+    @_spi(RemotePublication)
+    public func reservePublication(_ edit: Edit, path: Data, destination: Data, host: HostKeyBlob,
+                                   visitor: MachineStanding, generation: DraftGeneration) throws(DraftError) -> DraftPublication {
+        guard generation.path == path, !visitor.isDisputed, let version = edit.contentVersion else { throw .stale }
+        let reference = try beginSave(edit, destination: destination, host: host, sentHash: version.sha256,
+                                      to: visitor, generation: generation)
+        return DraftPublication(reference: reference, generation: generation, checking: false, sentSize: version.size)
+    }
+
+    /// The editor claims the file before asking to verify. Tie the check to
+    /// that current opening, even when the record came from an earlier process.
+    @_spi(RemotePublication)
+    public func reservePublication(checking reference: PendingRef, scope: DraftScope, path: Data, destination: Data, host: HostKeyBlob,
+                                   visitor: MachineStanding) throws(DraftError) -> DraftPublication {
+        let identity = Identity(reference.scope, path)
+        guard reference.original == path, reference.destination == destination, reference.host == host,
+              visitor.keys.contains(host), identity.concludes(reference.attempt, by: visitor),
+              scope == reference.scope, let holder = scope.opening,
+              let opening = openings[identity], opening.generation.scope.opening == holder,
+              opening.record == reference.record else { throw .stale }
+        _ = try scan().pendingRecord(reference)
+        return DraftPublication(reference: reference, generation: opening.generation, checking: true, sentSize: nil)
+    }
+
+    /// The returned ticket names the marked record. An old reservation cannot
+    /// conclude it as unsent, even after the process has restarted.
+    @_spi(RemotePublication)
+    public func markPublication(_ reservation: DraftPublication, host: HostKeyBlob,
+                                visitor: MachineStanding) throws(DraftError) -> DraftPublication {
+        let reference = reservation.reference
+        guard !reservation.checking, reference.host == host, !visitor.isDisputed else { throw .stale }
+        try markPublishing(reference, to: visitor, generation: reservation.generation)
+        var marked = reservation
+        marked.reference.attempt.publishing = true
+        return marked
+    }
+
+    /// Only a definitive answer on the sending link, a local proof of no
+    /// publication, or an authenticated read of the sent bytes can settle it.
+    @_spi(RemotePublication)
+    public func confirmPublication(_ publication: DraftPublication, result: DraftPublicationResult, path: Data,
+                                   destination: Data, host: HostKeyBlob, visitor: MachineStanding) throws(DraftError) {
+        let reference = publication.reference
+        let identity = try current(publication.generation)
+        guard reference.original == path, reference.destination == destination, reference.host == host,
+              visitor.keys.contains(host), identity.concludes(reference.attempt, by: visitor),
+              openings[identity]?.record == reference.record else { throw .stale }
+        let disposition: SaveEvidence.Result
+        switch result {
+        case .notSent:
+            try finishNotSent(reference)
+            return
+        case .rejected:
+            guard !publication.checking else { throw .stale }
+            disposition = .rejected
+        case .published(let version):
+            guard !publication.checking, version.size == publication.sentSize else { throw .stale }
+            disposition = .published(version)
+        case .verified(let version):
+            guard publication.checking else { throw .stale }
+            disposition = .published(version)
+        }
+        try finishSave(reference, evidence: SaveEvidence(attempt: reference, result: disposition, visitor: visitor))
     }
 }

@@ -4,6 +4,8 @@ import WorkspaceLayout
 
 @main
 struct TailtermApp: App {
+    @MainActor init() { _ = TransferStorage.shared }
+
     var body: some Scene {
         WindowGroup {
             #if DEBUG && targetEnvironment(simulator)
@@ -11,6 +13,9 @@ struct TailtermApp: App {
             if let id = UUID(uuidString: env["TAILTERM_PROTECTION_TEST"] ?? ""),
                let step = DeviceCheckpoint(rawValue: env["TAILTERM_CHECKPOINT"] ?? "") {
                 SimulatorProbe(id: id, step: step, reopen: env["TAILTERM_REOPEN"] != nil)
+            } else if ProcessInfo.processInfo.arguments.contains("-sample-seed-question") {
+                SeedQuestionExample()
+            } else if ProcessInfo.processInfo.arguments.contains("-sample-preview") { PreviewExample()
             } else {
                 protectedWorkspace
             }
@@ -40,6 +45,7 @@ struct TailtermApp: App {
             .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataWillBecomeUnavailableNotification)) { _ in
                 DeviceEvents.shared.changed(locking: true)
             }
+            .editorExampleRoute()
             .onReceive(NotificationCenter.default.publisher(for: .deviceStorageChanged)) { _ in
                 DeviceEvents.shared.changed()
             }
@@ -68,6 +74,7 @@ struct WorkspaceWindow: View {
     var body: some View {
         GeometryReader { window in
             #if DEBUG
+            if ProcessInfo.processInfo.arguments.contains("-sample-transfers") { TransferSample() } else
             // Render the design widths inside a real iPad simulator, even on a mini.
             // Scaling is applied after layout and never changes the measured grid.
             if let value = environment["TAILTERM_WIDTH"], let points = Int(value), (320...1366).contains(points) {

@@ -79,11 +79,14 @@ public enum DurableFile {
         let requested: [FileAttributeKey: Any] = [.protectionKey: FileProtectionType.complete]
         try manager.setAttributes(requested, ofItemAtPath: url.path)
         file.removeAllCachedResourceValues()
+        #if targetEnvironment(simulator)
+        #if DEBUG
         let attributes = try manager.attributesOfItem(atPath: file.path)
-        #if DEBUG && targetEnvironment(simulator)
         guard let inode = (attributes[.systemFileNumber] as? NSNumber)?.uint64Value else { throw Failure.unchanged }
         protectionRequest?(inode, requested[.protectionKey] as? FileProtectionType == .complete)
+        #endif
         #else
+        let attributes = try manager.attributesOfItem(atPath: file.path)
         guard attributes[.protectionKey] as? FileProtectionType == .complete else { throw Failure.unchanged }
         #endif
         guard try file.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup == true

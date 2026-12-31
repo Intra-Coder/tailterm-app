@@ -3,9 +3,18 @@ import Drafts
 extension TextEditor {
     /// Refresh local authority first. A remote read must never hold the journal.
     /// Abandoning verification is a distinct action, not evidence of publication.
-    public func retryDraft(abandoningVerification: Bool = false) async {
-        guard !view.closed, !refreshing, view.status != .saving, view.status != .reloading,
-              edit != nil, !visit.mismatch else { return }
+    public func retryDraft() async { await retryDraft(abandoningVerification: false) }
+
+    @discardableResult
+    public func abandonVerification(_ question: Question) async -> Answer {
+        guard question.kind == .abandonVerification, question.covers(state.abandonQuestion) else { return .changed }
+        turn += 1
+        await retryDraft(abandoningVerification: true)
+        return .accepted
+    }
+
+    func retryDraft(abandoningVerification: Bool) async {
+        guard state.canVerify else { return }
         refreshing = true
         retryingDraft = true
         view.reloadError = nil
@@ -29,11 +38,15 @@ extension TextEditor {
         }
         await enqueueLocal { editor in await editor.refreshLocal() }.value
         guard !view.closed else { return }
+        let known = changes, landed = landings
         do {
-            let machine = try await read()
+            guard let machine = try await read() else {
+                await enqueueWrite().value
+                return
+            }
             await enqueueLocal { editor in
                 guard !editor.view.closed else { return }
-                editor.refreshRemote(machine)
+                editor.refreshRemote(machine, late: editor.changes != known, news: editor.landings != landed)
                 await editor.persist(current: true)
             }.value
         } catch {
@@ -55,27 +68,18 @@ extension TextEditor {
                 lineage = opening.origin
                 // Undoing without the key can also restart the revision behind the journal.
                 if previous?.base != local.base || current.revision <= local.revision { adopt(local.base) }
-            } else if !view.dirty || current.text.utf8.elementsEqual(local.text.utf8) {
+            } else if !needsCopy || current.text.utf8.elementsEqual(local.text.utf8) {
                 show(opening)
                 view.recovered = true
             }
-        } else if generation != nil, let known = verification, known.continuesPublication, view.pending.isEmpty,
-                  let sent = origin, sent.revision == known.revision, sent.base == known.base {
-            // Only a published, unedited single record is consumed by finishSave.
-            // A rejection keeps the record. Use the exact sent revision for size,
-            // never a later buffer. This provisional base cannot unblock a save.
-            adopt(Version(size: UInt64(sent.fileBytes.count), seconds: nil, sha256: known.sentHash))
-        } else if generation != nil, verification == nil, view.pending.isEmpty,
-                  let sent = uncertainEdit, origin == sent, let version = sent.contentVersion {
-            // The key hid the reference. The submitted snapshot, unlike the
-            // latest buffer, still identifies the consumed revision exactly.
-            adopt(version)
-        }
+        } else { adoptConsumed(verification) }
         updateStatus()
         await persist()
     }
 
-    private func refreshRemote(_ machine: Edit) {
+    private func refreshRemote(_ machine: Edit, late typed: Bool, news: Bool) {
+        // Text nobody typed in follows the Machine, whatever the order.
+        let late = typed || news && hasLocalInput
         view.readError = nil
         // A later edit may match the old Machine text. It still belongs
         // over the publication we are verifying, even when dirty is false.
@@ -93,25 +97,37 @@ extension TextEditor {
         if view.pending.isEmpty && !view.needsDraftRetry { view.saveError = nil }
         // An untouched snapshot has no local lineage to protect, even if an
         // alias still has a pending publication or the previous read failed.
-        let mayReplace = !hasLocalInput || (!followsPublication && view.pending.isEmpty)
+        let mayReplace = !hasLocalInput || (!followsPublication && view.pending.isEmpty && !claim.besideASend)
+        // The Machine consumed the copy. Nothing else of ours can come back.
+        if published && stored == nil { exchanged = nil }
         // A stored draft that matched the previous reading may not match this one.
-        let keepsDraft = !view.dirty && holdsText && edit?.text.utf8.elementsEqual(machine.text.utf8) == false
+        // Neither may text that no reading asked after it has confirmed.
+        let keepsDraft = !view.dirty && (mayBeStored || hasLocalInput && remotePrecedesEdit) && edit?.text.utf8.elementsEqual(machine.text.utf8) == false
         if keepsDraft { view.recovered = true }
-        if mayReplace && !view.dirty && view.copies.isEmpty && !keepsDraft {
+        // This answer was asked for before a text typed during the reading, or
+        // before a send of another opening ended. A different version may not
+        // replace it, and an equal one keeps its edit, or nothing would tell it
+        // from the Machine's.
+        if mayReplace && !late && !view.dirty && view.copies.isEmpty && !keepsDraft {
             edit = machine
         }
         remote = machine
+        // Words typed from here on are still newer than what this answer knew.
+        remotePrecedesEdit = late || news
         updateStatus()
         // The Machine can already hold our current text even if the earlier
         // publication was abandoned or someone else made the same edit.
         let settled = !view.needsDraftRetry && view.pending.isEmpty && view.copies.isEmpty
-        if settled, view.dirty, edit?.fileBytes == machine.fileBytes {
+        if settled, view.dirty, !late, edit?.fileBytes == machine.fileBytes, !claim.besideASend {
             // A terminal empty line may have become the file's final newline.
+            // With a send of another opening on its way, the file may change again.
             edit = machine
             updateStatus()
         }
+        // With a send of another opening on its way, even a difference of
+        // format alone waits: the draft keeps every byte.
         let reconciledClean = !view.needsDraftRetry && !view.dirty
-            && view.copies.isEmpty && view.pending.isEmpty
+            && view.copies.isEmpty && view.pending.isEmpty && !claim.besideASend
         if settled, !published, view.dirty, let base = edit?.base, base != machine.base,
            base.size == machine.base.size && base.sha256 == machine.base.sha256 {
             adopt(machine.base)

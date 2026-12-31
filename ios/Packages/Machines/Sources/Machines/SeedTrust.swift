@@ -6,9 +6,12 @@ extension TrustStore {
     /// login ended meanwhile: nothing suspends between it and the question or a write.
     public func verifySeed(
         _ attempt: TrustAttempt, key: HostKeyBlob, retry: Bool = false,
+        request: SeedRequest? = nil, delivered: (@Sendable () -> Bool)? = nil,
         unless over: @Sendable () -> Bool = { false },
         ask: @Sendable (SeedPrompt) async -> Bool
     ) async throws(TrustError) -> SeedTicket {
+        let configured = request != nil
+        let seedRevision = settlement.seedRevision
         let id = attempt.machine
         try validate(attempt)
         // Another answer ended this search during the login. It asks and keeps nothing.
@@ -24,9 +27,35 @@ extension TrustStore {
             guard !retryRequired || retry else { throw .retryRequired }
             firstQuestion = attempt
             defer { if firstQuestion == attempt { firstQuestion = nil } }
+            let previous = retryRequired
+            // Only Access knows whether its window received the question. A yes that
+            // could not be saved does not authorize another automatic delivery.
+            var savedConfirmation = false
+            defer {
+                if firstQuestion == attempt, let delivered, !savedConfirmation { retryRequired = delivered() || previous }
+            }
             let consent = try await seedDecision(attempt, key: key, first: true, unless: over, ask: ask)
-            guard !over() else { throw .cancelled }
-            try confirmSeed(consent)
+            func stillListed() throws(TrustError) {
+                if configured || settlement.hasSeedStore {
+                    guard settlement.containsSeed(id.name) else { throw .stale }
+                } else {
+                    guard settlement.seedRevision == seedRevision else { throw .stale }
+                }
+            }
+            if configured { try stillListed() }
+            try confirmSeed(consent) { () throws(TrustError) in
+                do throws(TrustError) {
+                    if configured || settlement.seedRevision != seedRevision { try stillListed() }
+                    try active(attempt.scene)
+                    guard !over() else { throw .cancelled }
+                    try request?.beginConfirmation()
+                } catch {
+                    retryRequired = false
+                    throw error
+                }
+            }
+            savedConfirmation = true
+            request?.answered(confirmed: true)
             retryRequired = false
         } else if saved == nil {
             record.pins[id] = [key: TrustOrigin(automaticSource: id)]
@@ -96,6 +125,12 @@ extension TrustStore {
     }
 
     public func confirmSeed(_ consent: SeedConsent) throws(TrustError) {
+        try confirmSeed(consent, beforeWrite: {})
+    }
+
+    private func confirmSeed(
+        _ consent: SeedConsent, beforeWrite: () throws(TrustError) -> Void
+    ) throws(TrustError) {
         guard case .seed(let binding) = try consume(consent.id) else { throw .stale }
         var record = try seedRecord(binding)
         let id = binding.attempt.machine
@@ -104,7 +139,7 @@ extension TrustStore {
         origin.confirmedSeed = true
         record.pins[id, default: [:]][binding.key] = origin
         record.alerts[id] = nil
-        try save(record, changed: [id], release: [id])
+        try save(record, changed: [id], release: [id], beforeWrite: beforeWrite)
         failedAutomatic[id] = nil
         needsRefresh.remove(id)
         registrations.accepted([id])

@@ -90,7 +90,7 @@ func withFolder(_ test: (URL) async throws -> Void) async throws {
         try await eventually { read.writing.load(ordering: .relaxed) == 1 }
         await visit.send(.dismiss)
         #expect(await visit.state.phase == .idle)
-        await #expect(throws: TransferFailure.cancelled) { try await copy.value }
+        await #expect(throws: PDFShareFailure.cancelled) { try await copy.value }
         #expect(read.late.load(ordering: .relaxed) == false)
         #expect(closed.load(ordering: .relaxed) == 0)
         read.free.store(true, ordering: .relaxed)
@@ -225,7 +225,7 @@ private func queueLabel(_ queue: OpaquePointer?) -> UnsafePointer<CChar>
         await visit.send(.open(try await intent("book.pdf")))
         let opening = try #require(await visit.takeOpening())
         refuse.store(true, ordering: .relaxed)
-        await #expect(throws: TransferFailure.download) { try await visit.sharePDF(opening) }
+        await #expect(throws: PDFShareFailure.preparationFailed) { try await visit.sharePDF(opening) }
         try await eventually { closed.load(ordering: .relaxed) == 1 }
         #if os(Linux)
         #expect(label.withLock { $0 } == "tailterm.transfers.pdf")

@@ -44,15 +44,17 @@ final class ListStateUITests: XCTestCase {
         for theme in ["light", "dark"] {
             app.launchEnvironment = ["TAILTERM_THEME": theme]
             let prefix = theme + "-state-"
-            launch("-reset-sample", "-sample-release")
+            launch("-reset-sample", "-sample-release", "-login-off")
             check("A busca de máquinas ainda não está disponível nesta versão")
             if pad { check("Escolha uma máquina") }
+            check("Você pode adicionar uma máquina pelo nome.")
             shot(prefix + "release")
             launch("-sample-loading")
             check("Buscando a lista de máquinas…")
             shot(prefix + "loading")
             launch("-sample-failure")
             check("Nenhuma máquina de consulta respondeu.")
+            XCTAssertFalse(app.staticTexts["Você pode adicionar uma máquina pelo nome."].exists)
             shot(prefix + "failure")
             launch("-sample-empty")
             check("Nenhuma máquina ainda")
@@ -90,8 +92,8 @@ final class ListStateUITests: XCTestCase {
     }
 
     @MainActor
-    func testResizeWhileSearching() {
-        guard UIDevice.current.userInterfaceIdiom == .pad else { return }
+    func testResizeWhileSearching() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad)
         continueAfterFailure = false
         let app = XCUIApplication()
         let device = XCUIDevice.shared

@@ -22,6 +22,30 @@ final class ConnectionScenesTests: XCTestCase {
         XCTAssertFalse(waiting.showFailed)
     }
 
+    /// The same for the window that has a Session.
+    func testShowingAClosedWindowDoesNothing() async throws {
+        let before = UIApplication.shared.openSessions
+        ConnectionScenes.show(nil) { XCTFail("There was nothing to show") }
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(UIApplication.shared.openSessions, before)
+    }
+
+    func testFailedSearchActivationReportsOnlyTheCurrentQuestion() throws {
+        let scenes = ConnectionScenes()
+        let waiting = ConnectionWindow(example: Machine(manual: "aurora"), phase: .connecting, elsewhere: true)
+        let asker = try XCTUnwrap(waiting.elsewhere)
+        let old = UUID()
+        scenes.showSearch(old) { waiting.failedToShow(old) }
+        XCTAssertFalse(waiting.showFailed)
+        let entry = ConnectionScenes.SearchEntry(scene: ObjectIdentifier(try scene()), activate: { failed in
+            failed()
+        }, close: {})
+        scenes.keep(entry, for: asker)
+        scenes.showAsker(of: waiting)
+        XCTAssertTrue(waiting.showFailed)
+        XCTAssertEqual(ConnectionView.showFailed, "Não foi possível mostrar a outra janela.")
+    }
+
     func testAClosedWindowLeavesItsPage() throws {
         let scenes = ConnectionScenes()
         let window = ConnectionWindow(example: Machine(manual: "aurora"), phase: .connecting)

@@ -28,7 +28,7 @@ cases = [
     ("lastBlock", "Transfers", "attempt += 1", "if operation == nil { attempt += 1 }"),
     # RV7–8. Drop the identity result, or let a stale ordinary result affect B.
     ("mismatchEndsVisit", "Transfers", "if case .failure(.identityMismatch) = result {",
-     "if id == generation, case .failure(.identityMismatch) = result {"),
+     "if await self?.generation == id, case .failure(.identityMismatch) = result {"),
     ("mismatchEndsVisit", "Transfers", "if case .failure(.identityMismatch) = download.result {",
      "if false, case .failure(.identityMismatch) = download.result {"),
     ("mismatchEndsVisit", "Download", "if await worker.value { await lostIdentity() }", "_ = await worker.value"),
@@ -39,8 +39,7 @@ cases = [
      "guard id == generation else { disconnected = true; return }\n            reconnecting = false"),
     ("mismatchEndsVisit", "Transfers", "guard !terminal, generation == id, reconnecting",
      "guard generation == id, reconnecting"),
-    ("lastBlock", "Transfers", "guard id == generation else { return }\n            reconnecting = false",
-     "guard id == generation else { disconnected = false; return }\n            reconnecting = false"),
+    ("waitsAndBack", "Transfers", "if viewing != nil || reconnecting {", "if viewing != nil {"),
     # RV9. Repeat through the current visit exactly once.
     ("errorsAndRetry", "Transfers", "retryConnection = disconnected", "retryConnection = false"),
 ]
@@ -54,8 +53,8 @@ preview_cases = [
      "// orphaned file"),
     ("mismatchEndsVisit", "Transfers", "if case .failure(.identityMismatch) = download.result {\n            if !terminal { await mismatch() }",
      "if case .failure(.identityMismatch) = download.result {\n            await mismatch()"),
-    ("visitReasonAndRetry", "Transfers", "if case .failed = state.phase { end = state.phase }",
-     "if case .failed = state.phase { end = .failed(failure) }"),
+    ("visitReasonAndRetry", "Transfers", "if case .failed = state.phase {",
+     "if false {"),
     # A batch keeps its first reason, including across nested cleanup.
     ("cancelBatch", "Previews", "if reason == .cancelled || reason == .identityMismatch {",
      "if previews.draining == nil && (reason == .cancelled || reason == .identityMismatch) {"),
