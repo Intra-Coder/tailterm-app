@@ -267,7 +267,7 @@ def declared_skips(key):
 
 
 TEST_RECORD = re.compile(r"Test (?:Suite '|Case '-\[)|[◇✔✘↷] (?:Suite |Test )")
-HAPTICS_SOURCE = r"Tailterm\[\d+:\d+\]\s+(?:CHHapticPattern|\[UIKBFeed)"
+HAPTICS_SOURCE = r"Tailterm\[\d+:\d+\]\s+(?:CHHa|\[UIKB)"
 HAPTICS_PREFIX = re.compile(rf"\d[\d. :+\-]*(?:{HAPTICS_SOURCE}.*)?")
 HAPTICS_DIAGNOSTIC = re.compile(rf"\d{{4}}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\+\d{{4}} {HAPTICS_SOURCE}")
 

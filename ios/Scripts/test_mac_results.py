@@ -956,9 +956,10 @@ Test Case '-[TailtermUITests.WorkspaceUITests testNavigationAndAppearance]' pass
         self.assertEqual(mac.failed_classes(log), {"SlowDeviceTests", "publishedVectors"})
 
     def test_interleaved_haptics_diagnostics(self):
-        # Reduced from the two iPad 2 attempts that lost valid test results.
+        # Reduced from iPad 2 logs that lost valid test results.
         # PIDs and diagnostic details are elided. Keep the interrupted line boundaries.
         log = """Test Suite 'SessionTests' started at 2026-12-31 10:23:20.000.
+2026-12-31 12:41:36.207633+0000 Tailterm[1:2]        CHHaTest Case '-[TailtermTests.SessionTests testEachQuestionIsShown]' passed (3.886 seconds).
 2026-12-31 10:23:31.819743+0000 Tailterm[1:2]        CHHapticPattern.mm:487   +[CHHapticPattern patternForKey:error:]: Error Domain=NSCocoaErrorDomain Code=2Test Case '-[TailtermTests.SessionTests testEachReturnHasItsOwnCheck]' passed (0.258 seconds).
 2026-12-31 09Test Case '-[TailtermTests.SessionTests testNothingOfAnotherWindowGoesIn]' passed (0.758 seconds).
 Test Suite 'SessionTests' passed at 2026-12-31 10:23:59.000.
@@ -971,7 +972,7 @@ Test Suite 'SessionWindowsTests' passed at 2026-12-31 10:23:56.853.
 20✔ Test anUnreadableListDoesNotRemoveTheMachine() passed after 0.228 seconds.
 ✔ Suite FilesCompositionTests passed after 0.3 seconds.
 """
-        expected = {"SessionTests": ["testEachReturnHasItsOwnCheck", "testNothingOfAnotherWindowGoesIn"],
+        expected = {"SessionTests": ["testEachQuestionIsShown", "testEachReturnHasItsOwnCheck", "testNothingOfAnotherWindowGoesIn"],
                     "FilesCompositionTests": ["anUnreadableListDoesNotRemoveTheMachine"],
                     "SessionWindowsTests": ["testLeavingAWaitingWindowLeavesTheSessionToTheOther"]}
         self.assertEqual(mac.outcomes(log, expected, "iPad"), (set(expected), set()))
