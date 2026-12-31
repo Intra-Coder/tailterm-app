@@ -400,9 +400,7 @@ private struct EndingPanel: View {
     }
 
     @ViewBuilder private func progress(_ window: ConnectionWindow) -> some View {
-        Text("Reconectando a \(window.machine?.name ?? "")…")
-            .font(.headline).accessibilityIdentifier("session-reconnecting")
-            .accessibilityFocused($focus, equals: .progress)
+        if !size.isAccessibilitySize { progressTitle }
         if window.elsewhere != nil {
             Text("Responda na outra janela")
             Button("Mostrar") { ConnectionScenes.shared.showAsker(of: window) }
@@ -416,6 +414,13 @@ private struct EndingPanel: View {
             Button(window.pageFailed ? "Tentar abrir" : "Abrir página") { window.openPage() }
                 .accessibilityIdentifier("approval-open")
         }
+    }
+
+    private var progressTitle: some View {
+        Text("Reconectando a \(window?.machine?.name ?? "")…")
+            .font(.headline).fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("session-reconnecting")
+            .accessibilityFocused($focus, equals: .progress)
     }
 
     @ViewBuilder private var buttons: some View {
@@ -447,10 +452,17 @@ private struct EndingPanel: View {
 
     @ViewBuilder private func reconnectButton(_ title: String) -> some View {
         if reconnecting {
-            ZStack {
-                WideButton(title: title, perform: {}).mainAction()
-                    .disabled(true).hidden().accessibilityHidden(true)
-                ProgressView().accessibilityHidden(true).allowsHitTesting(false)
+            if size.isAccessibilitySize {
+                HStack(alignment: .top, spacing: 12) {
+                    ProgressView().accessibilityHidden(true)
+                    progressTitle.frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                ZStack {
+                    WideButton(title: title, perform: {}).mainAction()
+                        .disabled(true).hidden().accessibilityHidden(true)
+                    ProgressView().accessibilityHidden(true).allowsHitTesting(false)
+                }
             }
         } else {
             WideButton(title: title) {

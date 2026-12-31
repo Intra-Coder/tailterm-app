@@ -476,6 +476,12 @@ final class SessionUITests: XCTestCase {
         expectEnd("Sessão encerrada", "código 7")
         let old = screen
         let cancel = try pendingReconnect(round: 1, double: true)
+        let progress = app.staticTexts["session-reconnecting"].firstMatch
+        let reason = app.scrollViews.containing(.any, identifier: "ending-title").firstMatch
+        XCTAssertTrue(reason.exists)
+        XCTAssertLessThanOrEqual(reason.frame.maxY, progress.frame.minY)
+        XCTAssertTrue(app.windows.firstMatch.frame.contains(progress.frame))
+        XCTAssertLessThanOrEqual(progress.frame.maxY, cancel.frame.minY)
         shot("reconnect-large-pending")
         cancel.tap()
         XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
