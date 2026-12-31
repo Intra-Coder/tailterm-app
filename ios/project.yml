@@ -199,6 +199,7 @@ schemes:
             - ListStateUITests/testListStatesAndRecovery
             - ListStateUITests/testResizeWhileSearching
             - ListStateUITests/testAMachineWithoutUserAsksForItAndGoesOn
+            - ListStateUITests/testTheFieldLabelsStayAboveTheFields
             - ListStateUITests/testTheNoticeStaysBesideMachines
             - ListStateUITests/testWithoutSeedsTheListAsksToBeSetUp
             - MachineUITests/testMachinePreferencesSurviveRelaunch
