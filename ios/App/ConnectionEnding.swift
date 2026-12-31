@@ -132,7 +132,9 @@ extension HostKey {
         switch algorithm {
         case "ssh-ed25519": "Ed25519"
         case "ssh-rsa": "RSA"
-        case "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521": "ECDSA"
+        case "ecdsa-sha2-nistp256": "ECDSA P-256"
+        case "ecdsa-sha2-nistp384": "ECDSA P-384"
+        case "ecdsa-sha2-nistp521": "ECDSA P-521"
         default: algorithm
         }
     }

@@ -188,8 +188,15 @@ public actor TrustStore {
     /// The keys saved for the Machine that a row showed. None when its name changed hands since, when
     /// the row has no mark, or when the record cannot be read.
     public func savedKeys(of machine: MachineID, as mark: IdentityMark?) -> [HostKeyBlob] {
-        guard let mark, (try? settlement.finish()) != nil, case .present(let record) = state(),
-              let now = try? registrations.mark(of: machine), mark.holds(now: now) else { return [] }
+        savedKeysIfCurrent(of: machine, as: mark) ?? []
+    }
+
+    /// Also distinguishes a registration with no readable keys from a row whose mark can no longer be confirmed.
+    public func savedKeysIfCurrent(of machine: MachineID, as mark: IdentityMark?) -> [HostKeyBlob]? {
+        guard let mark, (try? settlement.finish()) != nil else { return nil }
+        let trust = state()
+        guard let now = try? registrations.mark(of: machine), mark.holds(now: now) else { return nil }
+        guard case .present(let record) = trust else { return [] }
         return record.pins[machine].map { Array($0.keys) } ?? []
     }
 

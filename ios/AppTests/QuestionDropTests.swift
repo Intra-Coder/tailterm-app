@@ -189,15 +189,70 @@ final class QuestionDropTests: XCTestCase {
         let question = try await question(of: asker)
         let window = ConnectionWindow(), access = Dropping(key.display, elsewhere: asker.scene)
         start(window, access, trust)
-        let limit = ContinuousClock.now + .seconds(10)
-        while window.elsewhere != asker.scene, .now < limit { try await Task.sleep(for: .milliseconds(1)) }
-        XCTAssertEqual(window.elsewhere, asker.scene)
+        try await waits(window, for: asker)
         asker.trust(question)
         access.drop()
         let ending = try await ending(of: window)
         XCTAssertEqual(ending, dropped)
         asker.leave()
         asking.drop()
+    }
+
+    /// The other window answered, and starts again before this one hears of the drop.
+    func testANewAttemptThereDoesNotTakeTheAnswerBack() async throws {
+        let asker = ConnectionWindow(), asking = Dropping(key.display), again = Dropping(key.display), trust = try makeTrust()
+        start(asker, asking, trust)
+        let question = try await question(of: asker)
+        let window = ConnectionWindow(), access = Dropping(key.display, elsewhere: asker.scene)
+        start(window, access, trust)
+        try await waits(window, for: asker)
+        asker.trust(question)
+        start(asker, again, trust)
+        access.drop()
+        let ending = try await ending(of: window)
+        XCTAssertEqual(ending, dropped)
+        asker.leave()
+        asking.drop()
+        again.drop()
+    }
+
+    /// The tap came first, and only then this window heard that it waits for that one.
+    func testAWindowThatHearsAfterTheTapHasNothingToSendThere() async throws {
+        let asker = ConnectionWindow(), asking = Dropping(key.display), trust = try makeTrust()
+        start(asker, asking, trust)
+        asker.trust(try await question(of: asker))
+        let window = ConnectionWindow(), access = Dropping(key.display, elsewhere: asker.scene)
+        start(window, access, trust)
+        try await waits(window, for: asker)
+        access.drop()
+        let ending = try await ending(of: window)
+        XCTAssertEqual(ending, dropped)
+        asker.leave()
+        asking.drop()
+    }
+
+    /// An answer to an earlier question says nothing about the one asked now.
+    func testAnEarlierAnswerThereDoesNotAnswerTheNextQuestion() async throws {
+        let asker = ConnectionWindow(), first = Dropping(key.display), second = Dropping(key.display), trust = try makeTrust()
+        start(asker, first, trust)
+        asker.refuse(try await question(of: asker))
+        start(asker, second, trust)
+        _ = try await question(of: asker)
+        let window = ConnectionWindow(), access = Dropping(key.display, elsewhere: asker.scene)
+        start(window, access, trust)
+        try await waits(window, for: asker)
+        access.drop()
+        let ending = try await ending(of: window)
+        XCTAssertEqual(ending, waited)
+        asker.leave()
+        first.drop()
+        second.drop()
+    }
+
+    private func waits(_ window: ConnectionWindow, for asker: ConnectionWindow) async throws {
+        let limit = ContinuousClock.now + .seconds(10)
+        while window.elsewhere != asker.scene, .now < limit { try await Task.sleep(for: .milliseconds(1)) }
+        XCTAssertEqual(window.elsewhere, asker.scene)
     }
 
     /// Locked or damaged, the record tells nothing.

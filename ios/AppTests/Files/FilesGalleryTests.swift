@@ -85,14 +85,14 @@ final class FilesGalleryTests: XCTestCase {
         XCTAssertFalse(model.state.canReconnect)
         guard case .mismatch(let mismatch) = login.window.sheet else { return XCTFail("Missing warning") }
         XCTAssertTrue(mismatch.wasOpen)
-        try await draw("files-mismatch", .light, IdentityMismatchSheet(mismatch: mismatch, close: {}))
+        try await draw("files-mismatch", .light, IdentityMismatchSheet(mismatch: mismatch, example: .init(), close: {}))
         let directory = MachineDirectory { _ in
             #"{"Self":{"OS":"linux","DNSName":"aurora.example."}}"#
         }
         let discovery = try await directory.discover(seeds: ["aurora"])
         let reported = Machine(try XCTUnwrap(discovery.machines.first))
         try await draw("files-mismatch-list", .light, IdentityMismatchSheet(
-            mismatch: .init(machine: reported, key: mismatch.key, wasOpen: true), close: {}))
+            mismatch: .init(machine: reported, key: mismatch.key, wasOpen: true), example: .init(), close: {}))
     }
 
     /// The folder and the path field failed: each shows its own error, and only the folder has a retry.

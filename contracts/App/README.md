@@ -221,10 +221,17 @@ teste. Esses nomes só existem com `TAILTERMTEST`, e `test-code.sh` os procura n
   redefinir. Uma linha sem marca de identidade pede que a pessoa atualize a lista.
 - A folha "A identidade de {máquina} mudou" diz se a conexão foi recusada antes de entrar ou encerrada.
   Mostra "Salva neste aparelho", com a chave da confiança gravada para o cadastro da Máquina tocada,
-  antes de "Recebida agora", cada uma com o tipo da chave. Sem chave salva legível, ou quando a Máquina
-  foi removida ou adicionada de novo depois do toque, só a recebida.
+  e "Recebida agora", cada uma com o tipo da chave e, em ECDSA, a curva. Sem chave salva legível,
+  ou quando a Máquina foi removida ou adicionada de novo depois do toque, mostra só a recebida. Isso vale
+  também com a folha já aberta.
+- Com duas impressões na folha, o VoiceOver diz qual cada botão copia: "Copiar a impressão salva neste
+  aparelho" e "Copiar a impressão recebida agora". Na tela e no Controle por Voz, os dois são "Copiar".
+- A folha aparece com o aviso. Quando a leitura termina em até 1 s, a salva aparece antes da recebida.
+  Se a leitura demora mais, a recebida aparece em 1 s e o que a leitura trouxer depois vai abaixo.
+  Assim, a chegada da chave salva mantém a posição do que já está na tela.
 - Só a Máquina adicionada à mão que a consulta não informa com identidade, e que Remover aceita, tem
-  orientação: "Se você a reinstalou, remova-a e adicione de novo." Nos outros casos a folha mostra as
+  orientação: "Se você a reinstalou, remova-a e adicione de novo." Ela só vale para o cadastro tocado, e
+  sai se a Máquina for removida ou adicionada de novo. Nos outros casos a folha mostra as
   impressões e nenhuma orientação, porque nenhuma tela ainda confere a identidade nova.
 - "A conexão foi encerrada." só aparece depois de uma conexão aberta. Antes disso, a página de uma Máquina
   removida ou com a identidade trocada diz "O Tailterm não se conectou."
@@ -233,7 +240,8 @@ teste. Esses nomes só existem com `TAILTERMTEST`, e `test-code.sh` os procura n
 - Se a conexão cai com a pergunta da identidade aberta e sem toque, nesta janela ou na outra
   por quem ela espera, a página diz que a identidade não foi salva, e só quando o registro lido naquele instante confirma
   isso. A janela que esperava a resposta de outra termina com "Conecte de novo e responda logo, aqui ou
-  na outra janela.", a menos que ela já tenha respondido. Depois de um toque, com a identidade já salva por outra janela
+  na outra janela.", a menos que ela já tenha respondido a essa pergunta, mesmo que depois comece outra
+  tentativa. Depois de um toque, com a identidade já salva por outra janela
   ou pela lista, ou com o registro ilegível, vale o texto comum de queda. A decisão fica em `ConnectionEnding` e
   `ConnectionWindow`. A consulta registra o motivo da interrupção em `SearchStop`.
 

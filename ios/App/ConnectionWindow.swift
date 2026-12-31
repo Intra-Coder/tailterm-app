@@ -60,9 +60,14 @@ final class ConnectionWindow {
     /// The window that asks about the identity this one waits for. It changes if that window leaves.
     private(set) var elsewhere: UUID?
     private(set) var showFailed = false
-    /// The windows that answered their last question, by the name Access knows them by. One that waits
-    /// for such a window has nothing left to say there, even before the answer is written.
-    private static var answered: Set<UUID> = []
+    /// How many questions each window answered, by the name Access knows it by, and the windows that
+    /// answered one and did not start again since. One that waits for such a window has nothing left to
+    /// say there, even before the answer is written.
+    private static var answers: [UUID: Int] = [:]
+    private static var settled: Set<UUID> = []
+    /// The answers that `elsewhere` had given before the question that this window waits for. One more
+    /// answers it, whatever that window does next.
+    private var answersBefore = 0
     /// Says to VoiceOver what did not work, over what it was reading.
     @ObservationIgnored var announce: @MainActor (String) -> Void = {
         var text = AttributedString($0)
@@ -142,7 +147,7 @@ final class ConnectionWindow {
             leave()
         }
         self.machine = machine
-        Self.answered.remove(scene)
+        Self.settled.remove(scene)
         if let live = returning, !(again && live.hasEnded) {
             if let replacing, replacing !== live { Sessions.shared.remove(replacing) }
             return show(live)
@@ -344,7 +349,7 @@ final class ConnectionWindow {
             wait(for: nil)
             self.reply = reply
             unanswered = true
-            Self.answered.remove(scene)
+            Self.settled.remove(scene)
             sheet = .question(question)
         // The sheet closes, and a tap on its way out finds no question.
         case .withdrawn(let id): if case .question(let question) = sheet, question.id == id { closeQuestion() }
@@ -365,7 +370,8 @@ final class ConnectionWindow {
         guard case .question(question) = sheet else { return }
         reply?.yield(trusted)
         unanswered = false
-        Self.answered.insert(scene)
+        Self.answers[scene, default: 0] += 1
+        Self.settled.insert(scene)
         closeQuestion()
     }
 
@@ -377,6 +383,7 @@ final class ConnectionWindow {
     private func wait(for scene: UUID?) {
         guard elsewhere != scene else { return }
         elsewhere = scene
+        answersBefore = scene.map { Self.answers[$0, default: 0] - (Self.settled.contains($0) ? 1 : 0) } ?? 0
         showFailed = false
     }
 
@@ -422,7 +429,7 @@ final class ConnectionWindow {
         guard attempt == current, let machine else { return }
         let approving = approval != nil
         // The question was open here, or in the window that this one waits for.
-        let waiting = elsewhere.map { !Self.answered.contains($0) } ?? false
+        let waiting = elsewhere.map { Self.answers[$0, default: 0] == answersBefore } ?? false
         let asking: ConnectionEnding.Asking? = !unsaved ? nil : unanswered ? .session : waiting ? .elsewhere : nil
         // Access has already given up on a question that is still here.
         closeQuestion()
@@ -495,7 +502,7 @@ extension ConnectionWindow {
         -> (ui: any AccessUI, finish: @MainActor () async -> Void) {
         leave()
         self.machine = machine
-        Self.answered.remove(scene)
+        Self.settled.remove(scene)
         current = attempt
         let (news, sink) = AsyncStream<News>.makeStream()
         let watching = Task { [weak self] in

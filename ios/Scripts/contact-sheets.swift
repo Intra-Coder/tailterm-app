@@ -238,7 +238,8 @@ for family in ["iPhone", "iPad"] {
     }
     if !batched || includes("ConnectionGalleryTests") {
         screens += ["gallery-large-policy", "gallery-large-elsewhere", "gallery-large-choose",
-                    "gallery-large-approval-dropped", "gallery-large-approval-dropped-end"]
+                    "gallery-large-approval-dropped", "gallery-large-approval-dropped-end",
+                    "gallery-large-mismatch", "gallery-large-mismatch-end"]
         if family == "iPhone" { screens.append("gallery-large-approval-dropped-landscape") }
         for theme in ["light", "dark"] {
             let panes = family == "iPad" ? ["failure", "beside"] : ["failure", "session", "files"]

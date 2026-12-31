@@ -81,6 +81,12 @@ final class ConnectionGalleryTests: XCTestCase {
             .environment(\.dynamicTypeSize, .accessibility5))
         try await draw("large-elsewhere", .light, page(ConnectionWindow(example: machine, phase: .connecting, elsewhere: true))
             .environment(\.dynamicTypeSize, .accessibility5))
+        // Both fingerprints of a changed identity: the top of the sheet and its end.
+        try await drawLarge("large-mismatch", IdentityMismatchSheet(
+            mismatch: .init(machine: machine, key: key, wasOpen: false),
+            example: .init(saved: [HostKey(algorithm: key.algorithm,
+                                           fingerprint: "SHA256:" + String(key.fingerprint.dropFirst(7).reversed()))]),
+            close: {}))
     }
 
     /// The contact sheets of CI have a closed list of names. Only the large drop is in it; the others are
@@ -116,26 +122,50 @@ final class ConnectionGalleryTests: XCTestCase {
     func testTheSymbolGivesItsPlaceToTheTextAtAccessibilitySizes() async throws {
         let machine = Machine(manual: "aurora")
         let ended = ConnectionWindow.Phase.ended(.failed(.dropped, machine: "aurora", approving: true))
-        let cases: [(ConnectionWindow.Phase, DynamicTypeSize, Bool)] = [
-            (ended, .large, true), (ended, .accessibility1, false), (ended, .accessibility5, false),
-            (.connecting, .accessibility5, true),
+        let address = try XCTUnwrap(ApprovalURL("https://login.tailscale.com/a/exemplo".utf8))
+        func page(_ phase: ConnectionWindow.Phase) -> ConnectionWindow { ConnectionWindow(example: machine, phase: phase) }
+        let elsewhere = ConnectionWindow(example: machine, phase: .connecting, elsewhere: true)
+        let approval = ConnectionWindow(example: machine, phase: .connecting, pageFailed: address)
+        let cases: [(String, ConnectionWindow, DynamicTypeSize, Bool)] = [
+            ("ended", page(ended), .large, true), ("ended", page(ended), .accessibility1, false),
+            ("ended", page(ended), .accessibility5, false), ("connecting", page(.connecting), .accessibility5, true),
+            ("elsewhere", elsewhere, .large, true), ("elsewhere", elsewhere, .accessibility5, false),
+            ("approval", approval, .large, true), ("approval", approval, .accessibility5, false),
         ]
-        for (phase, size, drawn) in cases {
+        for (name, model, size, drawn) in cases {
             var symbol = false
-            let shown = expectation(description: "page at \(size)")
-            let view = ConnectionView(window: ConnectionWindow(example: machine, phase: phase), retry: {}, back: {},
-                                      options: {}, machines: {}, show: {}, symbolAppeared: { symbol = true })
+            let shown = expectation(description: "\(name) at \(size)")
+            let view = ConnectionView(window: model, retry: {}, back: {}, options: {}, machines: {}, show: {},
+                                      symbolAppeared: { symbol = true })
             // The page appears after what it holds.
             let window = try host(.light, NavigationStack { view.onAppear { shown.fulfill() } }
                 .environment(\.dynamicTypeSize, size))
             defer { window.isHidden = true }
-            await fulfillment(of: [shown], timeout: 5)
+            let result = await XCTWaiter().fulfillment(of: [shown], timeout: 5)
+            XCTAssertEqual(result, .completed, "\(name) at \(size)")
             window.layoutIfNeeded()
-            XCTAssertEqual(symbol, drawn, "\(phase) at \(size)")
-            if case .connecting = phase {
+            XCTAssertEqual(symbol, drawn, "\(name) at \(size)")
+            if name == "connecting" {
                 XCTAssertNotNil(subview(UIActivityIndicatorView.self, in: window))
             }
         }
+    }
+
+    private func drawLarge(_ name: String, _ view: some View) async throws {
+        let window = try host(.light, view.environment(\.dynamicTypeSize, .accessibility5))
+        defer { window.isHidden = true }
+        await Task.yield()
+        window.layoutIfNeeded()
+        attach(window, name)
+        scrollToEnd(try XCTUnwrap(subview(UIScrollView.self, in: window)))
+        await Task.yield()
+        attach(window, name + "-end")
+    }
+
+    private func scrollToEnd(_ scroll: UIScrollView) {
+        let insets = scroll.adjustedContentInset
+        let end = scroll.contentSize.height - scroll.bounds.height + insets.bottom
+        scroll.setContentOffset(CGPoint(x: 0, y: max(-insets.top, end)), animated: false)
     }
 
     /// The top and the end of a page at the largest size, and on an iPhone also lying on its side.
@@ -148,12 +178,7 @@ final class ConnectionGalleryTests: XCTestCase {
         window.layoutIfNeeded()
         attach(window, "large-approval-dropped")
         let scroll = try XCTUnwrap(subview(UIScrollView.self, in: window))
-        func scrollToEnd() {
-            let insets = scroll.adjustedContentInset
-            let end = scroll.contentSize.height - scroll.bounds.height + insets.bottom
-            scroll.setContentOffset(CGPoint(x: 0, y: max(-insets.top, end)), animated: false)
-        }
-        scrollToEnd()
+        scrollToEnd(scroll)
         await Task.yield()
         attach(window, "large-approval-dropped-end")
 

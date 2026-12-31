@@ -407,11 +407,15 @@ private final class Names: RecoverableNames {
         let touched = try await row()
         #expect(await d.trust.savedKeys(of: machine, as: touched.mark) == [a])
         #expect(await d.trust.savedKeys(of: machine, as: nil) == [])
+        #expect(await d.trust.savedKeysIfCurrent(of: machine, as: touched.mark) == [a])
+        #expect(await d.trust.savedKeysIfCurrent(of: machine, as: nil) == nil)
         try await d.list.remove(d.list.removal(of: machine)) { _, _ in }
         try await d.list.addManual(desk.name)
         try await trust(b)
         #expect(await d.trust.savedKeys(of: machine, as: touched.mark) == [])
+        #expect(await d.trust.savedKeysIfCurrent(of: machine, as: touched.mark) == nil)
         #expect(await d.trust.savedKeys(of: machine, as: try await row().mark) == [b])
+        #expect(await d.trust.savedKeysIfCurrent(of: machine, as: try await row().mark) == [b])
     }
 
     /// The mark left without confirmation, and another window added the name again.
@@ -771,7 +775,8 @@ private final class Names: RecoverableNames {
 
     /// There were no texts: the change is said without them.
     @Test func aChangeWithoutTextsSaysNothingAboutThem() async throws {
-        let d = try await Desk(), r = d.removal!, site = d.site
+        let d = try await Desk()
+        let r = d.removal!, site = d.site
         d.texts = 0
         try await d.opened()
         d.erasing.withLock { $0 = { try site.options.save([desk: MachineOptions(loginUser: "other")]) } }
@@ -781,7 +786,8 @@ private final class Names: RecoverableNames {
 
     /// It failed, and in the same moment another window saved something. "Terminar remoção" asks about it.
     @Test func finishingAsksAboutWhatCameWithTheFailure() async throws {
-        let d = try await Desk(), r = d.removal!, site = d.site
+        let d = try await Desk()
+        let r = d.removal!, site = d.site
         let other = MachineOptions(loginUser: "other")
         try await d.opened()
         d.erasing.withLock {
@@ -826,7 +832,8 @@ private final class Names: RecoverableNames {
 
     /// Closing the sheet neither forgets what is gone nor hides how to finish.
     @Test func closingDoesNotForgetWhatWasErased() async throws {
-        let d = try await Desk(), r = d.removal!
+        let d = try await Desk()
+        let r = d.removal!
         try await d.opened()
         d.names.fails.withLock { $0 = true }
         await r.remove()
@@ -851,7 +858,8 @@ private final class Names: RecoverableNames {
 
     /// A search arrives while the drafts are being erased.
     @Test func aSearchInTheMiddleStopsTheRest() async throws {
-        let d = try await Desk(), r = d.removal!
+        let d = try await Desk()
+        let r = d.removal!
         try await d.opened()
         try d.reply.save(named)
         let list = d.list
@@ -864,7 +872,8 @@ private final class Names: RecoverableNames {
 
     /// The drafts fail halfway, and by then a search had named it.
     @Test func aSearchAndAFailureTogetherSayWhatIsGone() async throws {
-        let d = try await Desk(), r = d.removal!, list = d.list
+        let d = try await Desk()
+        let r = d.removal!, list = d.list
         try await d.opened()
         try d.reply.save(named)
         d.erasing.withLock {
@@ -878,7 +887,8 @@ private final class Names: RecoverableNames {
     }
 
     @Test func theLastWriteWithoutConfirmationIsFinishedByTheSameButton() async throws {
-        let d = try await Desk(), r = d.removal!
+        let d = try await Desk()
+        let r = d.removal!
         try await d.opened()
         d.names.confirms.withLock { $0 = false }
         for _ in 0..<2 {
@@ -897,7 +907,8 @@ private final class Names: RecoverableNames {
 
     /// The name already left the file: no later failure may say that it is still in the list.
     @Test func aLaterFailureKeepsTheDoubt() async throws {
-        let d = try await Desk(), r = d.removal!, memory = d.site.memory
+        let d = try await Desk()
+        let r = d.removal!, memory = d.site.memory
         try await d.opened()
         d.names.confirms.withLock { $0 = false }
         // Not even what was left can be read right after.
@@ -916,7 +927,8 @@ private final class Names: RecoverableNames {
     }
 
     @Test func anotherWindowThatFinishedClosesTheQuestion() async throws {
-        let d = try await Desk(), r = d.removal!
+        let d = try await Desk()
+        let r = d.removal!
         try await d.opened()
         try await d.list.remove(d.list.removal(of: desk)) { _, _ in }
         await r.refresh()
@@ -926,7 +938,8 @@ private final class Names: RecoverableNames {
     // MARK: Another window took it out, with the sheet open
 
     @Test func anEditOfARemovedMachineCannotBeSaved() async throws {
-        let d = try await Desk(), r = d.removal!
+        let d = try await Desk()
+        let r = d.removal!
         try await d.opened()
         try await d.list.remove(d.list.removal(of: desk)) { _, _ in }
         await r.refresh()
@@ -937,7 +950,8 @@ private final class Names: RecoverableNames {
     }
 
     @Test func anEditOfAMachineOnlyTakenOutCanStillBeSaved() async throws {
-        let d = try await Desk(), r = d.removal!
+        let d = try await Desk()
+        let r = d.removal!
         try await d.opened()
         var draft = try await d.list.editOptions(for: desk)
         draft.loginUser = "piloto"
@@ -972,7 +986,8 @@ private final class Names: RecoverableNames {
     // MARK: HM32
 
     @Test func aSeedOnlyGivesDirections() async throws {
-        let d = try await Desk(), r = d.removal!
+        let d = try await Desk()
+        let r = d.removal!
         try await d.omit()
         try d.site.seeds.save([desk.name])
         await r.open()

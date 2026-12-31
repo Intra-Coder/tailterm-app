@@ -344,6 +344,8 @@ final class ConnectionUITests: XCTestCase {
         XCTAssertTrue(fingerprint.waitForExistence(timeout: 5))
         let trusted = fingerprint.value as? String ?? ""
         XCTAssertFalse(trusted.isEmpty)
+        // One fingerprint in the sheet: its button needs no more than the word on it.
+        XCTAssertEqual(app.buttons["copy-fingerprint"].label, "Copiar")
         Thread.sleep(forTimeInterval: 1)
         tap("identity-trust")
         expectTerminal()
@@ -359,6 +361,8 @@ final class ConnectionUITests: XCTestCase {
         XCTAssertEqual(fingerprint.label, "Recebida agora")
         XCTAssertNotEqual(fingerprint.value as? String, trusted)
         XCTAssertLessThan(saved.frame.minY, fingerprint.frame.minY)
+        XCTAssertEqual(app.buttons["copy-saved-fingerprint"].label, "Copiar a impressão salva neste aparelho")
+        XCTAssertEqual(app.buttons["copy-fingerprint"].label, "Copiar a impressão recebida agora")
         // A Machine of the list: nothing in the app yet checks a new identity, so nothing is advised.
         XCTAssertFalse(app.staticTexts["mismatch-reinstalled"].exists)
         // Each fingerprint says the type of its key, under it.

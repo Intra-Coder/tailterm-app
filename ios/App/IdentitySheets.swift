@@ -62,6 +62,9 @@ struct IdentityMismatchSheet: View {
         var reinstalled: String?
     }
 
+    /// What goes under the warning, one below the other.
+    enum Part: Hashable { case reinstalled(String), saved(HostKey), received(HostKey) }
+
     let mismatch: ConnectionWindow.Mismatch
     var names: MachineNames?
     /// What the list says now. It may take Remover away with the sheet open.
@@ -70,23 +73,34 @@ struct IdentityMismatchSheet: View {
     var removable: () async -> Bool = { false }
     /// For an example, which reads nothing.
     var example: Facts?
+    /// Ends when the sheet stops holding the received key back for what it reads.
+    var patience: @Sendable () async -> Void = { try? await Task.sleep(for: .seconds(1)) }
+    var trust: @Sendable () async -> TrustStore = { await MachineServices.process.value.trust }
+    /// For tests: the parts on screen, from the top.
+    var shows: ([Part]) -> Void = { _ in }
     let close: () -> Void
-    @State private var read = Facts()
+    @State private var placed: [Part] = []
 
-    private var facts: Facts { example ?? read }
+    private var parts: [Part] { example.map { Self.place($0, key: mismatch.key, under: []) } ?? placed }
 
     var body: some View {
         DecisionSheet(title: "A identidade de \(mismatch.machine.name) mudou",
                       machine: MachineText(mismatch.machine, among: names).identity, warning: true, escape: close) {
             Text((mismatch.wasOpen ? "A conexão foi encerrada." : "A conexão foi recusada antes de entrar.")
                 + " Pode ser outra máquina no lugar dela.")
-            if let text = facts.reinstalled {
-                Text(text).accessibilityIdentifier("mismatch-reinstalled")
+            // Two fingerprints make two buttons "Copiar": then each says which one it copies.
+            let two = parts.filter { if case .reinstalled = $0 { false } else { true } }.count > 1
+            ForEach(parts, id: \.self) { part in
+                switch part {
+                case .reinstalled(let text): Text(text).accessibilityIdentifier("mismatch-reinstalled")
+                case .saved(let key):
+                    Fingerprint(label: "Salva neste aparelho", key: key, id: "saved-fingerprint",
+                                copies: two ? "Copiar a impressão salva neste aparelho" : nil)
+                case .received(let key):
+                    Fingerprint(label: "Recebida agora", key: key,
+                                copies: two ? "Copiar a impressão recebida agora" : nil)
+                }
             }
-            ForEach(facts.saved, id: \.self) { key in
-                Fingerprint(label: "Salva neste aparelho", key: key, id: "saved-fingerprint")
-            }
-            if let key = mismatch.key { Fingerprint(label: "Recebida agora", key: key) }
         } safe: {
             WideButton(title: "Fechar", perform: close)
                 .keyboardShortcut(.cancelAction).accessibilityIdentifier("mismatch-close")
@@ -94,22 +108,39 @@ struct IdentityMismatchSheet: View {
         .task(id: list) {
             guard example == nil else { return }
             let canRemove = await removable()
-            let services = await MachineServices.process.value
-            let now = await Self.facts(mismatch, canRemove: canRemove, trust: services.trust)
-            if !Task.isCancelled { read = now }
+            let now = await Self.facts(mismatch, canRemove: canRemove, trust: await trust())
+            if !Task.isCancelled { placed = Self.place(now, key: mismatch.key, under: placed) }
         }
+        // A read that takes too long does not keep the received key off the screen.
+        .task {
+            guard example == nil else { return }
+            await patience()
+            if !Task.isCancelled, placed.isEmpty { placed = Self.place(Facts(), key: mismatch.key, under: []) }
+        }
+        .onChange(of: parts, initial: true) { _, now in shows(now) }
     }
 
-    /// The saved keys are the ones of the registration that the touched row had, never of a later one.
+    /// What is already on screen keeps its order, and what comes later goes under it, so nothing that the
+    /// person is reading is pushed down. What no longer holds leaves.
+    static func place(_ facts: Facts, key: HostKey?, under shown: [Part]) -> [Part] {
+        let all = (facts.reinstalled.map { [Part.reinstalled($0)] } ?? []) + facts.saved.map(Part.saved)
+            + (key.map { [Part.received($0)] } ?? [])
+        let kept = shown.filter(all.contains)
+        return kept + all.filter { !kept.contains($0) }
+    }
+
+    /// The saved keys and the orientation are about the registration that the touched row had, never
+    /// about a later one of the same name.
     static func facts(_ mismatch: ConnectionWindow.Mismatch, canRemove: Bool, trust: TrustStore) async -> Facts {
-        var facts = Facts(reinstalled: RemovalText.reinstalled(canRemove: canRemove))
-        guard let id = mismatch.machine.id else { return facts }
+        // `canRemove` is about the name, which another window may have removed and added again.
+        guard let id = mismatch.machine.id,
+              let keys = await trust.savedKeysIfCurrent(of: id, as: mismatch.machine.mark) else { return Facts() }
         // The one of the type received comes first. Each says its type beside it.
-        facts.saved = await trust.savedKeys(of: id, as: mismatch.machine.mark).map(\.display).sorted {
+        let saved = keys.map(\.display).sorted {
             ($0.algorithm == mismatch.key?.algorithm ? 0 : 1, $0.algorithm, $0.fingerprint)
                 < ($1.algorithm == mismatch.key?.algorithm ? 0 : 1, $1.algorithm, $1.fingerprint)
         }
-        return facts
+        return Facts(saved: saved, reinstalled: RemovalText.reinstalled(canRemove: canRemove))
     }
 }
 
@@ -265,6 +296,8 @@ struct Fingerprint: View {
     let key: HostKey
     /// Two of them in one sheet have to be told apart.
     var id = "fingerprint"
+    /// What VoiceOver calls the button when another one in the sheet also says "Copiar".
+    var copies: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -277,6 +310,9 @@ struct Fingerprint: View {
                 .accessibilityIdentifier(id)
             Button("Copiar", systemImage: "doc.on.doc", action: copy)
                 .buttonStyle(.borderless).frame(minHeight: 44)
+                .accessibilityLabel(copies ?? "Copiar")
+                // Voice Control still takes the word on screen.
+                .accessibilityInputLabels(["Copiar"])
                 .accessibilityIdentifier("copy-" + id)
             Text("Chave \(key.kind)").font(.subheadline)
         }

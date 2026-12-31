@@ -117,7 +117,8 @@ GALLERY = {f"{family}-gallery-address-{theme}-{variant}-{pane}.png"
            for family in FAMILIES for theme in ("light", "dark") for variant in ("regular", "largest", "missing")
            for pane in (("failure", "beside") if family == "iPad" else ("failure", "session", "files"))}
 GALLERY.update(f"{family}-gallery-large-{name}.png" for family in FAMILIES
-               for name in ("policy", "elsewhere", "choose", "approval-dropped", "approval-dropped-end"))
+               for name in ("policy", "elsewhere", "choose", "approval-dropped", "approval-dropped-end", "mismatch",
+                            "mismatch-end"))
 GALLERY.add("iPhone-gallery-large-approval-dropped-landscape.png")
 GALLERY.update(f"{family}-gallery-{theme}-{name}.png" for family in FAMILIES for theme in ("light", "dark")
               for name in ("vpn", "unreachable", "outside", "login", "policy", "user", "declined", "unanswered", "denied",
