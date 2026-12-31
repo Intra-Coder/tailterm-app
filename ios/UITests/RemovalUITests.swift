@@ -5,6 +5,7 @@ import XCTest
 final class RemovalUITests: XCTestCase {
     @MainActor private lazy var app = XCUIApplication()
     @MainActor private var pad: Bool { UIDevice.current.userInterfaceIdiom == .pad }
+    @MainActor private var events = ""
     private let gone = "nas.tail1234.ts.net"
 
     override func tearDown() async throws {
@@ -23,6 +24,7 @@ final class RemovalUITests: XCTestCase {
         app.launchArguments = ["-sample-machines", "-sample-removal", "-reset-sample"] + flags
         app.launchEnvironment = ["TAILTERM_THEME": theme]
         app.launchEnvironment["TAILTERM_WIDTH"] = width.map(String.init)
+        events = TestSignal.channel(for: app)
         app.launch()
     }
 
@@ -50,7 +52,7 @@ final class RemovalUITests: XCTestCase {
         let found = app.buttons["row-" + row].firstMatch
         reachRow(found, line: line)
         found.tap()
-        XCTAssertTrue(app.textFields["login-user"].firstMatch.waitForExistence(timeout: 8), line: line)
+        app.waitForFocused(app.textFields["login-user"].firstMatch, line: line)
     }
 
     @MainActor
@@ -75,8 +77,7 @@ final class RemovalUITests: XCTestCase {
     @MainActor
     private func reachRemover(line: UInt = #line) {
         let last = button("removal-remove", line: line), edge = button("removal-close", line: line).frame.minY
-        app.scrollSheet(to: last, line: line)
-        for _ in 0..<8 where last.frame.maxY > edge { app.dragUp() }
+        app.scrollSheet(to: last, above: edge, line: line)
         XCTAssertLessThanOrEqual(last.frame.maxY, edge, line: line)
     }
 
@@ -195,6 +196,8 @@ final class RemovalUITests: XCTestCase {
         let remove = app.buttons["remove"].firstMatch
         app.scrollSheet(to: remove)
         remove.tap()
+        title("Remover \(gone)?")
+        TestSignal.post("report-machine", on: events)
         title("\(gone) apareceu na consulta")
         XCTAssertTrue(app.staticTexts["Nada foi apagado."].exists)
         XCTAssertFalse(app.buttons["removal-remove"].exists)
@@ -252,6 +255,7 @@ final class RemovalUITests: XCTestCase {
         app.scrollSheet(to: remove)
         remove.tap()
         title("Remover \(gone)?")
+        TestSignal.post("take-machine-out", on: events)
         XCTAssertTrue(app.staticTexts["sheet-title"].firstMatch.waitForNonExistence(timeout: 20))
         return field
     }
@@ -300,8 +304,7 @@ final class RemovalUITests: XCTestCase {
         // The keyboard would cover part of the button.
         if app.keyboards.firstMatch.waitForExistence(timeout: 3) { app.typeText("\n") }
         let remove = app.buttons["remove"].firstMatch
-        app.scrollSheet(to: remove)
-        for _ in 0..<4 where remove.frame.maxY > app.frame.maxY - 80 { app.dragUp() }
+        app.scrollSheet(to: remove, above: app.frame.maxY - 80)
         remove.tap()
         title("Remover \(gone)?")
         reachRemover()
@@ -313,15 +316,13 @@ final class RemovalUITests: XCTestCase {
     }
 
     private func mark(_ phase: String) throws {
-        if phase.hasSuffix("-stop") { Thread.sleep(forTimeInterval: 1) }
-        try Data().write(to: FileManager.default.temporaryDirectory.appendingPathComponent("tailterm-" + phase))
-        if phase.hasSuffix("-start") { Thread.sleep(forTimeInterval: 2) }
+        try ClipRecording.mark(phase)
     }
 
     /// The two ways out of the list, one after the other. Recorded on the iPhone.
     @MainActor
     func testBothWaysOutOfTheList() throws {
-        guard !pad else { return }
+        try XCTSkipIf(pad)
         launch()
         XCTAssertTrue(app.buttons["row-farol"].firstMatch.waitForExistence(timeout: 12))
         try mark("unmark-start")
@@ -369,9 +370,19 @@ final class RemovalUITests: XCTestCase {
         reachRow(row)
         row.tap()
         let remove = app.buttons["remove"].firstMatch
-        XCTAssertTrue(app.textFields["login-user"].firstMatch.waitForExistence(timeout: 8))
+        app.waitForFocused(app.textFields["login-user"].firstMatch)
         app.scrollSheet(to: remove)
-        remove.tap()
+        // The large button can still be hittable when its centre is behind the sheet's bar.
+        let bar = app.navigationBars.containing(.button, identifier: "leave").firstMatch
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(bar.exists)
+        let buttonFrame = remove.frame
+        let top = max(buttonFrame.minY, bar.frame.maxY)
+        let bottom = min(buttonFrame.maxY, keyboard.exists ? keyboard.frame.minY : app.frame.maxY)
+        XCTAssertGreaterThan(bottom, top, "No part of Remover is between the navigation bar and keyboard")
+        shot("large-remove-target")
+        let offset = ((top + bottom) / 2 - buttonFrame.minY) / buttonFrame.height
+        remove.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: offset)).tap()
         let title = app.staticTexts["sheet-title"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 8))
         XCTAssertEqual(title.label.count, "Remover ?".count + 253)
@@ -386,28 +397,5 @@ final class RemovalUITests: XCTestCase {
         reachRemover()
         XCTAssertTrue(button("removal-close").isHittable)
         shot("large-question-end")
-    }
-}
-
-private extension XCUIApplication {
-    @MainActor
-    func dragUp() {
-        coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-            .press(forDuration: 0.05, thenDragTo: coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35)),
-                   withVelocity: XCUIGestureVelocity(rawValue: 600), thenHoldForDuration: 0.1)
-    }
-
-    /// Scrolls the sheet in front until the element can be touched. A swipe starts on the keyboard of
-    /// the small iPhone and moves nothing, so this drags only the part above it. Each file has its own:
-    /// a shared one would make every draft run all the interface tests.
-    @MainActor
-    func scrollSheet(to element: XCUIElement, down: Bool = true, line: UInt = #line) {
-        let high = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
-        let low = coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-        let slow = XCUIGestureVelocity(rawValue: 600)
-        for _ in 0..<30 where !element.exists || !element.isHittable {
-            (down ? low : high).press(forDuration: 0.05, thenDragTo: down ? high : low, withVelocity: slow, thenHoldForDuration: 0.1)
-        }
-        XCTAssertTrue(element.exists && element.isHittable, "Out of reach: \(element)", line: line)
     }
 }

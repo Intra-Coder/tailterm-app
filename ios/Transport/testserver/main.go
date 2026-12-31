@@ -23,10 +23,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-const (
-	lifetime = 40 * time.Minute // if standard input never ends
-	page     = "https://login.tailscale.com/a/exemplo"
-)
+const page = "https://login.tailscale.com/a/exemplo"
 
 // gate holds the logins that wait for an approval.
 type gate struct {
@@ -65,6 +62,7 @@ func (g *gate) decide(granted bool) {
 type behaviour struct {
 	keys   []ssh.Signer // the first connection gets the first key, all others the last
 	login  func(banner func(string), gone <-chan struct{}) error
+	shell  bool // answers words, instead of an echo
 	served int
 	mu     sync.Mutex
 }
@@ -79,7 +77,6 @@ func (b *behaviour) key() ssh.Signer {
 
 func main() {
 	log.SetFlags(0)
-	time.AfterFunc(lifetime, func() { os.Exit(0) })
 	approvals := &gate{waiting: map[chan bool]bool{}}
 	home, other := newKey(), newKey()
 	refusal := errors.New("refused")
@@ -94,6 +91,7 @@ func main() {
 	}
 	ports := map[string]int{
 		"open":     listen(&behaviour{keys: []ssh.Signer{home}, login: open}),
+		"shell":    listen(&behaviour{keys: []ssh.Signer{home}, login: open, shell: true}),
 		"changing": listen(&behaviour{keys: []ssh.Signer{home, other}, login: open}),
 		"refused":  listen(&behaviour{keys: []ssh.Signer{home}, login: refuse("")}),
 		// Texts of Tailscale SSH, from its public code.
@@ -112,10 +110,41 @@ func main() {
 		"deny":  signal(func() { approvals.decide(false) }),
 		"down":  down(),
 	}
+	heldShellPorts(ports, home, refusal)
+	statusPorts(ports, home, other)
 	if err := json.NewEncoder(os.Stdout).Encode(ports); err != nil {
 		log.Fatal(err)
 	}
 	io.Copy(io.Discard, os.Stdin)
+}
+
+// Only the reconnection UI tests dial this port. Keep a response pending until
+// the test can see the exact state it acts on.
+func heldShellPorts(ports map[string]int, key ssh.Signer, refusal error) {
+	held := &gate{waiting: map[chan bool]bool{}}
+	arrivals := make(chan struct{}, 1)
+	ports["held-shell"] = listen(&behaviour{keys: []ssh.Signer{key}, shell: true,
+		login: func(_ func(string), gone <-chan struct{}) error {
+			answer := held.enter()
+			select {
+			case arrivals <- struct{}{}:
+			default:
+			}
+			if !held.wait(answer, gone) {
+				return refusal
+			}
+			return nil
+		}})
+	ports["held-shell-wait"] = accept(func(conn net.Conn) {
+		defer conn.Close()
+		select {
+		case <-arrivals:
+			conn.Write([]byte{1})
+		case <-time.After(8 * time.Second):
+		}
+	})
+	ports["held-shell-open"] = signal(func() { held.decide(true) })
+	ports["held-shell-refuse"] = signal(func() { held.decide(false) })
 }
 
 func newKey() ssh.Signer {
@@ -185,7 +214,8 @@ func serve(raw net.Conn, b *behaviour) {
 			return nil, errors.New("refused")
 		},
 	}
-	config.AddHostKey(b.key())
+	key := b.key()
+	config.AddHostKey(key)
 	server, channels, requests, err := ssh.NewServerConn(conn, config)
 	if err != nil {
 		return
@@ -196,7 +226,7 @@ func serve(raw net.Conn, b *behaviour) {
 			r.Reply(false, nil)
 		}
 	}()
-	for offered := range channels {
+	for offered := range offers(conn, b, key, channels) {
 		if offered.ChannelType() != "session" {
 			offered.Reject(ssh.UnknownChannelType, "")
 			continue
@@ -205,17 +235,26 @@ func serve(raw net.Conn, b *behaviour) {
 		if err != nil {
 			return
 		}
-		go session(ch, asked)
+		if b.shell {
+			go words(conn, ch, asked, server)
+		} else {
+			go session(ch, asked, server)
+		}
 	}
 }
 
-// session echoes what a shell receives, until a Ctrl-D. The connection outlives the
-// shell. No command ever runs on this computer.
-func session(ch ssh.Channel, requests <-chan *ssh.Request) {
+// session echoes what a shell receives, until a Ctrl-D. The connection outlives the shell; the SFTP
+// fixture can close it during a listing. No command ever runs on this computer. The status query
+// never gets here: see status.go.
+func session(ch ssh.Channel, requests <-chan *ssh.Request, server *ssh.ServerConn) {
 	for r := range requests {
 		switch r.Type {
 		case "pty-req", "env", "window-change":
 			r.Reply(true, nil)
+		case "subsystem":
+			if fileRequest(r, ch, requests, server) {
+				return
+			}
 		case "shell":
 			r.Reply(true, nil)
 			go func() {
@@ -243,4 +282,16 @@ func echo(ch ssh.Channel) {
 			return
 		}
 	}
+}
+
+func fileRequest(r *ssh.Request, ch ssh.Channel, requests <-chan *ssh.Request, server *ssh.ServerConn) bool {
+	var request struct{ Name string }
+	if ssh.Unmarshal(r.Payload, &request) != nil || request.Name != "sftp" || server.User() == "sem-sftp" {
+		r.Reply(false, nil)
+		return false
+	}
+	r.Reply(true, nil)
+	go ssh.DiscardRequests(requests)
+	serveFiles(ch, server.Close)
+	return true
 }

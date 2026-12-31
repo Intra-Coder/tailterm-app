@@ -118,10 +118,49 @@ def jobs(env, run, attempt):
     return api(env, f"runs/{run}/attempts/{attempt}/jobs")["jobs"]
 
 
+def untouched(job):
+    return job["conclusion"] == "skipped" or (
+        job["conclusion"] == "cancelled" and job["runner_id"] == 0 and not job["steps"])
+
+
+def copied(env, number, attempt, job):
+    """A rerun of failed jobs lists the others again, with the same execution."""
+    if attempt == 1:
+        return False
+    same = ("name", "runner_id", "started_at", "completed_at")
+    return any(all(job.get(k) is not None and job.get(k) == other.get(k) for k in same)
+               for other in jobs(env, number, attempt - 1))
+
+
+def executed(env, number, attempt, job):
+    # Without a family there is one job, and nothing to tell apart from a copy.
+    return not untouched(job) and not (env.get("FAMILY") and copied(env, number, attempt, job))
+
+
+def source(env, number, attempt, name, entries):
+    """The attempt in which this part last ran, or "none"."""
+    while attempt:
+        job = next((job for job in entries if job["name"] == name), None)
+        if job is None or untouched(job):
+            return "none"
+        if not copied(env, number, attempt, job):
+            return f"{number}-{attempt}"
+        attempt -= 1
+        entries = jobs(env, number, attempt)
+    return "none"
+
+
+# The most Macs of one device, the CAP of `mac_results.py`.
+PARTS = 6
+
+
 def previous(env):
     # Walk back only across attempts proven never to have touched the Mac.
     # A missing receipt from an actual execution must cause a cache miss.
-    target = "simulator (" + env["FAMILY"] + ")" if env.get("FAMILY") else "macos"
+    # A family has up to PARTS jobs, "simulator (iPhone, 1)". The answer then names, for each part,
+    # the attempt whose receipt it left: "1234-1,none".
+    family = env.get("FAMILY")
+    target = f"simulator ({family}, " if family else "macos"
     current = int(env["GITHUB_RUN_ID"])
     history = runs(env, branch=env.get("GITHUB_HEAD_REF") or "main", per_page=20)
     for run in history:
@@ -131,18 +170,23 @@ def previous(env):
         attempt = run["run_attempt"] if number != current else int(env["GITHUB_RUN_ATTEMPT"]) - 1
         while attempt:
             entries = jobs(env, number, attempt)
-            mac = next((job for job in entries if job["name"] == target), None)
-            if mac is None:
+            found = [job for job in entries
+                     if (job["name"].startswith(target) if family else job["name"] == target)]
+            if not found:
                 ignored = any(job["name"] == "Mac (etiqueta ignorada)" for job in entries)
                 not_started = not entries and run.get("conclusion") in ("cancelled", "skipped")
                 expression = any(job["name"].startswith("needs.directory.result ==")
                                  and "'macos'" in job["name"] and job["conclusion"] == "skipped"
                                  for job in entries)
-                if not (ignored or not_started or expression):
+                # The Macs were not asked for, as on a draft: the matrix was skipped before it had names.
+                unasked = any(job["name"].startswith("simulator (${{") and job["conclusion"] == "skipped"
+                              for job in entries)
+                if not (ignored or not_started or expression or unasked):
                     return "missing"
-            elif not (mac["conclusion"] == "skipped" or
-                      mac["conclusion"] == "cancelled" and mac["runner_id"] == 0 and not mac["steps"]):
-                return f"{number}-{attempt}"
+            elif any(executed(env, number, attempt, job) for job in found):
+                if not family:
+                    return f"{number}-{attempt}"
+                return ",".join(source(env, number, attempt, target + f"{part})", found) for part in range(1, PARTS + 1))
             attempt -= 1
     # Only the first PR attempt can inherit the default branch's receipt.
     if env.get("GITHUB_EVENT_NAME") == "pull_request" and len(history) < 20:
@@ -206,9 +250,11 @@ def restore_source(env):
 if __name__ == "__main__":
     if sys.argv[1:] == ["history"]:
         prior, generation, scope = restore_source(os.environ)
+        parts = prior.split(",") if "," in prior else ["none"] * PARTS
         with open(os.environ["GITHUB_OUTPUT"], "a") as out:
             print("scope=" + scope, file=out)
-            print("previous=" + prior, file=out)
+            for part, token in enumerate(parts, 1):
+                print(f"previous{part}={token}", file=out)
             print("epoch=" + generation, file=out)
         sys.exit(0)
     run, draft, reason = selection(Path.cwd(), os.environ)

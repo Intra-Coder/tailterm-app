@@ -67,11 +67,11 @@ struct MachineText: Equatable {
 
     /// `action` is "Conectar a" or "Opções de". With a repetition the names come first, and the
     /// action goes to the hint.
-    /// `user` is nil when the saved one cannot be read.
-    func rowLabel(action: String, status: String, user: String?) -> String {
+    /// `user` is nil when the saved one cannot be read, and `session` when there is none.
+    func rowLabel(action: String, status: String, user: String?, session: String? = nil) -> String {
         let enters = user.map { "entra como \($0)" }
-        let parts = isRepeated ? [name, place.map(Self.inSentence), status, enters]
-            : ["\(action) \(name)", status, place.map(Self.inSentence), enters]
+        let parts = isRepeated ? [name, place.map(Self.inSentence), session?.lowercased(), status, enters]
+            : ["\(action) \(name)", session?.lowercased(), status, place.map(Self.inSentence), enters]
         return parts.compactMap { $0 }.joined(separator: ", ")
     }
 

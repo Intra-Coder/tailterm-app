@@ -38,6 +38,20 @@ defect("registrationStage", M+"RegistrationFolder", "firstRegistrationReapsOnlyI
        "where name.hasSuffix(suffix)", "where !BUG && name.hasSuffix(suffix)")
 defect("reread", M+"TrustStore", "firstRereadFailureDoesNotStrandAutomaticConflict",
        "guard let actual else { return }", "guard let actual else { if BUG { needsRefresh.formUnion(write.changed) }; return }")
+defect("seedDeadline", M+"SeedTrust", "aDeadlineDuringConfirmationReadKeepsNothingAndAllowsAnotherQuestion",
+       "try active(attempt.scene)\n                    guard !over()", "try active(attempt.scene)\n                    guard BUG || !over()")
+defect("seedWindow", M+"TrustStore", "closingOrCancellingDuringConfirmationReadKeepsNothing",
+       "guard !closed.withLock({ $0.contains(scene) })", "guard BUG || !closed.withLock({ $0.contains(scene) })")
+defect("seedCloseOrder", M+"TrustStore", "closingOrCancellingDuringConfirmationReadKeepsNothing",
+       "markClosed(scene)\n        await discardQuestions(in: scene)", "if BUG { await discardQuestions(in: scene); markClosed(scene) } else { markClosed(scene); await discardQuestions(in: scene) }")
+defect("seedCancellation", M+"TrustStore", "closingOrCancellingDuringConfirmationReadKeepsNothing",
+       "guard !Task.isCancelled else { throw .cancelled }", "guard BUG || !Task.isCancelled else { throw .cancelled }")
+defect("seedPreference", M+"SeedTrust", "savingSeedsDuringConfirmationReadKeepsNothing",
+       "guard settlement.seedRevision == seedRevision", "guard BUG || settlement.seedRevision == seedRevision")
+defect("seedDeadlineRetry", M+"SeedTrust", "aDeadlineDuringConfirmationReadKeepsNothingAndAllowsAnotherQuestion",
+       "} catch {\n                    retryRequired = false", "} catch {\n                    if !BUG { retryRequired = false }")
+defect("seedDeadlineAfterWrite", M+"SeedTrust", "aDeadlineDuringTheWriteKeepsTheKeyAndReturnsATicket",
+       "beforeWrite: beforeWrite)\n        failedAutomatic", "beforeWrite: beforeWrite)\n        if BUG { try beforeWrite() }\n        failedAutomatic")
 defect("newWindow", M+"MachineList", "discardedSearchRestartsInNewWindow",
        "phase == .ready && cache == nil", "!BUG && phase == .ready && cache == nil")
 defect("activeWindow", M+"MachineList", "activeWindowRefreshesOnceAfterReset",
@@ -317,7 +331,7 @@ defect("w-model-marks", M+"Removal", Y, "&& mark == other.mark", "&& (BUG || mar
 defect("w-cache", M+"Removal", "anOlderCacheDoesNotBringItBack", "        cache.renew(without: id)", "        if BUG { cache.renew() } else { cache.renew(without: id) }")
 defect("w-unsaved", M+"DiscoveryCache", "anOlderCacheDoesNotBringItBack", "catch { state.unsaved = answer }", "catch { state.unsaved = BUG ? nil : answer }")
 defect("w-seeds-read", M+"MachineList", "seedsThatCannotBeReadAreNotOverwritten", "let saved = try seeds.read() ??", "let saved = BUG ? (try? seeds.read()) ?? draft.original : try seeds.read() ??")
-defect("w-alone", M+"Settlement", "seedsSavedDuringTheErasingComeAfterIt", "try state.withLock { _ throws(StorageFailure) in try body() }", "if BUG { return try body() }; return try state.withLock { _ throws(StorageFailure) in try body() }")
+defect("w-alone", M+"Settlement", "seedsSavedDuringTheErasingComeAfterIt", "func savingSeeds(_ body: () throws(StorageFailure) -> Void) throws(StorageFailure) {", "func savingSeeds(_ body: () throws(StorageFailure) -> Void) throws(StorageFailure) {\n        if BUG { return try body() }")
 defect("w-login", "ios/Packages/Access/Sources/Access/SSHAccess", "aRowOfTheMachineBeforeOpensNothing", "if purpose == .seed { return", "if purpose == .seed || BUG { return")
 defect("w-target", "ios/Packages/Access/Sources/Access/Values", "aRowOfTheMachineBeforeOpensNothing", "mark: machine.mark)", "mark: BUG ? nil : machine.mark)")
 defect("w-search", M+"SeedTrust", "linkEndsASearchThatHasNoKeyYet", "asks and keeps nothing.\n        guard attempt.search", "asks and keeps nothing.\n        guard BUG || attempt.search")
