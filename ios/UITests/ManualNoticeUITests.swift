@@ -178,10 +178,10 @@ final class ManualNoticeUITests: XCTestCase {
         let listed = app.staticTexts["invalid-address"].firstMatch
         XCTAssertTrue(listed.waitForExistence(timeout: 5))
         XCTAssertEqual(listed.label, "Essa máquina já está na lista.")
+        // What was typed is already saved, so nothing would be lost and the sheet leaves without asking.
         tapButton("leave", in: app)
-        XCTAssertTrue(discard.waitForExistence(timeout: 5))
-        discard.buttons["Descartar"].tap()
         XCTAssertTrue(field.waitForNonExistence(timeout: 5))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
         XCTAssertEqual(app.buttons.matching(identifier: "Opções de 100.64.0.3").count, 1)
 
         // The list cannot be saved: the sheet says so, keeps the text and saves on the next try.
