@@ -327,13 +327,22 @@ final class ConnectionWindow {
     /// The received identity, over the output that came before it.
     func showIdentity() {
         guard let session, let machine, case .ended(let ending) = session.state, let identity = ending.identity else { return }
-        sheet = .mismatch(Mismatch(machine: machine, key: identity.key, wasOpen: true))
+        let mismatch = Mismatch(machine: machine, key: identity.key, wasOpen: true)
+        DiagnosticProof.mark("mismatch-set id=\(mismatch.id.uuidString) source=showIdentity")
+        sheet = .mismatch(mismatch)
     }
 
     @discardableResult
     func dismissMismatch(_ mismatch: Mismatch) -> Bool {
-        guard case .mismatch(mismatch) = sheet else { return false }
+        var matches = false
+        if case .mismatch(let current) = sheet { matches = current == mismatch }
+        DiagnosticProof.mark("dismiss-enter id=\(mismatch.id.uuidString) matches=\(matches)")
+        guard case .mismatch(mismatch) = sheet else {
+            DiagnosticProof.mark("dismiss-guard-failed id=\(mismatch.id.uuidString)")
+            return false
+        }
         sheet = nil
+        DiagnosticProof.mark("dismiss-cleared id=\(mismatch.id.uuidString)")
         return true
     }
 
@@ -433,9 +442,13 @@ final class ConnectionWindow {
         fail(failure, machine, wasOpen: wasOpen, approving: approving, asking: asking)
         switch failure {
         case .hostKeyMismatch(let key):
-            sheet = .mismatch(Mismatch(machine: machine, key: key, wasOpen: wasOpen))
+            let mismatch = Mismatch(machine: machine, key: key, wasOpen: wasOpen)
+            DiagnosticProof.mark("mismatch-set id=\(mismatch.id.uuidString) source=hostKeyMismatch")
+            sheet = .mismatch(mismatch)
         case .trust(.mismatch(let key)):
-            sheet = .mismatch(Mismatch(machine: machine, key: key, wasOpen: wasOpen))
+            let mismatch = Mismatch(machine: machine, key: key, wasOpen: wasOpen)
+            DiagnosticProof.mark("mismatch-set id=\(mismatch.id.uuidString) source=trustMismatch")
+            sheet = .mismatch(mismatch)
         default: break
         }
     }

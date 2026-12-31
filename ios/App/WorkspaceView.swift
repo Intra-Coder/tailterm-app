@@ -342,7 +342,10 @@ private struct ConnectionSheets: ViewModifier {
             // After an open Session, its last output is under this sheet.
             IdentityMismatchSheet(mismatch: mismatch, names: names, list: list,
                                   removable: { await removable(mismatch.machine) },
-                                  close: { dismissMismatch(mismatch) })
+                                  close: {
+                                      DiagnosticProof.mark("handler-enter id=\(mismatch.id.uuidString)")
+                                      dismissMismatch(mismatch)
+                                  })
         case .approval(let page):
             ApprovalPage(url: page.url) { window.close(page, failed: $0) }
         }

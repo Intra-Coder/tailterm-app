@@ -2,6 +2,19 @@ import Machines
 import SwiftUI
 import UIKit
 import WorkspaceLayout
+#if DEBUG && TAILTERMTEST && targetEnvironment(simulator)
+import os
+#endif
+
+/// Temporary probe for Item 398: logs only in the simulator Debug test build.
+enum DiagnosticProof {
+    static func mark(_ event: String) {
+        #if DEBUG && TAILTERMTEST && targetEnvironment(simulator)
+        Logger(subsystem: "tech.intrador.tailterm.diag398", category: "mismatch")
+            .notice("DIAG398 \(event, privacy: .public)")
+        #endif
+    }
+}
 
 /// The first contact with a Machine. Only a tap on "Confiar e conectar" trusts, and not before the
 /// sheet has been still for half a second.
@@ -81,6 +94,8 @@ struct IdentityMismatchSheet: View {
             let now = await removable()
             if !Task.isCancelled { canRemove = now }
         }
+        .onAppear { DiagnosticProof.mark("sheet-appear id=\(mismatch.id.uuidString)") }
+        .onDisappear { DiagnosticProof.mark("sheet-disappear id=\(mismatch.id.uuidString)") }
     }
 }
 

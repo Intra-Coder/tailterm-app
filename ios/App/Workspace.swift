@@ -201,7 +201,11 @@ final class WorkspaceNavigation {
     /// behind the Session; without one it has no page to return to.
     func dismissMismatch(_ mismatch: ConnectionWindow.Mismatch, in window: ConnectionWindow,
                          terminalBesideFiles: Bool) -> String? {
-        guard window.dismissMismatch(mismatch) else { return nil }
+        DiagnosticProof.mark("workspace-dismiss-enter id=\(mismatch.id.uuidString)")
+        guard window.dismissMismatch(mismatch) else {
+            DiagnosticProof.mark("workspace-dismiss-failed id=\(mismatch.id.uuidString)")
+            return nil
+        }
         if window === connection {
             if window.isInDoubt || mismatch.wasOpen || terminalBesideFiles || files != nil { return nil }
         } else if visibleFiles?.login.window === window {
@@ -210,6 +214,7 @@ final class WorkspaceNavigation {
             if let files, files.login.window === window, files.model.state.folder == nil { closeFiles() }
             return nil
         }
+        DiagnosticProof.mark("workspace-dismiss-back")
         return select(Page(route: workspace.route).back)
     }
 
