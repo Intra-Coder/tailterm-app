@@ -955,6 +955,41 @@ Test Case '-[TailtermUITests.WorkspaceUITests testNavigationAndAppearance]' pass
 ​✘ Test publishedVectors() failed after 1 second."""
         self.assertEqual(mac.failed_classes(log), {"SlowDeviceTests", "publishedVectors"})
 
+    def test_interleaved_haptics_diagnostics(self):
+        # Reduced from iPad 2 logs, actions run 52932964024, attempts 1 and 2.
+        # PIDs and diagnostic details are elided. Keep the interrupted line boundaries.
+        log = """Test Suite 'SessionTests' started at 2026-12-31 10:23:20.000.
+2026-12-31 10:23:31.819743+0000 Tailterm[1:2]        CHHapticPattern.mm:487   +[CHHapticPattern patternForKey:error:]: Error Domain=NSCocoaErrorDomain Code=2Test Case '-[TailtermTests.SessionTests testEachReturnHasItsOwnCheck]' passed (0.258 seconds).
+2026-12-31 09Test Case '-[TailtermTests.SessionTests testNothingOfAnotherWindowGoesIn]' passed (0.758 seconds).
+Test Suite 'SessionTests' passed at 2026-12-31 10:23:59.000.
+Test Suite 'SessionWindowsTests' started at 2026-12-31 10:23:56.225.
+Test Case '-[TailtermTests.SessionWindowsTests testLeavingAWaitingWindowLeavesTheSessionToTheOther]' sta2026-12-31 10:23:56.567295+0000 Tailterm[1:2]        CHHapticPattern.mm:487   +[CHHapticPattern patternForKey:error:]: Error Domain=NSCocoaErrorDomain Code=260
+rted.
+Test Case '-[TailtermTests.SessionWindowsTests testLeavingAWaitingWindowLeavesTheSessionToTheOther]' passed (0.050 seconds).
+Test Suite 'SessionWindowsTests' passed at 2026-12-31 10:23:56.853.
+◇ Suite FilesCompositionTests started.
+20✔ Test anUnreadableListDoesNotRemoveTheMachine() passed after 0.228 seconds.
+✔ Suite FilesCompositionTests passed after 0.3 seconds.
+"""
+        expected = {"SessionTests": ["testEachReturnHasItsOwnCheck", "testNothingOfAnotherWindowGoesIn"],
+                    "FilesCompositionTests": ["anUnreadableListDoesNotRemoveTheMachine"],
+                    "SessionWindowsTests": ["testLeavingAWaitingWindowLeavesTheSessionToTheOther"]}
+        self.assertEqual(mac.outcomes(log, expected, "iPad"), (set(expected), set()))
+
+        renamed = log.replace("testNothingOfAnotherWindowGoesIn", "differentTest")
+        incomplete = log.replace("Test Suite 'SessionTests' passed at", "Unrecognized terminator at")
+        other_output = log.replace("2026-12-31 09Test Case", "other output Test Case")
+        for bad in [renamed, incomplete, other_output]:
+            self.assertEqual(mac.outcomes(bad, expected, "iPad"), (set(expected) - {"SessionTests"}, set()))
+
+        xctest_failure = log.replace("passed (0.258", "failed (0.258")
+        self.assertEqual(mac.failed_classes(xctest_failure), {"SessionTests"})
+        self.assertEqual(mac.outcomes(xctest_failure + log, expected, "iPad"), (set(), set()))
+        swift_failure = log.replace("✔ Suite FilesCompositionTests passed", "✘ Suite FilesCompositionTests failed")
+        swift_failure = swift_failure.replace("✘ Suite", "20✘ Suite")
+        self.assertEqual(mac.failed_classes(swift_failure), {"FilesCompositionTests"})
+        self.assertEqual(mac.outcomes(swift_failure, expected, "iPad"), (set(expected) - {"FilesCompositionTests"}, set()))
+
     def test_swift_testing(self):
         expectation = {"SomeTests": ["example"], "publishedVectors": ["publishedVectors"]}
         text = """◇ Suite SomeTests started.

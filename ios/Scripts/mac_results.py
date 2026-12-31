@@ -266,11 +266,44 @@ def declared_skips(key):
     return sorted(method for device, owner, method in NOT_APPLICABLE if (device, owner) == (family, name))
 
 
+TEST_RECORD = re.compile(r"Test (?:Suite '|Case '-\[)|[◇✔✘↷] (?:Suite |Test )")
+HAPTICS_SOURCE = r"Tailterm\[\d+:\d+\]\s+(?:CHHapticPattern|\[UIKBFeed)"
+HAPTICS_PREFIX = re.compile(rf"\d[\d. :+\-]*(?:{HAPTICS_SOURCE}.*)?")
+HAPTICS_DIAGNOSTIC = re.compile(rf"\d{{4}}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+\+\d{{4}} {HAPTICS_SOURCE}")
+
+
+def test_log_lines(log):
+    """Keep test records that xcodebuild inserted into a simulator diagnostic line."""
+    interrupted = ""
+    for line in log.splitlines():
+        line = line.strip("\u200b")
+        if interrupted:
+            if TEST_RECORD.match(line) or HAPTICS_DIAGNOSTIC.match(line):
+                yield interrupted
+            else:
+                line = interrupted + line
+            interrupted = ""
+        if TEST_RECORD.match(line) and (diagnostic := HAPTICS_DIAGNOSTIC.search(line)):
+            # The diagnostic can also interrupt a test record. Its newline
+            # leaves the rest of that record on the next line.
+            if not TEST_RECORD.search(line, diagnostic.end()):
+                interrupted = line[:diagnostic.start()]
+                continue
+        if line[:1].isdigit() and (record := TEST_RECORD.search(line)):
+            # A write can interrupt even the timestamp. Keep the existing
+            # result grammar and ignore other output that quotes a result.
+            if HAPTICS_PREFIX.fullmatch(line[:record.start()].rstrip("\u200b")):
+                line = line[record.start():]
+        yield line
+    if interrupted:
+        yield interrupted
+
+
 def skipped_tests(log, family):
     """The declared skips that a log reports, for each class."""
     found = {}
     pattern = r"^\u200b*Test Case '-\[Tailterm(?:UI)?Tests\.(\w+) (\w+)\]' skipped\b"
-    for name, method in re.findall(pattern, log, re.M):
+    for name, method in re.findall(pattern, "\n".join(test_log_lines(log)), re.M):
         if (family, name, method) in NOT_APPLICABLE:
             found.setdefault(name, set()).add(method)
     return {name: sorted(methods) for name, methods in found.items()}
@@ -281,8 +314,7 @@ def outcomes(log, expected, family):
     started, ended, bad, seen = set(), set(), set(), {}
     skipped = set()
     swift = None
-    for line in log.splitlines():
-        line = line.strip("\u200b")
+    for line in test_log_lines(log):
         if match := re.match(r"Test Suite '(\w+)' (started|passed|failed) at ", line):
             name, state = match.groups()
         elif match := re.match(r"[◇✔✘] Suite (\w+) (started|passed|failed)\b", line):
@@ -641,9 +673,10 @@ def swift_failures(text):
 
 
 def failed_classes(text):
-    failed = re.findall(r"^Test Suite '(\w+)' failed\b", text, re.M)
-    failed += re.findall(r"^Test Case '-\[\w+\.(\w+) \w+\]' failed\b", text, re.M)
-    return set(failed) | swift_failures(text.replace("\u200b", ""))
+    log = "\n".join(test_log_lines(text))
+    failed = re.findall(r"^Test Suite '(\w+)' failed\b", log, re.M)
+    failed += re.findall(r"^Test Case '-\[\w+\.(\w+) \w+\]' failed\b", log, re.M)
+    return set(failed) | swift_failures(log)
 
 
 def executed_tests(summary):
@@ -663,7 +696,7 @@ def failed_batch(folder, family):
     complete, skipped = outcomes(text, plan["expected"], family)
     failed = names & failed_classes(text)
     # An XCTest assertion cannot explain a separate Swift Testing run failure.
-    swift = text.replace("\u200b", "")
+    swift = "\n".join(test_log_lines(text))
     if "«unknown» recorded an issue" in swift:
         sys.exit(1)
     if re.search(r"^✘ Test run\b.*\bfailed\b", swift, re.M) and not names & swift_failures(swift):
