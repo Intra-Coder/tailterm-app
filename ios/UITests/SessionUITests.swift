@@ -328,6 +328,16 @@ final class SessionUITests: XCTestCase {
     func testTheKeyboardOfTheIPadLeavesTheExtraKeysWhole() throws {
         try XCTSkipUnless(pad)
         launch(turned: true)
+        // Nine Machines make the sidebar's search field available alongside the Session.
+        for name in ["zabele", "zangao"] {
+            tap("add-machine")
+            let address = app.textFields["manual-address"].firstMatch
+            XCTAssertTrue(address.waitForExistence(timeout: 5))
+            address.tap()
+            address.typeText(name)
+            tap("save")
+            XCTAssertTrue(address.waitForNonExistence(timeout: 5))
+        }
         open()
         expectWholeKeys()
         shot("opened-landscape")
@@ -394,6 +404,22 @@ final class SessionUITests: XCTestCase {
         expectKeyboard(out: false)
         tapTerminal()
         expectKeyboard(out: true)
+
+        // Focus going to another field is different from putting away the system keyboard.
+        let terminalBeforeSearch = screen
+        let search = app.searchFields.firstMatch
+        XCTAssertTrue(search.waitForExistence(timeout: 5))
+        tap("extra-ctrl")
+        XCTAssertEqual(ctrl.value as? String, latched)
+        search.tap()
+        search.typeText("gaivota")
+        XCTAssertEqual(search.value as? String, "gaivota")
+        XCTAssertEqual(screen, terminalBeforeSearch)
+        tapTerminal()
+        XCTAssertEqual(ctrl.value as? String, "Solta", "After returning from the search field")
+        app.typeText("aviso\n")
+        expect("aviso: disco quase cheio")
+        shot("after-search-focus")
     }
 
     /// Each new terminal replaces the page that asked for it. The third time, with two taps in a row.
