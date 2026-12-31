@@ -373,10 +373,11 @@ final class RemovalUITests: XCTestCase {
         /// The sheet ignores a touch in its first half second.
         func touch(_ id: String, until done: () -> Bool, line: UInt = #line) {
             let target = app.buttons[id].firstMatch
-            for _ in 0..<10 where !done() {
-                if target.exists && target.isHittable { target.tap() }
-                _ = app.staticTexts["sheet-title"].firstMatch.waitForNonExistence(timeout: 1)
-            }
+            XCTAssertTrue(target.waitForExistence(timeout: 8), "Missing button \(id)", line: line)
+            Thread.sleep(forTimeInterval: 1)
+            target.tap()
+            let limit = Date().addingTimeInterval(8)
+            while !done() && Date() < limit { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
             XCTAssertTrue(done(), "Nothing came of \(id)", line: line)
         }
         let sheet = app.staticTexts["sheet-title"].firstMatch
@@ -405,6 +406,7 @@ final class RemovalUITests: XCTestCase {
         XCTAssertTrue(recents.waitForExistence(timeout: 8))
         ask("willow")
         try files.permit(0o000, "recent")
+        XCTAssertTrue(try files.read("options").contains("willow"), "No options of willow to erase")
         // The options go first, and the registrations that come after them cannot be saved.
         try files.lockLedger(true)
         touch("removal-remove") { again.exists }
