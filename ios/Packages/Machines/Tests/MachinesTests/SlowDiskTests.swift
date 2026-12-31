@@ -29,13 +29,18 @@ private final class SlowDisk: MachineStore, TrustStorage {
     /// Starts one operation per core and waits until all of them hold a read.
     func holds(_ operation: @escaping @Sendable () async -> Void) async -> Bool {
         let cores = ProcessInfo.processInfo.activeProcessorCount
-        await withTaskGroup(of: Void.self) { group in
+        let allReading = await withTaskGroup(of: Void.self) { group in
             for _ in 0..<cores { group.addTask { await operation() } }
             // Every core has a store in the middle of a read, and this task still runs.
-            while reading.load(ordering: .relaxed) < cores { await Task.yield() }
+            let end = ContinuousClock.now + .seconds(10)
+            while reading.load(ordering: .relaxed) < cores && ContinuousClock.now < end {
+                await Task.yield()
+            }
+            let allReading = reading.load(ordering: .relaxed) == cores
             free.store(true, ordering: .relaxed)
+            return allReading
         }
-        return !late.load(ordering: .relaxed)
+        return allReading && !late.load(ordering: .relaxed)
     }
 }
 
@@ -61,7 +66,7 @@ private struct SlowCache: MachineCacheStorage {
         #expect(await disk.holds {
             let trust = TrustStore(testing: TrustMemory(), registrations: MachineRegistrations(store: Memory<Data>()),
                                    manual: disk)
-            let stores = MachineStores(trust: trust, recent: Memory<[MachineID]>(),
+            let stores = MachineStores(trust: trust, recent: Memory<[RecentMachine]>(),
                                        options: Memory<[MachineID: MachineOptions]>(), seeds: Memory<[String]>())
             let list = MachineList(stores: stores, clock: Date.init, query: { _ in nil })
             _ = await list.state
@@ -73,7 +78,7 @@ private struct SlowCache: MachineCacheStorage {
         #expect(await disk.holds {
             let trust = TrustStore(testing: TrustMemory(), registrations: MachineRegistrations(store: Memory<Data>()),
                                    manual: Memory<[String]>(), cache: SlowCache(disk: disk))
-            let stores = MachineStores(trust: trust, recent: Memory<[MachineID]>(),
+            let stores = MachineStores(trust: trust, recent: Memory<[RecentMachine]>(),
                                        options: Memory<[MachineID: MachineOptions]>(), seeds: Memory<[String]>())
             _ = await MachineList(stores: stores, clock: Date.init, query: { _ in nil }).state
         })

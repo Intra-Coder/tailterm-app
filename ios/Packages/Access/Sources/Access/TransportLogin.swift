@@ -37,6 +37,7 @@ struct TransportLogin: SSHAdapter {
             while let address = waiting.popFirst() {
                 guard let connection = try? dialer.connection(to: address.literal, forwardPort: purpose.forwardPort)
                 else { continue }
+                if purpose == .seed { connection.seedQuery() }
                 for key in algorithms.keys { try? connection.preferHostKey(key.bytes) }
                 let index = started.count
                 pending.insert(index)

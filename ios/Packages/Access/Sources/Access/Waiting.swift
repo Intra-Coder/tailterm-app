@@ -64,6 +64,7 @@ final class Promise<Value: Sendable>: Sendable {
 #if DEBUG
 // Test synchronization only. No handle or payload of the transport crosses this hook.
 enum Submission {
+    @TaskLocal static var beforeHandOver: (@Sendable () async -> Void)?
     @TaskLocal static var queued: (@Sendable (DispatchQueue) -> Void)?
 }
 #endif

@@ -32,6 +32,7 @@ struct PresentationTests {
         #expect(first.content(for: nine) == .matches("MÁc", [nine.machines[0], nine.machines[8]]))
         first.search("joão")
         #expect(first.content(for: nine) == .matches("joão", [nine.machines[8]]))
+        #expect(first.finds(nine.machines[8]) && !first.finds(nine.machines[0]) && MachineBrowser().finds(nine.machines[0]))
         first.search(" nowhere ")
         #expect(first.content(for: nine) == .matches("nowhere", []))
         #expect(second.query == nil)
@@ -83,14 +84,14 @@ struct PresentationTests {
         }
         await list.opened(id("c"))
         await list.opened(Machine(manual: id("gone")))
-        #expect(try stores.recent.load() == [id("c"), id("e"), id("d"), id("b")])
+        #expect(try stores.recent.load()?.map(\.id) == [id("c"), id("e"), id("d"), id("b")])
         var options = try await list.editOptions(for: id("c"))
         options.loginUser = "root"
         try await list.save(options)
         let state = await stores.list().state
         #expect(state.recent.map(\.name) == ["c", "e", "d"])
         #expect(state.recent.first?.loginUser == "root")
-        try stores.recent.save([id("gone"), id("e"), id("c"), id("b")])
+        try stores.recent.save([id("gone"), id("e"), id("c"), id("b")].map { RecentMachine($0) })
         #expect(await stores.list().state.recent.map(\.name) == ["e", "c", "b"])
     }
 }

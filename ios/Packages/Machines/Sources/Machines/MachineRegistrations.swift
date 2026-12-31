@@ -213,6 +213,7 @@ package final class MachineRegistrations: Sendable {
     func mark(_ id: MachineID) throws(TrustError) {
         try transaction { ledger in
             ledger.removed.insert(id.name)
+            ledger.removals = (ledger.removals ?? [:]).merging([id.name: UUID()]) { _, new in new }
             ledger.forgetNodes([id.name])
         }
     }

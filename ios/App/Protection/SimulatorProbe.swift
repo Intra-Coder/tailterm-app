@@ -59,7 +59,7 @@ struct SimulatorProbe: View {
             do {
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
                 _ = try adapter.vault.create("orphan")
-                let stores = MachineStores(trust: adapter.owner(), recent: UnusedPreference<[MachineID]>(),
+                let stores = MachineStores(trust: adapter.owner(), recent: UnusedPreference<[RecentMachine]>(),
                                            options: UnusedPreference<[MachineID: MachineOptions]>(),
                                            seeds: UnusedPreference<[String]>())
                 let list = await MachineList.shared(stores: stores) { _ in nil }

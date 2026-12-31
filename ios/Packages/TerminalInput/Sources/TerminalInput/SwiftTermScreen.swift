@@ -10,9 +10,9 @@ extension TerminalInput {
 
 /// Keep SwiftTerm's own viewport at the live edge. Read by absolute row so a
 /// recycled ring slot can never stand for an older row. Never copy all 10k rows on feed.
-@MainActor private final class SwiftTermScreen: Screen {
-    private let delegate = ReadOnlyDelegate()
-    private let terminal: Terminal
+@MainActor final class SwiftTermScreen: Screen {
+    let delegate = ReadOnlyDelegate()
+    let terminal: Terminal
 
     init(columns: Int, rows: Int) {
         var options = TerminalOptions(cols: max(2, columns), rows: max(1, rows))
@@ -102,17 +102,75 @@ extension TerminalInput {
         }
     }
 
+    var cursor: Cell {
+        let snapshot = terminal.contentSnapshot(region: .rows(0..<0))
+        return Cell(min(snapshot.cursorColumn, snapshot.dimensions.cols - 1), snapshot.cursorRow)
+    }
+
+    /// SwiftTerm keeps the cursor on the last column until the next letter, and does not say that the row is full.
+    var edge: Cell {
+        let cursor = cursor, last = frame.columns - 1
+        guard cursor.column == last else { return cursor }
+        let row = row(cursor.row)
+        guard row.leading(last) != last || row.cells.last != " " else { return cursor }
+        return Cell(last + 1, cursor.row)
+    }
+
+    func runs(_ rows: Range<Int>) -> [[TextRun]] {
+        terminal.contentSnapshot(region: .rows(rows)).rows.map { line in
+            var runs: [TextRun] = []
+            var column = 0
+            for cell in line.cells {
+                defer { column += 1 }
+                // The second column of a wide cell has no width of its own.
+                if cell.width == 0 { continue }
+                runs.append(TextRun(column: column, width: cell.width, text: cell.isBlank ? " " : cell.text,
+                                    attribute: cell.attribute))
+            }
+            return TextRun.joined(runs)
+        }
+    }
+
     func row(_ absolute: Int) -> Row {
         let snapshot = terminal.contentSnapshot(region: .rows(absolute..<(absolute + 1)))
         guard let line = snapshot.rows.first else { return Row(cells: [], widths: [], wrapped: false) }
-        return Row(cells: line.cells.map { $0.isBlank ? " " : $0.text },
+        // What the program hides on the screen is not copied nor read aloud either.
+        return Row(cells: line.cells.map { $0.isBlank || $0.attribute.style.contains(.invisible) ? " " : $0.text },
                    widths: line.cells.map(\.width), wrapped: line.isWrapped)
     }
 }
 
-private final class ReadOnlyDelegate: TerminalDelegate {
+/// Titles, notices and bells of the Machine have no method here, so none of them reaches the app.
+final class ReadOnlyDelegate: TerminalDelegate {
+    /// P-175. Every answer of the emulator to the Machine comes through here, and is dropped for now.
+    /// The Responses slice connects them at this point only, and lets through only the kinds it knows.
     func send(source: Terminal, data: ArraySlice<UInt8>) {}
+    // Written out, although SwiftTerm's defaults are the same: a new default must not open the clipboard.
+    func clipboardCopy(source: Terminal, content: TerminalData) {}
+    func clipboardRead(source: Terminal) -> TerminalData? { nil }
     func clipboardReadRequest(source: Terminal, selection: String) -> Bool { false }
     func kittyClipboardCapabilities(source: Terminal) -> KittyClipboardCapabilities { [] }
+}
+
+private extension TextRun {
+    init(column: Int, width: Int, text: String, attribute: Attribute) {
+        self.init(column: column, width: width, text: text, foreground: TextColor(attribute.fg),
+                  background: TextColor(attribute.bg), style: [])
+        for (theirs, ours) in [(CharacterStyle.bold, TextStyle.bold), (.dim, .dim), (.italic, .italic),
+                               (.underline, .underline), (.crossedOut, .struck), (.invisible, .hidden),
+                               (.inverse, .inverse)] where attribute.style.contains(theirs) {
+            style.insert(ours)
+        }
+    }
+}
+
+private extension TextColor {
+    init(_ color: Attribute.Color) {
+        switch color {
+        case .ansi256(let code): self = .palette(code)
+        case .trueColor(let red, let green, let blue): self = .rgb(red, green, blue)
+        case .defaultColor, .defaultInvertedColor: self = .standard
+        }
+    }
 }
 #endif

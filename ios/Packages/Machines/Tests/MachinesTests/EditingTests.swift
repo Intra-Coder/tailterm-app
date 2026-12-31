@@ -156,6 +156,31 @@ struct EditingTests {
         #expect(!draft.isDirty)
     }
 
+    @Test func reorderedSeedsStopAtTheEndsAndSurviveAFailedSave() async throws {
+        let stores = Stores()
+        try stores.seeds.save(defaultSeeds)
+        let list = stores.list()
+        var draft = try await list.editSeeds()
+        // The first one does not go up, the last one does not go down.
+        draft.move(from: 0, to: -1)
+        #expect(draft.names == defaultSeeds)
+        draft.move(from: 2, to: 3)
+        #expect(draft.names == defaultSeeds)
+        #expect(!draft.isDirty)
+        draft.move(from: 0, to: 1)
+        draft.move(from: 2, to: 1)
+        let order = ["pine", "elm", "acorn"]
+        #expect(draft.names == order)
+        stores.seeds.failWrites.withLock { $0 = true }
+        await #expect(throws: StorageFailure.save) { try await list.save(draft) }
+        #expect(draft.names == order)
+        #expect(draft.isDirty)
+        #expect(try await stores.list().editSeeds().names == defaultSeeds)
+        stores.seeds.failWrites.withLock { $0 = false }
+        try await list.save(draft)
+        #expect(try await stores.list().editSeeds().names == order)
+    }
+
     @Test func savingSeedsRefreshesOnlyAddedNamesAndKeepsEmptyPreference() async throws {
         let stores = Stores()
         let calls = Memory<[String]>()

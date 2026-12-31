@@ -18,7 +18,7 @@ struct Ledger: Codable, Equatable {
         }
     }
 
-    private enum CodingKeys: CodingKey, CaseIterable { case machines, removed }
+    private enum CodingKeys: CodingKey, CaseIterable { case machines, removed, removals }
     private struct AnyKey: CodingKey {
         let stringValue: String
         var intValue: Int? { nil }
@@ -29,6 +29,9 @@ struct Ledger: Codable, Equatable {
     var machines: [String: Entry] = [:]
     /// Names removed for good. A key from a Seed that nobody confirmed needs a touch there.
     var removed: Set<String> = []
+    /// The last removal of each name. Unlike `removed`, accepting a key does not clear it: a recent
+    /// written before that removal stays out. nil until the first one, and then left out of the file.
+    var removals: [String: UUID]?
 
     init() {}
 
@@ -40,12 +43,18 @@ struct Ledger: Codable, Equatable {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         machines = try values.decodeIfPresent([String: Entry].self, forKey: .machines) ?? [:]
         removed = try values.decodeIfPresent(Set<String>.self, forKey: .removed) ?? []
+        removals = try values.decodeIfPresent([String: UUID].self, forKey: .removals)
     }
 
     var valid: Bool {
         Set(machines.values.map(\.epoch)).count == machines.count
             && machines.values.allSatisfy { !$0.disputed || $0.node == nil }
-            && (Array(machines.keys) + removed).allSatisfy { MachineID($0)?.name == $0 }
+            && (Array(machines.keys) + removed + (removals ?? [:]).keys).allSatisfy { MachineID($0)?.name == $0 }
+    }
+
+    /// Written after the last removal of its name, or the name was never removed.
+    func keeps(_ recent: RecentMachine) -> Bool {
+        removals?[recent.id.name].map { $0 == recent.removal } ?? true
     }
 
     func epoch(of id: MachineID) -> MachineEpoch? {

@@ -53,6 +53,11 @@ struct PreferenceFiles: Sendable {
 
     func write(_ data: Data, to file: File, using io: FileIO = FileIO()) throws {
         let manager = FileManager.default
+        #if DEBUG && targetEnvironment(simulator)
+        // A UI test puts this file here from outside, so that a write does not end until it takes it away.
+        let hold = root.appendingPathComponent("hold").path, limit = Date().addingTimeInterval(60)
+        while manager.fileExists(atPath: hold) && Date() < limit { Thread.sleep(forTimeInterval: 0.05) }
+        #endif
         do {
             try manager.createDirectory(at: root, withIntermediateDirectories: true)
             let destination = root.appendingPathComponent(file.rawValue)
@@ -96,11 +101,11 @@ struct PreferenceFiles: Sendable {
     }
 
     /// A damaged list of recents is only forgotten: the next Session replaces it.
-    private var recentStore: Store<[MachineID]> {
+    private var recentStore: Store<[RecentMachine]> {
         Store(readValue: {
             guard let data = try read(.recent) else { return nil }
-            return try? MachineArchive.ids(JSONDecoder().decode([String].self, from: data))
-        }, replace: { try write(JSONEncoder().encode($0.map(\.name)), to: .recent) })
+            return try? MachineArchive.recents(data)
+        }, replace: { try write(MachineArchive.encode($0), to: .recent) })
     }
 
     func machines(trust: TrustStore) -> MachineStores {

@@ -72,6 +72,10 @@ private let longest = "nas." + ([63, 63, 63, 50].map { String(repeating: "a", co
         let (_, texts) = try await rows([nas1, nas2, "solo.tail1234.ts.net"], typed: ["nas", "100.64.0.5"])
         let one = try #require(texts[nas1]), solo = try #require(texts["solo.tail1234.ts.net"])
         #expect(one.rowLabel(action: "Conectar a", status: "online", user: "demo") == "nas, nas.tail1234.ts.net, online, entra como demo")
+        #expect(one.rowLabel(action: "Voltar a", status: "online", user: "demo", session: "Sessão aberta")
+            == "nas, nas.tail1234.ts.net, sessão aberta, online, entra como demo")
+        #expect(solo.rowLabel(action: "Voltar a", status: "online", user: "demo", session: "Sessão encerrada")
+            == "Voltar a solo, sessão encerrada, online, solo.tail1234.ts.net, entra como demo")
         #expect(one.rowHint(action: "Conectar a") == "Conectar a nas")
         #expect(one.optionsLabel == "Opções de nas, nas.tail1234.ts.net")
         #expect(one.voiceNames == ["nas", "nas tail1234"])
@@ -192,7 +196,7 @@ private let longest = "nas." + ([63, 63, 63, 50].map { String(repeating: "a", co
     @Test func rowsThatDoNotConnectEndTheListAndSayWhy() async throws {
         let stores = Stores.full(), bad = "casa_nova.tail1234.ts.net", twice = "porto.tail1234.ts.net"
         try stores.options.save([id(twice): MachineOptions(loginUser: "piloto")])
-        try stores.recent.save([id(twice), id(nas1)])
+        try stores.recent.save([id(twice), id(nas1)].map { RecentMachine($0) })
         let list = stores.list { _ in
             answer([(bad, nil, [a]), (twice, nil, [a]), (twice, nil, [a]), (nas1, nil, [a]), ("", nil, [a])])
         }

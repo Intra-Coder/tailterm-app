@@ -6,7 +6,7 @@ struct Site: Sendable {
     let memory = TrustMemory()
     let ledger = Memory<Data>()
     let manual = Memory<[String]>()
-    let recent = Memory<[MachineID]>()
+    let recent = Memory<[RecentMachine]>()
     let options = Memory<[MachineID: MachineOptions]>()
     let seeds = Memory<[String]>()
     let cache = Memory<MachineCache>()

@@ -6,13 +6,14 @@ import Synchronization
 /// anybody reads an epoch or the Options, so a person sees everything as before or as after.
 final class Settlement: Sendable {
     struct Preferences: Sendable {
-        let recent: any MachineStore<[MachineID]>
+        let recent: any MachineStore<[RecentMachine]>
         let options: any MachineStore<[MachineID: MachineOptions]>
         let seeds: any MachineStore<[String]>
     }
 
     private struct State {
         var preferences: Preferences?
+        var seedRevision = UUID()
         /// Whether the record may hold a replacement still to finish.
         var open = true
         /// Whether the record is being written with one right now. Whoever reads meanwhile still sees
@@ -94,9 +95,24 @@ final class Settlement: Sendable {
         }
     }
 
-    /// Only one window at a time. The Seeds wait for no replacement, and can be saved while the trust cannot be read.
-    func alone(_ body: () throws(StorageFailure) -> Void) throws(StorageFailure) {
-        try state.withLock { _ throws(StorageFailure) in try body() }
+    var seedRevision: UUID { state.withLock { $0.seedRevision } }
+
+    var hasSeedStore: Bool { state.withLock { $0.preferences != nil } }
+
+    func containsSeed(_ name: String) -> Bool {
+        state.withLock { state in
+            guard let preferences = state.preferences else { return false }
+            do { return try (preferences.seeds.read() ?? SeedDraft.defaults).contains(name) }
+            catch { return false }
+        }
+    }
+
+    /// Only one window at a time. The Seeds can be saved while the trust cannot be read.
+    func savingSeeds(_ body: () throws(StorageFailure) -> Void) throws(StorageFailure) {
+        try state.withLock { state throws(StorageFailure) in
+            try body()
+            state.seedRevision = UUID()
+        }
     }
 
     /// For what also leaves the trust and the epochs, without another window in between. `body` must
