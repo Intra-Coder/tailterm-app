@@ -18,6 +18,7 @@ import (
 	"net"
 	"os"
 	"sync"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -109,11 +110,41 @@ func main() {
 		"deny":  signal(func() { approvals.decide(false) }),
 		"down":  down(),
 	}
+	heldShellPorts(ports, home, refusal)
 	statusPorts(ports, home, other)
 	if err := json.NewEncoder(os.Stdout).Encode(ports); err != nil {
 		log.Fatal(err)
 	}
 	io.Copy(io.Discard, os.Stdin)
+}
+
+// Only the reconnection UI tests dial this port. Keep a response pending until
+// the test can see the exact state it acts on.
+func heldShellPorts(ports map[string]int, key ssh.Signer, refusal error) {
+	held := &gate{waiting: map[chan bool]bool{}}
+	arrivals := make(chan struct{}, 1)
+	ports["held-shell"] = listen(&behaviour{keys: []ssh.Signer{key}, shell: true,
+		login: func(_ func(string), gone <-chan struct{}) error {
+			answer := held.enter()
+			select {
+			case arrivals <- struct{}{}:
+			default:
+			}
+			if !held.wait(answer, gone) {
+				return refusal
+			}
+			return nil
+		}})
+	ports["held-shell-wait"] = accept(func(conn net.Conn) {
+		defer conn.Close()
+		select {
+		case <-arrivals:
+			conn.Write([]byte{1})
+		case <-time.After(8 * time.Second):
+		}
+	})
+	ports["held-shell-open"] = signal(func() { held.decide(true) })
+	ports["held-shell-refuse"] = signal(func() { held.decide(false) })
 }
 
 func newKey() ssh.Signer {

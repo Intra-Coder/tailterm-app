@@ -35,7 +35,7 @@ enum TestSignal {
         "tech.intrador.tailterm.tests.\(channel).\(event)"
     }
 
-    static func send(_ name: String) throws {
+    static func send(_ name: String, waitForByte: Bool = false) throws {
         let all = try JSONDecoder().decode([String: UInt16].self, from: Data(ports.utf8))
         let port = try XCTUnwrap(all[name])
         let socket = socket(AF_INET, SOCK_STREAM, 0)
@@ -51,5 +51,12 @@ enum TestSignal {
             }
         }
         XCTAssertEqual(result, 0)
+        if waitForByte, result == 0 {
+            var timeout = timeval(tv_sec: 10, tv_usec: 0)
+            XCTAssertEqual(setsockopt(socket, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size)), 0)
+            var response: UInt8 = 0
+            XCTAssertEqual(read(socket, &response, 1), 1, "The server did not report \(name)")
+            XCTAssertEqual(response, 1)
+        }
     }
 }

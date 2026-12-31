@@ -62,11 +62,13 @@ final class ConnectionWindow {
     private(set) var filesCause: AccessError?
     /// The list has something that may or may not be this Machine, and only the owner can say.
     var isInDoubt: Bool {
+        guard !reconnecting else { return false }
         if case .ended(let ending) = phase { return ending.second == .machines }
         return refusal?.second == .machines
     }
     /// Why Reconectar did not connect. The Session that ended is still on the page, with its last output.
     private(set) var refusal: ConnectionEnding?
+    private(set) var reconnecting = false
 
     /// Output stays on screen until the new terminal is ready.
     private(set) var previousOutput: LiveSession?
@@ -127,7 +129,7 @@ final class ConnectionWindow {
             previousOutput = session
             connectingAddress = true
             refusal = nil
-        } else {
+        } else if !reconnecting || replacing == nil || replacing !== session {
             leave()
         }
         self.machine = machine
@@ -136,13 +138,17 @@ final class ConnectionWindow {
             return show(live)
         }
         guard let access else {
-            phase = .unavailable
+            if reconnecting {
+                end(ConnectionEnding(title: "Entrar em \(machine.name) ainda não está disponível", retry: nil))
+            } else {
+                phase = .unavailable
+            }
             return
         }
         guard let id = machine.id, let target = Target(machine, user: user) else {
             return end(.failed(.outsideTailnet, machine: machine.name))
         }
-        phase = .connecting
+        if !reconnecting { phase = .connecting }
         let attempt = UUID()
         current = attempt
         let (news, sink) = AsyncStream<News>.makeStream()
@@ -208,8 +214,11 @@ final class ConnectionWindow {
     /// Another window keeps the Session until someone asks for it here.
     private func show(_ live: LiveSession) {
         if previousOutput !== live { previousOutput?.release(id) }
+        if reconnecting, let ended = session, ended !== live { ended.release(id) }
         previousOutput = nil
         connectingAddress = false
+        reconnecting = false
+        refusal = nil
         phase = .open(live)
         if live.holder == nil { live.take(id) }
     }
@@ -229,13 +238,13 @@ final class ConnectionWindow {
     /// that ended goes only when another one takes its place.
     func retry(user: @escaping @MainActor (Machine) -> String, access: (any Access)?, trust: TrustStore? = nil,
                reopening: @escaping @MainActor (Machine) async -> Reopening) {
-        guard let last = session?.identity ?? machine else { return }
+        guard !reconnecting, let last = session?.identity ?? machine else { return }
         let ended = session.flatMap { $0.hasEnded ? $0 : nil }
         if ended == nil {
             leave()
             machine = last
         }
-        refusal = nil
+        reconnecting = ended != nil
         task?.cancel()
         let attempt = UUID()
         current = attempt
@@ -249,6 +258,11 @@ final class ConnectionWindow {
             case .removed: stay(.missing(last))
             }
         }
+    }
+
+    func cancelReconnect() {
+        guard reconnecting else { return }
+        stopAttempt()
     }
 
     func cancelAddressLogin() {
@@ -269,7 +283,10 @@ final class ConnectionWindow {
     }
 
     private func stay(_ ending: ConnectionEnding) {
-        if session == nil { end(ending) } else { refusal = ending }
+        if session == nil { end(ending) } else {
+            reconnecting = false
+            refusal = ending
+        }
     }
 
     /// Leaves the page: an attempt under way ends, and nothing about it is shown. It answers no
@@ -278,11 +295,18 @@ final class ConnectionWindow {
         previousOutput?.release(id)
         previousOutput = nil
         connectingAddress = false
-        current = nil
         filesCause = nil
+        session?.release(id)
+        stopAttempt()
+        machine = nil
+        phase = .connecting
+    }
+
+    private func stopAttempt() {
+        reconnecting = false
+        current = nil
         task?.cancel()
         task = nil
-        session?.release(id)
         reply = nil
         unanswered = false
         approval = nil
@@ -290,16 +314,13 @@ final class ConnectionWindow {
         wait(for: nil)
         sheet = nil
         refusal = nil
-        machine = nil
-        phase = .connecting
     }
 
     /// The Session on this page closed, from here or from another window.
     func closed() {
         guard let session, session.isClosed, let machine else { return }
         Sessions.shared.remove(session)
-        current = nil
-        refusal = nil
+        stopAttempt()
         end(.disconnected(machine.name))
     }
 
@@ -421,7 +442,9 @@ final class ConnectionWindow {
 
     private func closePage() { if case .approval = sheet { sheet = nil } }
 
-    private func end(_ ending: ConnectionEnding) { phase = .ended(ending) }
+    private func end(_ ending: ConnectionEnding) {
+        if reconnecting { stay(ending) } else { phase = .ended(ending) }
+    }
 
     /// The short name does not tell two Machines of the list apart.
     private func fail(_ cause: AccessError, _ machine: Machine, wasOpen: Bool = false, approving: Bool = false,

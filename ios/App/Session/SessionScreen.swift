@@ -66,7 +66,7 @@ struct SessionScreen: View {
             else { say(ending) }
         }
         .onChange(of: refusal, initial: true) { _, refusal in
-            if let refusal { say(.refused(refusal), output: address?.connect != nil) }
+            if let refusal, !live.hasEnded { say(.refused(refusal), output: address?.connect != nil) }
         }
     }
 
@@ -103,10 +103,12 @@ struct SessionScreen: View {
                     ConnectionView(window: window, retry: {}, back: machines, options: {}, machines: machines,
                                    show: { ConnectionScenes.shared.showAsker(of: window) })
                         .frame(maxHeight: space.size.height * 0.6)
+                } else if case .ended(let ending) = live.state {
+                    EndingPanel(ending: ending, limit: space.size.height * 0.6, retry: retry, close: closeTab,
+                                address: address, details: { window.showIdentity() }, window: window, refusal: refusal,
+                                machines: machines, options: options)
                 } else if let refusal {
                     EndingPanel(ending: .refused(refusal), limit: space.size.height * 0.6, list: machines, address: address)
-                } else if case .ended(let ending) = live.state {
-                    EndingPanel(ending: ending, limit: space.size.height * 0.6, retry: retry, close: closeTab, details: { window.showIdentity() })
                 } else if showsKeys {
                     ExtraKeysRow(live: live, window: window.id, layout: row.editor.draft, hide: isTight ? { hideKeyboard() } : nil)
                 }
@@ -303,8 +305,16 @@ private struct EndingPanel: View {
     var address: AddressNotice?
     @Environment(\.dynamicTypeSize) private var size
     var details: () -> Void = {}
+    var window: ConnectionWindow?
+    var refusal: ConnectionEnding?
+    var machines: (() -> Void)?
+    var options: (() -> Void)?
     @State private var height = CGFloat(0)
     @State private var bottom = CGFloat(0)
+    private enum Focus: Hashable { case retry, progress, refusal, cancel, reason }
+    @AccessibilityFocusState private var focus: Focus?
+    @State private var moveFocus = false
+    private var reconnecting: Bool { window?.reconnecting == true }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -329,18 +339,40 @@ private struct EndingPanel: View {
         .frame(maxWidth: .infinity)
         .foregroundStyle(Color(SessionScheme.barText))
         .background(Color(SessionScheme.bar).ignoresSafeArea())
+        .onChange(of: reconnecting) { _, active in
+            if active {
+                if moveFocus { focus = .progress }
+            } else if refusal == nil, moveFocus || focus == .progress || focus == .cancel {
+                focus = .retry
+                moveFocus = false
+            }
+        }
+        .onChange(of: refusal, initial: true) { _, value in
+            guard !reconnecting, let value else { return }
+            if moveFocus || focus == .progress || focus == .cancel || focus == .retry {
+                focus = .refusal
+            } else {
+                let words = [value.title, value.text, address?.connect != nil ? AddressNotice.output : nil]
+                    .compactMap { $0 }.joined(separator: ". ")
+                AccessibilityNotification.Announcement(words).post()
+            }
+            moveFocus = false
+        }
     }
 
     private var words: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 8) {
-                Label(ending.title, systemImage: ending.symbol).font(.headline)
-                    .accessibilityAddTraits(.isHeader).accessibilityIdentifier("ending-title")
-                Text(verbatim: address?.display(ending.text) ?? ending.text)
-                    .font(.subheadline).accessibilityLabel(ending.text).accessibilityIdentifier("ending-text")
+                if let window, reconnecting { progress(window) }
+                if let refusal {
+                    description(.refused(refusal), address: address, isRefusal: true)
+                    description(ending, identified: false)
+                } else {
+                    description(ending, address: address)
+                }
                 if address?.connect != nil {
                     Text(AddressNotice.output).font(.subheadline).foregroundStyle(Color(SessionScheme.muted))
-                } else if ending.reconnects {
+                } else if ending.reconnects, !reconnecting, refusal == nil {
                     Text("Reconectar abre um terminal novo e apaga a saída desta tela.")
                         .font(.subheadline).foregroundStyle(Color(SessionScheme.muted))
                 }
@@ -355,8 +387,39 @@ private struct EndingPanel: View {
         .frame(height: min(height, max(80, limit - bottom)))
     }
 
+    private func description(_ reason: SessionEnding, address: AddressNotice? = nil, identified: Bool = true,
+                             isRefusal: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label(reason.title, systemImage: reason.symbol).font(.headline)
+                .accessibilityAddTraits(.isHeader).accessibilityIdentifier(identified ? "ending-title" : "previous-ending-title")
+                .accessibilityFocused($focus, equals: isRefusal ? .refusal : .reason)
+            Text(verbatim: address?.display(reason.text) ?? reason.text)
+                .font(.subheadline).accessibilityLabel(reason.text)
+                .accessibilityIdentifier(identified ? "ending-text" : "previous-ending-text")
+        }
+    }
+
+    @ViewBuilder private func progress(_ window: ConnectionWindow) -> some View {
+        Text("Reconectando a \(window.machine?.name ?? "")…")
+            .font(.headline).accessibilityIdentifier("session-reconnecting")
+            .accessibilityFocused($focus, equals: .progress)
+        if window.elsewhere != nil {
+            Text("Responda na outra janela")
+            Button("Mostrar") { ConnectionScenes.shared.showAsker(of: window) }
+                .accessibilityIdentifier("connection-show")
+            if window.showFailed { Text(ConnectionView.showFailed) }
+        } else if let approval = window.approval {
+            Text("Entre no Tailscale e aprove o acesso. A conexão continua sozinha. Pode levar até 30 minutos.")
+            if window.pageFailed {
+                Text(approval.text).font(.body.monospaced()).textSelection(.enabled).accessibilityIdentifier("approval-address")
+            }
+            Button(window.pageFailed ? "Tentar abrir" : "Abrir página") { window.openPage() }
+                .accessibilityIdentifier("approval-open")
+        }
+    }
+
     @ViewBuilder private var buttons: some View {
-        if let list {
+        if let list = list ?? ((refusal?.second == .list || refusal?.second == .machines) ? machines : nil) {
             if let address, let connect = address.connect {
                 WideButton(title: address.display(address.title), perform: connect).mainAction()
                     .accessibilityLabel(address.title).accessibilityIdentifier("session-address")
@@ -364,13 +427,52 @@ private struct EndingPanel: View {
             } else {
                 WideButton(title: "Ver máquinas", perform: list).mainAction().accessibilityIdentifier("session-list")
             }
-        } else { ends }
+        } else {
+            if let refused = refusal, let title = refused.retry {
+                reconnectButton(title)
+            } else if ending.reconnects, refusal == nil {
+                reconnectButton("Reconectar")
+            }
+            if refusal?.second == .options, let options {
+                WideButton(title: "Opções da máquina", perform: options).buttonStyle(.bordered)
+                    .opacity(reconnecting ? 0 : 1).allowsHitTesting(!reconnecting).accessibilityHidden(reconnecting)
+            }
+            if ending.identity != nil {
+                WideButton(title: "Ver detalhes", perform: details).buttonStyle(.bordered).accessibilityIdentifier("session-details")
+                    .opacity(reconnecting ? 0 : 1).allowsHitTesting(!reconnecting).accessibilityHidden(reconnecting)
+            }
+            closeButton
+        }
     }
 
-    @ViewBuilder private var ends: some View {
-        if ending.reconnects { WideButton(title: "Reconectar", perform: retry).mainAction().accessibilityIdentifier("session-reconnect") }
-        if ending.identity != nil { WideButton(title: "Ver detalhes", perform: details).buttonStyle(.bordered).accessibilityIdentifier("session-details") }
-        WideButton(title: "Fechar aba", perform: close).buttonStyle(.bordered).accessibilityIdentifier("session-close")
+    private func reconnectButton(_ title: String) -> some View {
+        WideButton(title: title) {
+            moveFocus = focus == .retry
+            retry()
+        }
+        .mainAction().accessibilityIdentifier("session-reconnect")
+        .accessibilityFocused($focus, equals: .retry)
+        .opacity(reconnecting ? 0 : 1)
+        .allowsHitTesting(!reconnecting).accessibilityHidden(reconnecting)
+        .overlay {
+            if reconnecting { ProgressView().accessibilityHidden(true).allowsHitTesting(false) }
+        }
+    }
+
+    private var closeButton: some View {
+        ZStack {
+            // Both labels reserve their space so that Cancel stays at the
+            // former Close target even when it takes two lines.
+            WideButton(title: "Fechar aba", perform: close).buttonStyle(.bordered).accessibilityIdentifier("session-close")
+                .opacity(reconnecting ? 0 : 1).allowsHitTesting(!reconnecting).accessibilityHidden(reconnecting)
+            WideButton(title: "Cancelar reconexão") {
+                moveFocus = focus == .cancel || focus == .progress
+                window?.cancelReconnect()
+            }
+            .buttonStyle(.bordered).accessibilityIdentifier("session-reconnect-cancel")
+            .accessibilityFocused($focus, equals: .cancel)
+            .opacity(reconnecting ? 1 : 0).allowsHitTesting(reconnecting).accessibilityHidden(!reconnecting)
+        }
     }
 }
 

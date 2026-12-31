@@ -29,7 +29,8 @@ enum TestServer {
 
     static let dialer: TestDialer? = ports.isEmpty ? nil : TestDialer(ports: Dictionary(uniqueKeysWithValues:
         machines.compactMap { name, behaviour in
-            guard let address = address(name), let port = ports[behaviour] else { return nil }
+            let server = name == "gaivota" && ProcessInfo.processInfo.arguments.contains("-sample-held-shell") ? "held-shell" : behaviour
+            guard let address = address(name), let port = ports[server] else { return nil }
             return (address, port)
         }))
 

@@ -25,6 +25,11 @@ final class SessionUITests: XCTestCase {
         app.launchArguments = ["-sample-connections", "-reset-sample"] + flags
         app.launchEnvironment = ["TAILTERM_THEME": "light", "TAILTERM_TEST_PORTS": TestSignal.ports]
         app.launch()
+        if flags.contains("-large-sample") {
+            let row = app.buttons["row-gaivota"].firstMatch
+            XCTAssertTrue(app.collectionViews.firstMatch.waitForExistence(timeout: 10))
+            for _ in 0..<14 where !row.exists || !row.isHittable { app.collectionViews.firstMatch.swipeUp(velocity: .slow) }
+        }
         XCTAssertTrue(app.buttons["row-gaivota"].firstMatch.waitForExistence(timeout: 10))
     }
 
@@ -432,19 +437,93 @@ final class SessionUITests: XCTestCase {
 
     /// Each new terminal replaces the page that asked for it. The third time, with two taps in a row.
     @MainActor
-    func testReconnectAgainAndAgain() {
-        launch()
-        open()
+    func testReconnectAgainAndAgain() throws {
+        try openHeldSession()
         for round in 1...3 {
             app.typeText("sair 7\n")
             expectEnd("Sessão encerrada", "código 7")
-            let button = app.buttons["session-reconnect"].firstMatch
-            if round < 3 { button.tap() } else { button.doubleTap() }
+            if round == 1 {
+                let old = screen
+                let cancel = try pendingReconnect(round: round)
+                shot("reconnect-pending")
+                cancel.tap()
+                XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+                XCTAssertTrue(app.buttons["session-reconnect"].firstMatch.waitForExistence(timeout: 5))
+                expectEnd("Sessão encerrada", "código 7")
+                XCTAssertEqual(screen, old)
+                try TestSignal.send("held-shell-refuse")
+                _ = try pendingReconnect(round: round)
+                try TestSignal.send("held-shell-refuse")
+                expectEnd("Não foi possível conectar a gaivota", "recusou o login")
+                XCTAssertEqual(screen, old)
+                shot("reconnect-refused")
+            }
+            _ = try pendingReconnect(round: round, double: round == 3)
+            try TestSignal.send("held-shell-open")
             expectPrompt()
             XCTAssertFalse(screen.contains("último erro"), "Round \(round) kept the old output")
         }
         app.typeText("ola\n")
         expect("Olá do servidor de teste.")
+        app.terminate()
+        try checkReconnectAndCancelTargetsAtTheLargestText()
+    }
+
+    @MainActor
+    private func checkReconnectAndCancelTargetsAtTheLargestText() throws {
+        try openHeldSession(largestText: true)
+        app.typeText("sair 7\n")
+        expectEnd("Sessão encerrada", "código 7")
+        let old = screen
+        let cancel = try pendingReconnect(round: 1, double: true)
+        shot("reconnect-large-pending")
+        cancel.tap()
+        XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+        XCTAssertTrue(app.buttons["session-reconnect"].firstMatch.waitForExistence(timeout: 5))
+        expectEnd("Sessão encerrada", "código 7")
+        XCTAssertEqual(screen, old)
+        try TestSignal.send("held-shell-refuse")
+    }
+
+    @MainActor
+    private func openHeldSession(largestText: Bool = false) throws {
+        launch(["-sample-held-shell"] + (largestText ? ["-large-sample"] : []))
+        tap("row-gaivota")
+        let trust = app.buttons["identity-trust"].firstMatch, refuse = app.buttons["identity-refuse"].firstMatch
+        XCTAssertTrue(refuse.waitForExistence(timeout: 12), "No identity question")
+        Thread.sleep(forTimeInterval: 1)
+        if largestText {
+            for _ in 0..<24 where !trust.isHittable || trust.frame.maxY > refuse.frame.minY {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.52)).press(
+                    forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38)),
+                    withVelocity: .slow, thenHoldForDuration: 0.2)
+            }
+        }
+        trust.tap()
+        try TestSignal.send("held-shell-wait", waitForByte: true)
+        try TestSignal.send("held-shell-open")
+        expectPrompt()
+    }
+
+    @MainActor
+    private func pendingReconnect(round: Int, double: Bool = false) throws -> XCUIElement {
+        let retry = app.buttons["session-reconnect"].firstMatch
+        XCTAssertTrue(retry.isHittable, "Round \(round): Reconectar is out of reach")
+        let target = retry.frame
+        let old = screen
+        if double { retry.doubleTap() } else { retry.tap() }
+        let progress = app.staticTexts["session-reconnecting"].firstMatch
+        XCTAssertTrue(progress.waitForExistence(timeout: 8), "Round \(round): no pending reconnect")
+        XCTAssertEqual(progress.label, "Reconectando a gaivota…")
+        let cancel = app.buttons["session-reconnect-cancel"].firstMatch
+        XCTAssertTrue(cancel.isHittable, "Round \(round): cancel is out of reach")
+        XCTAssertFalse(cancel.frame.intersects(target), "Round \(round): cancel overlaps the old reconnect target")
+        XCTAssertEqual(cancel.label, "Cancelar reconexão")
+        XCTAssertFalse(retry.exists)
+        XCTAssertEqual(screen, old, "Round \(round): the previous output changed")
+        expectKeyboard(out: false)
+        try TestSignal.send("held-shell-wait", waitForByte: true)
+        return cancel
     }
 
     @MainActor
