@@ -24,9 +24,13 @@ public struct SFTPTransfers: Sendable, CustomReflectable {
 
     /// The visit owner forwards this result before replacing its channels.
     public static func end(of channels: FileChannels) async -> VisitEnd? {
-        switch await channels.end() {
-        case nil: nil
+        await channels.end().map(visitEnd)
+    }
+
+    static func visitEnd(_ cause: LinkEnd) -> VisitEnd {
+        switch cause {
         case .closed: .cancelled
+        case .failed(.machineRemoved): .machineRemoved
         case .failed(let reason): end(reason)
         }
     }
@@ -49,6 +53,7 @@ public struct SFTPTransfers: Sendable, CustomReflectable {
         case .declined, .cancelled, .trust(.cancelled), .trustWithdrawn, .machineRemoved: .cancelled
         case .approvalDenied: .approvalDenied
         case .approvalExpired: .approvalExpired
+        case .chooseMachine: .chooseMachine
         case .dropped: .dropped
         case .sftpUnavailable: .sftpUnavailable
         case .trust, .unanswered, .identityRequired, .loginRefused, .policyDenied,

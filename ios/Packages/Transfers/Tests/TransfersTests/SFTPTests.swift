@@ -114,6 +114,7 @@ private final class Pieces: DownloadHandle {
     guard case .bytes(let data) = try await reader.read() else { Issue.record("early end"); return }
     #expect(data == Data([1]))
     await #expect(throws: FileError.failed) { try await reader.read() }
+    await #expect(throws: FileError.ended(.cancelled)) { try await reader.read() }
     await reader.close()
     #expect(handle.calls.load(ordering: .relaxed) == 2)
     #expect(handle.closes.load(ordering: .relaxed) == 1)

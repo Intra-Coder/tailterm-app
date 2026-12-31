@@ -60,19 +60,22 @@ private func reconnectBrowser(pdf: Bool) async throws {
     #expect(disk.files.isEmpty)
 }
 
-// Hold the old reconnect long enough to accept both events. Each cancellation
-// snapshot acknowledges one event before the next one is sent.
+// Both orders leave the most recent choice in effect while the old
+// reconnect is still unwinding.
 func dropDuringChoice() async throws {
     let a = try await intent("a.png"), b = try await intent("b.pdf", size: 23)
     for choice: TransferEvent in [.open(b), .dismiss, .close] {
         for dropFirst in [false, true] {
             let disk = try Disk()
-            let gate = Gate()
+            let gate = Gate(), settled = Gate()
             let reads = Mutex<[RemotePath]>([])
             let connected = Mutex(false)
             let visit = Transfers(cache: await disk.cache(), reconnect: { _ in
                 await gate.wait()
-                if Task.isCancelled { return .success(()) }
+                if Task.isCancelled {
+                    await settled.release()
+                    return .success(())
+                }
                 connected.withLock { $0 = true }
                 return .success(())
             }, source: { path in
@@ -82,18 +85,14 @@ func dropDuringChoice() async throws {
             await visit.send(.open(a))
             let retry = Task { await visit.send(.retry) }
             try await eventually { await gate.count == 1 }
-            let closing: Bool = if case .close = choice { true } else { false }
             let drop = TransferEvent.ended(.dropped)
-            var updates = await visit.states().makeAsyncIterator()
-            _ = await updates.next()
-            let first = Task { await visit.send(dropFirst ? drop : choice) }
-            #expect(await updates.next()?.phase == .cancelling)
-            let second = Task { await visit.send(dropFirst ? choice : drop) }
-            if !closing || dropFirst { #expect(await updates.next()?.phase == .cancelling) }
-            await gate.release()
+            await visit.send(dropFirst ? drop : choice)
+            await visit.send(dropFirst ? choice : drop)
             await retry.value
-            await first.value
-            await second.value
+            #expect(await gate.count == 1)
+            await gate.release()
+            await settled.wait()
+            let closing: Bool = if case .close = choice { true } else { false }
             let state = await visit.state
             #expect(!connected.withLock { $0 })
             if case .open = choice {
@@ -112,6 +111,33 @@ func dropDuringChoice() async throws {
             await visit.send(.close)
             #expect(disk.files.isEmpty)
         }
+    }
+}
+
+func dropDuringDismissCleanup() async throws {
+    try await withFolder { folder in
+        let deleting = SlowDisk()
+        defer { deleting.free.store(true, ordering: .relaxed) }
+        let cache = await TransferCache(in: folder, privacy: Privacy()) { stage in
+            if stage == .removing { deleting.hold() }
+        }
+        let last = Gate()
+        let visit = Transfers(cache: cache) { _ in Source(last: last) }
+        let file = try await intent()
+        let open = Task { await visit.send(.open(file)) }
+        try await eventually { await last.count == 1 }
+        let dismiss = Task { await visit.send(.dismiss) }
+        try await eventually { deleting.writing.load(ordering: .relaxed) == 1 }
+        var updates = await visit.states().makeAsyncIterator()
+        #expect(await updates.next()?.phase == .cancelling)
+        let drop = Task { await visit.send(.ended(.dropped)) }
+        #expect(await updates.next()?.phase == .cancelling)
+        deleting.free.store(true, ordering: .relaxed)
+        await drop.value
+        await dismiss.value
+        await open.value
+        #expect(await visit.state.phase == .idle)
+        await visit.send(.close)
     }
 }
 
@@ -134,19 +160,20 @@ func mismatchDuringChoice() async throws {
             await visit.send(.open(a))
             let retry = Task { await visit.send(.retry) }
             try await eventually { await gate.count == 1 }
+            let closedFirst: Bool = if case .close = choice { !mismatchFirst } else { false }
+            let expected: TransferState.Phase = closedFirst ? .closed : .identityMismatch
+            let reopened: Bool = if case .open = choice { !mismatchFirst } else { false }
             if mismatchFirst {
                 await gate.release()
                 await retry.value
                 await visit.send(choice)
             } else {
-                let action = Task { await visit.send(choice) }
-                try await eventually { await visit.state.phase == .cancelling }
-                await gate.release()
+                await visit.send(choice)
                 await retry.value
-                await action.value
+                #expect(await gate.count == 1)
+                await gate.release()
+                if !closedFirst { try await eventually { ends.withLock { $0 == 1 } } }
             }
-            let closedFirst: Bool = if case .close = choice { !mismatchFirst } else { false }
-            let expected: TransferState.Phase = closedFirst ? .closed : .identityMismatch
             #expect(await visit.state.phase == expected)
             let lateWait = try #require(notify.withLock { $0 })
             await lateWait(.vpn)
@@ -155,7 +182,7 @@ func mismatchDuringChoice() async throws {
             #expect(await visit.state.phase == expected)
             #expect(await !visit.state.canRetry)
             #expect(ends.withLock { $0 } == (closedFirst ? 0 : 1))
-            #expect(opens.withLock { $0 } == 1)
+            #expect(opens.withLock { $0 } == (reopened ? 2 : 1))
             #expect(disk.files.isEmpty)
         }
     }
@@ -352,11 +379,12 @@ func staleReconnect() async throws {
         await visit.send(.open(a))
         let retry = Task { await visit.send(.retry) }
         try await eventually { await gate.count == 1 }
+        defer { Task { await gate.release() } }
         let replace = Task { await visit.send(.open(b)) }
-        try await eventually { await visit.state.phase == .cancelling }
+        try await eventually { await visit.state.phase == .failed(.missing) }
+        await replace.value
         await gate.release()
         await retry.value
-        await replace.value
         #expect(await visit.state.name == "b.pdf")
         #expect(await visit.state.phase == .failed(.missing))
         await visit.send(.retry)

@@ -11,6 +11,7 @@ actor Gate {
     private var held: [CheckedContinuation<Void, Never>] = []
     private var open = false
     var count: Int { held.count }
+    var isOpen: Bool { open }
     func wait() async {
         if !open { await withCheckedContinuation { held.append($0) } }
     }

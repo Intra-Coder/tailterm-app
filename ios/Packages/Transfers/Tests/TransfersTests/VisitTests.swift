@@ -82,6 +82,7 @@ import Transfers
 
 @Test func lastBlock() async throws {
     try await dropDuringChoice()
+    try await dropDuringDismissCleanup()
     let disk = try Disk()
     for event: TransferEvent in [.dismiss, .close, .ended(.dropped), .ended(.identityMismatch)] {
         let last = Gate(), closing = Gate()

@@ -40,6 +40,8 @@ private func checkOrder(_ expected: [String]) {
     checkOrder(["abacate", "abacaxi", "Ǎbaco", "exame", "Ệxito", "fim"])
     checkOrder(["αλφα", "Βήτα", "Γάμμα"])
     checkOrder(["aez", "æz", "aff"])
+    // With no contraction, the breve is ignored and the suffix a sorts before z.
+    checkOrder(["иz", "и\u{306}a", "йa", "к"])
     checkOrder(["и", "и\u{306}", "й", "к"])
     checkOrder(["_a", "-a", ",a", ";a", "!a", "?a", ".a", "'a", "(a", "@a", "*a", "&a",
                 "#a", "%a", "+a", "~a", "$a", "1a", "a"])
@@ -75,6 +77,22 @@ private func checkOrder(_ expected: [String]) {
     #expect(file?.entry.name == raw)
 }
 
+@Test func emptyRegardlessOfFilter() {
+    #expect(FileListing([], zone: utc).isKnownEmpty)
+    #expect(FileListing([entry("."), entry("..")], zone: utc).isKnownEmpty)
+    #expect(!FileListing([entry(".draft")], zone: utc).isKnownEmpty)
+}
+
+@Test func unreadEmptyAndHiddenOnly() {
+    #expect(FileListing(nil, zone: utc).content == .unread)
+    #expect(!FileListing(nil, zone: utc).isKnownEmpty)
+    #expect(FileListing([], zone: utc).content == .empty)
+    #expect(FileListing([], showHidden: true, zone: utc).content == .empty)
+    #expect(FileListing([entry(".draft")], zone: utc).content == .onlyHidden)
+    #expect(FileListing([], omittedHidden: true, zone: utc).content == .onlyHidden)
+    #expect(FileListing([entry(".draft")], showHidden: true, zone: utc).content == .visible)
+}
+
 @Test func hiddenToggle() {
     let entries = ["notes10.md", ".", ".draft.md", "..", "notes2.md", ".\u{301}x"].map { entry($0) }
     let hidden = FileListing(entries, zone: utc)
@@ -99,6 +117,67 @@ private func checkOrder(_ expected: [String]) {
     let name = try #require(FileListing([entry(controls)], zone: utc).rows.first?.name)
     #expect(name.oneLine == "a␍␊␉␡���.txt")
     #expect(name.fullText == controls)
+}
+
+@Test func linesAddNothingToTheName() {
+    func wrap(_ text: String, _ width: Int, _ lines: Int = 0) -> [String] {
+        FileLabel.wrap(text, to: width, lines: lines, measure: \.count)
+    }
+    #expect(wrap("Documentos", 10) == ["Documentos"])
+    #expect(wrap("Documentos", 7) == ["Documen", "tos"])
+    #expect(wrap("Notas da semana.txt", 10) == ["Notas da", "semana.txt"])
+    #expect(wrap("Pasta «/demo/Documentos»", 14) == ["Pasta «/demo/", "Documentos»"])
+    #expect(wrap("→ Documentos/Notas.txt", 9) == ["→ Documen", "tos/", "Notas.txt"])
+    #expect(wrap("1 byte\n31/12/1969 21:00", 10) == ["1 byte", "31/12/1969", "21:00"])
+    #expect(wrap("Relatório anual completo.txt", 9, 2) == ["Relatório", "anua….txt"])
+    #expect(wrap("1 byte\n31/12/1969 21:00", 10, 2).count == 2)
+    #expect(wrap("", 5) == [""] && wrap("ab", 0) == ["a", "b"])
+    #expect(wrap("abc def.txt", 7) == ["abc", "def.txt"])
+    #expect(wrap("abc  def.txt", 8) == ["abc", " def.txt"])
+    // One space or two never look the same, whatever the width.
+    for width in 1...12 {
+        #expect(wrap("abc def.txt", width) != wrap("abc  def.txt", width))
+        #expect(wrap("abc  def.txt", width) != wrap("abc   def.txt", width))
+    }
+    for name in ["Documentos", "a-b_c.d/e", "👩🏽‍💻👩🏽‍💻👩🏽‍💻", "contrato‹U+202E›fdp.txt"] {
+        for width in 1...8 {
+            let lines = wrap(name, width)
+            #expect(lines.joined() == name)
+            #expect(lines.allSatisfy { $0.count <= width })
+        }
+    }
+}
+
+/// A name must not hide its extension by reversing the text, nor look equal to another one.
+@Test func directionAndZeroWidthAreVisible() throws {
+    let name = "contrato\u{202E}fdp.txt"
+    let row = try #require(FileListing([entry(name)], zone: utc).rows.first)
+    #expect(row.name.oneLine == "contrato‹U+202E›fdp.txt")
+    #expect(row.name.fullText == name)
+    #expect(row.entry.name == Array(name.utf8))
+    for value: UInt32 in Array(0x200B...0x200F) + Array(0x202A...0x202E) + Array(0x2066...0x2069) + [0x61C, 0xAD, 0x2060, 0xFEFF] {
+        let scalar = try #require(Unicode.Scalar(value))
+        let label = FileLabel(Array("a\(Character(scalar))b".utf8)).oneLine
+        #expect(!label.unicodeScalars.contains(scalar))
+        #expect(label.hasPrefix("a‹U+") && label.hasSuffix("›b"))
+    }
+    #expect(FileLabel(Array("a\u{61C}\u{FE0F}\u{E0041}".utf8)).oneLine == "a‹U+061C›‹U+FE0F›‹U+E0041›")
+    // Joiners inside an emoji draw it. The same joiner between letters does not.
+    let england = "\u{1F3F4}\u{E0067}\u{E0062}\u{E0065}\u{E006E}\u{E0067}\u{E007F}"
+    for whole in ["©\u{FE0F}", "®\u{FE0F}", england, "👩🏽\u{200D}💻", "❤\u{FE0F}\u{200D}🔥", "1\u{FE0F}\u{20E3}", "ação ё йog 日本"] {
+        #expect(FileLabel(Array(whole.utf8)).oneLine == whole)
+    }
+    #expect(FileLabel(Array("💻\u{200D}a".utf8)).oneLine == "💻‹U+200D›a")
+    // Repeated or incomplete, they would hide again.
+    #expect(FileLabel(Array("❤\u{FE0F}\u{FE0F}".utf8)).oneLine == "❤\u{FE0F}‹U+FE0F›")
+    #expect(FileLabel(Array("©\u{200D}💻".utf8)).oneLine == "©‹U+200D›💻")
+    #expect(FileLabel(Array((england + "\u{E0041}").utf8)).oneLine == england + "‹U+E0041›")
+    #expect(FileLabel(Array("\u{1F3F4}\u{E0067}".utf8)).oneLine == "\u{1F3F4}‹U+E0067›")
+    // Spelling the mark is not the same name as having the character.
+    #expect(FileLabel(Array("contrato‹U+202E›fdp.txt".utf8)).oneLine == "contrato‹U+2039›U+202E›fdp.txt")
+    #expect(FileLabel(Array("a\nb".utf8)).oneLine == "a␊b" && FileLabel(Array("a␊b".utf8)).oneLine == "a‹U+240A›b")
+    #expect(FileLabel(Array("a\u{FE0F}\u{20E3}".utf8)).oneLine == "a‹U+FE0F›\u{20E3}")
+    #expect(FileLabel(Array("‹a›".utf8)).oneLine == "‹a›")
 }
 
 @Test func metadataInSuppliedZone() throws {

@@ -74,11 +74,15 @@ import Transfers
             await visit.send(.open(file))
             let retry = Task { await visit.send(.retry) }
             try await eventually { await visit.state.phase == .waiting(wait) }
+            await visit.send(.ended(.dropped))
+            #expect(await visit.state.phase == .waiting(wait))
             if cancel {
+                defer { Task { await gate.release() } }
                 let back = Task { await visit.send(.dismiss) }
-                try await eventually { await visit.state.phase == .cancelling }
-                await gate.release()
+                try await eventually { await visit.state.phase == .idle }
                 await back.value
+                #expect(await gate.count == 1)
+                await gate.release()
             } else {
                 await gate.release()
             }
@@ -99,7 +103,7 @@ import Transfers
     let old = try #require(await visit.takeOpening())
     await visit.send(.open(next))
     let active = try #require(await visit.takeOpening())
-    await #expect(throws: TransferFailure.cancelled) { try await visit.sharePDF(old) }
+    await #expect(throws: PDFShareFailure.cancelled) { try await visit.sharePDF(old) }
     await visit.send(.unavailable(old))
     #expect(await visit.state.phase == .viewing(.pdf))
     await visit.send(.unavailable(active))
@@ -127,7 +131,7 @@ import Transfers
     try await eventually { await last.count == 1 }
     let leave = Task { await visit.send(.close) }
     try await eventually { await closing.count == 1 }
-    await #expect(throws: TransferFailure.cancelled) { try await visit.sharePDF(pdf) }
+    await #expect(throws: PDFShareFailure.cancelled) { try await visit.sharePDF(pdf) }
     try await eventually { await visit.state.phase == .closed }
     await closing.release()
     await #expect(throws: TransferFailure.cancelled) { try await preview.value }

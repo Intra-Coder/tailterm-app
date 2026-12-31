@@ -80,6 +80,31 @@ private func comes(_ condition: () -> Bool) async -> Bool {
         #expect(events.locked)
     }
 
+    @Test func onlyTheLatestUnlockRereadsTheList() async throws {
+        let folder = SlowFolder()
+        let unlocked = LockedFlag(false)
+        let events = DeviceEvents(available: { unlocked.value }, composition: composition()) { try folder.prepare() }
+        var readings = 0
+        await events.start()
+        events.attach(reread: { readings += 1 }, refresh: { readings += 1 })
+        unlocked.value = true
+        let first = try #require(events.changed())
+        await folder.holds(1)
+
+        unlocked.value = false
+        events.changed(locking: true)
+        unlocked.value = true
+        let second = try #require(events.changed())
+        folder.release()
+        await folder.holds(2)
+        await first.value
+        #expect(readings == 0)
+        folder.release()
+        await second.value
+        #expect(readings == 1)
+        #expect(folder.late.load(ordering: .relaxed) == false)
+    }
+
     /// "Tentar de novo" with a slow disk shows the progress, runs once and tells why it failed.
     @Test func tryingTheFolderAgainWaitsForTheDisk() async {
         let folder = SlowFolder()
