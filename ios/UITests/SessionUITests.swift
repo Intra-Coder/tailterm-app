@@ -406,17 +406,25 @@ final class SessionUITests: XCTestCase {
         expectKeyboard(out: true)
 
         // Focus going to another field is different from putting away the system keyboard.
-        let terminalBeforeSearch = screen
         let search = app.searchFields.firstMatch
         XCTAssertTrue(search.waitForExistence(timeout: 5))
-        tap("extra-ctrl")
-        XCTAssertEqual(ctrl.value as? String, latched)
-        search.tap()
-        search.typeText("gaivota")
-        XCTAssertEqual(search.value as? String, "gaivota")
-        XCTAssertEqual(screen, terminalBeforeSearch)
-        tapTerminal()
-        XCTAssertEqual(ctrl.value as? String, "Solta", "After returning from the search field")
+        for (query, hide) in [("gaivota", false), ("zabele", true)] {
+            let terminalBeforeSearch = screen
+            tap("extra-ctrl")
+            XCTAssertEqual(ctrl.value as? String, latched)
+            if hide {
+                app.keyboards.buttons["Ocultar teclado"].firstMatch.tap()
+                expectKeyboard(out: false)
+                expectWholeKeys()
+                XCTAssertEqual(ctrl.value as? String, latched, "After hiding, before focusing the search field")
+            }
+            search.tap()
+            search.typeText(query)
+            XCTAssertTrue((search.value as? String)?.hasSuffix(query) == true)
+            XCTAssertEqual(screen, terminalBeforeSearch)
+            tapTerminal()
+            XCTAssertEqual(ctrl.value as? String, "Solta", "After returning from the search field")
+        }
         app.typeText("aviso\n")
         expect("aviso: disco quase cheio")
         shot("after-search-focus")

@@ -118,6 +118,9 @@ final class TerminalCanvas: UIView {
         for name in [UIScene.didActivateNotification, UIScene.willDeactivateNotification] {
             NotificationCenter.default.addObserver(self, selector: #selector(sceneChanged), name: name, object: nil)
         }
+        for name in [UITextField.textDidBeginEditingNotification, UITextView.textDidBeginEditingNotification] {
+            NotificationCenter.default.addObserver(self, selector: #selector(otherFieldBeganEditing), name: name, object: nil)
+        }
         for (name, action) in [(UIResponder.keyboardDidShowNotification, #selector(keyboardCame)),
                                (UIResponder.keyboardDidHideNotification, #selector(keyboardWent)),
                                (UITextInputMode.currentInputModeDidChangeNotification, #selector(modeChanged))] {
@@ -214,6 +217,12 @@ final class TerminalCanvas: UIView {
     @objc private func sceneChanged(_ note: Notification) {
         guard live.canvas === self, live.holder == place, let scene = window?.windowScene, note.object as? UIScene === scene else { return }
         live.setVisible(note.name == UIScene.didActivateNotification)
+    }
+
+    @objc private func otherFieldBeganEditing(_ note: Notification) {
+        guard let field = note.object as? UIView, let window, field.window === window,
+              live.canvas === self, live.holder == place, input.pending == nil, !input.latched.isEmpty else { return }
+        live.send(.lostFocus, in: place)
     }
 
     // MARK: Size
@@ -428,11 +437,6 @@ final class TerminalCanvas: UIView {
                       window?.windowScene?.activationState == .foregroundActive,
                       live.canvas === self, live.holder == place, !live.isCovered, !isFieldInUse {
                 live.send(.keyboardDismissed, in: place)
-                // UIKit can install the next text responder after this resignation returns.
-                Task { [weak self] in
-                    guard let self, live.canvas === self, !isFirstResponder, isFieldInUse else { return }
-                    live.send(.lostFocus, in: place)
-                }
             } else {
                 live.send(.lostFocus, in: place)
             }
