@@ -1505,6 +1505,171 @@ final class SecondUITests: XCTestCase {
         self.assertEqual(res_skipped["simulador"], {"total": 0, "ids": []})
         self.assertEqual(res_skipped["portadas"], {"total": 1, "ids": ["P-006"]})
 
+        # 6) Espelho no iPad: falha no iPad não é coberta por registro físico (nem em repetição).
+        pass_iphone = {"TailtermProvaUITests": {"ProvaUITests": [{"name": "testFailPad_P007()", "result": "Passed"}]}}
+        fail_ipad = {"TailtermProvaUITests": {"ProvaUITests": [{"name": "testFailPad_P007()", "result": "Failed"}]}}
+        res_fail_ipad = self.score_from_dicts(
+            make_xcresult("iPhone", pass_iphone),
+            make_xcresult("iPad", fail_ipad),
+            provas=[prova("P-007", "iPhone 16"), prova("P-007", "iPad Air")],
+            today=fixed_today,
+        )
+        self.assertEqual(res_fail_ipad["portadas"], {"total": 0, "ids": []})
+
+        retry_fail_ipad = {
+            "TailtermProvaUITests": {
+                "ProvaUITests": [
+                    {
+                        "name": "testRetryPad_P007()",
+                        "result": "Passed",
+                        "children": [
+                            {"name": "Repetition 1", "nodeType": "Repetition", "result": "Passed"},
+                            {"name": "Repetition 2", "nodeType": "Repetition", "result": "Failed"},
+                        ],
+                    }
+                ]
+            }
+        }
+        pass_retry_iphone = {"TailtermProvaUITests": {"ProvaUITests": [{"name": "testRetryPad_P007()", "result": "Passed"}]}}
+        res_retry_fail_ipad = self.score_from_dicts(
+            make_xcresult("iPhone", pass_retry_iphone),
+            make_xcresult("iPad", retry_fail_ipad),
+            provas=[prova("P-007", "iPad Air")],
+            today=fixed_today,
+        )
+        self.assertEqual(res_retry_fail_ipad["portadas"], {"total": 0, "ids": []})
+
+        # 7) Espelho no iPad: simulador no iPhone + iPad pulado/ausente com registro físico no iPad conta.
+        skipped_ipad = {
+            "TailtermProvaUITests": {
+                "ProvaUITests": [
+                    {
+                        "name": "testSkipPad_P008()",
+                        "result": "Skipped",
+                        "children": [{"name": "Test skipped", "nodeType": "Failure Message"}],
+                    }
+                ]
+            }
+        }
+        pass_skip_iphone = {"TailtermProvaUITests": {"ProvaUITests": [{"name": "testSkipPad_P008()", "result": "Passed"}]}}
+        res_skipped_ipad = self.score_from_dicts(
+            make_xcresult("iPhone", pass_skip_iphone),
+            make_xcresult("iPad", skipped_ipad),
+            provas=[prova("P-008", "iPad Air")],
+            today=fixed_today,
+        )
+        self.assertEqual(res_skipped_ipad["simulador"], {"total": 0, "ids": []})
+        self.assertEqual(res_skipped_ipad["portadas"], {"total": 1, "ids": ["P-008"]})
+
+        # Apenas iPad nos resultados do simulador (iphone_results=None) + registro físico no iPhone conta;
+        # e o espelho: apenas iPhone (ipad_results=None) + registro físico no iPad também conta.
+        res_pad_only_none_phone = self.score_from_dicts(
+            None,
+            make_xcresult("iPad", pad_only_sim),
+            provas=[prova("P-002", "iPhone 16")],
+            today=fixed_today,
+        )
+        self.assertEqual(res_pad_only_none_phone["simulador"], {"total": 0, "ids": []})
+        self.assertEqual(res_pad_only_none_phone["portadas"], {"total": 1, "ids": ["P-002"]})
+
+        res_phone_only_none_pad = self.score_from_dicts(
+            make_xcresult("iPhone", pass_skip_iphone),
+            None,
+            provas=[prova("P-008", "iPad Air")],
+            today=fixed_today,
+        )
+        self.assertEqual(res_phone_only_none_pad["simulador"], {"total": 0, "ids": []})
+        self.assertEqual(res_phone_only_none_pad["portadas"], {"total": 1, "ids": ["P-008"]})
+
+        res_only_ipad_phys = self.score_from_dicts(
+            None,
+            None,
+            provas=[prova("P-003", "iPad Air")],
+            today=fixed_today,
+        )
+        self.assertEqual(res_only_ipad_phys["portadas"], {"total": 0, "ids": []})
+
+        # compute_score deriva a família a partir de 'aparelho' mesmo se 'familia' não vier pré-preenchida.
+        raw_provas = [prova("P-004", "iPhone 16"), prova("P-004", "iPad Air")]
+        res_raw_provas = placar.compute_score(
+            catalog=self.catalog,
+            project=make_project(),
+            configuration=None,
+            iphone_results=None,
+            ipad_results=None,
+            provas=raw_provas,
+        )
+        self.assertEqual(res_raw_provas["portadas"], {"total": 1, "ids": ["P-004"]})
+
+    def test_score_scan_project_tests_catches_missing_on_both_and_workflow_passes_it(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "UITests").mkdir()
+            (root / "ProvaUITests").mkdir()
+            (root / "AppTests").mkdir()
+            (root / "ProvaUITests/ProvaUITests.swift").write_text(
+                "final class ProvaUITests: XCTestCase {\n"
+                "    func testUm_P013() {}\n"
+                "    func testDois_P013() {}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            project_path = root / "project.yml"
+            project_path.write_text(
+                yaml.safe_dump(make_project(scheme_test_targets=["TailtermProvaUITests"])),
+                encoding="utf-8",
+            )
+            # Apenas testUm_P013 rodou nos dois aparelhos; testDois_P013 está ausente em ambos.
+            only_one = {"TailtermProvaUITests": {"ProvaUITests": [{"name": "testUm_P013()", "result": "Passed"}]}}
+            iphone_path = self.write_json(root, "iPhone.json", make_xcresult("iPhone", only_one))
+            ipad_path = self.write_json(root, "iPad.json", make_xcresult("iPad", only_one))
+            iphone_meta = self.write_json(
+                root, "iPhone.meta.json", {"commit": DEFAULT_COMMIT, "execucao": "50", "aparelho": "iPhone"}
+            )
+            ipad_meta = self.write_json(
+                root, "iPad.meta.json", {"commit": DEFAULT_COMMIT, "execucao": "50", "aparelho": "iPad"}
+            )
+            json_with = root / "with_scan.json"
+            json_without = root / "without_scan.json"
+            common_args = [
+                "score",
+                "--paridade", str(ROOT / "ios/paridade.json"),
+                "--project", str(project_path),
+                "--configuration", "Prova",
+                "--commit", DEFAULT_COMMIT,
+                "--execucao", "50",
+                "--iphone", str(iphone_path),
+                "--iphone-meta", str(iphone_meta),
+                "--ipad", str(ipad_path),
+                "--ipad-meta", str(ipad_meta),
+            ]
+            with patch("sys.stdout", new=io.StringIO()):
+                rc_with = placar.main(
+                    common_args + ["--scan-project-tests", "--json-out", str(json_with)]
+                )
+            self.assertEqual(rc_with, 0)
+            rep_with = json.loads(json_with.read_text(encoding="utf-8"))
+            self.assertEqual(rep_with["simulador"], {"total": 0, "ids": []})
+            self.assertEqual(rep_with["portadas"], {"total": 0, "ids": []})
+            self.assertEqual(
+                rep_with["testes_marcados"],
+                [
+                    "TailtermProvaUITests/ProvaUITests/testDois_P013",
+                    "TailtermProvaUITests/ProvaUITests/testUm_P013",
+                ],
+            )
+
+            with patch("sys.stdout", new=io.StringIO()):
+                rc_without = placar.main(common_args + ["--json-out", str(json_without)])
+            self.assertEqual(rc_without, 0)
+            rep_without = json.loads(json_without.read_text(encoding="utf-8"))
+            self.assertEqual(rep_without["simulador"], {"total": 1, "ids": ["P-013"]})
+
+        raw_wf = (ROOT / ".github/workflows/ios-placar.yml").read_text(encoding="utf-8")
+        workflow = yaml.safe_load(raw_wf)
+        report_run = "\n".join(s.get("run", "") for s in workflow["jobs"]["report"]["steps"])
+        self.assertIn("--scan-project-tests", report_run)
+
     def test_physical_proof_family_validation_and_partial_column(self):
         fixed_today = datetime.date(2026, 12, 30)
         with tempfile.TemporaryDirectory() as tmp:
@@ -1518,18 +1683,61 @@ final class SecondUITests: XCTestCase {
                 "quem_viu": "responsável",
             }
 
-            # "iPhone e iPad" num mesmo registro é erro; dois registros da mesma família para a mesma função é erro.
+            # Formato fechado, duas famílias e termos proibidos (em qualquer caixa) são erro.
             for label, payload in (
                 ("ambas as famílias no mesmo registro", [{**base, "aparelho": "iPhone e iPad"}]),
+                ("iPhones no plural e iPad", [{**base, "aparelho": "iPhones e iPad"}]),
+                ("iPhone 17 e iPad13,4", [{**base, "aparelho": "iPhone 17 e iPad13,4"}]),
+                ("iPhone 17 e iPad13", [{**base, "aparelho": "iPhone 17 e iPad13"}]),
+                ("mesma família repetida no modelo", [{**base, "aparelho": "iPhone 16 e iPhone 15"}]),
+                ("iPad repetido no modelo", [{**base, "aparelho": "iPad Air e iPad mini"}]),
                 ("ambas com barra", [{**base, "aparelho": "iPhone 16 / iPad Air"}]),
+                ("sem modelo após família", [{**base, "aparelho": "iPhone"}]),
+                ("iPhone simulado", [{**base, "aparelho": "iPhone simulado"}]),
+                ("iPhone SIMULADO caixa alta", [{**base, "aparelho": "iPhone SIMULADO"}]),
+                ("iPhone 16 Simulador", [{**base, "aparelho": "iPhone 16 Simulador"}]),
+                ("iPhone 16 Simulator", [{**base, "aparelho": "iPhone 16 Simulator"}]),
+                ("iPhone 16 simctl", [{**base, "aparelho": "iPhone 16 simctl"}]),
+                ("iPhone 16 iphonesimulator", [{**base, "aparelho": "iPhone 16 iphonesimulator"}]),
+                ("iPad emulado", [{**base, "aparelho": "iPad emulado"}]),
+                ("iPad Emulador", [{**base, "aparelho": "iPad Emulador"}]),
+                ("iPad emulator", [{**base, "aparelho": "iPad emulator"}]),
+                ("iPhone 16 virtual", [{**base, "aparelho": "iPhone 16 virtual"}]),
+                ("iPhone 16 Sim", [{**base, "aparelho": "iPhone 16 Sim"}]),
+                ("iPhone 16 (sim)", [{**base, "aparelho": "iPhone 16 (sim)"}]),
+                ("Mac Designed for iPad", [{**base, "aparelho": "Mac (Designed for iPad)"}]),
+                ("iPad Mac", [{**base, "aparelho": "iPad Mac"}]),
+                ("iPhone Vision", [{**base, "aparelho": "iPhone Vision"}]),
+                ("iPad visionOS", [{**base, "aparelho": "iPad visionOS"}]),
                 (
                     "duplicado na mesma família",
                     [base, {**base, "aparelho": "iPhone 15 Pro"}],
                 ),
             ):
-                with self.subTest(case=label), self.assertRaises(placar.PlacarError):
+                with self.subTest(case=label):
                     path = self.write_json(root, "bad_fam.json", payload)
-                    placar.load_provas(path, self.catalog, repo_root=root, today=fixed_today)
+                    with self.assertRaises(placar.PlacarError) as ctx:
+                        placar.load_provas(path, self.catalog, repo_root=root, today=fixed_today)
+                    if label != "duplicado na mesma família":
+                        self.assertIn("iPhone <modelo>", str(ctx.exception))
+                        self.assertIn("iPad <modelo>", str(ctx.exception))
+
+            # Modelos físicos válidos no formato fechado são aceitos.
+            for idx, valid_device in enumerate(
+                (
+                    "iPhone 16",
+                    "iPhone 16 Pro Max",
+                    "iPhone SE (3ª geração)",
+                    "iPad Air",
+                    "iPad Pro 13-inch (M5)",
+                    "iPad (10ª geração)",
+                )
+            ):
+                with self.subTest(valid_device=valid_device):
+                    p = self.write_json(root, f"ok_{idx}.json", [{**base, "aparelho": valid_device}])
+                    loaded_ok = placar.load_provas(p, self.catalog, repo_root=root, today=fixed_today)
+                    expected_fam = "iPhone" if valid_device.startswith("iPhone ") else "iPad"
+                    self.assertEqual(loaded_ok[0]["familia"], expected_fam)
 
             # Um registro por família para a mesma função é permitido e devolve a família.
             loaded = placar.load_provas(
@@ -1632,6 +1840,16 @@ final class SecondUITests: XCTestCase {
             ("id repetido", [base, {**base, "alternativa": "Outro texto."}]),
             ("texto vazio", [{**base, "alternativa": ""}]),
             ("texto só espaços", [{**base, "alternativa": "   "}]),
+            ("U+200B zero-width space", [{**base, "alternativa": "Texto\u200binvisível."}]),
+            ("apenas U+200B", [{**base, "alternativa": "\u200b"}]),
+            ("quebra de linha LF", [{**base, "alternativa": "Linha 1\nLinha 2"}]),
+            ("retorno de carro CR", [{**base, "alternativa": "Linha 1\rLinha 2"}]),
+            ("tabulação", [{**base, "alternativa": "Coluna\tvalor"}]),
+            ("controle NUL", [{**base, "alternativa": "Texto\x00nulo"}]),
+            ("BOM U+FEFF", [{**base, "alternativa": "\ufeffTexto com BOM"}]),
+            ("controle bidi U+202E", [{**base, "alternativa": "Texto\u202ebidi"}]),
+            ("separador de linha U+2028", [{**base, "alternativa": "Linha\u2028quebrada"}]),
+            ("espaço inseparável U+00A0", [{**base, "alternativa": "Texto\u00a0inseparável"}]),
             ("data futura", [{**base, "data": "2026-12-31"}]),
             ("data inexistente", [{**base, "data": "2026-02-30"}]),
             ("chave faltando", [{"id": "P-061", "alternativa": "Texto"}]),
@@ -1721,6 +1939,141 @@ final class SecondUITests: XCTestCase {
                     "--project", str(ok_project_path),
                 ])
             self.assertEqual(rc_ok, 0)
+
+    def test_plan_rejects_unsupported_scheme_test_forms(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "UITests").mkdir()
+            (root / "ProvaUITests").mkdir()
+            (root / "AppTests").mkdir()
+
+            proj_skipped_true = make_project(
+                scheme_test_targets=[
+                    "TailtermProvaUITests",
+                    {"name": "TailtermUITests", "skipped": True},
+                ]
+            )
+            proj_selected_target = make_project(
+                scheme_test_targets=[
+                    "TailtermProvaUITests",
+                    {"name": "TailtermUITests", "selectedTests": ["RemovalUITests/testA"]},
+                ]
+            )
+            proj_selected_action = make_project()
+            proj_selected_action["schemes"]["TailtermProva"]["test"]["selectedTests"] = ["TailtermProvaUITests"]
+
+            proj_test_plans = make_project()
+            proj_test_plans["schemes"]["TailtermProva"]["test"]["testPlans"] = [
+                {"path": "TailtermProva.xctestplan"}
+            ]
+
+            for label, proj_dict, expected_token in (
+                ("skipped: true no alvo", proj_skipped_true, "skipped: true"),
+                ("selectedTests no alvo", proj_selected_target, "selectedTests"),
+                ("selectedTests na ação test", proj_selected_action, "selectedTests"),
+                ("testPlans na ação test", proj_test_plans, "testPlans"),
+            ):
+                with self.subTest(case=label):
+                    p = root / "project.yml"
+                    p.write_text(yaml.safe_dump(proj_dict), encoding="utf-8")
+                    stderr = io.StringIO()
+                    with patch("sys.stderr", new=stderr):
+                        rc = placar.main([
+                            "plan",
+                            "--paridade", str(ROOT / "ios/paridade.json"),
+                            "--project", str(p),
+                        ])
+                    self.assertEqual(rc, 1)
+                    err = stderr.getvalue()
+                    self.assertIn("não é suportada", err)
+                    self.assertIn(expected_token, err)
+
+    def test_simple_crosscheck_comments_and_quotes_in_multiline_strings(self):
+        cases = [
+            (
+                '""" dentro de comentário de bloco inline',
+                '''
+import XCTest
+
+final class InlineBlockCommentUITests: XCTestCase {
+    func testInline() {
+        let a = 1 /* """ */
+        _ = a
+    }
+
+    func testAposInline_P001() {}
+}
+''',
+                {"InlineBlockCommentUITests/testAposInline_P001": ("P-001",)},
+            ),
+            (
+                '""" dentro de comentário de linha',
+                '''
+import XCTest
+
+final class LineCommentUITests: XCTestCase {
+    func testLinha() {
+        let b = 2 // """
+        _ = b
+    }
+
+    func testAposLinha_P002() {}
+}
+''',
+                {"LineCommentUITests/testAposLinha_P002": ("P-002",)},
+            ),
+            (
+                '""" dentro de comentário de bloco de várias linhas',
+                '''
+import XCTest
+
+final class MultiBlockCommentUITests: XCTestCase {
+    func testBloco() {
+        let c = 3 /* bloco
+        """
+        func testFalsoNoBloco_P999() {}
+        */
+        _ = c
+    }
+
+    func testAposBloco_P003() {}
+}
+''',
+                {"MultiBlockCommentUITests/testAposBloco_P003": ("P-003",)},
+            ),
+            (
+                "aspas simples e duplas dentro de string de várias linhas",
+                '''
+import XCTest
+
+final class QuotesInMultilineUITests: XCTestCase {
+    func testAspas() {
+        let texto = """
+'aspas simples'
+"aspas duplas"
+\\"""
+}
+"""
+        _ = texto
+    }
+
+    func testAposAspas_P004() {}
+}
+''',
+                {"QuotesInMultilineUITests/testAposAspas_P004": ("P-004",)},
+            ),
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for idx, (label, swift_source, expected) in enumerate(cases):
+                with self.subTest(case=label):
+                    self.assertEqual(
+                        placar._simple_tagged_methods(swift_source, self.catalog),
+                        set(expected.keys()),
+                    )
+                    swift_file = root / f"QuoteCase{idx}UITests.swift"
+                    swift_file.write_text(swift_source, encoding="utf-8")
+                    self.assertEqual(placar.scan_ui_tests([swift_file], self.catalog), expected)
 
     def test_simple_crosscheck_indented_if_nonisolated_and_multiline_brace(self):
         cases = [

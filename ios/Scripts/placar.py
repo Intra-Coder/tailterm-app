@@ -16,6 +16,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import unicodedata
 import yaml
 
 
@@ -49,10 +50,15 @@ PROVA_RULE_VALUES = {
     "simulator": (None, "iphonesimulator"),
 }
 
-IPHONE_DEVICE_PATTERN = re.compile(r"\biPhone\b", re.I)
-IPAD_DEVICE_PATTERN = re.compile(r"\biPad\b", re.I)
-SIMULATOR_DEVICE_PATTERN = re.compile(
-    r"\b(?:simulador|simulator|iphonesimulator|simctl|emulador|emulator|virtual)\b",
+DEVICE_FORMAT_HINT = (
+    "Formato esperado: 'iPhone <modelo>' ou 'iPad <modelo>' "
+    "(uma só família, sem simulado, simulador, emulado, Sim, Mac ou Vision)"
+)
+PHYSICAL_DEVICE_FORMAT = re.compile(
+    r"^(iPhone|iPad) ([A-Za-z0-9(][A-Za-z0-9À-ÿªº .()-]*)$"
+)
+FORBIDDEN_DEVICE_TERMS = re.compile(
+    r"\b(?:simulad\w*|simulat\w*|simctl|sim\b|emulad\w*|emulat\w*|virtual\w*|mac\w*|vision\w*)",
     re.I,
 )
 ALLOWED_VERIFIER_ROLES = frozenset({"responsável", "proprietário", "mantenedor", "equipe"})
@@ -165,18 +171,31 @@ def _resolve_head_commit(repo_root: Path | None) -> str | None:
     return sha if result.returncode == 0 and COMMIT_PATTERN.fullmatch(sha) else None
 
 
+def _has_forbidden_text_chars(text: str) -> bool:
+    for ch in text:
+        category = unicodedata.category(ch)
+        if category.startswith("C") or category in ("Zl", "Zp") or (category == "Zs" and ch != " "):
+            return True
+    return False
+
+
 def _device_family_from_aparelho(aparelho: str, context: str) -> str:
-    if SIMULATOR_DEVICE_PATTERN.search(aparelho):
+    match = PHYSICAL_DEVICE_FORMAT.fullmatch(aparelho)
+    if not match:
         raise PlacarError(
-            f"Campo 'aparelho' deve indicar iPhone ou iPad físico em {context}: {aparelho!r}"
+            f"Campo 'aparelho' fora do formato fechado em {context}: {aparelho!r}. {DEVICE_FORMAT_HINT}"
         )
-    has_iphone = bool(IPHONE_DEVICE_PATTERN.search(aparelho))
-    has_ipad = bool(IPAD_DEVICE_PATTERN.search(aparelho))
-    if has_iphone == has_ipad:
+    family, model = match.group(1), match.group(2)
+    model_lower = model.lower()
+    if "iphone" in model_lower or "ipad" in model_lower:
         raise PlacarError(
-            f"Campo 'aparelho' deve indicar exatamente uma família (iPhone ou iPad) em {context}: {aparelho!r}"
+            f"Campo 'aparelho' cita duas famílias em {context}: {aparelho!r}. {DEVICE_FORMAT_HINT}"
         )
-    return "iPhone" if has_iphone else "iPad"
+    if FORBIDDEN_DEVICE_TERMS.search(model):
+        raise PlacarError(
+            f"Campo 'aparelho' indica ambiente não físico em {context}: {aparelho!r}. {DEVICE_FORMAT_HINT}"
+        )
+    return family
 
 
 def load_provas(
@@ -292,6 +311,10 @@ def load_alternativas(
         alternativa = item["alternativa"]
         if not isinstance(alternativa, str) or not alternativa.strip():
             raise PlacarError(f"Texto da alternativa vazio em {path} (registro {index})")
+        if _has_forbidden_text_chars(alternativa):
+            raise PlacarError(
+                f"Texto da alternativa contém caractere invisível ou de controle em {path} (registro {index})"
+            )
 
         date_str = item["data"]
         if not isinstance(date_str, str) or not DATE_PATTERN.fullmatch(date_str):
@@ -405,6 +428,14 @@ def proof_scheme_test_targets(project: dict) -> list[str]:
     test_action = scheme.get("test")
     if not isinstance(test_action, dict):
         raise PlacarError(f"Ação test ausente no esquema {PROOF_SCHEME}")
+    if test_action.get("testPlans") is not None:
+        raise PlacarError(
+            f"Forma 'testPlans' no esquema {PROOF_SCHEME} não é suportada pelo placar"
+        )
+    if test_action.get("selectedTests") is not None:
+        raise PlacarError(
+            f"Forma 'selectedTests' no esquema {PROOF_SCHEME} não é suportada pelo placar"
+        )
     raw_targets = test_action.get("targets")
     if not isinstance(raw_targets, list) or not raw_targets:
         raise PlacarError(f"Esquema {PROOF_SCHEME} não declara alvos de teste")
@@ -415,9 +446,17 @@ def proof_scheme_test_targets(project: dict) -> list[str]:
         if isinstance(entry, str):
             target_name = entry
         elif isinstance(entry, dict) and isinstance(entry.get("name"), str):
+            target_name = entry["name"]
+            if entry.get("skipped") is True:
+                raise PlacarError(
+                    f"Forma 'skipped: true' no alvo {target_name} do esquema {PROOF_SCHEME} não é suportada pelo placar"
+                )
+            if entry.get("selectedTests") is not None:
+                raise PlacarError(
+                    f"Forma 'selectedTests' no alvo {target_name} do esquema {PROOF_SCHEME} não é suportada pelo placar"
+                )
             if entry.get("enabled") is False:
                 continue
-            target_name = entry["name"]
         else:
             raise PlacarError(f"Alvo de teste inválido no esquema {PROOF_SCHEME}: {entry!r}")
         target_cfg = all_targets.get(target_name)
@@ -765,26 +804,63 @@ def _strip_swift_comments_and_strings(text: str) -> str:
     return cleaned
 
 
-def _multiline_string_delimiter(line: str) -> str | None:
-    """Se a linha abre uma string Swift de várias linhas, devolve o delimitador de fechamento."""
+def _scan_simple_line(
+    line: str,
+    block_comment_depth: int,
+    multiline_end: str | None,
+) -> tuple[str, int, str | None]:
+    """Remove comentários e strings de uma linha Swift para a conferência simples."""
+    out: list[str] = []
     i = 0
     n = len(line)
     while i < n:
-        ch = line[i]
-        if ch == "/" and i + 1 < n and line[i + 1] == "/":
-            return None
-        if ch == "#" or ch == '"':
+        if multiline_end is not None:
+            hashes = len(multiline_end) - 3
+            if line.startswith(multiline_end, i):
+                bs = 0
+                k = i - 1
+                while hashes == 0 and k >= 0 and line[k] == "\\":
+                    bs += 1
+                    k -= 1
+                if bs % 2 == 0:
+                    i += len(multiline_end)
+                    multiline_end = None
+                    out.append(" ")
+                    continue
+            if hashes == 0 and line[i] == "\\" and i + 1 < n:
+                i += 2
+            else:
+                i += 1
+            continue
+
+        if block_comment_depth > 0:
+            if line[i:i + 2] == "/*":
+                block_comment_depth += 1
+                i += 2
+            elif line[i:i + 2] == "*/":
+                block_comment_depth -= 1
+                i += 2
+                if block_comment_depth == 0:
+                    out.append(" ")
+            else:
+                i += 1
+            continue
+
+        if line[i:i + 2] == "//":
+            break
+        if line[i:i + 2] == "/*":
+            block_comment_depth = 1
+            i += 2
+            continue
+        if line[i] in ("#", '"'):
             hashes = 0
             j = i
             while j < n and line[j] == "#":
                 hashes += 1
                 j += 1
             if j < n and line[j:j + 3] == '"""':
-                closing = '"""' + ("#" * hashes)
-                j += 3
-                if closing not in line[j:]:
-                    return closing
-                i = line.index(closing, j) + len(closing)
+                multiline_end = '"""' + ("#" * hashes)
+                i = j + 3
                 continue
             if j < n and line[j] == '"':
                 end_seq = '"' + ("#" * hashes)
@@ -797,35 +873,28 @@ def _multiline_string_delimiter(line: str) -> str | None:
                         j += len(end_seq)
                         break
                     j += 1
+                out.append(" ")
                 i = j
                 continue
+
+        out.append(line[i])
         i += 1
-    return None
+
+    return "".join(out), block_comment_depth, multiline_end
 
 
 def _simple_tagged_methods(text: str, valid_ids: set[str] | dict[str, str]) -> set[str]:
     """Busca simples por declarações `Classe/func test…_PNNN` para impedir que sintaxe Swift esconda testes."""
     found: set[str] = set()
-    in_block_comment = False
+    block_comment_depth = 0
     multiline_end: str | None = None
     type_stack: list[tuple[str, int]] = []
-    for line in text.splitlines():
-        if multiline_end is not None:
-            if (multiline_end == '"""' and re.search(r'(?<!\\)"""', line)) or (
-                multiline_end != '"""' and multiline_end in line
-            ):
-                multiline_end = None
-            continue
+    for raw_line in text.splitlines():
+        line, block_comment_depth, multiline_end = _scan_simple_line(
+            raw_line, block_comment_depth, multiline_end
+        )
         stripped = line.lstrip()
-        if in_block_comment:
-            if "*/" in stripped:
-                in_block_comment = False
-            continue
-        if stripped.startswith("//"):
-            continue
-        if stripped.startswith("/*"):
-            if "*/" not in stripped[2:]:
-                in_block_comment = True
+        if not stripped:
             continue
         expanded = line.expandtabs(4)
         indent = len(expanded) - len(expanded.lstrip(" "))
@@ -844,12 +913,9 @@ def _simple_tagged_methods(text: str, valid_ids: set[str] | dict[str, str]) -> s
             if tags:
                 key = f"{current_type}/{method_name}" if current_type else method_name
                 found.add(key)
-        code_part = line.split("//", 1)[0].rstrip()
+        code_part = line.rstrip()
         if type_match and "{" in code_part and code_part.endswith("}") and code_part.count("{") == code_part.count("}"):
             type_stack.pop()
-        opened_multiline = _multiline_string_delimiter(line)
-        if opened_multiline is not None:
-            multiline_end = opened_multiline
     return found
 
 
