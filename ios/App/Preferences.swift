@@ -2,6 +2,59 @@ import Foundation
 import KeySettings
 import Machines
 
+/// The order and the Login user of the Seeds, in one file and one write. Until a user is saved it is
+/// only the list of names, as every earlier version wrote it.
+private struct SeedFile: SeedSettingsStore {
+    let files: PreferenceFiles
+
+    private struct Saved: Codable {
+        let names: [String]
+        let user: String?
+        let legacy: Bool?
+    }
+
+    static func decode(_ bytes: Data) throws -> SeedSettings {
+        let saved: Saved
+        if let names = try? JSONDecoder().decode([String].self, from: bytes) {
+            saved = Saved(names: names, user: nil, legacy: nil)
+        } else {
+            saved = try JSONDecoder().decode(Saved.self, from: bytes)
+        }
+        if let user = saved.user {
+            guard !user.isEmpty, !user.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else {
+                throw StorageFailure.load
+            }
+        }
+        return SeedSettings(names: try MachineArchive.seeds(saved.names).names, loginUser: saved.user,
+                            retainsLegacyLogin: saved.legacy == true)
+    }
+
+    func loadSettings() throws -> SeedSettings? {
+        guard let data = try files.read(.seeds) else { return nil }
+        if PreferenceFiles.Damage.replaces(.seeds, data) { return SeedSettings(names: []) }
+        return try Self.decode(data)
+    }
+
+    func save(_ settings: SeedSettings) throws {
+        try PreferenceFiles.Damage.validate(.seeds) { try files.read(.seeds) }
+        let current = try files.read(.seeds)
+        if !PreferenceFiles.Damage.replacing, let current { _ = try Self.decode(current) }
+        let data = settings.loginUser == nil && !settings.retainsLegacyLogin
+            ? try JSONEncoder().encode(settings.names)
+            : try JSONEncoder().encode(Saved(names: settings.names, user: settings.loginUser,
+                                             legacy: settings.retainsLegacyLogin ? true : nil))
+        try files.write(data, to: .seeds)
+    }
+
+    func load() throws -> [String]? { try loadSettings()?.names }
+
+    func save(_ names: [String]) throws {
+        let current = try loadSettings()
+        try save(SeedSettings(names: names, loginUser: current?.loginUser,
+                              retainsLegacyLogin: current?.retainsLegacyLogin == true))
+    }
+}
+
 extension SeedDraft {
     /// Apply the pending name to a copy. Failed writes leave the text field untouched.
     mutating func prepareToSave() -> Bool {
@@ -68,31 +121,9 @@ struct PreferenceFiles: Sendable {
         } catch { throw StorageFailure.save }
     }
 
-    private static func names(_ bytes: Data, for file: File) throws -> [String] {
-        let values = try JSONDecoder().decode([String].self, from: bytes)
-        return try MachineArchive.seeds(values).names
-    }
-
     private func options(_ bytes: Data) throws -> [MachineID: MachineOptions] {
         let values = try JSONDecoder().decode([String: Options].self, from: bytes)
         return try MachineArchive.options(values.mapValues { MachineOptions(loginUser: $0.user ?? "", autoTmux: $0.tmux) })
-    }
-
-    private func namesStore(_ file: File) -> Store<[String]> {
-        Store(readValue: {
-            guard let data = try read(file) else { return nil }
-            if Damage.replaces(file, data) { return [] }
-            return try Self.names(data, for: file)
-        }, replace: { values in
-            try Damage.validate(file) { try read(file) }
-            if file == .seeds {
-                let current = try read(file)
-                if Damage.replacement == nil, let current {
-                    _ = try Self.names(current, for: file)
-                }
-            }
-            try write(JSONEncoder().encode(values), to: file)
-        })
     }
 
     /// A damaged list of recents is only forgotten: the next Session replaces it.
@@ -117,7 +148,7 @@ struct PreferenceFiles: Sendable {
                 })
                 try write(JSONEncoder().encode(stored), to: .options)
             }),
-            seeds: namesStore(.seeds)
+            seeds: SeedFile(files: self)
         )
     }
 
@@ -129,7 +160,7 @@ struct PreferenceFiles: Sendable {
         guard let bytes = try read(file) else { return nil }
         do {
             switch file {
-            case .seeds: _ = try Self.names(bytes, for: file)
+            case .seeds: _ = try SeedFile.decode(bytes)
             case .options: _ = try options(bytes)
             default: return nil
             }
@@ -141,6 +172,7 @@ struct PreferenceFiles: Sendable {
         fileprivate let file: File
         fileprivate let bytes: Data
         @TaskLocal fileprivate static var replacement: Damage?
+        static var replacing: Bool { replacement != nil }
 
         /// Whether the owner agreed to start again over exactly these bytes.
         static func replaces(_ file: File, _ bytes: Data) -> Bool {

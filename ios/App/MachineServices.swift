@@ -15,8 +15,9 @@ struct MachineServices: Sendable {
     let workspaceExample: Bool
     /// For the Access of the product.
     let dialer: any SSHDialer
-    /// nil in the product until it can ask the real network. Nothing logs in without it.
     let access: (any Access)?
+
+    var asker: ListAsker? = nil
 
     /// An example with no server has nothing to connect to.
     var connects: Bool { !sample || access != nil }
@@ -26,48 +27,87 @@ struct MachineServices: Sendable {
         // Learn first whether the device is unlocked. Until then the storage only says that it is unavailable.
         await DeviceEvents.shared.start()
         let services = await compose(composition, trust: composition.trust())
+        #if DEBUG && TAILTERMTEST && targetEnvironment(simulator)
+        await TestEvents.start(services)
+        #endif
         await DeviceEvents.shared.attach(services.list)
+        await Sessions.shared.observeRemoval(in: services.trust)
         return services
     }
 
-    /// What the list asks, and whether there is a login. Only a test has one.
-    static func reach(_ composition: DeviceComposition, trust: TrustStore)
-        -> (sample: Bool, query: MachineList.Query, access: (any Access)?) {
+    @MainActor
+    static func reach(_ composition: DeviceComposition, trust: TrustStore,
+                      resolver: any AddressResolver = SystemResolver(), dialer: any SSHDialer = TransportDialer())
+        -> (sample: Bool, query: MachineList.Query, access: (any Access)?, asker: ListAsker?) {
+        #if DEBUG || PROVA
+        let enabled = true
+        #else
+        let enabled = false
+        #endif
+
         var sample = false
         var query: MachineList.Query = { _ in throw Unavailable.transport }
-        // The product keeps identities now, and still logs in nowhere. Consulta real turns this on.
         var access: (any Access)?
+        var network: SSHAccess?
         #if DEBUG
         let args = composition.arguments
+        #if TAILTERMTEST && targetEnvironment(simulator)
+        if enabled, args.contains("-sample-query"), composition.example != nil,
+           !args.contains("-sample-release"), !args.contains("-login-off") {
+            network = TestComposition.queryAccess(trust: trust)
+        }
+        let permitted = args.contains("-product-network")
+        #else
+        let permitted = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] == nil
+        #endif
+        let product = permitted && !args.contains("-login-off") && !args.contains { $0.hasPrefix("-sample-") }
         if composition.example != nil && !args.contains("-sample-release") {
             sample = true
             query = SampleMachines.query(args)
             #if TAILTERMTEST && targetEnvironment(simulator)
-            if args.contains("-sample-connections") {
+            if args.contains("-sample-connections"), !args.contains("-login-off"), !args.contains("-sample-query") {
                 (query, access) = (TestServer.list, TestComposition.access(trust: trust))
             }
             #endif
         }
-        if sample && args.contains("-sample-repair-race") {
-            try? composition.files.write(Data([0]), to: .options)
-        }
+        #else
+        let product = true
         #endif
-        return (sample, query, access)
+        if enabled && product {
+            network = SSHAccess(trust: trust, resolver: resolver, dialer: dialer, networks: { nil })
+        }
+        if let network {
+            let asker = ListAsker(trust: trust)
+            return (sample, asker.query(network.listQuery()), network, asker)
+        }
+        return (sample, query, access, nil)
     }
 
     private static func compose(_ composition: DeviceComposition, trust: TrustStore) async -> MachineServices {
-        let (sample, query, access) = reach(composition, trust: trust)
+        let (sample, query, access, asker) = await reach(composition, trust: trust)
         let files = composition.files
-        let list = await MachineList.shared(stores: files.machines(trust: trust), query: query)
+        #if DEBUG
+        if sample && composition.arguments.contains("-sample-repair-race") {
+            try? await files.device.apart { try files.write(Data([0]), to: .options) }
+        }
+        #endif
+        var window: MachineList.Window?
+        if let asker { window = { await asker.automaticWindow() } }
+        let list = await MachineList.shared(stores: files.machines(trust: trust), window: window, query: query)
         #if DEBUG
         if sample && composition.arguments.contains("-sample-removal") {
             await RemovalSample.prepare(composition.arguments, files: files, trust: trust, list: list)
         }
         #endif
+        #if DEBUG
+        let fictional = composition.example != nil && !composition.arguments.contains("-sample-query")
+        #else
+        let fictional = false
+        #endif
         return MachineServices(list: list, files: files, trust: trust, keys: KeyPreferences(files: files), sample: sample,
-                               fictional: composition.example != nil,
+                               fictional: fictional,
                                workspaceExample: composition.arguments.contains("-sample-workspace"),
-                               dialer: TransportDialer(), access: access)
+                               dialer: TransportDialer(), access: access, asker: asker)
     }
 
     #if DEBUG
@@ -89,10 +129,10 @@ struct MachineServices: Sendable {
         }
     }
 
-    /// Another window takes the Machine out while the sheet of Remover is open here.
-    func simulateMachineTakenOut() async {
-        guard sample else { return }
-        await RemovalSample.takeOut(ProcessInfo.processInfo.arguments, list: list)
+    /// The other window removes the Machine when the conflict alert asks to read Options again.
+    func simulateRemovalBeforeReadingOptions() async {
+        guard sample, ProcessInfo.processInfo.arguments.contains("-sample-removed-later") else { return }
+        await RemovalSample.removeFromOptions(list)
     }
 
     /// The same for the added Machines, after the owner agreed to replace the list.
@@ -104,13 +144,22 @@ struct MachineServices: Sendable {
 
     private enum Unavailable: Error { case transport }
 
-    func defaultUser(_ machine: Machine? = nil) -> String {
+    /// The account that a Machine without its own is shown to use. nil when there is none.
+    func defaultUser(_ login: LoginDefaults?, for machine: Machine? = nil) -> String? {
+        if let shared = login?.sharedUser { return shared }
+        guard login?.legacy == true else { return nil }
         if fictional { return "demo" }
         return machine?.defaultLoginUser ?? "alex"
     }
 
+    /// What a window that had this Machine open may do now. Files and the connection page both ask here.
+    func reopening(_ machine: Machine) async -> Reopening {
+        let problem = await trust.recoveryStatus().problem
+        return await list.reopening(machine, trusted: problem == nil)
+    }
+
     func user(_ machine: Machine) -> String {
-        machine.loginUser == machine.defaultLoginUser ? defaultUser(machine) : machine.loginUser
+        fictional && machine.loginUser == machine.defaultLoginUser ? "demo" : machine.loginUser
     }
 }
 
@@ -142,14 +191,13 @@ enum RemovalSample {
         try? files.write(Data("{\(saved)}".utf8), to: .options)
         await publish(answer(with: true), trust)
         await publish(answer(with: false), trust)
-        guard args.contains("-sample-removal-returns") else { return }
-        Task {
-            // Long enough for the test to open the question.
-            try? await Task.sleep(for: .seconds(30))
-            hasReturned.value = true
-            await publish(answer, trust)
-            await list.refresh()
-        }
+    }
+
+    /// The test has opened the question. A confirmed Seed names the Machine.
+    static func reportAgain(trust: TrustStore, list: MachineList) async {
+        hasReturned.value = true
+        await publish(answer, trust)
+        await list.refresh()
     }
 
     /// Another window removes the Machine while its Options are open here: before the save, or only
@@ -159,19 +207,18 @@ enum RemovalSample {
         if args.contains("-sample-removed-race") { return try await list.remove(list.removal(of: id)) { _, _ in } }
         guard args.contains("-sample-removed-later") else { return }
         try files.write(Data(#"{"\#(gone)":{"user":"outra","tmux":false}}"#.utf8), to: .options)
-        Task {
-            try? await Task.sleep(for: .milliseconds(500))
-            try? await list.remove(list.removal(of: id)) { _, _ in }
-        }
+    }
+
+    static func removeFromOptions(_ list: MachineList) async {
+        guard let id = MachineID(gone) else { return }
+        try? await list.remove(list.removal(of: id)) { _, _ in }
     }
 
     /// `-sample-taken-removed` really removes it. `-sample-taken-unmarked` only takes the manual entry.
-    static func takeOut(_ args: [String], list: MachineList) async {
+    static func takeOut(_ args: Set<String>, list: MachineList) async {
         let removes = args.contains("-sample-taken-removed")
-        guard removes || args.contains("-sample-taken-unmarked"), let id = MachineID(gone) else { return }
-        // Long enough for the test to see the question, also on a slow Mac.
-        try? await Task.sleep(for: .seconds(6))
-        guard let shown = try? await list.removal(of: id) else { return }
+        guard removes || args.contains("-sample-taken-unmarked"), let id = MachineID(gone),
+              let shown = try? await list.removal(of: id) else { return }
         if removes { try? await list.remove(shown) { _, _ in } } else { try? await list.removeManualMark(shown) }
     }
 
@@ -190,7 +237,14 @@ private enum SampleMachines {
         { _ in
             if args.contains("-sample-machines") { try await Task.sleep(for: .milliseconds(650)) }
             if args.contains("-sample-failure") { return nil }
-            if args.contains("-sample-loading") { try await Task.sleep(for: .seconds(60)) }
+            if args.contains("-sample-loading") {
+                let (pending, source) = AsyncStream<Never>.makeStream()
+                defer { source.finish() }
+                var iterator = pending.makeAsyncIterator()
+                _ = await iterator.next()
+                try Task.checkCancellation()
+                return nil
+            }
             if args.contains("-sample-empty") { return #"{"Self":{}}"# }
             if args.contains("-sample-removal") { return RemovalSample.answer }
             if args.contains("-sample-homonyms") { return homonyms }

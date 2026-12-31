@@ -18,8 +18,8 @@ struct DeviceCompositionTests {
         var device: DeviceStorage { composition.files.device }
     }
 
-    private func open(unlocked: Bool = true) throws -> Opened {
-        let composition = DeviceComposition(arguments: [], support: support, service: service)
+    private func open(unlocked: Bool = true, arguments: [String] = []) throws -> Opened {
+        let composition = DeviceComposition(arguments: arguments, support: support, service: service)
         composition.availability.value = unlocked
         let device = composition.files.device
         if unlocked { try device.prepare() }
@@ -384,10 +384,72 @@ struct DeviceCompositionTests {
     }
     #endif
 
+    @Test func turningLoginOffAndOnKeepsTheRegistrationAndPreferences() async throws {
+        defer { clean() }
+        let first = try open(arguments: ["-product-network"])
+        let enabled = await MachineServices.reach(first.composition, trust: first.trust)
+        #expect(enabled.access != nil && enabled.asker != nil)
+        try await first.list.addManual("birch")
+        let row = try #require(await first.list.state.machines.first)
+        let id = try #require(row.id)
+        var options = try await first.list.editOptions(for: id)
+        options.loginUser = "demo"
+        try await first.list.save(options)
+        await first.list.opened(row)
+        let epochs = await first.trust.currentEpochs()
+        let disabled = try open(arguments: ["-product-network", "-login-off"])
+        let off = await MachineServices.reach(disabled.composition, trust: disabled.trust)
+        #expect(off.access == nil && off.asker == nil)
+        var seeds = try await disabled.list.editSeeds()
+        seeds.input = "willow"
+        seeds.add()
+        try await disabled.list.save(seeds)
+        let last = try open(arguments: ["-product-network"])
+        let restored = await MachineServices.reach(last.composition, trust: last.trust)
+        #expect(restored.access != nil && restored.asker != nil)
+        #expect(await last.trust.currentEpochs() == epochs)
+        #expect(try await last.list.editSeeds().names == seeds.names)
+        #expect(try await last.list.editOptions(for: id).loginUser == "demo")
+        #expect(await last.list.state.recent.map(\.id) == [row.id])
+    }
+
+    /// A list saved by an earlier version is the same after the update, and so is its file until
+    /// the person saves a user.
+    @Test func anUpdateKeepsTheSavedListAndItsAccounts() async throws {
+        defer { clean() }
+        let before = try open()
+        let file = Data(#"["acorn","pine"]"#.utf8)
+        try before.composition.files.write(file, to: .seeds)
+        try await before.list.addManual("birch")
+        var own = try await before.list.editOptions(for: try #require(MachineID("birch")))
+        own.loginUser = "operator"
+        own.autoTmux = true
+        try await before.list.save(own)
+        let updated = try open()
+        var draft = try await updated.list.editSeeds()
+        #expect(draft.names == ["acorn", "pine"] && draft.loginUser.isEmpty && !draft.isDirty)
+        try await updated.list.addManual("elm")
+        #expect(await updated.list.state.machines.map(\.loginUser) == ["operator", "alex"])
+        draft.move(from: 0, to: 1)
+        try await updated.list.save(draft)
+        #expect(try updated.composition.files.read(.seeds) == Data(#"["pine","acorn"]"#.utf8))
+
+        var shared = try await updated.list.editSeeds()
+        shared.loginUser = "demo"
+        try await updated.list.save(shared)
+        let again = try open()
+        let saved = try await again.list.editSeeds()
+        #expect(saved.names == ["pine", "acorn"] && saved.loginUser == "demo")
+        // What was chosen for one Machine wins over the shared user, before and after it.
+        let machines = await again.list.state.machines
+        #expect(machines.map(\.loginUser) == ["operator", "demo"])
+        #expect(machines.map(\.autoTmux) == [true, false])
+    }
+
     @Test func keepingIdentitiesDoesNotTurnOnTheLogin() async throws {
         defer { clean() }
-        let product = try open()
-        let reach = MachineServices.reach(product.composition, trust: product.trust)
+        let product = try open(arguments: ["-login-off"])
+        let reach = await MachineServices.reach(product.composition, trust: product.trust)
         #expect(reach.access == nil && !reach.sample)
         #expect(product.composition.example == nil)
     }

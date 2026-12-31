@@ -130,6 +130,7 @@ detalhes de identidade previstos no contrato de Acesso.
 | `outsideTailnet` | Não | Conferir o endereço da Máquina |
 | `vpnOff` | Sim | Abrir Tailscale e voltar |
 | `unreachable` | Sim | Conferir nome, rede e Máquina |
+| `missingLoginUser` | Não | Informar o usuário de login nas opções da Máquina. Nada foi resolvido nem discado |
 | `policyDenied`, `loginRefused`, `unknownLoginUser` | Não | Conferir respectivamente a política, o acesso SSH e o usuário |
 | `approvalDenied` ou `approvalExpired` | Sim | Explicar separadamente a recusa ou a expiração. Novo login só por toque |
 | `forwardingDenied` | Não | A Máquina não permitiu o encaminhamento pelo SSH. Conferir permissão e oferecer mudar a porta, pois a restrição pode ser só dela |
@@ -237,7 +238,7 @@ verde antes e depois e a falha do teste escolhido com o defeito ativo.
 | 8 | `cancelDialAndLateChannelCannotAffectRetry` |
 | 9 | `visitBindsPortMachineAndAttemptOnce`, `check-client.sh`, segundo consumidor em `aRekeyOutranksADropThroughoutTheVisit` |
 | 10 | `TestRouteOpenSSH`, `TestRouteEnd`, diálogo separado no motor Swift |
-| 11 e 12 | `check-client.sh` no CI inspeciona o app quando presente e avisa quando falta `ios/project.yml`. Revisão deste contrato |
+| 11 e 12 | `check-client.sh` no CI inspeciona o app quando presente e avisa quando falta `ios/project.yml`. Aceita a menção aos dublês `AccessTesting` só nas fontes de `TailtermTests`; cada recusa roda contra uma cópia alterada. Revisão deste contrato |
 | P1 | `blockedIOCannotKeepAnAbandonedLoginAlive`, `anUnclaimedLinkReleasesAllWatchers` |
 | P2-1 e P2-2 | `refusedPasswordFollowedByEOF`, `refusedPasswordFollowedByADrop`, `eofWithoutAPasswordResultIsALoss`, `cancellationAndDeadlineKeepTheirOriginInEveryPhase`, `releaseAfterDeadlineKeepsTheOriginalFailure`, `rekeyBeforeChannelConfirmationOutranksTheAlarm` |
 | Junção com o motor | `retainedVisitReasonsOnlyExplainGenericFailures`, `aQueuedResponseCanBeRevokedBeforeItsTurn`, `rejectionPrecedesBlockedSSHRelease` e [RL1 a RL8](../RemoteScreen/README.md) |

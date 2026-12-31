@@ -13,6 +13,26 @@ struct PreferenceSheet: View {
     @State private var keysDamaged = false
     private enum Setting { case seeds, keys }
 
+    /// The callback of the sheet's buttons. The revision is the one the button displayed.
+    @MainActor @discardableResult
+    static func performRemoval(_ action: RemovalText.Sheet.Action, seen: Int, removal: MachineRemoval,
+                               openSeeds: @MainActor () -> Void,
+                               beforeRemoval: @escaping @MainActor () async -> Void = {}) -> Task<Void, Never>? {
+        switch action {
+        case .cancel, .close:
+            removal.close()
+        case .openSeeds:
+            openSeeds()
+            removal.close()
+        case .remove, .retry, .finish:
+            return Task {
+                await beforeRemoval()
+                await removal.remove(seen)
+            }
+        }
+        return nil
+    }
+
     var body: some View {
         NavigationStack(path: $path) {
             switch destination {
@@ -46,6 +66,8 @@ struct PreferenceSheet: View {
                     .navigationDestination(for: Setting.self) { _ in
                         PreferenceEditor(kind: .seeds, services: services, window: window, close: { path = [] })
                     }
+            case .configure:
+                PreferenceEditor(kind: .seeds, services: services, window: window, close: { dismiss() }, root: true)
             }
         }
         .onAppear { if case .seeds = destination { path = [.seeds] } }
@@ -87,11 +109,16 @@ private struct PreferenceEditor: View {
     let window: MachinesWindow
     let close: () -> Void
     var openSeeds: () -> Void = {}
+    /// The Seeds as the whole sheet: there is no page of Ajustes to go back to.
+    var root = false
     @Environment(\.dismiss) private var back
     @Environment(\.colorScheme) private var scheme
     @Environment(\.dynamicTypeSize) private var type
     @Environment(\.horizontalSizeClass) private var width
     @FocusState private var field: Bool
+    @FocusState private var loginField: Bool
+    @State private var invalidLogin: String?
+    @State private var loginAttempt = 0
     @AccessibilityFocusState private var onHomonyms: Bool
     @AccessibilityFocusState private var warned: Bool
     @State private var alerts = Alerts()
@@ -161,6 +188,20 @@ private struct PreferenceEditor: View {
                 .onChange(of: validationAttempt) {
                     reader.scrollTo("validation", anchor: .bottom)
                 }
+                .task(id: loginAttempt) {
+                    guard loginAttempt > 0 else { return }
+                    // The field is below the list, and its row may not exist yet. It can only
+                    // take the focus once the scroll has made it.
+                    loginField = false
+                    reader.scrollTo("login-field", anchor: .center)
+                    try? await Task.sleep(for: .milliseconds(100))
+                    guard !Task.isCancelled else { return }
+                    loginField = true
+                    // The message is below the field. It is brought up once the keyboard is in place.
+                    try? await Task.sleep(for: .milliseconds(400))
+                    guard !Task.isCancelled else { return }
+                    reader.scrollTo("validation", anchor: .bottom)
+                }
                 .task(id: adding.failures) {
                     guard adding.failure != nil else { return }
                     warned = false
@@ -172,6 +213,12 @@ private struct PreferenceEditor: View {
                     try? await Task.sleep(for: .milliseconds(100))
                     guard !Task.isCancelled else { return }
                     warned = true
+                }
+                .onChange(of: adding.completedMessage) {
+                    guard let message = adding.completedMessage else { return }
+                    reader.scrollTo("add-warning", anchor: .top)
+                    warned = true
+                    AccessibilityNotification.Announcement(message).post()
                 }
                 .onChange(of: homonymAttempt) {
                     reader.scrollTo("homonyms", anchor: .top)
@@ -187,8 +234,10 @@ private struct PreferenceEditor: View {
                onDismiss: closedRemoval) {
             // The last text stays while the sheet leaves.
             if let removal, let text = removalNow ?? removalText {
-                RemovalSheet(sheet: text, revision: removal.revision, working: removal.working) { perform($0, seen: $1) }
-                    .environment(\.dynamicTypeSize, type)
+                RemovalSheet(sheet: text, revision: removal.revision, working: removal.working) { action, seen in
+                    PreferenceSheet.performRemoval(action, seen: seen, removal: removal, openSeeds: { goesToSeeds = true })
+                }
+                .environment(\.dynamicTypeSize, type)
             }
         }
     }
@@ -213,7 +262,7 @@ private struct PreferenceEditor: View {
             else if !ready { loadError }
             else {
                 if feedback.failed { warning(saveError) }
-                if let failure = adding.failure { addWarning(failure) }
+                if let title = adding.completedMessage ?? adding.failure?.title { addStatus(title) }
                 if let question = adding.homonyms { homonyms(question) }
                 if damage != nil {
                     Text(kind.file == .options ? "As opções ilegíveis só serão substituídas quando você salvar." :
@@ -229,6 +278,9 @@ private struct PreferenceEditor: View {
                 }
             }
         }
+        #if TAILTERMTEST && targetEnvironment(simulator)
+        .accessibilityIdentifier("sample-preference-form")
+        #endif
         .environment(\.editMode, .constant(kind.nested ? .active : .inactive))
         .scrollDismissesKeyboard(.interactively)
         .disabled(saving)
@@ -237,7 +289,7 @@ private struct PreferenceEditor: View {
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(kind.nested && (dirty || saving))
         .toolbar {
-            if !kind.nested || dirty || saving {
+            if !kind.nested || root || dirty || saving {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(kind.nested ? "Voltar" : "Cancelar") { leave() }
                         .keyboardShortcut(.cancelAction).disabled(saving)
@@ -283,7 +335,13 @@ private struct PreferenceEditor: View {
                 Button(EditingText.label(action, of: conflict), role: action == .open ? .destructive : .cancel) {
                     switch action {
                     case .keep: break
-                    case .open: Task { await load() }
+                    case .open:
+                        Task {
+                            #if DEBUG
+                            if case .options = kind { await services.simulateRemovalBeforeReadingOptions() }
+                            #endif
+                            await load()
+                        }
                     // The row is gone too, and the focus goes to the next one.
                     case .close: window.leave(saying: nil)
                     }
@@ -333,6 +391,7 @@ private struct PreferenceEditor: View {
         ready = false
         feedback = .init()
         invalid = nil
+        invalidLogin = nil
         if !recover {
             damage = nil
             adding.entry = ""
@@ -388,7 +447,9 @@ private struct PreferenceEditor: View {
                 .id("initial-field")
             if let invalid { validation(invalid, id: "invalid-address") }
         } footer: {
-            Text("Para uma máquina que nenhuma máquina de consulta lista. Entra como \(services.defaultUser()), sem senha nem chave.")
+            let user = services.defaultUser(window.state?.login)
+            Text(user.map { "Para uma máquina que nenhuma máquina de consulta lista. Entra como \($0), sem senha nem chave." }
+                    ?? "Adicione uma máquina pelo nome ou endereço. Para entrar, informe o usuário nas opções da máquina.")
                 .font(.subheadline).foregroundStyle(palette.color(.onSurfaceVariant))
         }
     }
@@ -431,12 +492,14 @@ private struct PreferenceEditor: View {
                 .accessibilityLabel("Usuário de login")
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .accessibilityIdentifier("login-user").focused($field)
-                .submitLabel(.done).onSubmit { field = false }
+                .submitLabel(.done).onSubmit { if window.asksLogin(of: machine) { submit() } else { field = false } }
                 .onChange(of: draft.wrappedValue.loginUser) { invalid = nil }
                 .id("initial-field")
             if let invalid { validation(invalid, id: "invalid-user") }
         } footer: {
-            Text("Deixe em branco para usar o padrão: \(services.defaultUser(machine))")
+            let shown = services.defaultUser(window.state?.login, for: machine) ?? ""
+            Text(requiredUser(machine) == nil ? "Deixe em branco para usar o padrão: \(shown)"
+                    : "Informe o usuário de login para conectar a esta máquina.")
                 .foregroundStyle(palette.color(.onSurfaceVariant))
         }
         if type.isAccessibilitySize { addressSection(machine) }
@@ -455,17 +518,15 @@ private struct PreferenceEditor: View {
             if removal.offersUnmark { UnmarkSection(state: removal.unmarking, working: removal.isUnmarking, row: removal.row, name: text.spoken) { unmark(removal) } }
             RemoveSection(offer: removal.offer, name: text.spoken, focus: $onRemove) {
                 field = false
-                Task {
-                    await removal.open()
-                    #if DEBUG
-                    #if TAILTERMTEST && targetEnvironment(simulator)
-                    TestWindows.removing()
-                    #endif
-                    await services.simulateMachineTakenOut()
-                    #endif
-                }
+                Task { await removal.open() }
             }
         }
+    }
+
+    /// Why Options cannot be saved without a user. nil when the field may stay empty.
+    private func requiredUser(_ machine: Machine) -> String? {
+        window.asksLogin(of: machine) || services.defaultUser(window.state?.login, for: machine) == nil
+            ? "Informe o usuário de login." : nil
     }
 
     // MARK: Tirar da lista manual and Remover
@@ -490,9 +551,6 @@ private struct PreferenceEditor: View {
             }
         case .removed:
             window.leave(saying: removal.map { RemovalText.removed($0.machine.name) })
-            #if TAILTERMTEST && targetEnvironment(simulator)
-            TestWindows.removed()
-            #endif
         case .gone: Task { await takenOut() }
         }
     }
@@ -509,19 +567,8 @@ private struct PreferenceEditor: View {
 
     private var removalNow: RemovalText.Sheet? {
         guard let removal, let shown = removal.shown else { return nil }
-        return RemovalText.sheet(removal.step, shown, changed: removal.changed,
+        return RemovalText.sheet(removal.step, shown, changed: removal.changed, failedAgain: removal.failedAgain,
                                  repeated: window.names(open: nil)?.isRepeated(removal.machine) ?? false, now: Date())
-    }
-
-    private func perform(_ action: RemovalText.Sheet.Action, seen: Int) {
-        guard let removal else { return }
-        switch action {
-        case .cancel, .close: removal.close()
-        case .openSeeds:
-            goesToSeeds = true
-            removal.close()
-        case .remove, .retry, .finish: Task { await removal.remove(seen) }
-        }
     }
 
     private func closedRemoval() {
@@ -541,8 +588,8 @@ private struct PreferenceEditor: View {
 
     @ViewBuilder private func seedsForm(_ draft: Binding<SeedDraft>) -> some View {
         Section {
-            if type.isAccessibilitySize { Text(EditingText.seedField).font(.headline) }
-            TextField(type.isAccessibilitySize ? "Nome" : EditingText.seedField, text: draft.input)
+            fieldLabel(EditingText.seedField)
+            TextField(EditingText.seedExample, text: draft.input)
                 .accessibilityLabel(EditingText.seedField)
                 .textInputAutocapitalization(.never).autocorrectionDisabled()
                 .accessibilityIdentifier("seed-name").focused($field)
@@ -581,6 +628,35 @@ private struct PreferenceEditor: View {
                 if let index = from.first { seeds?.move(from: index, to: to > index ? to - 1 : to) }
             }
         }
+        seedLogin(draft)
+    }
+
+    private func seedLogin(_ draft: Binding<SeedDraft>) -> some View {
+        Section {
+            fieldLabel(EditingText.seedLogin)
+            TextField("Usuário", text: draft.loginUser)
+                .accessibilityLabel(EditingText.seedLogin)
+                .textInputAutocapitalization(.never).autocorrectionDisabled()
+                .accessibilityIdentifier("seed-login").focused($loginField)
+                .submitLabel(.done).onSubmit { loginField = false }
+                .onChange(of: draft.wrappedValue.loginUser) { invalidLogin = nil }
+                .id("login-field")
+            if let invalidLogin { validation(invalidLogin, id: "seed-login-error") }
+        } footer: {
+            Text("Também vale para as máquinas sem usuário próprio.")
+                .foregroundStyle(palette.color(.onSurfaceVariant))
+        }
+    }
+
+    /// Above a field that says the same to VoiceOver, so VoiceOver skips it. A screen test asks to
+    /// reach it, to see that it is there.
+    private func fieldLabel(_ text: String) -> some View {
+        #if DEBUG
+        let reachable = ProcessInfo.processInfo.arguments.contains("-show-field-labels")
+        #else
+        let reachable = false
+        #endif
+        return Text(text).font(.headline).accessibilityHidden(!reachable)
     }
 
     private var seedReason: String? { seeds.flatMap(EditingText.refusal) }
@@ -614,13 +690,31 @@ private struct PreferenceEditor: View {
             showInvalid(reason)
             return
         }
-        if let user = options?.loginUser, user.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) {
-            showInvalid("Use um nome de usuário sem caracteres de controle.")
+        if let user = options?.loginUser ?? seeds?.loginUser,
+           user.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) {
+            let reason = "Use um nome de usuário sem caracteres de controle."
+            if seeds == nil { showInvalid(reason) } else { showInvalidLogin(reason) }
+            return
+        }
+        if case .options(let machine) = kind, let reason = requiredUser(machine),
+           options?.loginUser.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true {
+            showInvalid(reason)
             return
         }
         if let seedReason { showInvalid(seedReason); return }
+        switch seeds?.missing {
+        case .name?: showInvalid("Informe o nome de uma máquina de consulta."); return
+        case .loginUser?: showInvalidLogin("Informe o usuário de login."); return
+        case nil: break
+        }
         if damage != nil || keys.damaged { replace = true }
         else { save() }
+    }
+
+    private func showInvalidLogin(_ reason: String) {
+        invalidLogin = reason
+        loginAttempt += 1
+        AccessibilityNotification.Announcement(reason).post()
     }
 
     private func save() {
@@ -661,10 +755,12 @@ private struct PreferenceEditor: View {
                     guard let options else { return }
                     if let damage { try await damage.save(options, in: services.list) }
                     else { try await services.list.save(options) }
+                    if let machine = kind.machine { window.loginSaved(of: machine) }
                 case .seeds:
                     guard var draft = seeds, draft.prepareToSave() else { return }
                     if let damage { try await damage.save(draft, in: services.list) }
                     else { try await services.list.save(draft) }
+                    window.seedsSaved()
                 case .keys:
                     guard let encoded = keys.editor.beginSave() else { return }
                     try await services.keys.save(encoded, physical: keys.physical, replacing: keys)
@@ -696,15 +792,19 @@ private struct PreferenceEditor: View {
         }
     }
 
-    @ViewBuilder private func addWarning(_ failure: AddFailure) -> some View {
+    private func addStatus(_ title: String) -> some View {
         Section {
-            Text(failure.title).font(.headline)
+            Text(title).font(.headline)
                 .accessibilityAddTraits(.isHeader).accessibilityFocused($warned)
                 .accessibilityIdentifier("add-warning")
                 .id("add-warning")
-            Text(failure.text)
-            Button("Tentar de novo") { submit() }.accessibilityIdentifier("add-again")
-            if case .pending = failure { Button("Fechar") { close() } }
+            if let failure = adding.failure {
+                Text(failure.text)
+                Button("Tentar de novo") { submit() }.accessibilityIdentifier("add-again")
+            }
+            if adding.completedMessage != nil || adding.failure == .pending(adding.name) {
+                Button("Fechar") { close() }
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
     }

@@ -81,7 +81,7 @@ final class World: Sendable {
 
     @discardableResult
     func ask(_ name: String = "seed", retry: Bool = false, _ ui: TestUI = TestUI()) async throws(AccessError) -> TrustSnapshot {
-        try await access.status(Seed(name: full(name)), retry: retry, ui: ui)
+        try await access.status(Seed(name: full(name), loginUser: "alex"), retry: retry, ui: ui)
     }
 
     // MARK: What the owner does elsewhere
@@ -255,6 +255,7 @@ final class TrustMemory: TrustStorage {
     let registrations = MachineRegistrations(store: Memory<Data>())
     func synchronize() {}
     /// Runs inside each write.
+    let reading = Shared<@Sendable () -> Void>({})
     let writing = Shared<@Sendable () -> Void>({})
 
     var fault: Fault? {
@@ -269,6 +270,7 @@ final class TrustMemory: TrustStorage {
     var instant: ContinuousClock.Instant { .now }
 
     func read() throws -> TrustContainer {
+        reading.withLock { $0 }()
         let (record, fault, _) = state.withLock { $0 }
         if fault == .locked { throw StorageFailure.load }
         return TrustContainer(

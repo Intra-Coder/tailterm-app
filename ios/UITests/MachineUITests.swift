@@ -86,6 +86,9 @@ final class MachineUITests: XCTestCase {
         shot("seed-error")
         app.textFields["seed-name"].typeText(XCUIKeyboardKey.delete.rawValue)
         shot("seeds")
+        // A new Seed needs the user that it is asked as.
+        app.scrollSheet(to: app.textFields["seed-login"])
+        enter("seed-login", "alex")
         if pad { try mark("seeds-start") }
         tap("save")
         if pad { try mark("seeds-stop") }
@@ -119,9 +122,6 @@ final class MachineUITests: XCTestCase {
     }
 
     private func mark(_ phase: String) throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("tailterm-" + phase)
-        if phase.hasSuffix("-stop") { Thread.sleep(forTimeInterval: 1) }
-        try Data().write(to: file)
-        if phase.hasSuffix("-start") { Thread.sleep(forTimeInterval: 2) }
+        try ClipRecording.mark(phase)
     }
 }

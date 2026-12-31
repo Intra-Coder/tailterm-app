@@ -90,6 +90,21 @@ struct IndependentRecoveryTests {
         #expect(try names.load() == ["right"])
     }
 
+    @Test func aReplacementCannotBecomeAnOrdinaryAddition() async throws {
+        let memory = TrustMemory(), names = Names()
+        names.damage.withLock { $0 = nil }
+        try names.values.save(["left"])
+        let list = browser(TrustStore(testing: memory, registrations: memory.registrations, manual: names))
+
+        await #expect(throws: TrustError.stale) {
+            try await list.addManual("right", requireReplacement: true) { _ in
+                Issue.record("The readable list does not need a replacement question")
+                return true
+            }
+        }
+        #expect(try names.load() == ["left"])
+    }
+
     @Test func manualRetryMustCompleteBarrier() async throws {
         let memory = TrustMemory()
         let names = Names()

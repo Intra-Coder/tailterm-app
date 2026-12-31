@@ -32,6 +32,7 @@ import Testing
         (.access(.loginRefused), .ended(.refused)),
         (.access(.policyDenied), .ended(.refused)),
         (.access(.unknownLoginUser), .ended(.refused)),
+        (.access(.missingLoginUser), .ended(.refused)),
         (.access(.channelRefused), .ended(.refused)),
         (.access(.trust(.cancelled)), .ended(.cancelled)),
         (.access(.trustWithdrawn), .ended(.cancelled)),

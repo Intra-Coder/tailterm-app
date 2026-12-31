@@ -186,9 +186,9 @@ struct EditingTests {
         #expect(await list.state.source?.seed == "pine")
         var restored = try await stores.list().editSeeds()
         #expect(restored.names == ["elm", "pine"])
-        restored.restoreDefaults()
-        #expect(restored.names == defaultSeeds)
+        restored.input = "pending"
         restored.discard()
+        #expect(restored.names == ["elm", "pine"] && !restored.isDirty)
         restored.remove(at: 1)
         restored.remove(at: 0)
         try await list.save(restored)

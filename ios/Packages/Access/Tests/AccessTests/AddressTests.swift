@@ -18,6 +18,23 @@ import Testing
         #expect(world.transport.connections.allSatisfy { $0.loginUsers.isEmpty })
     }
 
+    @Test func withoutALoginUserNothingIsLookedUpOrDialled() async {
+        let world = World()
+        for machine in [World.desk, MachineID("100.64.0.9")!] {
+            for purpose in [LoginPurpose.session, .files] {
+                await #expect(throws: AccessError.missingLoginUser) {
+                    _ = try await world.access.connect(Target(machine: machine, loginUser: "", mark: try? world.storage.registrations.mark(of: machine)),
+                                                       purpose: purpose, ui: TestUI())
+                }
+            }
+        }
+        await #expect(throws: AccessError.missingLoginUser) {
+            _ = try await world.access.status(Seed(name: World.seed.name, loginUser: ""), retry: false, ui: TestUI())
+        }
+        #expect(world.resolver.calls == [])
+        #expect(world.transport.connections.isEmpty)
+    }
+
     @Test func anAddressIsNotLookedUp() async {
         let world = World()
         #expect(await world.cause(MachineID("100.64.0.9")!) == nil)
@@ -131,7 +148,7 @@ import Testing
         // A Seed typed by its short name, before and after another one ties it to its full name.
         world.resolver.short("nas", [one])
         world.answers([:], from: "nas.one.ts.net")
-        _ = try await world.access.status(Seed(name: "nas"), retry: true, ui: TestUI())
+        _ = try await world.access.status(Seed(name: "nas", loginUser: "alex"), retry: true, ui: TestUI())
         #expect(world.resolver.calls.last == "nas")
         try await world.ask("other")
         let open = try await world.trust.begin(for: World.other, scene: UUID())
@@ -139,7 +156,7 @@ import Testing
         world.answers(["nas.one.ts.net": [FakeKey.a], "nas.two.ts.net": [FakeKey.c]], from: "other")
         try await world.ask("other")
         world.resolver.short("nas", [two])
-        _ = try await world.access.status(Seed(name: "nas"), retry: false, ui: TestUI())
+        _ = try await world.access.status(Seed(name: "nas", loginUser: "alex"), retry: false, ui: TestUI())
         #expect(world.resolver.calls.last == "nas.one.ts.net" && world.last.address == one)
     }
 }

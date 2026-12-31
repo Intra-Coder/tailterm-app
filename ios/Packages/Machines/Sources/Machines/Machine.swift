@@ -21,15 +21,24 @@ public struct Machine: Sendable, Equatable {
     public let magicDNSName: String?
     public let tailnetAddresses: [String]
     public let status: Status
+    /// The account that its system had before there was a shared user.
     public let defaultLoginUser: String
     var options = MachineOptions()
-    /// False when the saved ones cannot be read: `loginUser` is then only the default one.
+    /// The list replaces it with what is saved. A row that never went through the list opens nothing.
+    var login = LoginDefaults(legacy: true)
+    /// False when the saved ones cannot be read: an account of its own may be among them.
     public internal(set) var knowsOptions = true
     /// The machine that those options were chosen for. nil in a row that never went through the
     /// list, or when it cannot be told now. Such a row opens nothing.
     public internal(set) var mark: IdentityMark?
 
-    public var loginUser: String { options.loginUserOverride ?? defaultLoginUser }
+    /// Empty when nobody said which account to use.
+    public var loginUser: String {
+        if let own = options.loginUserOverride { return own }
+        // The shared user never stands in for one that cannot be read.
+        if login.sharedUser != nil && !knowsOptions { return "" }
+        return login.user(else: defaultLoginUser)
+    }
     public var autoTmux: Bool { options.autoTmux }
     public var shownAddress: String { tailnetAddresses.first ?? magicDNSName ?? name }
     public var rowAddress: String? { shownAddress == name ? nil : shownAddress }

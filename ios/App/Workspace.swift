@@ -1,4 +1,6 @@
 import CoreText
+import Machines
+import Observation
 import UIKit
 import WorkspaceLayout
 
@@ -56,6 +58,11 @@ enum Page: Hashable {
         return .machines
     }
 
+    var showsFiles: Bool {
+        if case .files = self { return true }
+        return false
+    }
+
     var path: [Page] {
         switch self {
         case .machines: []
@@ -75,5 +82,147 @@ enum Page: Hashable {
             width: size.width, height: size.height, cellAdvance: TerminalStyle.cellAdvance,
             sidebarWidth: Self.sidebar, panelWidth: Self.panel, compact: compact
         )
+    }
+}
+
+extension Workspace {
+    /// The only way a window changes page. Machines keeps nothing of the page before it.
+    mutating func show(_ page: Page) {
+        route = page.route
+        selection = page.machine
+        if page == .machines { focus = nil } else { closeSidebar() }
+    }
+
+    /// The page stays to say how it ended, but no Session is there any more to be selected or to
+    /// have the keyboard. Which tab comes next is for the Tabs slice.
+    mutating func connectionEnded() {
+        selection = nil
+        focus = nil
+    }
+}
+
+/// Owns the visit across changes of page and layout in one window.
+@MainActor @Observable
+final class WorkspaceNavigation {
+    var workspace: Workspace
+    let connection = ConnectionWindow()
+    private(set) var files: FilePresentation?
+
+    init(_ page: Page) {
+        workspace = Workspace(route: page.route)
+        workspace.selection = page.machine
+    }
+
+    var visibleFiles: FilePresentation? { Page(route: workspace.route).showsFiles ? files : nil }
+
+    /// Files owns the list selection whenever its visit is visible, including beside the terminal.
+    var listWindow: ConnectionWindow { visibleFiles?.login.window ?? connection }
+
+    func darkTop(sidebar: Placement.Sidebar) -> Bool {
+        if Page(route: workspace.route) == .connection && connection.displayedSession == nil { return false }
+        return WorkspacePalette.light.lightSystemIcons(on: workspace.route, sidebar: sidebar, fullScreenImage: false)
+    }
+
+    @discardableResult
+    func browse(_ machine: Machine, services: MachineServices) -> FilePresentation? {
+        guard machine.mark != nil else { return nil }
+        let fromSession = connection.session?.isOf(machine) == true
+        if let files, files.canResume(on: machine) {
+            select(.files(fromSession ? .max : 1, fromSession: fromSession))
+            return files
+        }
+        guard let next = FilePresentation(machine, services: services) else { return nil }
+        closeFiles()
+        files = next
+        var example = false
+        #if TAILTERMTEST && targetEnvironment(simulator)
+        example = ProcessInfo.processInfo.arguments.contains("-sample-files-panel")
+        #endif
+        select(.files(fromSession ? .max : 1, fromSession: fromSession || example))
+        next.model.send(.start)
+        return next
+    }
+
+    func closeFiles() {
+        guard let files else { return }
+        files.login.window.leave()
+        files.model.close()
+        self.files = nil
+    }
+
+    /// Closing the tab removes the terminal from the return path of the visible visit.
+    func closeTab(_ live: LiveSession) {
+        guard live.hasEnded, connection.displayedSession === live else { return }
+        Sessions.shared.remove(live)
+        if visibleFiles == nil { closeFiles() }
+        connection.leave()
+        workspace.sessionClosed(.max, next: nil, nextOnSameMachine: nil)
+    }
+
+    /// Opening the sidebar from the terminal leaves the adjacent visit where it is.
+    func seeMachines(from window: ConnectionWindow, sidebar: Placement.Sidebar) {
+        if sidebar == .stack || window !== connection || visibleFiles == nil {
+            select(Page(route: workspace.list(sidebar)))
+        }
+        workspace.openSidebar()
+    }
+
+    func notice(in window: ConnectionWindow, rows: [Machine], services: MachineServices) -> AddressNotice? {
+        guard services.access != nil, window.isInDoubt, let machine = window.machine, let attempt = window.attemptID else { return nil }
+        return AddressNotice(machine, rows: rows) { [weak self, weak window] in
+            Task { @MainActor in
+                let current = await services.list.state.machines
+                guard let self, let window, window.isCurrent(attempt), window.isInDoubt else { return }
+                guard let row = current.first(where: { $0.id == machine.id && $0.mark != nil }) else {
+                    if let notice = AddressNotice(machine, rows: current, connect: {}) { window.updateNotice(notice.ending) }
+                    return
+                }
+                if window === self.connection {
+                    window.connect(row, user: services.user(row), access: services.access, trust: services.trust,
+                                   again: true, replacing: window.session, fromNotice: true)
+                } else if let files = self.visibleFiles, window === files.login.window {
+                    files.reopen(row)
+                }
+            }
+        }
+    }
+
+    /// The caller can keep the visit when switching to the same Machine's Session.
+    @discardableResult
+    func select(_ page: Page, keepingFiles: Bool = false) -> String? {
+        let returning = page == .machines ? files?.row : nil
+        if !page.showsFiles && !(page == .connection && keepingFiles) { closeFiles() }
+        if page != .connection && page.back != .connection { connection.leave() }
+        workspace.show(page)
+        return returning
+    }
+
+    /// Both panes can stay open after the warning. A hidden visit keeps its open folder
+    /// behind the Session; without one it has no page to return to.
+    func dismissMismatch(_ mismatch: ConnectionWindow.Mismatch, in window: ConnectionWindow,
+                         terminalBesideFiles: Bool) -> String? {
+        guard window.dismissMismatch(mismatch) else { return nil }
+        if window === connection {
+            if window.isInDoubt || mismatch.wasOpen || terminalBesideFiles || files != nil { return nil }
+        } else if visibleFiles?.login.window === window {
+            if window.isInDoubt || visibleFiles?.model.state.folder != nil { return nil }
+        } else {
+            if let files, files.login.window === window, files.model.state.folder == nil { closeFiles() }
+            return nil
+        }
+        return select(Page(route: workspace.route).back)
+    }
+
+    /// A hidden visit has its own link, so a Session that did not connect leaves it. Desconectar ends both.
+    func connectionEnded() {
+        guard Page(route: workspace.route) == .connection else { return }
+        // Only Desconectar ends without selecting the Machine.
+        if case .ended(let ending) = connection.phase, !ending.selectsMachine { closeFiles() }
+        workspace.connectionEnded()
+    }
+
+    func disconnect(_ live: LiveSession) {
+        select(.connection)
+        live.disconnect()
     }
 }

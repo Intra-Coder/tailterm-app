@@ -16,35 +16,46 @@ func androidFixture() throws -> String {
 }
 
 final class Memory<Value: Sendable>: MachineStore {
-    private let value = Mutex<Value?>(nil)
+    private let contents = Mutex((value: Optional<Value>.none, invalidated: false))
+    let failInvalidation = Mutex(false)
     let failReads = Mutex(false)
     let failWrites = Mutex(false)
 
     func load() throws -> Value? {
         if failReads.withLock({ $0 }) { throw StorageFailure.load }
-        return value.withLock { $0 }
+        return contents.withLock { $0.invalidated ? nil : $0.value }
     }
 
     func save(_ newValue: Value) throws {
         if failWrites.withLock({ $0 }) { throw StorageFailure.save }
-        value.withLock { $0 = newValue }
+        contents.withLock { $0 = (newValue, false) }
+    }
+
+    func remove() throws {
+        if failWrites.withLock({ $0 }) { throw StorageFailure.save }
+        contents.withLock { $0 = (nil, false) }
+    }
+
+    func invalidate() throws {
+        if failInvalidation.withLock({ $0 }) { throw StorageFailure.save }
+        contents.withLock { $0.invalidated = true }
     }
 }
 
-extension Memory: MachineCacheStorage where Value == MachineCache {
-    func remove() throws {
-        if failWrites.withLock({ $0 }) { throw StorageFailure.save }
-        value.withLock { $0 = nil }
-    }
-}
+extension Memory: MachineCacheStorage where Value == MachineCache {}
 
 struct Stores: Sendable {
     let cache = Memory<MachineCache>()
     let manual = Memory<[String]>()
     let recent = Memory<[MachineID]>()
     let options = Memory<[MachineID: MachineOptions]>()
+    /// Already saved, as in a device set up before there was a shared user. `Stores(seeds: nil)` saved nothing.
     let seeds = Memory<[String]>()
     let now = Memory<Date>()
+
+    init(seeds names: [String]? = defaultSeeds) {
+        if let names { try! seeds.save(names) }
+    }
 
     /// Seeds by their full names, which another Seed can publish without a link.
     static func full() -> Stores {
@@ -73,7 +84,7 @@ actor Gate {
     private var continuation: CheckedContinuation<String?, Never>?
     private(set) var requests = 0
 
-    func query(_ seed: Seed) async -> String? { await suspendFirst() }
+    func query(_ seed: SeedRequest) async -> String? { await suspendFirst() }
 
     func suspendFirst() async -> String? {
         requests += 1

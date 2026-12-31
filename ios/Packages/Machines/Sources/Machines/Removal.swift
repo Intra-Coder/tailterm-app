@@ -94,7 +94,7 @@ extension TrustStore {
     }
 
     private func removal(of id: MachineID, options: MachineOptions?, seeds: [String]?, _ turn: TypedNames.Turn) throws -> Removal {
-        let record = try read(), ledger = try registrations.read(), seeds = seeds ?? SeedDraft.defaults
+        let record = try read(), ledger = try registrations.read(), seeds = seeds ?? []
         let own = seeds.filter {
             guard let seed = MachineID($0) else { return false }
             return seed == id || record.links[seed] == id || record.links[id] == seed
@@ -155,7 +155,7 @@ extension TrustStore {
         // comes back by itself in between.
         try recording { () throws(TrustError) in try registrations.mark(id) }
         dropOpenings(of: id)
-        cache.renew(without: id)
+        try cache.renew(without: id)
         var record = try read()
         record.pins[id] = nil
         record.alerts[id] = nil

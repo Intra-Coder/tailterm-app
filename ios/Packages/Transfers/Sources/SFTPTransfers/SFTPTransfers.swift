@@ -49,10 +49,11 @@ public struct SFTPTransfers: Sendable, CustomReflectable {
         case .declined, .cancelled, .trust(.cancelled), .trustWithdrawn, .machineRemoved: .cancelled
         case .approvalDenied: .approvalDenied
         case .approvalExpired: .approvalExpired
+        case .chooseMachine: .chooseMachine
         case .dropped: .dropped
         case .sftpUnavailable: .sftpUnavailable
         case .trust, .unanswered, .identityRequired, .loginRefused, .policyDenied,
-             .unknownLoginUser, .channelRefused, .channelEnded, .wrongPurpose: .refused
+             .unknownLoginUser, .missingLoginUser, .channelRefused, .channelEnded, .wrongPurpose: .refused
         }
     }
 

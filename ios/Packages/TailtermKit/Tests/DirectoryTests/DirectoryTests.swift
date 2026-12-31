@@ -16,6 +16,8 @@ private actor FakeSeeds {
     }
 }
 
+private let order = ["acorn", "pine", "elm"]
+
 struct DirectoryTests {
     private let status: String
     private let answeredAt = Date(timeIntervalSince1970: 1)
@@ -29,7 +31,7 @@ struct DirectoryTests {
     @Test func testDiscoveryThroughSeeds() async throws {
         let seeds = FakeSeeds(["acorn": status, "pine": status])
         let directory = MachineDirectory(clock: { [answeredAt] in answeredAt }, query: seeds.status)
-        let result = try await directory.discover()
+        let result = try await directory.discover(seeds: order)
 
         #expect(await seeds.asked.map(\.name) == ["acorn"])
         #expect(result.refreshed)
@@ -58,10 +60,10 @@ struct DirectoryTests {
 
     @Test func fallsBackInDefaultOrder() async throws {
         let seeds = FakeSeeds(["pine": "tailscale: command not found", "elm": status])
-        let result = try await MachineDirectory(query: seeds.status).discover()
+        let result = try await MachineDirectory(query: seeds.status).discover(seeds: order, loginUser: "tester")
         let asked = await seeds.asked
         #expect(asked.map(\.name) == ["acorn", "pine", "elm"])
-        #expect(asked.allSatisfy { $0.loginUser == "alex" })
+        #expect(asked.allSatisfy { $0.loginUser == "tester" })
         #expect(result.seedsTried == asked.map(\.name))
         #expect(result.source?.seed == "elm")
         #expect(result.refreshed)
@@ -84,6 +86,8 @@ struct DirectoryTests {
 
     @Test func noSeeds() async throws {
         let seeds = FakeSeeds(["acorn": status])
+        let unconfigured = try await MachineDirectory(query: seeds.status).discover()
+        #expect(unconfigured.seedsTried.isEmpty && unconfigured.machines.isEmpty)
         let result = try await MachineDirectory(query: seeds.status).discover(seeds: [])
         #expect(await seeds.asked.isEmpty)
         #expect(result.seedsTried.isEmpty)
@@ -94,7 +98,7 @@ struct DirectoryTests {
 
     @Test func noUsableAnswer() async throws {
         let seeds = FakeSeeds(["pine": "{}", "elm": ""])
-        let result = try await MachineDirectory(query: seeds.status).discover()
+        let result = try await MachineDirectory(query: seeds.status).discover(seeds: order)
         #expect(result.seedsTried == ["acorn", "pine", "elm"])
         #expect(!result.refreshed)
         #expect(result.source == nil)
@@ -137,7 +141,7 @@ struct DirectoryTests {
           }
         }
         """#
-        let result = try await MachineDirectory { _ in json }.discover()
+        let result = try await MachineDirectory { _ in json }.discover(seeds: ["seed"])
         #expect(result.machines.map(\.name) == ["seed", "mac", "other"])
         #expect(result.machines.map(\.online) == [true, false, false])
         #expect(result.machines.map(\.hostKeyCount) == [0, 1, 1])
