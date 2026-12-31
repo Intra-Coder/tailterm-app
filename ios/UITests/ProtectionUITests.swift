@@ -36,10 +36,7 @@ final class ProtectionUITests: XCTestCase {
     }
 
     private func mark(_ phase: String) throws {
-        let file = FileManager.default.temporaryDirectory.appendingPathComponent("tailterm-" + phase)
-        if phase.hasSuffix("stop") { Thread.sleep(forTimeInterval: 2) }
-        try Data().write(to: file)
-        if phase.hasSuffix("start") { Thread.sleep(forTimeInterval: 3) }
+        try ClipRecording.mark(phase)
     }
 
     /// The words themselves, in either theme. Neither the green nor the color of the text passes.

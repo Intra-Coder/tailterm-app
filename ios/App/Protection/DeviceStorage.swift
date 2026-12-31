@@ -158,7 +158,7 @@ final class DeviceStorage: TrustStorage, DraftStatusProviding, Sendable {
     private func probe(_ file: String) throws {
         let marker = url(file)
         guard unlocked() else { throw StorageFailure.load }
-        #if !DEBUG || !targetEnvironment(simulator)
+        #if !targetEnvironment(simulator)
         guard try FileManager.default.attributesOfItem(atPath: marker.path)[.protectionKey]
             as? FileProtectionType == .complete else { throw StorageFailure.load }
         #endif
