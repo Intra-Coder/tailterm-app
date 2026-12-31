@@ -355,7 +355,7 @@ O terminal que já estava aberto e que a Máquina encerrou não é este caso: el
 | Queda | Impossível: a conexão já acabou | | | | |
 | O shell sai com zero | Impossível: a conexão já acabou | | | | |
 | A janela fecha, e outra volta à Sessão | — | — | — | Máquinas, depois saída e painel “A conexão com {máquina} caiu” | — |
-| Reconectar | — | — | — | conexão nova, sem a saída anterior | — |
+| Reconectar | — | — | — | saída e painel “A conexão com {máquina} caiu”, depois conexão nova, sem a saída anterior | — |
 | Desconectar | Impossível: a conexão já acabou | | | | |
 | Fechar a aba | — | — | — | Máquinas | — |
 

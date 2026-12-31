@@ -74,6 +74,9 @@ private final class Bench {
     private var waiting: [ExpectedText] = []
     private var base = 0, grids = 0
     private var isOut = false, isGone = false
+    private lazy var reconnectAccess = TestAccess()
+    private var reconnectAnswer: AsyncStream<Void>.Continuation?
+    private var waitingForList = false
 
     init() {
         Self.number += 1
@@ -94,6 +97,7 @@ private final class Bench {
             new.disconnect()
         }
         here.leave()
+        reconnectAnswer?.finish()
         there.leave()
         Sessions.shared.remove(live)
         live.disconnect()
@@ -122,6 +126,14 @@ private final class Bench {
         }
         outcome.now = bytes
         let during = current()
+        let repeatedReconnect = state == .reconnecting && event == .reconnect
+        if repeatedReconnect {
+            XCTAssertTrue(here.reconnecting)
+            XCTAssertTrue(here.session === live)
+            XCTAssertTrue(reconnectAccess.calls.isEmpty)
+            reconnectAnswer?.yield(())
+            reconnectAnswer?.finish()
+        }
         finish()
         await settle(want == nil) {
             look()
@@ -131,6 +143,13 @@ private final class Bench {
         outcome.lost = typed.filter { !self.bytes.components(separatedBy: " ").contains($0) }.joined(separator: " ")
         outcome.shows = shown(during)
         outcome.says = words
+        if repeatedReconnect {
+            XCTAssertEqual(reconnectAccess.calls.count, 1)
+            XCTAssertNotNil(here.session)
+            XCTAssertFalse(here.session === live)
+            XCTAssertFalse(Sessions.shared.has(live))
+            if let id = machine.id { XCTAssertEqual(Sessions.shared.open(on: id), 1) }
+        }
         return outcome
     }
 
@@ -180,10 +199,15 @@ private final class Bench {
             terminal.end(.dropped)
             await until { self.live.hasEnded }
             if state == .reconnecting {
-                here.retry(user: { _ in "demo" }, access: nil, reopening: { machine in
-                    try? await Task.sleep(for: .seconds(60))
-                    return .open(machine)
+                let (response, answer) = AsyncStream<Void>.makeStream()
+                reconnectAnswer = answer
+                here.retry(user: { _ in "demo" }, access: reconnectAccess, reopening: { [weak self] machine in
+                    self?.waitingForList = true
+                    for await _ in response { return .open(machine) }
+                    return .removed
                 })
+                await until { self.waitingForList }
+                XCTAssertTrue(waitingForList)
             }
         case .ended:
             terminal.end(.remoteExit(7))
@@ -253,7 +277,13 @@ private final class Bench {
             live.setVisible(true)
         case .drop: terminal.end(.dropped)
         // The Session that ended goes only when the new connection opens.
-        case .reconnect: here.retry(user: { _ in "demo" }, access: TestAccess(), reopening: { .open($0) })
+        case .reconnect:
+            let first = here.attemptID
+            here.retry(user: { _ in "demo" }, access: reconnectAccess, reopening: { .open($0) })
+            if state == .reconnecting {
+                XCTAssertNotNil(first)
+                XCTAssertEqual(here.attemptID, first)
+            }
         case .disconnect: live.disconnect()
         case .close:
             Sessions.shared.remove(live)
@@ -549,7 +579,7 @@ private enum Table {
     Reconexão, antes da resposta da lista · Ida e volta do fundo	— | — | — | saída e painel “A conexão com {máquina} caiu” | —
     Reconexão, antes da resposta da lista · Abrir em outra janela	— | — | — | saída e painel “A conexão com {máquina} caiu” | —
     Reconexão, antes da resposta da lista · A janela fecha, e outra volta à Sessão	— | — | — | Máquinas, depois saída e painel “A conexão com {máquina} caiu” | —
-    Reconexão, antes da resposta da lista · Reconectar	— | — | — | conexão nova, sem a saída anterior | —
+    Reconexão, antes da resposta da lista · Reconectar	— | — | — | saída e painel “A conexão com {máquina} caiu”, depois conexão nova, sem a saída anterior | —
     Reconexão, antes da resposta da lista · Fechar a aba	— | — | — | Máquinas | —
     Encerrada · Tecla e Enter	— | — | x Enter | saída e painel “Sessão encerrada” | —
     Encerrada · Colagem e Enter	— | — | colado Enter | saída e painel “Sessão encerrada” | —
