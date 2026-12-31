@@ -956,7 +956,7 @@ Test Case '-[TailtermUITests.WorkspaceUITests testNavigationAndAppearance]' pass
         self.assertEqual(mac.failed_classes(log), {"SlowDeviceTests", "publishedVectors"})
 
     def test_interleaved_haptics_diagnostics(self):
-        # Reduced from iPad 2 logs, actions run 52932964024, attempts 1 and 2.
+        # Reduced from the two iPad 2 attempts that lost valid test results.
         # PIDs and diagnostic details are elided. Keep the interrupted line boundaries.
         log = """Test Suite 'SessionTests' started at 2026-12-31 10:23:20.000.
 2026-12-31 10:23:31.819743+0000 Tailterm[1:2]        CHHapticPattern.mm:487   +[CHHapticPattern patternForKey:error:]: Error Domain=NSCocoaErrorDomain Code=2Test Case '-[TailtermTests.SessionTests testEachReturnHasItsOwnCheck]' passed (0.258 seconds).
