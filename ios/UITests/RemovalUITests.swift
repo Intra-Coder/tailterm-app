@@ -372,7 +372,17 @@ final class RemovalUITests: XCTestCase {
         let remove = app.buttons["remove"].firstMatch
         app.waitForFocused(app.textFields["login-user"].firstMatch)
         app.scrollSheet(to: remove)
-        remove.tap()
+        // The large button can still be hittable when its centre is behind the sheet's bar.
+        let bar = app.navigationBars.containing(.button, identifier: "leave").firstMatch
+        let keyboard = app.keyboards.firstMatch
+        XCTAssertTrue(bar.exists)
+        let buttonFrame = remove.frame
+        let top = max(buttonFrame.minY, bar.frame.maxY)
+        let bottom = min(buttonFrame.maxY, keyboard.exists ? keyboard.frame.minY : app.frame.maxY)
+        XCTAssertGreaterThan(bottom, top, "No part of Remover is between the navigation bar and keyboard")
+        shot("large-remove-target")
+        let offset = ((top + bottom) / 2 - buttonFrame.minY) / buttonFrame.height
+        remove.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: offset)).tap()
         let title = app.staticTexts["sheet-title"].firstMatch
         XCTAssertTrue(title.waitForExistence(timeout: 8))
         XCTAssertEqual(title.label.count, "Remover ?".count + 253)
