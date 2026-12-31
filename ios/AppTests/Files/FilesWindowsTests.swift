@@ -253,17 +253,20 @@ private struct FileWindowResolver: AddressResolver {
         let folder = try #require(files.model.state.folder)
         app.connect(machine)
         try await app.until("Open Session") { app.navigation.connection.session != nil }
-        let live = try #require(app.navigation.connection.session)
+        let window = app.navigation.connection
+        let live = try #require(window.session)
         defer { live.disconnect(); Sessions.shared.remove(live) }
         try #require(app.transport.connections.last).end(.dropped)
         try await app.until("Session ended") { live.hasEnded }
         app.transport.script.trusted = { $0.end(.loginRefused) }
-        app.navigation.connection.retry(user: app.services.user, access: app.services.access,
-                                        trust: app.services.trust, reopening: app.services.reopening)
+        let previousAttempt = window.attemptID
+        window.retry(user: app.services.user, access: app.services.access,
+                     trust: app.services.trust, reopening: app.services.reopening)
         try await app.until("Refused Session") {
-            app.navigation.connection.phase == .ended(.failed(.loginRefused, machine: machine.name))
+            window.attemptID != previousAttempt && window.refusal == .failed(.loginRefused, machine: machine.name)
         }
-        app.navigation.connectionEnded()
+        #expect(window.session === live)
+        #expect(window.session?.identity.id == machine.id)
         #expect(app.liveLinks == 1)
         app.navigation.select(.files(.max, fromSession: true))
         #expect(app.navigation.visibleFiles?.model === files.model)
