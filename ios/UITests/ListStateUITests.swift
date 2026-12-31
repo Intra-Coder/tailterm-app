@@ -71,16 +71,30 @@ struct AppPreferences: Sendable {
         try FileManager.default.setAttributes([.immutable: locked], ofItemAtPath: file.path)
     }
 
-    /// For the teardown, after any failure. Nothing stays locked or held, and no added or recent name is
-    /// left for the next class.
+    /// The saved Seeds, read and not replaced.
+    func lockSeeds(_ locked: Bool) throws { try lock(folder.appendingPathComponent("seeds"), locked) }
+
+    /// For the teardown, after any failure. Nothing stays locked or held, and no Seed, added or recent name is
+    /// left for the next class. A step that fails does not stop the others.
     func release() throws {
         let manager = FileManager.default
-        for file in [manual, ledger] where manager.fileExists(atPath: file.path) { try lock(file, false) }
-        try permit(0o755)
-        for name in try manager.contentsOfDirectory(atPath: folder.path) { try permit(0o644, name) }
-        for name in ["hold", "options", "recent"] { try removeIfPresent(name) }
-        if manager.fileExists(atPath: manual.path) { try manager.removeItem(at: manual) }
+        var errors: [any Error] = []
+        func attempt(_ step: () throws -> Void) {
+            do { try step() } catch { errors.append(error) }
+        }
+        for file in [manual, ledger, folder.appendingPathComponent("seeds")] where manager.fileExists(atPath: file.path) {
+            attempt { try lock(file, false) }
+        }
+        attempt { try permit(0o755) }
+        var names: [String] = []
+        attempt { names = try manager.contentsOfDirectory(atPath: folder.path) }
+        for name in names { attempt { try permit(0o644, name) } }
+        for name in ["hold", "options", "recent", "seeds"] { attempt { try removeIfPresent(name) } }
+        if manager.fileExists(atPath: manual.path) { attempt { try manager.removeItem(at: manual) } }
+        if !errors.isEmpty { throw CleanupFailure(errors: errors) }
     }
+
+    private struct CleanupFailure: Error { let errors: [any Error] }
 }
 
 final class ListStateUITests: XCTestCase {
@@ -496,6 +510,48 @@ extension ListStateUITests {
         restoreDefaultKeys(in: app)
         tapButton("save", in: app)
         XCTAssertTrue(app.buttons["move-Escape"].firstMatch.waitForNonExistence(timeout: 8))
+        app.terminate()
+    }
+
+    /// The new order stays in the sheet when the device refuses to write it, and is saved when it accepts.
+    @MainActor
+    func testReorderedSeedsSurviveAFailedSave() throws {
+        let preferences = try AppPreferences()
+        addTeardownBlock { try preferences.release() }
+        var app = launchClean()
+        openSeeds(in: app)
+        // Saved here, so that there is a file to lock.
+        restoreDefaultSeeds(in: app)
+        let saved = try preferences.read("seeds")
+        openSeeds(in: app)
+        let first = app.buttons["move-seed-0"].firstMatch
+        scrollSheet(to: first, in: app)
+        first.tap()
+        let down = app.buttons["Mover para baixo"].firstMatch
+        XCTAssertTrue(down.waitForExistence(timeout: 5))
+        down.tap()
+
+        try preferences.lockSeeds(true)
+        tapButton("save", in: app)
+        let warning = app.staticTexts["Não foi possível salvar as máquinas de consulta. Sua edição continua aqui."].firstMatch
+        XCTAssertTrue(warning.waitForExistence(timeout: 8))
+        for rowText in ["1. pine", "2. acorn", "3. elm"] {
+            let row = app.staticTexts[rowText].firstMatch
+            scrollSheet(to: row, in: app)
+        }
+        XCTAssertEqual(try preferences.read("seeds"), saved)
+
+        try preferences.lockSeeds(false)
+        tapButton("save", in: app)
+        XCTAssertTrue(app.textFields["seed-name"].firstMatch.waitForNonExistence(timeout: 8))
+        app.terminate()
+        app = launchClean()
+        openSeeds(in: app)
+        for rowText in ["1. pine", "2. acorn", "3. elm"] {
+            let row = app.staticTexts[rowText].firstMatch
+            scrollSheet(to: row, in: app)
+        }
+        restoreDefaultSeeds(in: app)
         app.terminate()
     }
 

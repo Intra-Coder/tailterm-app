@@ -3,6 +3,11 @@ import KeySettings
 import Machines
 import XCTest
 @testable import Tailterm
+#if TAILTERMTEST && targetEnvironment(simulator)
+@testable import Machines
+import SwiftUI
+import TransportBridge
+#endif
 
 final class PreferenceTests: XCTestCase, @unchecked Sendable {
     private func temporary() -> DeviceComposition {
@@ -173,6 +178,106 @@ final class PreferenceTests: XCTestCase, @unchecked Sendable {
         XCTAssertTrue(rows.contains { $0.name == "lua" && $0.loginUser == "piloto" })
         XCTAssertNil(try files.damaged(.options))
     }
+
+    #if TAILTERMTEST && targetEnvironment(simulator)
+    /// XCUITest has no way to run a custom accessibility action, so this runs the ones that the sheet
+    /// registers on each Seed, as VoiceOver would.
+    @MainActor
+    func testAccessibilityActionsReorderSeedsUpToTheEnds() async throws {
+        let composition = temporary()
+        let files = composition.files
+        try files.write(Data(#"["acorn","pine","elm"]"#.utf8), to: .seeds)
+        // Not composition.trust(), which is one for the whole process.
+        let trust = TrustStore(adapter: files.device, directory: files.device.root, manual: DeviceStorage.Names(storage: files.device),
+                               unlocked: files.device.unlocked, hasDrafts: files.device.hasDrafts)
+        let list = MachineList(stores: files.machines(trust: trust), clock: Date.init, query: { _ in nil })
+        let services = MachineServices(list: list, files: files, trust: trust, keys: KeyPreferences(files: files), sample: false,
+                                       fictional: true, workspaceExample: false, dialer: TransportDialer(), access: nil)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let previous = scene.keyWindow
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: PreferenceSheet(destination: .seeds, services: services,
+                                                                                  window: MachinesWindow()))
+        window.makeKeyAndVisible()
+        defer {
+            window.isHidden = true
+            previous?.makeKey()
+        }
+
+        try await checkMoves("acorn", ["Mover para baixo"], in: window)
+        try await checkMoves("pine", ["Mover para cima", "Mover para baixo"], in: window)
+        try await checkMoves("elm", ["Mover para cima"], in: window)
+        try await run("Mover para baixo", of: "acorn", in: window)
+        try await checkMoves("pine", ["Mover para baixo"], in: window)
+        try await run("Mover para cima", of: "elm", in: window)
+        try await checkMoves("acorn", ["Mover para cima"], in: window)
+        try await checkMoves("elm", ["Mover para cima", "Mover para baixo"], in: window)
+        // Nothing is written before Salvar.
+        let before = try await list.editSeeds().names
+        XCTAssertEqual(before, ["acorn", "pine", "elm"])
+
+        let save = try await element(labeled: "Salvar", in: window)
+        XCTAssertTrue(save.accessibilityActivate())
+        var names = before
+        for _ in 0..<500 where names == before {
+            try await Task.sleep(for: .milliseconds(10))
+            names = try await list.editSeeds().names
+        }
+        XCTAssertEqual(names, ["pine", "elm", "acorn"])
+    }
+
+    @MainActor
+    private func checkMoves(_ name: String, _ expected: [String], in window: UIWindow,
+                            line: UInt = #line) async throws {
+        // The sheet draws again after a move.
+        var found: [String] = []
+        for _ in 0..<500 {
+            found = accessible(labeled: "Mover " + name, in: window)?.accessibilityCustomActions?.map(\.name) ?? []
+            if found == expected { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(found, expected, name, line: line)
+    }
+
+    @MainActor
+    private func run(_ action: String, of name: String, in window: UIWindow) async throws {
+        let row = try await element(labeled: "Mover " + name, in: window)
+        let custom = try XCTUnwrap(row.accessibilityCustomActions?.first { $0.name == action })
+        if let handler = custom.actionHandler {
+            XCTAssertTrue(handler(custom))
+        } else {
+            _ = try XCTUnwrap(custom.target as? NSObject).perform(custom.selector, with: custom)
+        }
+    }
+
+    @MainActor
+    private func element(labeled label: String, in window: UIWindow) async throws -> NSObject {
+        for _ in 0..<500 where accessible(labeled: label, in: window) == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        return try XCTUnwrap(accessible(labeled: label, in: window), label)
+    }
+
+    @MainActor
+    private func accessible(labeled label: String, in window: UIWindow) -> NSObject? {
+        // Kept alive: the address of one that was freed could be given to the next.
+        var queue: [NSObject] = [window], seen: [ObjectIdentifier: NSObject] = [:]
+        while let next = queue.popLast() {
+            guard seen.updateValue(next, forKey: ObjectIdentifier(next)) == nil else { continue }
+            if next.accessibilityLabel == label { return next }
+            if let elements = next.accessibilityElements {
+                queue += elements.compactMap { $0 as? NSObject }
+            } else {
+                let count = next.accessibilityElementCount()
+                if count != NSNotFound {
+                    queue += (0..<count).compactMap { next.accessibilityElement(at: $0) as? NSObject }
+                }
+            }
+            if let view = next as? UIView { queue += view.subviews }
+        }
+        return nil
+    }
+    #endif
 
     func testKeyPreferencesAndInvalidData() async throws {
         let files = temporary().files

@@ -191,6 +191,7 @@ schemes:
             - ListStateUITests/testHandleDragScrollsAtTheEdge
             - ListStateUITests/testLargestTextAndDarkForms
             - ListStateUITests/testListStatesAndRecovery
+            - ListStateUITests/testReorderedSeedsSurviveAFailedSave
             - ListStateUITests/testReorderingSeedsAndKeysByMoveMenu
             - ListStateUITests/testResizeWhileSearching
             - ListStateUITests/testSeedSettingsValidatesAndManagesList
