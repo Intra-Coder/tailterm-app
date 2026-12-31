@@ -111,3 +111,9 @@ Siga estes passos para instalar a versão Debug no seu aparelho com a conta grat
 Em `ios/provas-aparelho.json`, registre `id`, `data` (AAAA-MM-DD), `commit` (SHA da execução), `aparelho` e `quem_viu` (papel de quem verificou). Use um registro por função e família. Em `aparelho`, copie um único código `ProductName` de `ios/modelos-aparelho.json`, como `iPhone17,1` ou `iPad16,3`, com a grafia exata. O código identifica o modelo. A revisão humana confere o registro de evidência da execução física e o SHA. Mantenha nomes pessoais, números de série e UDIDs fora do registro.
 
 Atualize o catálogo em um PR revisado. Baixe o [JSON público da Apple](https://gdmf.apple.com/v2/pmv) fora do CI e reúna os códigos de iPhone e iPad de `SupportedDevices` em `PublicAssetSets.iOS` para as versões suportadas pelo app (iOS/iPadOS 26 ou superior). Confira a cobertura também para aparelhos que permanecem em uma versão anterior do sistema. Ordene os códigos, remova duplicatas, preserve os usados em provas já aceitas e registre a data UTC, a versão e o build de cada lista usada e o SHA-256 do JSON original. O CI lê apenas a cópia versionada. [Documentação da Apple sobre o catálogo](https://developer.apple.com/documentation/devicemanagement/deploying-software-updates-using-declarative-management).
+
+Após conferir a lista completa com a fonte oficial, atualize também o SHA-256 esperado em `test_model_catalog_matches_reviewed_list` no mesmo PR. Na raiz do projeto, calcule a referência da lista revisada com um código por linha e LF final.
+
+```sh
+python3 -c 'import json; print("\n".join(json.load(open("ios/modelos-aparelho.json"))["modelos"]))' | sha256sum
+```

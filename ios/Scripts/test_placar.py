@@ -1,6 +1,7 @@
 """Testes do placar automático das funções portadas para iPhone e iPad."""
 
 import datetime
+import hashlib
 import io
 import json
 import os
@@ -252,11 +253,15 @@ class PlacarRepositoryTests(unittest.TestCase):
         provas = placar.load_provas(ROOT / "ios/provas-aparelho.json", catalog, repo_root=ROOT)
         self.assertIsInstance(provas, list)
 
-    def test_model_catalog_is_sorted_and_covers_supported_os_families(self):
+    def test_model_catalog_matches_reviewed_list(self):
         models = json.loads(placar.MODEL_CATALOG.read_text(encoding="utf-8"))["modelos"]
         self.assertEqual(models, sorted(set(models)))
-        # Modelos presentes desde o 26, inclusive iPad legado, e códigos introduzidos no 27.
-        self.assertLessEqual({"iPhone12,1", "iPad11,1", "iPhone19,4", "iPad19,1"}, set(models))
+        # SHA-256 da lista revisada, com um código por linha e LF final.
+        model_bytes = ("\n".join(models) + "\n").encode("utf-8")
+        self.assertEqual(
+            hashlib.sha256(model_bytes).hexdigest(),
+            "b8a82700c631000c036629b667c3e9126345e423a26f99d3cbb11e9ab6b2baa9",
+        )
 
     def test_workflow_triggers_permissions_transport_and_pinned_shas(self):
         raw_text = (ROOT / ".github/workflows/ios-placar.yml").read_text(encoding="utf-8")
