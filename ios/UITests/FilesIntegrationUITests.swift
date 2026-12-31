@@ -2,9 +2,14 @@ import UIKit
 import XCTest
 
 final class FilesIntegrationUITests: XCTestCase {
+    private struct PreparationFailure: LocalizedError {
+        let message: String
+        var errorDescription: String? { message }
+    }
+
     @MainActor
-    func testOpeningFromRowsLinksAndPath() {
-        let app = open()
+    func testOpeningFromRowsLinksAndPath() throws {
+        let app = try open()
         defer { app.terminate() }
         openRow("Guia.md", in: app)
         expect(app.staticTexts["Guia da Máquina"])
@@ -13,8 +18,7 @@ final class FilesIntegrationUITests: XCTestCase {
         expect(image)
         tap(app.buttons["preview-edit"])
         let text = app.textViews["editor.text"]
-        expect(text)
-        XCTAssertTrue((text.value as? String)?.contains("Guia da Máquina") == true)
+        expectText("Guia da Máquina", in: text)
         tap(app.buttons["editor.menu"])
         tap(app.buttons["editor.preview"])
         expect(app.staticTexts["Guia da Máquina"])
@@ -23,16 +27,22 @@ final class FilesIntegrationUITests: XCTestCase {
 
         openRow("Atalho", in: app)
         expect(app.staticTexts["editor.name"])
-        XCTAssertTrue((text.value as? String)?.contains("Texto de exemplo.") == true)
+        XCTAssertEqual(app.staticTexts["editor.name"].label, "Atalho")
+        expectText("Texto de exemplo.", in: text)
         tap(app.buttons["editor.close"])
         tap(app.buttons["edit-path"])
         let path = app.textFields["files-path"]
         expect(path)
-        path.typeText("/demo/Exemplos/Guia.pdf\n")
+        let pdfPath = "/demo/Exemplos/Guia.pdf"
+        path.typeText(pdfPath)
+        XCTAssertEqual(path.value as? String, pdfPath)
+        path.typeText("\n")
         expect(app.descendants(matching: .any)["transfer-pdf"])
+        XCTAssertEqual(app.staticTexts["transfer-name"].label, "Guia.pdf")
         tap(app.buttons["transfer-viewer-back"])
         openRow("Paisagem.png", in: app)
         expect(app.descendants(matching: .any)["transfer-image"])
+        XCTAssertEqual(app.staticTexts["transfer-name"].label, "Paisagem.png")
         tap(app.buttons["transfer-viewer-back"])
         openRow("Dados.bin", in: app)
         expect(app.staticTexts["Tipo não suportado"])
@@ -41,34 +51,32 @@ final class FilesIntegrationUITests: XCTestCase {
     }
 
     @MainActor
-    func testEditorKeepsTextAcrossPlacementAndAsksBeforeBack() {
-        let app = open()
+    func testEditorKeepsTextAcrossPlacementAndAsksBeforeBack() throws {
+        let app = try open()
         defer { app.terminate() }
         openRow("Notas.txt", in: app)
-        let text = app.textViews["editor.text"]
-        expect(text)
-        text.tap()
-        text.typeText(" Rascunho")
+        let text = edit(in: app, adding: " Rascunho")
         XCUIDevice.shared.orientation = .landscapeLeft
-        expect(text)
-        XCTAssertTrue((text.value as? String)?.contains("Rascunho") == true)
+        let window = app.windows.firstMatch
+        let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in window.frame.width > window.frame.height }, object: nil)
+        XCTAssertEqual(XCTWaiter.wait(for: [wide], timeout: 8), .completed, "A janela não girou para paisagem.")
+        expectText("Rascunho", in: text)
         if UIDevice.current.userInterfaceIdiom == .pad {
             let expand = app.buttons["file-expand"]
-            expect(expand)
             tap(expand)
-            expect(text)
-            XCTAssertTrue((text.value as? String)?.contains("Rascunho") == true)
+            wait(expand, for: NSPredicate(format: "label == %@", "Voltar ao painel"))
+            expectText("Rascunho", in: text)
         }
         tap(app.buttons["editor.close"])
-        expect(app.buttons["Continuar editando"])
+        expect(app.staticTexts["Salvar as alterações?"])
         shot(app, "unsaved")
-        tap(app.buttons["Continuar editando"])
-        XCTAssertTrue((text.value as? String)?.contains("Rascunho") == true)
+        tapNotice("Continuar editando", in: app)
+        expectText("Rascunho", in: text)
     }
 
     @MainActor
-    func testDownloadAfterDropUsesTheNewConnection() {
-        let app = open()
+    func testDownloadAfterDropUsesTheNewConnection() throws {
+        let app = try open()
         defer { app.terminate() }
         openRow("Queda.png", in: app)
         let failure = app.descendants(matching: .any)["transfer-error"]
@@ -83,19 +91,20 @@ final class FilesIntegrationUITests: XCTestCase {
 
     @MainActor
     func testChangedIdentityEndsTheFileAndKeepsTheDraft() throws {
-        let app = open("brisa")
+        let app = try open("brisa")
         defer { app.terminate() }
         openRow("Notas.txt", in: app)
-        let text = app.textViews["editor.text"]
-        expect(text)
-        text.tap()
-        text.typeText(" Rascunho")
+        let text = edit(in: app, adding: " Rascunho")
         try TestSignal.send("cut-files")
         tap(app.buttons["file-reconnect"])
+        let title = app.staticTexts["sheet-title"].firstMatch
+        wait(title, for: NSPredicate(format: "exists == true AND label == %@", "A identidade de brisa mudou"))
         expect(app.descendants(matching: .any)["fingerprint"].firstMatch)
-        XCTAssertTrue(text.waitForNonExistence(timeout: 10))
         shot(app, "identity-change")
-        tap(app.buttons["mismatch-close"])
+        let close = app.buttons["mismatch-close"]
+        tap(close)
+        XCTAssertTrue(close.waitForNonExistence(timeout: 12), "O aviso de identidade continuou aberto.")
+        XCTAssertTrue(text.waitForNonExistence(timeout: 10), "O Editor continuou aberto após a troca de identidade.")
         tap(app.buttons["transfer-close"])
         let kept = app.staticTexts["files-return-notice"]
         expect(kept)
@@ -103,8 +112,8 @@ final class FilesIntegrationUITests: XCTestCase {
     }
 
     @MainActor
-    func testSavePersistsOnTheMachine() {
-        let app = open()
+    func testSavePersistsOnTheMachine() throws {
+        let app = try open()
         defer { app.terminate() }
         openRow("Publicar.txt", in: app)
         let text = edit(in: app, adding: " Texto publicado")
@@ -119,8 +128,8 @@ final class FilesIntegrationUITests: XCTestCase {
     }
 
     @MainActor
-    func testSaveConflictWaitsForExplicitOverwrite() {
-        let app = open()
+    func testSaveConflictWaitsForExplicitOverwrite() throws {
+        let app = try open()
         defer { app.terminate() }
         openRow("Conflito.txt", in: app)
         let text = edit(in: app, adding: " Versão escolhida")
@@ -129,7 +138,8 @@ final class FilesIntegrationUITests: XCTestCase {
         expectStatus("Não salvo", in: app)
         shot(app, "file-conflict")
 
-        tap(app.buttons["Sobrescrever"])
+        tapNotice("Sobrescrever", in: app)
+        expect(app.staticTexts["Substituir a versão da Máquina?"])
         tap(app.buttons["file-overwrite-confirm"])
         expectStatus("Salvo", in: app)
         tap(app.buttons["editor.close"])
@@ -138,8 +148,8 @@ final class FilesIntegrationUITests: XCTestCase {
     }
 
     @MainActor
-    func testSaveRefusesTheRemoteLock() {
-        let app = open()
+    func testSaveRefusesTheRemoteLock() throws {
+        let app = try open()
         defer { app.terminate() }
         openRow("Ocupada", in: app)
         openRow("Notas.txt", in: app)
@@ -151,15 +161,16 @@ final class FilesIntegrationUITests: XCTestCase {
         expectText("Texto sob trava", in: text)
 
         tap(app.buttons["editor.close"])
-        tap(app.buttons["Descartar"])
+        expect(app.staticTexts["Salvar as alterações?"])
+        tapNotice("Descartar", in: app)
         openRow("Notas.txt", in: app)
         expectText("Texto com trava.", in: text)
         XCTAssertFalse((text.value as? String)?.contains("Texto sob trava") == true)
     }
 
     @MainActor
-    func testDropDuringStagingLeavesTheOriginal() {
-        let app = open()
+    func testDropDuringStagingLeavesTheOriginal() throws {
+        let app = try open()
         defer { app.terminate() }
         openRow("Envio", in: app)
         openRow("Notas.txt", in: app)
@@ -174,15 +185,16 @@ final class FilesIntegrationUITests: XCTestCase {
         tap(app.buttons["file-reconnect"])
         XCTAssertTrue(app.buttons["file-reconnect"].waitForNonExistence(timeout: 12))
         tap(app.buttons["editor.close"])
-        tap(app.buttons["Descartar"])
+        expect(app.staticTexts["Salvar as alterações?"])
+        tapNotice("Descartar", in: app)
         openRow("Notas.txt", in: app)
         expectText("linha de exemplo", in: text)
         XCTAssertFalse((text.value as? String)?.contains("Texto durante o envio") == true)
     }
 
     @MainActor
-    func testUnknownPublicationIsVerifiedAfterRelaunch() {
-        let app = open()
+    func testUnknownPublicationIsVerifiedAfterRelaunch() throws {
+        let app = try open()
         openRow("Interromper.txt", in: app)
         let text = edit(in: app, adding: " Texto sem resposta")
         save(in: app)
@@ -192,13 +204,13 @@ final class FilesIntegrationUITests: XCTestCase {
         expectText("Texto sem resposta", in: text)
         app.terminate()
 
-        let reopened = open()
+        let reopened = try open()
         defer { reopened.terminate() }
         openRow("Interromper.txt", in: reopened)
         let recovered = reopened.textViews["editor.text"]
         expectText("Texto sem resposta", in: recovered)
         expectNotice("Não sabemos se Interromper.txt foi salvo", status: "Não confirmado", in: reopened)
-        tap(reopened.buttons["editor.verify"])
+        tapNotice("editor.verify", in: reopened)
         expect(reopened.staticTexts["Interromper.txt já tem o seu texto"])
         shot(reopened, "file-confirmed")
         dismissNotice(in: reopened)
@@ -235,9 +247,27 @@ final class FilesIntegrationUITests: XCTestCase {
     }
 
     @MainActor
+    private func tapNotice(_ id: String, in app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let button = app.buttons[id].firstMatch
+        let notices = app.scrollViews["editor.notices"].firstMatch
+        for _ in 0..<2 where notices.exists {
+            if button.exists && button.isHittable { break }
+            notices.swipeUp()
+        }
+        for _ in 0..<2 where notices.exists {
+            if button.exists && button.isHittable { break }
+            notices.swipeDown()
+        }
+        tap(button, file: file, line: line)
+    }
+
+    @MainActor
     private func dismissNotice(in app: XCUIApplication) {
         let close = app.buttons["Voltar ao editor"]
-        if close.exists { tap(close) }
+        if close.exists {
+            tap(close)
+            XCTAssertTrue(close.waitForNonExistence(timeout: 12), "A folha de aviso do Editor continuou aberta.")
+        }
     }
 
     @MainActor
@@ -257,31 +287,91 @@ final class FilesIntegrationUITests: XCTestCase {
     }
 
     @MainActor
-    private func open(_ machine: String = "aurora") -> XCUIApplication {
+    private func open(_ machine: String = "aurora") throws -> XCUIApplication {
         continueAfterFailure = false
-        XCTAssertFalse(TestSignal.ports.isEmpty)
+        guard let ports = try? JSONDecoder().decode([String: UInt16].self, from: Data(TestSignal.ports.utf8)) else {
+            throw PreparationFailure(message: "Faltam as portas do servidor SSH de teste.")
+        }
+        let server = machine == "brisa" ? "files-changing" : "open"
+        guard let port = ports[server], port > 0 else {
+            throw PreparationFailure(message: "Falta a porta do servidor SSH de teste para \(machine).")
+        }
+
         let app = XCUIApplication()
         XCUIDevice.shared.orientation = .portrait
         app.launchArguments = ["-test-files-server"]
-        app.launchEnvironment = ["TAILTERM_TEST_PORTS": TestSignal.ports]
+        app.launchEnvironment = ["TAILTERM_TEST_PORTS": TestSignal.ports, "TAILTERM_STILLNESS": "manual"]
+        // Release only the stillness check. The real button still accepts the host key.
+        let channel = TestSignal.channel(for: app)
         app.launch()
+        var prepared = false
+        defer { if !prepared { app.terminate() } }
 
-        let actions = app.buttons["actions-" + machine].firstMatch
-        if !actions.waitForExistence(timeout: 8) {
-            tap(app.buttons["add-machine"])
-            let name = app.textFields["manual-address"]
-            expect(name)
-            name.tap()
-            name.typeText(machine)
-            tap(app.buttons["save"].firstMatch)
-        }
-        tap(actions)
-        tap(app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "browse-files", "Arquivos")).firstMatch)
+        let actions = app.buttons.matching(NSPredicate(
+            format: "identifier == %@ AND label == %@", "machine-actions", "Ações de " + machine
+        )).firstMatch
+        try prepare(actions, "O servidor de teste não mostrou Ações de \(machine) na lista.", timeout: 8)
+
+        let browse = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", "browse-files", "Arquivos")).firstMatch
+        try prepare(browse, "O menu Ações de \(machine) não ofereceu Arquivos.", timeout: 12)
+
         let trust = app.buttons["identity-trust"].firstMatch
-        let examples = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Exemplos,")).firstMatch
-        if !examples.exists, trust.waitForExistence(timeout: 6) { tap(trust) }
-        tap(examples)
+        let examples = row("Exemplos", in: app)
+        let folderOrError = "(identifier == %@ AND label BEGINSWITH %@) OR identifier IN %@"
+        let outcomes = ["files-error", "mismatch-close", "approval-open"]
+        let connection = app.descendants(matching: .any)
+        let questionOrFolder = connection.matching(NSPredicate(
+            format: folderOrError, argumentArray: ["file-row", "Exemplos, pasta,", outcomes + ["identity-trust"]]
+        )).firstMatch
+        // Share the original six seconds for the question and twelve for the listing.
+        let deadline = Date().addingTimeInterval(6 + 12)
+        guard questionOrFolder.waitForExistence(timeout: 12) else {
+            throw PreparationFailure(message: "Arquivos de \(machine) não mostrou Exemplos, uma pergunta de identidade ou um erro.")
+        }
+        if trust.exists {
+            TestSignal.post("identity-still", on: channel)
+            let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "value == %@", "sample-ready"), object: trust)
+            let result = XCTWaiter.wait(for: [ready], timeout: max(0, min(5, deadline.timeIntervalSinceNow)))
+            guard result == .completed else {
+                throw PreparationFailure(message: "A pergunta de identidade de \(machine) não ficou pronta para confiar.")
+            }
+            try prepare(trust, "Confiar e conectar ficou indisponível para \(machine).", timeout: 0)
+        }
+
+        let folder = connection.matching(NSPredicate(
+            format: folderOrError, argumentArray: ["file-row", "Exemplos, pasta,", outcomes]
+        )).firstMatch
+        guard folder.waitForExistence(timeout: max(0, min(12, deadline.timeIntervalSinceNow))), examples.exists else {
+            let problem = switch folder.exists ? folder.identifier : "" {
+            case "mismatch-close": "Arquivos recusou a identidade de \(machine) na preparação."
+            case "approval-open": "Arquivos de \(machine) pediu aprovação na preparação."
+            case "files-error": "Arquivos de \(machine) mostrou um erro antes de listar Exemplos."
+            default: "Arquivos de \(machine) não listou a pasta Exemplos."
+            }
+            throw PreparationFailure(message: problem)
+        }
+        try prepare(examples, "A pasta Exemplos apareceu mas não pôde ser aberta.", timeout: 0)
+
+        let current = app.buttons.matching(identifier: "current-folder")
+            .matching(NSPredicate(format: "label == %@", "Exemplos, pasta atual")).firstMatch
+        guard current.waitForExistence(timeout: 12) else {
+            throw PreparationFailure(message: "Exemplos não virou a pasta atual após o toque.")
+        }
+        prepared = true
         return app
+    }
+
+    @MainActor
+    private func prepare(_ button: XCUIElement, _ missing: String, timeout: TimeInterval) throws {
+        if timeout > 0 {
+            let ready = XCTNSPredicateExpectation(predicate: readyToTap, object: button)
+            guard XCTWaiter.wait(for: [ready], timeout: timeout) == .completed else {
+                throw PreparationFailure(message: missing)
+            }
+        } else if !button.exists || !button.isEnabled || !button.isHittable {
+            throw PreparationFailure(message: missing)
+        }
+        button.tap()
     }
 
     @MainActor
@@ -297,13 +387,12 @@ final class FilesIntegrationUITests: XCTestCase {
             if entry.exists && entry.isHittable { break }
             list.swipeDown()
         }
-        wait(entry, for: NSPredicate(format: "exists == true AND enabled == true"), file: file, line: line)
         tap(entry, file: file, line: line)
     }
 
     @MainActor
     private func row(_ name: String, in app: XCUIApplication) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", name + ",")).firstMatch
+        app.buttons.matching(NSPredicate(format: "identifier == %@ AND label BEGINSWITH %@", "file-row", name + ",")).firstMatch
     }
 
     @MainActor
@@ -313,9 +402,12 @@ final class FilesIntegrationUITests: XCTestCase {
 
     @MainActor
     private func tap(_ element: XCUIElement, file: StaticString = #filePath, line: UInt = #line) {
-        expect(element, file: file, line: line)
-        XCTAssertTrue(element.isHittable, file: file, line: line)
+        wait(element, for: readyToTap, file: file, line: line)
         element.tap()
+    }
+
+    private var readyToTap: NSPredicate {
+        NSPredicate(format: "exists == true AND enabled == true AND hittable == true")
     }
 
     @MainActor
