@@ -445,17 +445,20 @@ private struct EndingPanel: View {
         }
     }
 
-    private func reconnectButton(_ title: String) -> some View {
-        WideButton(title: title) {
-            moveFocus = focus == .retry
-            retry()
-        }
-        .mainAction().accessibilityIdentifier("session-reconnect")
-        .accessibilityFocused($focus, equals: .retry)
-        .opacity(reconnecting ? 0 : 1)
-        .allowsHitTesting(!reconnecting).accessibilityHidden(reconnecting)
-        .overlay {
-            if reconnecting { ProgressView().accessibilityHidden(true).allowsHitTesting(false) }
+    @ViewBuilder private func reconnectButton(_ title: String) -> some View {
+        if reconnecting {
+            ZStack {
+                WideButton(title: title, perform: {}).mainAction()
+                    .disabled(true).hidden().accessibilityHidden(true)
+                ProgressView().accessibilityHidden(true).allowsHitTesting(false)
+            }
+        } else {
+            WideButton(title: title) {
+                moveFocus = focus == .retry
+                retry()
+            }
+            .mainAction().accessibilityIdentifier("session-reconnect")
+            .accessibilityFocused($focus, equals: .retry)
         }
     }
 
@@ -463,15 +466,20 @@ private struct EndingPanel: View {
         ZStack {
             // Both labels reserve their space so that Cancel stays at the
             // former Close target even when it takes two lines.
-            WideButton(title: "Fechar aba", perform: close).buttonStyle(.bordered).accessibilityIdentifier("session-close")
-                .opacity(reconnecting ? 0 : 1).allowsHitTesting(!reconnecting).accessibilityHidden(reconnecting)
-            WideButton(title: "Cancelar reconexão") {
-                moveFocus = focus == .cancel || focus == .progress
-                window?.cancelReconnect()
+            if reconnecting {
+                WideButton(title: "Fechar aba", perform: {}).buttonStyle(.bordered)
+                    .disabled(true).hidden().accessibilityHidden(true)
+                WideButton(title: "Cancelar reconexão") {
+                    moveFocus = focus == .cancel || focus == .progress
+                    window?.cancelReconnect()
+                }
+                .buttonStyle(.bordered).accessibilityIdentifier("session-reconnect-cancel")
+                .accessibilityFocused($focus, equals: .cancel)
+            } else {
+                WideButton(title: "Cancelar reconexão", perform: {}).buttonStyle(.bordered)
+                    .disabled(true).hidden().accessibilityHidden(true)
+                WideButton(title: "Fechar aba", perform: close).buttonStyle(.bordered).accessibilityIdentifier("session-close")
             }
-            .buttonStyle(.bordered).accessibilityIdentifier("session-reconnect-cancel")
-            .accessibilityFocused($focus, equals: .cancel)
-            .opacity(reconnecting ? 1 : 0).allowsHitTesting(reconnecting).accessibilityHidden(!reconnecting)
         }
     }
 }
