@@ -60,7 +60,9 @@ actor TransferImageReader {
         try Task.checkCancellation()
         try TransferImageLimits.checkFileSize(try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? 0)
         let options = [kCGImageSourceShouldCache: false] as CFDictionary
-        let gif = try readGIF()
+        let prefix = try readHeader()
+        try TransferImageLimits.checkPNGHeader(prefix)
+        let gif = try TransferGIF.matches(prefix) ? TransferGIF(Data(contentsOf: url, options: .mappedIfSafe)) : nil
         let input: CGImageSource?
         if let gif {
             input = CGImageSourceCreateWithData(gif.data as CFData, options)
@@ -105,10 +107,9 @@ actor TransferImageReader {
         return Int(exactly: number.doubleValue)
     }
 
-    private func readGIF() throws -> TransferGIF? {
+    private func readHeader() throws -> Data {
         let file = try FileHandle(forReadingFrom: url)
         defer { try? file.close() }
-        guard let header = try file.read(upToCount: 6), TransferGIF.matches(header) else { return nil }
-        return try TransferGIF(Data(contentsOf: url, options: .mappedIfSafe))
+        return try file.read(upToCount: TransferImageLimits.pngHeaderByteCount) ?? Data()
     }
 }

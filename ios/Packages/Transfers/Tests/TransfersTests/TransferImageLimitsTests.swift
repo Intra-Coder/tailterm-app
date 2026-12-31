@@ -116,3 +116,16 @@ private func gifFrame(width: Int, height: Int) -> Data {
 private func gifWord(_ value: Int) -> [UInt8] {
     [UInt8(truncatingIfNeeded: value), UInt8(value >> 8)]
 }
+
+@Test func pngPreflightChecksDeclaredDimensionsBeforePixels() throws {
+    // The full IHDR declares dimensions of 20,000 by 20,000.
+    let header = Data([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+                       0, 0, 78, 32, 0, 0, 78, 32, 8, 6, 0, 0, 0, 227, 112, 70, 57])
+    #expect(throws: TransferImageLimits.Failure.exceedsLimits) {
+        try TransferImageLimits.checkPNGHeader(header)
+    }
+    #expect(throws: TransferImageLimits.Failure.cannotOpen) {
+        try TransferImageLimits.checkPNGHeader(header.prefix(24))
+    }
+    try TransferImageLimits.checkPNGHeader(Data("GIF89a".utf8))
+}

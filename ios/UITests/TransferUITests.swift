@@ -62,17 +62,30 @@ final class TransferUITests: XCTestCase {
         tap("transfer-sample-gif")
         expectValue("128 B", on: element("transfer-progress"))
         tap("transfer-sample-resume")
-        let image = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Imagem")).firstMatch
+        let image = element("transfer-image")
         XCTAssertTrue(image.waitForExistence(timeout: 8))
+        expectValue("100%", on: image)
+        XCTAssertTrue(image.isHittable)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            let terminal = element("transfer-sample-terminal")
+            XCTAssertTrue(terminal.exists)
+            XCTAssertFalse(image.frame.intersects(terminal.frame))
+        }
+
+        // Exercise the native pinch before a double-tap animation starts.
+        image.pinch(withScale: 2, velocity: 1)
+        let zoomed = XCTNSPredicateExpectation(predicate: NSPredicate { object, _ in
+            guard let view = object as? XCUIElement, let value = view.value as? String,
+                  value.hasSuffix("%"), let percentage = Int(value.dropLast()) else { return false }
+            return percentage > 100
+        }, object: image)
+        XCTAssertEqual(XCTWaiter.wait(for: [zoomed], timeout: 8), .completed, "A pinça não ampliou o visor")
+        try app.performAccessibilityAudit(for: [.contrast])
+        capture("imagem-ampliada")
+        image.doubleTap()
         expectValue("100%", on: image)
         image.doubleTap()
         expectValue("250%", on: image)
-        image.doubleTap()
-        expectValue("100%", on: image)
-        image.pinch(withScale: 2, velocity: 1)
-        XCTAssertNotEqual(image.value as? String, "100%")
-        try app.performAccessibilityAudit(for: [.contrast])
-        capture("imagem-ampliada")
         XCUIDevice.shared.orientation = .landscapeLeft
         let window = app.windows.firstMatch
         let wide = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in window.frame.width > window.frame.height }, object: nil)
@@ -102,19 +115,24 @@ final class TransferUITests: XCTestCase {
         assertDeviceLayout()
         capture("pdf")
         share.tap()
-        let activity = app.buttons.matching(NSPredicate(format: "label IN %@", ["Close", "Fechar", "Cancel", "Cancelar"])).firstMatch
+        let activity = element("transfer-share-activity")
+        XCTAssertTrue(activity.waitForExistence(timeout: 8))
+        capture("pdf-compartilhar")
         if UIDevice.current.userInterfaceIdiom == .pad {
-            let preparing = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == false"), object: share)
-            XCTAssertEqual(XCTWaiter.wait(for: [preparing], timeout: 8), .completed)
-            capture("pdf-compartilhar")
-            if activity.exists { activity.tap() }
-            else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.015, dy: 0.5)).tap() }
+            let window = app.windows.firstMatch
+            let outside = CGVector(dx: 0.015, dy: 0.5)
+            let point = CGPoint(x: window.frame.minX + window.frame.width * outside.dx, y: window.frame.midY)
+            XCTAssertFalse(activity.frame.contains(point), "O toque precisa ficar fora do popover")
+            window.coordinate(withNormalizedOffset: outside).tap()
         } else {
-            XCTAssertTrue(activity.waitForExistence(timeout: 8))
-            capture("pdf-compartilhar")
-            activity.tap()
+            let grabber = activity.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.015))
+            let down = activity.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.85))
+            grabber.press(forDuration: 0.05, thenDragTo: down, withVelocity: .fast, thenHoldForDuration: 0)
         }
-        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "enabled == true"), object: share)
+        XCTAssertTrue(activity.waitForNonExistence(timeout: 8))
+        expectValue("Entrega apagada", on: button("transfer-sample-drop"))
+        XCTAssertTrue(button("transfer-viewer-back").isHittable)
+        let enabled = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == true AND enabled == true"), object: share)
         XCTAssertEqual(XCTWaiter.wait(for: [enabled], timeout: 8), .completed)
         tap("transfer-viewer-back")
         expectValue("Cópia apagada", on: button("transfer-sample-resume"))
@@ -145,6 +163,14 @@ final class TransferUITests: XCTestCase {
         XCTAssertTrue(error.label.contains("O usuário de login não tem permissão para ler este arquivo."))
         tap("transfer-close")
         XCTAssertTrue(button("transfer-sample-refused").waitForExistence(timeout: 8))
+
+        tap("transfer-sample-oversized")
+        expectValue("33 B", on: element("transfer-progress"))
+        tap("transfer-sample-resume")
+        XCTAssertTrue(error.waitForExistence(timeout: 8))
+        XCTAssertEqual(error.label, "dimensoes.png: Imagem indisponível")
+        XCTAssertTrue(button("transfer-retry").isHittable)
+        tap("transfer-close")
     }
 
     @MainActor private func launch(theme: String = "light", large: Bool = false, extra: [String: String] = [:]) {

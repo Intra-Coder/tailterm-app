@@ -2,6 +2,7 @@
 import FileBrowser
 import FileListing
 import ImageIO
+import Observation
 import SwiftUI
 import Transfers
 import UniformTypeIdentifiers
@@ -14,6 +15,7 @@ struct TransferSample: View {
     @AccessibilityFocusState private var focused: SampleTransferFile?
     @State private var lastFile: SampleTransferFile?
     private let storage = TransferStorage.shared
+    private let shareProbe = TransferSampleShareProbe.enabled
     private let environment = ProcessInfo.processInfo.environment
 
     var body: some View {
@@ -34,6 +36,7 @@ struct TransferSample: View {
                             .frame(maxHeight: .infinity)
                             .foregroundStyle(.white)
                             .background(.black)
+                            .accessibilityElement(children: .contain)
                             .accessibilityIdentifier("transfer-sample-terminal")
                             Divider()
                         }
@@ -55,6 +58,7 @@ struct TransferSample: View {
                             await model.visit.send(.ended(.dropped))
                         }
                     }
+                    .accessibilityValue(shareProbe?.result ?? "")
                 }
                 .task(id: model.state.opened?.url) { await checkPrivacy(model.state.opened?.url) }
             } else {
@@ -166,6 +170,7 @@ private enum SampleTransferFile: String, CaseIterable, Sendable {
     case refused = "restrito.png"
     case overrun = "tamanho-antigo.png"
     case other = "arquivo.zip"
+    case oversized = "dimensoes.png"
 
     init(_ path: RemotePath) {
         let name = String(decoding: path.bytes.split(separator: 47).last ?? [], as: UTF8.self)
@@ -181,6 +186,7 @@ private enum SampleTransferFile: String, CaseIterable, Sendable {
         case .refused: "transfer-sample-refused"
         case .overrun: "transfer-sample-overrun"
         case .other: "transfer-sample-other"
+        case .oversized: "transfer-sample-oversized"
         }
     }
 
@@ -243,6 +249,10 @@ private struct SampleTransferPayloads: Sendable {
         case .image, .overrun: image
         case .pdf: pdf
         case .gif: gif
+        case .oversized:
+            // Complete IHDR for a 20,000 by 20,000 RGBA PNG.
+            Data([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+                  0, 0, 78, 32, 0, 0, 78, 32, 8, 6, 0, 0, 0, 227, 112, 70, 57])
         default: Data([1, 2, 3])
         }
     }
@@ -332,6 +342,31 @@ private actor SampleTransferSource: TransferSource {
     func close() async {
         closed = true
         if let signal { await network.remove(signal.id) }
+    }
+}
+/// Reports the lifetime of the exact delivery, independently of the PDF viewer.
+@MainActor @Observable
+final class TransferSampleShareProbe {
+    static let enabled: TransferSampleShareProbe? =
+        ProcessInfo.processInfo.environment["TAILTERM_TRANSFER_PRIVACY"] == "1" ? TransferSampleShareProbe() : nil
+
+    private(set) var result = ""
+
+    func begin() { result = "" }
+
+    func finish(_ url: URL, remove: () async -> Void) async {
+        let existed = await exists(url)
+        await remove()
+        let remains = await exists(url)
+        result = existed && !remains ? "Entrega apagada" : "Limpeza da entrega falhou"
+    }
+
+    private func exists(_ url: URL) async -> Bool {
+        await withCheckedContinuation { reply in
+            DispatchQueue(label: "tailterm.transfer.sample.delivery").async {
+                reply.resume(returning: FileManager.default.fileExists(atPath: url.path))
+            }
+        }
     }
 }
 #endif

@@ -20,7 +20,6 @@ struct TransferImage: View {
                 Color.black
                 if let frame {
                     TransferImageCanvas(image: frame)
-                        .accessibilityIdentifier("transfer-image")
                 }
             }
             .task(id: request) { await display(request) }
@@ -88,6 +87,7 @@ private final class ImageScrollView: UIScrollView, UIScrollViewDelegate {
         addGestureRecognizer(tap)
         isAccessibilityElement = true
         accessibilityLabel = "Imagem"
+        accessibilityIdentifier = "transfer-image"
         accessibilityTraits = [.image, .adjustable]
         accessibilityValue = "100%"
     }

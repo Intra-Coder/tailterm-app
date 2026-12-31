@@ -44,10 +44,10 @@ private struct TransferPage: View {
         page
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .simultaneousGesture(DragGesture(minimumDistance: 24).onEnded { drag in
-                guard UIDevice.current.userInterfaceIdiom == .phone, drag.startLocation.x < 22,
+                guard drag.startLocation.x < 22,
                       drag.translation.width >= 72, drag.translation.width > abs(drag.translation.height) * 2 else { return }
                 _ = model.back()
-            })
+            }, including: UIDevice.current.userInterfaceIdiom == .phone ? .all : .subviews)
             .task(id: PhaseKey(attempt: state.attempt, phase: state.phase)) {
                 delayed = false
                 announce()

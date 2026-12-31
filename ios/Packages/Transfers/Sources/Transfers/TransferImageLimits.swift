@@ -1,3 +1,5 @@
+import Foundation
+
 /// Bounds the encoded input, the source raster and the raster requested from a decoder.
 public enum TransferImageLimits {
     public enum Failure: Error, Equatable { case cannotOpen, exceedsLimits }
@@ -13,6 +15,20 @@ public enum TransferImageLimits {
     public static func checkFileSize(_ bytes: Int) throws(Failure) {
         guard bytes > 0 else { throw .cannotOpen }
         guard bytes <= maximumFileBytes else { throw .exceedsLimits }
+    }
+
+    public static let pngHeaderByteCount = 33
+
+    /// A PNG starts with the signature and the fixed-size IHDR chunk. Its
+    /// dimensions are available even if a decoder refuses the compressed data.
+    public static func checkPNGHeader(_ prefix: Data) throws(Failure) {
+        guard prefix.starts(with: [137, 80, 78, 71, 13, 10, 26, 10]) else { return }
+        guard prefix.count >= pngHeaderByteCount,
+              prefix.dropFirst(8).prefix(8).elementsEqual([0, 0, 0, 13, 73, 72, 68, 82]) else { throw .cannotOpen }
+        let dimensions = prefix.dropFirst(16).prefix(8)
+        let width = dimensions.prefix(4).reduce(0) { ($0 << 8) | Int($1) }
+        let height = dimensions.suffix(4).reduce(0) { ($0 << 8) | Int($1) }
+        _ = try Dimensions(width: width, height: height)
     }
 
     public struct Dimensions: Sendable, Equatable {

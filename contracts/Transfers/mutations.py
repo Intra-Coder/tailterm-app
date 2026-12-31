@@ -15,6 +15,13 @@ original = build / "TransfersPackageTests.xctest"
 
 # test, source, correct text, defect
 cases = [
+    ("pngPreflightChecksDeclaredDimensionsBeforePixels", "TransferImageLimits",
+     "_ = try Dimensions(width: width, height: height)", "_ = (width, height)"),
+    ("duplicatePDFShareIsRejectedBeforeAndDuringDelivery", "Delivery",
+     "copying == nil, state.sharing != .delivering,", "state.sharing != .delivering,"),
+    ("duplicatePDFShareIsRejectedBeforeAndDuringDelivery", "Delivery",
+     "copying == nil, state.sharing != .delivering,", "copying == nil,"),
+
     ("thumbnailRoundsTheShorterSideUpBeforeCheckingBudget", "TransferImageLimits",
      "(side * shortest + longest - 1) / longest", "side * shortest / longest"),
     ("onePixelStripsKeepTheirWidthOrHeight", "TransferImageLimits",

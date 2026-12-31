@@ -7,12 +7,14 @@ import UniformTypeIdentifiers
 final class PDFShareAnchor: NSObject, UIPopoverPresentationControllerDelegate {
     private weak var button: UIView?
     private var lastRect = CGRect.zero
-    private var end: (() -> Void)?
+    private weak var activity: UIActivityViewController?
+    private var active: (id: UUID, finish: () -> Void)?
 
     var view: some View { Anchor(owner: self).allowsHitTesting(false).accessibilityHidden(true) }
 
     func present(_ delivery: PDFDelivery, from visit: Transfers) {
-        guard let anchor = button, let window = anchor.window, var presenter = window.rootViewController else {
+        guard active == nil, let anchor = button, let window = anchor.window,
+              var presenter = window.rootViewController else {
             Task { await visit.finish(delivery) }
             return
         }
@@ -29,14 +31,30 @@ final class PDFShareAnchor: NSObject, UIPopoverPresentationControllerDelegate {
             return nil
         }
         let controller = UIActivityViewController(activityItemsConfiguration: UIActivityItemsConfiguration(itemProviders: [item]))
-        end = { Task { await visit.finish(delivery) } }
+        let id = UUID()
+        activity = controller
+        #if DEBUG
+        let probe = TransferSampleShareProbe.enabled
+        probe?.begin()
+        #endif
+        active = (id, {
+            Task {
+                #if DEBUG
+                if let probe {
+                    await probe.finish(delivery.url) { await visit.finish(delivery) }
+                    return
+                }
+                #endif
+                await visit.finish(delivery)
+            }
+        })
         controller.completionWithItemsHandler = { [self] _, _, _, _ in
-            Task { @MainActor in self.finished() }
+            Task { @MainActor in self.finished(id) }
         }
         if window.traitCollection.userInterfaceIdiom == .pad {
             controller.modalPresentationStyle = .popover
             guard let popover = controller.popoverPresentationController else {
-                finished()
+                finished(id)
                 return
             }
             popover.sourceView = container
@@ -44,19 +62,34 @@ final class PDFShareAnchor: NSObject, UIPopoverPresentationControllerDelegate {
             popover.delegate = self
         } else {
             controller.modalPresentationStyle = .pageSheet
+            controller.sheetPresentationController?.prefersGrabberVisible = true
+            controller.presentationController?.delegate = self
         }
+        #if DEBUG
+        if probe != nil { controller.view.accessibilityIdentifier = "transfer-share-activity" }
+        #endif
         presenter.present(controller, animated: true)
-        if controller.presentingViewController == nil { finished() }
+        if controller.presentingViewController == nil, presenter.presentedViewController !== controller {
+            DispatchQueue.main.async { [weak controller, weak presenter] in
+                if let controller, controller.presentingViewController != nil || presenter?.presentedViewController === controller {
+                    return
+                }
+                self.finished(id)
+            }
+        }
     }
 
-    private func finished() {
-        let finish = end
-        end = nil
+    private func finished(_ id: UUID) {
+        guard let active, active.id == id else { return }
+        self.active = nil
+        activity = nil
         lastRect = .zero
-        finish?()
+        active.finish()
     }
 
-    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) { finished() }
+    func presentationControllerDidDismiss(_ presentationController: UIPresentationController) {
+        if let active, presentationController.presentedViewController === activity { finished(active.id) }
+    }
 
     func adaptivePresentationStyle(for controller: UIPresentationController,
                                    traitCollection: UITraitCollection) -> UIModalPresentationStyle { .none }

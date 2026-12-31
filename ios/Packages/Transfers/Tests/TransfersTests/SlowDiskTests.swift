@@ -319,3 +319,34 @@ private func queueLabel(_ queue: OpaquePointer?) -> UnsafePointer<CChar>
         }
     }
 }
+
+@Test func duplicatePDFShareIsRejectedBeforeAndDuringDelivery() async throws {
+    try await withFolder { folder in
+        let read = SlowDisk()
+        defer { read.free.store(true, ordering: .relaxed) }
+        let cache = await TransferCache(in: folder, privacy: Privacy()) { stage in
+            if stage == .readingPDF, read.writing.load(ordering: .relaxed) == 0 { read.hold() }
+        }
+        let visit = Transfers(cache: cache) { _ in Source() }
+        await visit.send(.open(try await intent("book.pdf")))
+        let opening = try #require(await visit.takeOpening())
+        let pending = Task { try await visit.sharePDF(opening) }
+
+        try await eventually { read.writing.load(ordering: .relaxed) == 1 }
+        #expect(await visit.state.sharing == .preparing)
+        await #expect(throws: PDFShareFailure.unavailable) { try await visit.sharePDF(opening) }
+
+        read.free.store(true, ordering: .relaxed)
+        let delivery = try await pending.value
+        #expect(await visit.state.sharing == .delivering)
+        await #expect(throws: PDFShareFailure.unavailable) { try await visit.sharePDF(opening) }
+        let files = try await onDisk { try FileManager.default.contentsOfDirectory(atPath: cache.directory.path) }
+        #expect(Set(files) == Set([opening.url.lastPathComponent, delivery.url.lastPathComponent]))
+
+        await visit.finish(delivery)
+        #expect(await visit.state.sharing == .idle)
+        let remaining = try await onDisk { try FileManager.default.contentsOfDirectory(atPath: cache.directory.path) }
+        #expect(remaining == [opening.url.lastPathComponent])
+        await visit.send(.close)
+    }
+}
