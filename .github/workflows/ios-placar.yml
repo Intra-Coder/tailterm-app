@@ -10,6 +10,7 @@ on:
     paths:
       - 'ios/paridade.json'
       - 'ios/provas-aparelho.json'
+      - 'ios/modelos-aparelho.json'
       - 'ios/alternativas.json'
       - 'ios/Scripts/placar.py'
       - 'ios/Scripts/test_placar.py'

@@ -23,6 +23,7 @@ import yaml
 PROOF_SCHEME = "TailtermProva"
 PROOF_CONFIGURATION = "Prova"
 DEFAULT_ALLOWLIST = Path(__file__).with_name("prova-settings.tsv")
+MODEL_CATALOG = Path(__file__).resolve().parents[1] / "modelos-aparelho.json"
 
 ID_PATTERN = re.compile(r"^P-\d{3}$")
 DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -50,17 +51,7 @@ PROVA_RULE_VALUES = {
     "simulator": (None, "iphonesimulator"),
 }
 
-DEVICE_FORMAT_HINT = (
-    "Formato esperado: 'iPhone <modelo>' ou 'iPad <modelo>' "
-    "(uma só família, sem simulado, simulador, emulado, Sim, Mac ou Vision)"
-)
-PHYSICAL_DEVICE_FORMAT = re.compile(
-    r"^(iPhone|iPad) ([A-Za-z0-9(][A-Za-z0-9À-ÿªº .()-]*)$"
-)
-FORBIDDEN_DEVICE_TERMS = re.compile(
-    r"\b(?:simulad\w*|simulat\w*|simctl|sim\b|emulad\w*|emulat\w*|virtual\w*|mac\w*|vision\w*)",
-    re.I,
-)
+PRODUCT_NAME_PATTERN = re.compile(r"(iPhone|iPad)[0-9]+,[0-9]+")
 ALLOWED_VERIFIER_ROLES = frozenset({"responsável", "proprietário", "mantenedor", "equipe"})
 
 REGEX_PRECEDING_CHARS = frozenset("=([{,:;?!&|+-*<>~^\n")
@@ -179,23 +170,33 @@ def _has_forbidden_text_chars(text: str) -> bool:
     return False
 
 
-def _device_family_from_aparelho(aparelho: str, context: str) -> str:
-    match = PHYSICAL_DEVICE_FORMAT.fullmatch(aparelho)
-    if not match:
-        raise PlacarError(
-            f"Campo 'aparelho' fora do formato fechado em {context}: {aparelho!r}. {DEVICE_FORMAT_HINT}"
-        )
-    family, model = match.group(1), match.group(2)
-    model_lower = model.lower()
-    if "iphone" in model_lower or "ipad" in model_lower:
-        raise PlacarError(
-            f"Campo 'aparelho' cita duas famílias em {context}: {aparelho!r}. {DEVICE_FORMAT_HINT}"
-        )
-    if FORBIDDEN_DEVICE_TERMS.search(model):
-        raise PlacarError(
-            f"Campo 'aparelho' indica ambiente não físico em {context}: {aparelho!r}. {DEVICE_FORMAT_HINT}"
-        )
-    return family
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result: dict[str, object] = {}
+    for key, value in pairs:
+        if key in result:
+            raise PlacarError("Chave JSON repetida")
+        result[key] = value
+    return result
+
+
+def _load_model_families(path: Path) -> dict[str, str]:
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_json_object)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, PlacarError) as exc:
+        raise PlacarError(f"Não foi possível ler o catálogo de modelos {path}: {exc}") from exc
+
+    models = raw.get("modelos") if isinstance(raw, dict) else None
+    if not isinstance(models, list):
+        raise PlacarError(f"Lista 'modelos' ausente ou inválida no catálogo {path}")
+    families: dict[str, str] = {}
+    for model in models:
+        match = PRODUCT_NAME_PATTERN.fullmatch(model) if isinstance(model, str) else None
+        if match is None or model in families:
+            raise PlacarError(f"Código de modelo inválido ou duplicado no catálogo {path}")
+        families[model] = match[1]
+    if set(families.values()) != {"iPhone", "iPad"}:
+        raise PlacarError(f"Catálogo {path} deve conter modelos de iPhone e iPad")
+    return families
 
 
 def load_provas(
@@ -205,12 +206,13 @@ def load_provas(
     repo_root: Path | None = None,
     today: datetime.date | None = None,
 ) -> list[dict[str, str]]:
-    """Carrega e valida o registro opcional de provas em aparelho físico."""
+    """Carrega as provas e deriva a família pelo ProductName do catálogo."""
+    model_families = _load_model_families(MODEL_CATALOG)
     if path is None:
         return []
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raw = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_json_object)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, PlacarError) as exc:
         raise PlacarError(f"Não foi possível ler as provas em aparelho {path}: {exc}") from exc
     if not isinstance(raw, list):
         raise PlacarError(f"Arquivo de provas {path} deve ser uma lista JSON")
@@ -245,10 +247,12 @@ def load_provas(
             )
 
         aparelho = item["aparelho"]
-        if not isinstance(aparelho, str) or not aparelho.strip():
-            raise PlacarError(f"Campo 'aparelho' vazio em {path} (registro {index})")
-        aparelho = aparelho.strip()
-        familia = _device_family_from_aparelho(aparelho, f"{path} (registro {index})")
+        if not isinstance(aparelho, str) or aparelho not in model_families:
+            raise PlacarError(
+                f"Campo 'aparelho' em {path} (registro {index}) deve coincidir com um código "
+                f"ProductName de {MODEL_CATALOG.name}, como iPhone17,1 ou iPad16,3"
+            )
+        familia = model_families[aparelho]
         if (func_id, familia) in seen_per_family:
             raise PlacarError(
                 f"Registro duplicado para {func_id} na família {familia} em {path} (registro {index})"
@@ -1310,10 +1314,7 @@ def compute_score(
     """Apura o placar por coluna a partir dos resultados validados."""
     device_families: dict[str, set[str]] = {}
     for entry in provas:
-        familia = entry.get("familia") or _device_family_from_aparelho(
-            entry["aparelho"], f"registro de {entry['id']}"
-        )
-        device_families.setdefault(entry["id"], set()).add(familia)
+        device_families.setdefault(entry["id"], set()).add(entry["familia"])
 
     device_both_ids = sorted(
         func_id for func_id, fams in device_families.items() if fams == {"iPhone", "iPad"}

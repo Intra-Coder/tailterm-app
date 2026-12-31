@@ -252,6 +252,12 @@ class PlacarRepositoryTests(unittest.TestCase):
         provas = placar.load_provas(ROOT / "ios/provas-aparelho.json", catalog, repo_root=ROOT)
         self.assertIsInstance(provas, list)
 
+    def test_model_catalog_is_sorted_and_covers_supported_os_families(self):
+        models = json.loads(placar.MODEL_CATALOG.read_text(encoding="utf-8"))["modelos"]
+        self.assertEqual(models, sorted(set(models)))
+        # Modelos presentes desde o 26, inclusive iPad legado, e códigos introduzidos no 27.
+        self.assertLessEqual({"iPhone12,1", "iPad11,1", "iPhone19,4", "iPad19,1"}, set(models))
+
     def test_workflow_triggers_permissions_transport_and_pinned_shas(self):
         raw_text = (ROOT / ".github/workflows/ios-placar.yml").read_text(encoding="utf-8")
         workflow = yaml.safe_load(raw_text)
@@ -262,6 +268,7 @@ class PlacarRepositoryTests(unittest.TestCase):
         self.assertIn("pull_request", triggers)
         self.assertIn("ios/Scripts/placar.py", triggers["pull_request"]["paths"])
         self.assertIn("ios/Scripts/test_placar.py", triggers["pull_request"]["paths"])
+        self.assertIn("ios/modelos-aparelho.json", triggers["pull_request"]["paths"])
         self.assertIn("workflow_dispatch", triggers)
         self.assertNotIn("merge_group", triggers)
 
@@ -592,25 +599,33 @@ class PlacarRulesTests(unittest.TestCase):
                         "id": "P-030",
                         "data": "2026-04-01",
                         "commit": head_sha,
-                        "aparelho": "iPhone 16",
+                        "aparelho": "iPhone17,1",
                         "quem_viu": "responsável",
-                    }
+                    },
+                    {
+                        "id": "P-031",
+                        "data": "2026-04-01",
+                        "commit": head_sha,
+                        "aparelho": "iPad16,3",
+                        "quem_viu": "responsável",
+                    },
                 ],
             )
             gh_out = root / "gh.out"
             tests_out = root / "only.txt"
+            plan_args = [
+                "plan",
+                "--paridade", str(ROOT / "ios/paridade.json"),
+                "--project", str(project_path),
+                "--provas", str(provas_path),
+                "--repo-root", str(root),
+                "--commit", head_sha,
+                "--execucao", "101",
+                "--tests-out", str(tests_out),
+                "--github-output", str(gh_out),
+            ]
             with patch("sys.stdout", new=io.StringIO()):
-                rc_plan = placar.main([
-                    "plan",
-                    "--paridade", str(ROOT / "ios/paridade.json"),
-                    "--project", str(project_path),
-                    "--provas", str(provas_path),
-                    "--repo-root", str(root),
-                    "--commit", head_sha,
-                    "--execucao", "101",
-                    "--tests-out", str(tests_out),
-                    "--github-output", str(gh_out),
-                ])
+                rc_plan = placar.main(plan_args)
             self.assertEqual(rc_plan, 0)
             outputs = dict(line.split("=", 1) for line in gh_out.read_text(encoding="utf-8").splitlines())
             self.assertEqual(outputs["run_mac"], "true")
@@ -632,31 +647,64 @@ class PlacarRulesTests(unittest.TestCase):
             json_out = root / "placar.json"
             summary_out = root / "summary.md"
 
+            score_args = [
+                "score",
+                "--paridade", str(ROOT / "ios/paridade.json"),
+                "--project", str(project_path),
+                "--configuration", "Prova",
+                "--scan-project-tests",
+                "--repo-root", str(root),
+                "--commit", head_sha,
+                "--execucao", "101",
+                "--iphone", str(iphone_path),
+                "--iphone-meta", str(iphone_meta),
+                "--ipad", str(ipad_path),
+                "--ipad-meta", str(ipad_meta),
+                "--provas", str(provas_path),
+                "--json-out", str(json_out),
+                "--summary-out", str(summary_out),
+            ]
             with patch("sys.stdout", new=io.StringIO()):
-                rc_score = placar.main([
-                    "score",
-                    "--paridade", str(ROOT / "ios/paridade.json"),
-                    "--project", str(project_path),
-                    "--configuration", "Prova",
-                    "--scan-project-tests",
-                    "--repo-root", str(root),
-                    "--commit", head_sha,
-                    "--execucao", "101",
-                    "--iphone", str(iphone_path),
-                    "--iphone-meta", str(iphone_meta),
-                    "--ipad", str(ipad_path),
-                    "--ipad-meta", str(ipad_meta),
-                    "--provas", str(provas_path),
-                    "--json-out", str(json_out),
-                    "--summary-out", str(summary_out),
-                ])
+                rc_score = placar.main(score_args)
             self.assertEqual(rc_score, 0)
             report = json.loads(json_out.read_text(encoding="utf-8"))
             self.assertEqual(report["simulador"], {"total": 1, "ids": ["P-030"]})
-            self.assertEqual(report["aparelho_fisico"], {"total": 0, "ids": [], "parciais": {"P-030": "iPhone"}})
+            self.assertEqual(
+                report["aparelho_fisico"],
+                {"total": 0, "ids": [], "parciais": {"P-030": "iPhone", "P-031": "iPad"}},
+            )
             self.assertEqual(report["portadas"], {"total": 1, "ids": ["P-030"]})
             self.assertEqual(report["commit"], head_sha)
             self.assertEqual(report["execucao"], "101")
+
+            valid_json = provas_path.read_text(encoding="utf-8")
+            duplicate_key = valid_json.replace(
+                '"aparelho": "iPhone17,1"', '"aparelho": "Mac16,1", "aparelho": "iPhone17,1"'
+            )
+            model_path = root / "modelos-aparelho.json"
+            for args in (plan_args, score_args):
+                for invalid, message in (
+                    (valid_json.replace("iPhone17,1", "iPhone999,999"), "ProductName"),
+                    (duplicate_key, "Chave JSON repetida"),
+                ):
+                    with self.subTest(command=args[0], message=message):
+                        provas_path.write_text(invalid, encoding="utf-8")
+                        with patch("sys.stderr", new=io.StringIO()) as stderr:
+                            self.assertEqual(placar.main(args), 1)
+                        self.assertIn(message, stderr.getvalue())
+
+                # Mesmo um registro vazio exige o catálogo versionado.
+                provas_path.write_text("[]", encoding="utf-8")
+                with patch.object(placar, "MODEL_CATALOG", model_path):
+                    for content in (None, b"\xff", b"{"):
+                        with self.subTest(command=args[0], catalog=content):
+                            model_path.unlink(missing_ok=True)
+                            if content is not None:
+                                model_path.write_bytes(content)
+                            with patch("sys.stderr", new=io.StringIO()) as stderr:
+                                self.assertEqual(placar.main(args), 1)
+                            self.assertIn("Não foi possível ler o catálogo de modelos", stderr.getvalue())
+                provas_path.write_text(valid_json, encoding="utf-8")
 
     # P2.4: Quotes inside string interpolation and Swift regex literals never hide the next test
     def test_p2_swift_interpolation_regex_and_crosscheck(self):
@@ -1228,14 +1276,14 @@ final class SecondUITests: XCTestCase {
                     "id": "P-001",
                     "data": "2026-06-15",
                     "commit": valid_commit,
-                    "aparelho": "iPhone 16",
+                    "aparelho": "iPhone17,1",
                     "quem_viu": "responsável",
                 },
                 {
                     "id": "P-001",
                     "data": "2026-06-14",
                     "commit": valid_commit,
-                    "aparelho": "iPad Air",
+                    "aparelho": "iPad16,3",
                     "quem_viu": "proprietário",
                 },
             ]
@@ -1245,7 +1293,10 @@ final class SecondUITests: XCTestCase {
                 repo_root=root,
                 today=fixed_today,
             )
-            self.assertEqual(len(loaded), 2)
+            self.assertEqual(
+                [(record["aparelho"], record["familia"]) for record in loaded],
+                [("iPhone17,1", "iPhone"), ("iPad16,3", "iPad")],
+            )
 
             base = valid_records[0]
             invalid_entries = [
@@ -1255,19 +1306,31 @@ final class SecondUITests: XCTestCase {
                 ("commit fora do histórico", [{**base, "commit": "deadbeef1234"}]),
                 ("commit curto", [{**base, "commit": "abc"}]),
                 ("commit não hex", [{**base, "commit": "zzzzzzz"}]),
-                ("simulador PT", [{**base, "aparelho": "Simulador iPhone 16"}]),
-                ("simulador EN", [{**base, "aparelho": "iPhone 16 Simulator"}]),
-                ("aparelho genérico", [{**base, "aparelho": "Desktop"}]),
                 ("nome de pessoa em quem_viu", [{**base, "quem_viu": "Maria Silva"}]),
                 ("usuário em quem_viu", [{**base, "quem_viu": "alex"}]),
                 ("id inexistente", [{**base, "id": "P-999"}]),
                 ("campo faltando", [{k: v for k, v in base.items() if k != "quem_viu"}]),
                 ("campo extra", [{**base, "extra": "nao"}]),
+                ("família externa", [{**base, "familia": "iPad"}]),
                 ("raiz objeto", {"provas": []}),
             ]
             for label, payload in invalid_entries:
                 with self.subTest(case=label), self.assertRaises(placar.PlacarError):
                     path = self.write_json(root, "bad.json", payload)
+                    placar.load_provas(path, self.catalog, repo_root=root, today=fixed_today)
+
+            for model in (
+                "iPhone999,999", "Mac16,1", "RealityDevice14,1", "iPhone17,1 Simulator",
+                "iphonesimulator", "iPhone 16", "iPad Air", "iPhone17,1 / iPad16,3",
+                "iPhone17,1 iPhone17,2", " iPhone17,1", "iPad16,3\n", "iphone17,1", None,
+            ):
+                with self.subTest(aparelho=model), self.assertRaisesRegex(placar.PlacarError, "ProductName"):
+                    path = self.write_json(root, "bad.json", [{**base, "aparelho": model}])
+                    placar.load_provas(path, self.catalog, repo_root=root, today=fixed_today)
+
+            for record, other_model in zip(valid_records, ("iPhone17,2", "iPad16,4")):
+                with self.subTest(aparelho=other_model), self.assertRaisesRegex(placar.PlacarError, "Registro duplicado"):
+                    path = self.write_json(root, "duplicate.json", [record, {**record, "aparelho": other_model}])
                     placar.load_provas(path, self.catalog, repo_root=root, today=fixed_today)
 
     # Core simulator & tag error rules preserved
@@ -1420,7 +1483,7 @@ final class SecondUITests: XCTestCase {
         res_mixed = self.score_from_dicts(
             make_xcresult("iPhone", {"TailtermProvaUITests": {}}),
             make_xcresult("iPad", pad_only_sim),
-            provas=[prova("P-002", "iPhone 16")],
+            provas=[prova("P-002", "iPhone17,1")],
             source_marked={"TailtermProvaUITests/ProvaUITests/testB_P002": ("P-002",)},
             today=fixed_today,
         )
@@ -1432,7 +1495,7 @@ final class SecondUITests: XCTestCase {
         res_only_iphone = self.score_from_dicts(
             None,
             None,
-            provas=[prova("P-003", "iPhone 16")],
+            provas=[prova("P-003", "iPhone17,1")],
             today=fixed_today,
         )
         self.assertEqual(res_only_iphone["aparelho_fisico"], {"total": 0, "ids": [], "parciais": {"P-003": "iPhone"}})
@@ -1442,7 +1505,7 @@ final class SecondUITests: XCTestCase {
         res_both_phys = self.score_from_dicts(
             None,
             None,
-            provas=[prova("P-004", "iPhone 16"), prova("P-004", "iPad Air")],
+            provas=[prova("P-004", "iPhone17,1"), prova("P-004", "iPad16,3")],
             today=fixed_today,
         )
         self.assertEqual(res_both_phys["aparelho_fisico"], {"total": 1, "ids": ["P-004"], "parciais": {}})
@@ -1454,7 +1517,7 @@ final class SecondUITests: XCTestCase {
         res_fail = self.score_from_dicts(
             make_xcresult("iPhone", fail_iphone),
             make_xcresult("iPad", pass_ipad),
-            provas=[prova("P-005", "iPhone 16"), prova("P-005", "iPad Air")],
+            provas=[prova("P-005", "iPhone17,1"), prova("P-005", "iPad16,3")],
             today=fixed_today,
         )
         self.assertEqual(res_fail["portadas"], {"total": 0, "ids": []})
@@ -1478,7 +1541,7 @@ final class SecondUITests: XCTestCase {
         res_retry_fail = self.score_from_dicts(
             make_xcresult("iPhone", retry_fail_iphone),
             make_xcresult("iPad", pass_retry_ipad),
-            provas=[prova("P-005", "iPhone 16")],
+            provas=[prova("P-005", "iPhone17,1")],
             today=fixed_today,
         )
         self.assertEqual(res_retry_fail["portadas"], {"total": 0, "ids": []})
@@ -1499,7 +1562,7 @@ final class SecondUITests: XCTestCase {
         res_skipped = self.score_from_dicts(
             make_xcresult("iPhone", skipped_iphone),
             make_xcresult("iPad", pass_skip_ipad),
-            provas=[prova("P-006", "iPhone 16")],
+            provas=[prova("P-006", "iPhone17,1")],
             today=fixed_today,
         )
         self.assertEqual(res_skipped["simulador"], {"total": 0, "ids": []})
@@ -1511,7 +1574,7 @@ final class SecondUITests: XCTestCase {
         res_fail_ipad = self.score_from_dicts(
             make_xcresult("iPhone", pass_iphone),
             make_xcresult("iPad", fail_ipad),
-            provas=[prova("P-007", "iPhone 16"), prova("P-007", "iPad Air")],
+            provas=[prova("P-007", "iPhone17,1"), prova("P-007", "iPad16,3")],
             today=fixed_today,
         )
         self.assertEqual(res_fail_ipad["portadas"], {"total": 0, "ids": []})
@@ -1534,7 +1597,7 @@ final class SecondUITests: XCTestCase {
         res_retry_fail_ipad = self.score_from_dicts(
             make_xcresult("iPhone", pass_retry_iphone),
             make_xcresult("iPad", retry_fail_ipad),
-            provas=[prova("P-007", "iPad Air")],
+            provas=[prova("P-007", "iPad16,3")],
             today=fixed_today,
         )
         self.assertEqual(res_retry_fail_ipad["portadas"], {"total": 0, "ids": []})
@@ -1555,7 +1618,7 @@ final class SecondUITests: XCTestCase {
         res_skipped_ipad = self.score_from_dicts(
             make_xcresult("iPhone", pass_skip_iphone),
             make_xcresult("iPad", skipped_ipad),
-            provas=[prova("P-008", "iPad Air")],
+            provas=[prova("P-008", "iPad16,3")],
             today=fixed_today,
         )
         self.assertEqual(res_skipped_ipad["simulador"], {"total": 0, "ids": []})
@@ -1566,7 +1629,7 @@ final class SecondUITests: XCTestCase {
         res_pad_only_none_phone = self.score_from_dicts(
             None,
             make_xcresult("iPad", pad_only_sim),
-            provas=[prova("P-002", "iPhone 16")],
+            provas=[prova("P-002", "iPhone17,1")],
             today=fixed_today,
         )
         self.assertEqual(res_pad_only_none_phone["simulador"], {"total": 0, "ids": []})
@@ -1575,7 +1638,7 @@ final class SecondUITests: XCTestCase {
         res_phone_only_none_pad = self.score_from_dicts(
             make_xcresult("iPhone", pass_skip_iphone),
             None,
-            provas=[prova("P-008", "iPad Air")],
+            provas=[prova("P-008", "iPad16,3")],
             today=fixed_today,
         )
         self.assertEqual(res_phone_only_none_pad["simulador"], {"total": 0, "ids": []})
@@ -1584,22 +1647,50 @@ final class SecondUITests: XCTestCase {
         res_only_ipad_phys = self.score_from_dicts(
             None,
             None,
-            provas=[prova("P-003", "iPad Air")],
+            provas=[prova("P-003", "iPad16,3")],
             today=fixed_today,
         )
         self.assertEqual(res_only_ipad_phys["portadas"], {"total": 0, "ids": []})
 
-        # compute_score deriva a família a partir de 'aparelho' mesmo se 'familia' não vier pré-preenchida.
-        raw_provas = [prova("P-004", "iPhone 16"), prova("P-004", "iPad Air")]
-        res_raw_provas = placar.compute_score(
-            catalog=self.catalog,
-            project=make_project(),
-            configuration=None,
-            iphone_results=None,
-            ipad_results=None,
-            provas=raw_provas,
-        )
-        self.assertEqual(res_raw_provas["portadas"], {"total": 1, "ids": ["P-004"]})
+    def test_two_marked_tests_missing_or_failed_with_other_family_green(self):
+        source_marked = {
+            "TailtermProvaUITests/ProvaUITests/testA_P013": ("P-013",),
+            "TailtermProvaUITests/ProvaUITests/testB_P013": ("P-013",),
+        }
+        test_a = {"name": "testA_P013()", "result": "Passed"}
+        test_b = {"name": "testB_P013()", "result": "Passed"}
+        for family, model in (("iPhone", "iPhone17,1"), ("iPad", "iPad16,3")):
+            proof = {
+                "id": "P-013",
+                "data": "2026-04-01",
+                "commit": DEFAULT_COMMIT,
+                "aparelho": model,
+                "quem_viu": "responsável",
+            }
+            for status, has_proof, counts in (
+                ("ausente", False, False),
+                ("ausente", True, True),
+                ("Failed", True, False),
+            ):
+                with self.subTest(family=family, status=status, has_proof=has_proof):
+                    incomplete = [test_a] if status == "ausente" else [test_a, {**test_b, "result": status}]
+                    results = [
+                        make_xcresult(device_family, {
+                            "TailtermProvaUITests": {
+                                "ProvaUITests": incomplete if device_family == family else [test_a, test_b]
+                            }
+                        })
+                        for device_family in ("iPhone", "iPad")
+                    ]
+                    report = self.score_from_dicts(
+                        *results, source_marked=source_marked, provas=[proof] if has_proof else [],
+                    )
+                    self.assertEqual(report["portadas"], {"total": int(counts), "ids": ["P-013"] if counts else []})
+                    self.assertEqual(report["simulador"], {"total": 0, "ids": []})
+                    self.assertEqual(
+                        report["aparelho_fisico"],
+                        {"total": 0, "ids": [], "parciais": {"P-013": family} if has_proof else {}},
+                    )
 
     def test_score_scan_project_tests_catches_missing_on_both_and_workflow_passes_it(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1670,88 +1761,8 @@ final class SecondUITests: XCTestCase {
         report_run = "\n".join(s.get("run", "") for s in workflow["jobs"]["report"]["steps"])
         self.assertIn("--scan-project-tests", report_run)
 
-    def test_physical_proof_family_validation_and_partial_column(self):
+    def test_physical_proof_partial_column(self):
         fixed_today = datetime.date(2026, 12, 30)
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            valid_commit = init_git_repo(root)
-            base = {
-                "id": "P-030",
-                "data": "2026-12-30",
-                "commit": valid_commit,
-                "aparelho": "iPhone 16",
-                "quem_viu": "responsável",
-            }
-
-            # Formato fechado, duas famílias e termos proibidos (em qualquer caixa) são erro.
-            for label, payload in (
-                ("ambas as famílias no mesmo registro", [{**base, "aparelho": "iPhone e iPad"}]),
-                ("iPhones no plural e iPad", [{**base, "aparelho": "iPhones e iPad"}]),
-                ("iPhone 17 e iPad13,4", [{**base, "aparelho": "iPhone 17 e iPad13,4"}]),
-                ("iPhone 17 e iPad13", [{**base, "aparelho": "iPhone 17 e iPad13"}]),
-                ("mesma família repetida no modelo", [{**base, "aparelho": "iPhone 16 e iPhone 15"}]),
-                ("iPad repetido no modelo", [{**base, "aparelho": "iPad Air e iPad mini"}]),
-                ("ambas com barra", [{**base, "aparelho": "iPhone 16 / iPad Air"}]),
-                ("sem modelo após família", [{**base, "aparelho": "iPhone"}]),
-                ("iPhone simulado", [{**base, "aparelho": "iPhone simulado"}]),
-                ("iPhone SIMULADO caixa alta", [{**base, "aparelho": "iPhone SIMULADO"}]),
-                ("iPhone 16 Simulador", [{**base, "aparelho": "iPhone 16 Simulador"}]),
-                ("iPhone 16 Simulator", [{**base, "aparelho": "iPhone 16 Simulator"}]),
-                ("iPhone 16 simctl", [{**base, "aparelho": "iPhone 16 simctl"}]),
-                ("iPhone 16 iphonesimulator", [{**base, "aparelho": "iPhone 16 iphonesimulator"}]),
-                ("iPad emulado", [{**base, "aparelho": "iPad emulado"}]),
-                ("iPad Emulador", [{**base, "aparelho": "iPad Emulador"}]),
-                ("iPad emulator", [{**base, "aparelho": "iPad emulator"}]),
-                ("iPhone 16 virtual", [{**base, "aparelho": "iPhone 16 virtual"}]),
-                ("iPhone 16 Sim", [{**base, "aparelho": "iPhone 16 Sim"}]),
-                ("iPhone 16 (sim)", [{**base, "aparelho": "iPhone 16 (sim)"}]),
-                ("Mac Designed for iPad", [{**base, "aparelho": "Mac (Designed for iPad)"}]),
-                ("iPad Mac", [{**base, "aparelho": "iPad Mac"}]),
-                ("iPhone Vision", [{**base, "aparelho": "iPhone Vision"}]),
-                ("iPad visionOS", [{**base, "aparelho": "iPad visionOS"}]),
-                (
-                    "duplicado na mesma família",
-                    [base, {**base, "aparelho": "iPhone 15 Pro"}],
-                ),
-            ):
-                with self.subTest(case=label):
-                    path = self.write_json(root, "bad_fam.json", payload)
-                    with self.assertRaises(placar.PlacarError) as ctx:
-                        placar.load_provas(path, self.catalog, repo_root=root, today=fixed_today)
-                    if label != "duplicado na mesma família":
-                        self.assertIn("iPhone <modelo>", str(ctx.exception))
-                        self.assertIn("iPad <modelo>", str(ctx.exception))
-
-            # Modelos físicos válidos no formato fechado são aceitos.
-            for idx, valid_device in enumerate(
-                (
-                    "iPhone 16",
-                    "iPhone 16 Pro Max",
-                    "iPhone SE (3ª geração)",
-                    "iPad Air",
-                    "iPad Pro 13-inch (M5)",
-                    "iPad (10ª geração)",
-                )
-            ):
-                with self.subTest(valid_device=valid_device):
-                    p = self.write_json(root, f"ok_{idx}.json", [{**base, "aparelho": valid_device}])
-                    loaded_ok = placar.load_provas(p, self.catalog, repo_root=root, today=fixed_today)
-                    expected_fam = "iPhone" if valid_device.startswith("iPhone ") else "iPad"
-                    self.assertEqual(loaded_ok[0]["familia"], expected_fam)
-
-            # Um registro por família para a mesma função é permitido e devolve a família.
-            loaded = placar.load_provas(
-                self.write_json(
-                    root,
-                    "both_fam.json",
-                    [base, {**base, "aparelho": "iPad Pro 13"}],
-                ),
-                self.catalog,
-                repo_root=root,
-                today=fixed_today,
-            )
-            self.assertEqual([r["familia"] for r in loaded], ["iPhone", "iPad"])
-
         # Coluna "Aparelho físico": só iPhone aparece como parcial, não entra no total.
         report_partial = self.score_from_dicts(
             None,
@@ -1761,7 +1772,7 @@ final class SecondUITests: XCTestCase {
                     "id": "P-030",
                     "data": "2026-12-30",
                     "commit": DEFAULT_COMMIT,
-                    "aparelho": "iPhone 16",
+                    "aparelho": "iPhone17,1",
                     "quem_viu": "responsável",
                 }
             ],
@@ -1780,21 +1791,21 @@ final class SecondUITests: XCTestCase {
                     "id": "P-001",
                     "data": "2026-12-30",
                     "commit": DEFAULT_COMMIT,
-                    "aparelho": "iPhone 16",
+                    "aparelho": "iPhone17,1",
                     "quem_viu": "responsável",
                 },
                 {
                     "id": "P-001",
                     "data": "2026-12-30",
                     "commit": DEFAULT_COMMIT,
-                    "aparelho": "iPad Air",
+                    "aparelho": "iPad16,3",
                     "quem_viu": "responsável",
                 },
                 {
                     "id": "P-040",
                     "data": "2026-12-30",
                     "commit": DEFAULT_COMMIT,
-                    "aparelho": "iPad Pro",
+                    "aparelho": "iPad16,5",
                     "quem_viu": "equipe",
                 },
             ],
