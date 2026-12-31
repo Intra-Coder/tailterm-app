@@ -2,8 +2,9 @@
 
 Lê o catálogo de funções (`ios/paridade.json`), a definição do projeto
 (`ios/project.yml`), a lista de diferenças permitidas (`ios/Scripts/prova-settings.tsv`),
-os resultados do `xcresulttool get test-results tests` por aparelho e o registro
-opcional de provas em aparelho físico (`ios/provas-aparelho.json`).
+os resultados do `xcresulttool get test-results tests` por aparelho, o registro
+opcional de provas em aparelho físico (`ios/provas-aparelho.json`) e o registro
+opcional de alternativas aceitas (`ios/alternativas.json`).
 """
 
 import argparse
@@ -48,7 +49,8 @@ PROVA_RULE_VALUES = {
     "simulator": (None, "iphonesimulator"),
 }
 
-PHYSICAL_DEVICE_PATTERN = re.compile(r"\b(?:iPhone|iPad)\b", re.I)
+IPHONE_DEVICE_PATTERN = re.compile(r"\biPhone\b", re.I)
+IPAD_DEVICE_PATTERN = re.compile(r"\biPad\b", re.I)
 SIMULATOR_DEVICE_PATTERN = re.compile(
     r"\b(?:simulador|simulator|iphonesimulator|simctl|emulador|emulator|virtual)\b",
     re.I,
@@ -58,13 +60,13 @@ ALLOWED_VERIFIER_ROLES = frozenset({"responsável", "proprietário", "mantenedor
 REGEX_PRECEDING_CHARS = frozenset("=([{,:;?!&|+-*<>~^\n")
 REGEX_PRECEDING_KEYWORDS = frozenset({"return", "case", "in", "where", "try", "await", "throw"})
 RAW_TYPE_DECL_RE = re.compile(
-    r"^(?:@\w+(?:\([^)]*\))?[ \t]+)*"
-    r"(?:(?:private|fileprivate|internal|public|open|final)[ \t]+)*"
+    r"^([ \t]*)(?:@\w+(?:\([^)]*\))?[ \t]+)*"
+    r"(?:(?:private|fileprivate|internal|public|open|final|nonisolated)[ \t]+)*"
     r"(?:class[ \t]+(?!(?:func|var|let)\b)|extension[ \t]+)(\w+)\b"
 )
 RAW_FUNC_DECL_RE = re.compile(
     r"(?:^|\{)[ \t]*(?:@\w+(?:\([^)]*\))?[ \t]+)*"
-    r"(?:(?:private|fileprivate|internal|public|open|override|final)[ \t]+)*"
+    r"(?:(?:private|fileprivate|internal|public|open|override|final|nonisolated)[ \t]+)*"
     r"func[ \t]+(test\w*)[ \t]*\("
 )
 
@@ -77,6 +79,7 @@ class PlacarError(ValueError):
 class TestOutcome:
     tags: tuple[str, ...]
     passed: bool
+    failed: bool = False
 
 
 def load_paridade(path: Path) -> dict[str, str]:
@@ -162,6 +165,20 @@ def _resolve_head_commit(repo_root: Path | None) -> str | None:
     return sha if result.returncode == 0 and COMMIT_PATTERN.fullmatch(sha) else None
 
 
+def _device_family_from_aparelho(aparelho: str, context: str) -> str:
+    if SIMULATOR_DEVICE_PATTERN.search(aparelho):
+        raise PlacarError(
+            f"Campo 'aparelho' deve indicar iPhone ou iPad físico em {context}: {aparelho!r}"
+        )
+    has_iphone = bool(IPHONE_DEVICE_PATTERN.search(aparelho))
+    has_ipad = bool(IPAD_DEVICE_PATTERN.search(aparelho))
+    if has_iphone == has_ipad:
+        raise PlacarError(
+            f"Campo 'aparelho' deve indicar exatamente uma família (iPhone ou iPad) em {context}: {aparelho!r}"
+        )
+    return "iPhone" if has_iphone else "iPad"
+
+
 def load_provas(
     path: Path | None,
     valid_ids: set[str] | dict[str, str],
@@ -181,6 +198,7 @@ def load_provas(
     required_keys = {"id", "data", "commit", "aparelho", "quem_viu"}
     reference_today = today if today is not None else datetime.date.today()
     records: list[dict[str, str]] = []
+    seen_per_family: set[tuple[str, str]] = set()
     for index, item in enumerate(raw):
         if not isinstance(item, dict) or set(item.keys()) != required_keys:
             raise PlacarError(
@@ -211,11 +229,12 @@ def load_provas(
         if not isinstance(aparelho, str) or not aparelho.strip():
             raise PlacarError(f"Campo 'aparelho' vazio em {path} (registro {index})")
         aparelho = aparelho.strip()
-        if SIMULATOR_DEVICE_PATTERN.search(aparelho) or not PHYSICAL_DEVICE_PATTERN.search(aparelho):
+        familia = _device_family_from_aparelho(aparelho, f"{path} (registro {index})")
+        if (func_id, familia) in seen_per_family:
             raise PlacarError(
-                f"Campo 'aparelho' deve indicar iPhone ou iPad físico em {path} "
-                f"(registro {index}): {aparelho!r}"
+                f"Registro duplicado para {func_id} na família {familia} em {path} (registro {index})"
             )
+        seen_per_family.add((func_id, familia))
 
         quem_viu = item["quem_viu"]
         if not isinstance(quem_viu, str) or not quem_viu.strip():
@@ -232,7 +251,62 @@ def load_provas(
             "data": date_str,
             "commit": commit,
             "aparelho": aparelho,
+            "familia": familia,
             "quem_viu": quem_viu,
+        })
+    return records
+
+
+def load_alternativas(
+    path: Path | None,
+    valid_ids: set[str] | dict[str, str],
+    *,
+    today: datetime.date | None = None,
+) -> list[dict[str, str]]:
+    """Carrega e valida o registro opcional de alternativas aceitas ao Android."""
+    if path is None:
+        return []
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise PlacarError(f"Não foi possível ler as alternativas {path}: {exc}") from exc
+    if not isinstance(raw, list):
+        raise PlacarError(f"Arquivo de alternativas {path} deve ser uma lista JSON")
+    required_keys = {"id", "alternativa", "data"}
+    reference_today = today if today is not None else datetime.date.today()
+    records: list[dict[str, str]] = []
+    seen_ids: set[str] = set()
+    for index, item in enumerate(raw):
+        if not isinstance(item, dict) or set(item.keys()) != required_keys:
+            raise PlacarError(
+                f"Registro {index} em {path} deve conter exatamente: "
+                + ", ".join(sorted(required_keys))
+            )
+        func_id = item["id"]
+        if not isinstance(func_id, str) or func_id not in valid_ids:
+            raise PlacarError(f"Função inexistente em {path} (registro {index}): {func_id!r}")
+        if func_id in seen_ids:
+            raise PlacarError(f"Alternativa repetida para {func_id} em {path} (registro {index})")
+        seen_ids.add(func_id)
+
+        alternativa = item["alternativa"]
+        if not isinstance(alternativa, str) or not alternativa.strip():
+            raise PlacarError(f"Texto da alternativa vazio em {path} (registro {index})")
+
+        date_str = item["data"]
+        if not isinstance(date_str, str) or not DATE_PATTERN.fullmatch(date_str):
+            raise PlacarError(f"Data inválida em {path} (registro {index}): {date_str!r}")
+        try:
+            alt_date = datetime.date.fromisoformat(date_str)
+        except ValueError as exc:
+            raise PlacarError(f"Data inexistente em {path} (registro {index}): {date_str!r}") from exc
+        if alt_date > reference_today:
+            raise PlacarError(f"Data futura em {path} (registro {index}): {date_str!r}")
+
+        records.append({
+            "id": func_id,
+            "alternativa": alternativa.strip(),
+            "data": date_str,
         })
     return records
 
@@ -358,6 +432,51 @@ def proof_scheme_test_targets(project: dict) -> list[str]:
     if not resolved:
         raise PlacarError(f"Esquema {PROOF_SCHEME} não possui alvos de teste ativos")
     return resolved
+
+
+def proof_scheme_skipped_tests(project: dict) -> dict[str, set[str]]:
+    """Lê `skippedTests` por alvo de teste declarado no esquema `TailtermProva`."""
+    schemes = project.get("schemes")
+    if not isinstance(schemes, dict) or PROOF_SCHEME not in schemes:
+        return {}
+    scheme = schemes[PROOF_SCHEME]
+    if not isinstance(scheme, dict):
+        raise PlacarError(f"Esquema {PROOF_SCHEME} inválido no projeto")
+    test_action = scheme.get("test")
+    if not isinstance(test_action, dict):
+        return {}
+    raw_targets = test_action.get("targets")
+    if not isinstance(raw_targets, list):
+        return {}
+
+    skipped_by_target: dict[str, set[str]] = {}
+    for entry in raw_targets:
+        if not isinstance(entry, dict) or entry.get("enabled") is False:
+            continue
+        target_name = entry.get("name")
+        if not isinstance(target_name, str):
+            continue
+        raw_skipped = entry.get("skippedTests")
+        if raw_skipped is None:
+            continue
+        if not isinstance(raw_skipped, list):
+            raise PlacarError(
+                f"Campo skippedTests inválido para {target_name} no esquema {PROOF_SCHEME}"
+            )
+        bucket = skipped_by_target.setdefault(target_name, set())
+        for item in raw_skipped:
+            if not isinstance(item, str) or not item.strip():
+                raise PlacarError(
+                    f"Entrada inválida em skippedTests de {target_name} no esquema {PROOF_SCHEME}: {item!r}"
+                )
+            normalized = item.strip()
+            if normalized.endswith("()"):
+                normalized = normalized[:-2]
+            prefix = f"{target_name}/"
+            if normalized.startswith(prefix):
+                normalized = normalized[len(prefix):]
+            bucket.add(normalized)
+    return skipped_by_target
 
 
 def _check_allowed_differences(
@@ -646,12 +765,57 @@ def _strip_swift_comments_and_strings(text: str) -> str:
     return cleaned
 
 
+def _multiline_string_delimiter(line: str) -> str | None:
+    """Se a linha abre uma string Swift de várias linhas, devolve o delimitador de fechamento."""
+    i = 0
+    n = len(line)
+    while i < n:
+        ch = line[i]
+        if ch == "/" and i + 1 < n and line[i + 1] == "/":
+            return None
+        if ch == "#" or ch == '"':
+            hashes = 0
+            j = i
+            while j < n and line[j] == "#":
+                hashes += 1
+                j += 1
+            if j < n and line[j:j + 3] == '"""':
+                closing = '"""' + ("#" * hashes)
+                j += 3
+                if closing not in line[j:]:
+                    return closing
+                i = line.index(closing, j) + len(closing)
+                continue
+            if j < n and line[j] == '"':
+                end_seq = '"' + ("#" * hashes)
+                j += 1
+                while j < n:
+                    if hashes == 0 and line[j] == "\\" and j + 1 < n:
+                        j += 2
+                        continue
+                    if line.startswith(end_seq, j):
+                        j += len(end_seq)
+                        break
+                    j += 1
+                i = j
+                continue
+        i += 1
+    return None
+
+
 def _simple_tagged_methods(text: str, valid_ids: set[str] | dict[str, str]) -> set[str]:
     """Busca simples por declarações `Classe/func test…_PNNN` para impedir que sintaxe Swift esconda testes."""
     found: set[str] = set()
     in_block_comment = False
-    current_type: str | None = None
+    multiline_end: str | None = None
+    type_stack: list[tuple[str, int]] = []
     for line in text.splitlines():
+        if multiline_end is not None:
+            if (multiline_end == '"""' and re.search(r'(?<!\\)"""', line)) or (
+                multiline_end != '"""' and multiline_end in line
+            ):
+                multiline_end = None
+            continue
         stripped = line.lstrip()
         if in_block_comment:
             if "*/" in stripped:
@@ -663,19 +827,29 @@ def _simple_tagged_methods(text: str, valid_ids: set[str] | dict[str, str]) -> s
             if "*/" not in stripped[2:]:
                 in_block_comment = True
             continue
+        expanded = line.expandtabs(4)
+        indent = len(expanded) - len(expanded.lstrip(" "))
         type_match = RAW_TYPE_DECL_RE.match(line)
         if type_match:
-            current_type = type_match.group(1)
-        elif line.startswith("}"):
-            current_type = None
+            while type_stack and type_stack[-1][1] >= indent:
+                type_stack.pop()
+            type_stack.append((type_match.group(2), indent))
+        elif stripped.startswith("}"):
+            while type_stack and type_stack[-1][1] >= indent:
+                type_stack.pop()
+        current_type = type_stack[-1][0] if type_stack else None
         for match in RAW_FUNC_DECL_RE.finditer(line):
             method_name = match.group(1)
             tags = parse_tags(method_name, valid_ids)
             if tags:
                 key = f"{current_type}/{method_name}" if current_type else method_name
                 found.add(key)
-        if type_match and "{" in line and line.rstrip().endswith("}") and line.count("{") == line.count("}"):
-            current_type = None
+        code_part = line.split("//", 1)[0].rstrip()
+        if type_match and "{" in code_part and code_part.endswith("}") and code_part.count("{") == code_part.count("}"):
+            type_stack.pop()
+        opened_multiline = _multiline_string_delimiter(line)
+        if opened_multiline is not None:
+            multiline_end = opened_multiline
     return found
 
 
@@ -789,9 +963,10 @@ def scan_project_tests(
     project: dict,
     valid_ids: set[str] | dict[str, str],
 ) -> dict[str, tuple[str, ...]]:
-    """Varre os alvos de teste do esquema `TailtermProva` e rejeita marcas em outros alvos."""
+    """Varre os alvos de teste do esquema `TailtermProva` e rejeita marcas em outros alvos ou em `skippedTests`."""
     scheme_present = has_proof_scheme(project)
     scheme_targets = proof_scheme_test_targets(project) if scheme_present else []
+    skipped_by_target = proof_scheme_skipped_tests(project) if scheme_present else {}
 
     marked: dict[str, tuple[str, ...]] = {}
     scheme_files: set[Path] = set()
@@ -799,7 +974,14 @@ def scan_project_tests(
         files = target_source_files(project_path, project, target_name)
         scheme_files.update(files)
         found = scan_ui_tests(files, valid_ids)
+        skipped_entries = skipped_by_target.get(target_name, set())
         for class_and_method, tags in found.items():
+            class_name = class_and_method.split("/", 1)[0]
+            if class_and_method in skipped_entries or class_name in skipped_entries:
+                raise PlacarError(
+                    f"Teste marcado está em skippedTests do esquema {PROOF_SCHEME}: "
+                    f"{target_name}/{class_and_method}"
+                )
             full_key = f"{target_name}/{class_and_method}"
             if full_key in marked:
                 raise PlacarError(f"Método de teste duplicado no esquema {PROOF_SCHEME}: {full_key}")
@@ -824,25 +1006,55 @@ def scan_project_tests(
     return dict(sorted(marked.items()))
 
 
-def _has_non_passing_child(node: dict) -> bool:
+def _inspect_test_children(node: dict, *, parent_skipped: bool) -> tuple[bool, bool]:
+    """Devolve `(houve_falha, houve_pulado)` inspecionando os nós filhos de um `Test Case`."""
     children = node.get("children")
     if children is None:
-        return False
+        return False, False
     if not isinstance(children, list):
         raise PlacarError("Campo 'children' inválido no resultado de testes")
+    has_failed = False
+    has_skipped = False
     for child in children:
         if not isinstance(child, dict):
             raise PlacarError("Nó filho inválido no resultado de testes")
         node_type = child.get("nodeType")
         if not isinstance(node_type, str) or not node_type:
             raise PlacarError("Campo 'nodeType' ausente ou inválido em nó filho")
-        if node_type in NON_PASSING_CHILD_TYPES:
-            return True
-        if node_type in RUN_CHILD_TYPES and child.get("result") != "Passed":
-            return True
-        if _has_non_passing_child(child):
-            return True
-    return False
+        if node_type == "Expected Failure":
+            has_failed = True
+        elif node_type == "Failure Message":
+            if not parent_skipped:
+                has_failed = True
+        elif node_type in RUN_CHILD_TYPES:
+            child_result = child.get("result")
+            if child_result == "Passed":
+                child_failed, child_skipped = _inspect_test_children(child, parent_skipped=False)
+                has_failed = has_failed or child_failed
+                has_skipped = has_skipped or child_skipped
+            elif child_result == "Skipped":
+                has_skipped = True
+                child_failed, child_skipped = _inspect_test_children(child, parent_skipped=True)
+                has_failed = has_failed or child_failed
+                has_skipped = has_skipped or child_skipped
+            else:
+                has_failed = True
+            continue
+        child_failed, child_skipped = _inspect_test_children(child, parent_skipped=parent_skipped)
+        has_failed = has_failed or child_failed
+        has_skipped = has_skipped or child_skipped
+    return has_failed, has_skipped
+
+
+def _classify_test_case(node: dict, result: str) -> tuple[bool, bool]:
+    """Devolve `(passed, failed)` para um `Test Case` (pulado devolve `(False, False)`)."""
+    child_failed, child_skipped = _inspect_test_children(node, parent_skipped=(result == "Skipped"))
+    failed = result in ("Failed", "Expected Failure", "Unknown") or child_failed
+    if failed:
+        return False, True
+    if result == "Skipped" or child_skipped:
+        return False, False
+    return result == "Passed", False
 
 
 def _validate_devices(devices: object, expected_family: str | None, source_label: str) -> None:
@@ -950,7 +1162,7 @@ def parse_xcresult_tests(
                     raise PlacarError(
                         f"Status de teste ilegível para {name!r} em {path}: {result!r}"
                     )
-                non_passing_child = _has_non_passing_child(node)
+                passed, failed = _classify_test_case(node, result)
                 method_name = name[:-2] if name.endswith("()") else name
                 tags = parse_tags(method_name, valid_ids)
                 if tags:
@@ -972,14 +1184,14 @@ def parse_xcresult_tests(
                     if not derived_suite:
                         raise PlacarError(f"Teste de tela sem suíte em {path}: {name!r}")
                     key = f"{next_bundle_name}/{derived_suite}/{method_name}"
-                    passed = (result == "Passed") and not non_passing_child
                     if key in outcomes:
                         outcomes[key] = TestOutcome(
                             tags=tags,
                             passed=outcomes[key].passed and passed,
+                            failed=outcomes[key].failed or failed,
                         )
                     else:
-                        outcomes[key] = TestOutcome(tags=tags, passed=passed)
+                        outcomes[key] = TestOutcome(tags=tags, passed=passed, failed=failed)
                 continue
 
             if children:
@@ -1027,53 +1239,81 @@ def compute_score(
     allowlist_path: Path | None = None,
     commit: str | None = None,
     execucao: str | None = None,
+    alternativas: list[dict[str, str]] | None = None,
 ) -> dict:
     """Apura o placar por coluna a partir dos resultados validados."""
-    device_ids = sorted({entry["id"] for entry in provas})
+    device_families: dict[str, set[str]] = {}
+    for entry in provas:
+        familia = entry.get("familia") or _device_family_from_aparelho(
+            entry["aparelho"], f"registro de {entry['id']}"
+        )
+        device_families.setdefault(entry["id"], set()).add(familia)
+
+    device_both_ids = sorted(
+        func_id for func_id, fams in device_families.items() if fams == {"iPhone", "iPad"}
+    )
+    device_partial = {
+        func_id: next(iter(fams))
+        for func_id, fams in sorted(device_families.items())
+        if len(fams) == 1
+    }
+
+    iphone_map = iphone_results or {}
+    ipad_map = ipad_results or {}
+
+    tests_by_id: dict[str, set[str]] = {}
+    all_marked_keys: set[str] = set()
+    if source_marked:
+        for key, tags in source_marked.items():
+            all_marked_keys.add(key)
+            for func_id in tags:
+                tests_by_id.setdefault(func_id, set()).add(key)
+    for device_map in (iphone_map, ipad_map):
+        for key, outcome in device_map.items():
+            all_marked_keys.add(key)
+            for func_id in outcome.tags:
+                tests_by_id.setdefault(func_id, set()).add(key)
 
     if iphone_results is None and ipad_results is None:
         config_counts = False
         motivo = skip_reason
-        sim_ids: list[str] = []
-        marked_keys = sorted(source_marked.keys()) if source_marked else []
     else:
         config_counts, motivo = configuration_qualifies(
             project,
             configuration,
             allowlist_path=allowlist_path,
         )
-        iphone_map = iphone_results or {}
-        ipad_map = ipad_results or {}
 
-        tests_by_id: dict[str, set[str]] = {}
-        all_marked_keys: set[str] = set()
+    sim_ids: list[str] = []
+    portadas_ids: list[str] = []
+    for func_id in sorted(catalog):
+        required = tests_by_id.get(func_id)
+        if config_counts and required:
+            sim_iphone = all(key in iphone_map and iphone_map[key].passed for key in required)
+            sim_ipad = all(key in ipad_map and ipad_map[key].passed for key in required)
+        else:
+            sim_iphone = False
+            sim_ipad = False
 
-        if source_marked:
-            for key, tags in source_marked.items():
-                all_marked_keys.add(key)
-                for func_id in tags:
-                    tests_by_id.setdefault(func_id, set()).add(key)
-        for device_map in (iphone_map, ipad_map):
-            for key, outcome in device_map.items():
-                all_marked_keys.add(key)
-                for func_id in outcome.tags:
-                    tests_by_id.setdefault(func_id, set()).add(key)
+        failed_iphone = bool(required) and any(
+            key in iphone_map and iphone_map[key].failed for key in required
+        )
+        failed_ipad = bool(required) and any(
+            key in ipad_map and ipad_map[key].failed for key in required
+        )
 
-        sim_ids = []
-        if config_counts:
-            for func_id in sorted(catalog):
-                required = tests_by_id.get(func_id)
-                if not required:
-                    continue
-                if all(
-                    (key in iphone_map and iphone_map[key].passed)
-                    and (key in ipad_map and ipad_map[key].passed)
-                    for key in required
-                ):
-                    sim_ids.append(func_id)
-        marked_keys = sorted(all_marked_keys)
+        if sim_iphone and sim_ipad:
+            sim_ids.append(func_id)
 
-    portadas_ids = sorted(set(sim_ids) & set(device_ids))
+        fams = device_families.get(func_id, set())
+        proven_iphone = sim_iphone or ("iPhone" in fams and not failed_iphone)
+        proven_ipad = sim_ipad or ("iPad" in fams and not failed_ipad)
+        if proven_iphone and proven_ipad:
+            portadas_ids.append(func_id)
+
+    marked_keys = sorted(all_marked_keys)
+    sorted_alts = sorted(alternativas or [], key=lambda item: item["id"])
+
     return {
         "total_funcoes": len(catalog),
         "commit": commit,
@@ -1087,12 +1327,18 @@ def compute_score(
             "ids": sim_ids,
         },
         "aparelho_fisico": {
-            "total": len(device_ids),
-            "ids": device_ids,
+            "total": len(device_both_ids),
+            "ids": device_both_ids,
+            "parciais": device_partial,
         },
         "portadas": {
             "total": len(portadas_ids),
             "ids": portadas_ids,
+        },
+        "alternativas": {
+            "total": len(sorted_alts),
+            "ids": [item["id"] for item in sorted_alts],
+            "itens": sorted_alts,
         },
         "testes_marcados": marked_keys,
     }
@@ -1104,6 +1350,17 @@ def format_markdown(report: dict, catalog: dict[str, str]) -> str:
 
     def fmt_ids(ids: list[str]) -> str:
         return ", ".join(ids) if ids else "—"
+
+    phys = report["aparelho_fisico"]
+    phys_parciais: dict[str, str] = phys.get("parciais") or {}
+    phys_parts: list[str] = []
+    if phys["ids"]:
+        phys_parts.append(", ".join(f"{fid} (iPhone e iPad)" for fid in phys["ids"]))
+    if phys_parciais:
+        phys_parts.append(
+            "parcial: " + ", ".join(f"{fid} ({fam})" for fid, fam in sorted(phys_parciais.items()))
+        )
+    phys_cell = "; ".join(phys_parts) if phys_parts else "—"
 
     lines = ["### Placar iOS (iPhone e iPad)", ""]
 
@@ -1119,8 +1376,8 @@ def format_markdown(report: dict, catalog: dict[str, str]) -> str:
         "| Coluna | Total | Funções |",
         "|---|---:|---|",
         f"| Simulador (iPhone e iPad) | {report['simulador']['total']} / {total} | {fmt_ids(report['simulador']['ids'])} |",
-        f"| Aparelho físico | {report['aparelho_fisico']['total']} / {total} | {fmt_ids(report['aparelho_fisico']['ids'])} |",
-        f"| Portadas (simulador e aparelho) | {report['portadas']['total']} / {total} | {fmt_ids(report['portadas']['ids'])} |",
+        f"| Aparelho físico | {phys['total']} / {total} | {phys_cell} |",
+        f"| Portadas (iPhone e iPad) | {report['portadas']['total']} / {total} | {fmt_ids(report['portadas']['ids'])} |",
     ])
 
     if report["motivo_simulador"]:
@@ -1132,16 +1389,44 @@ def format_markdown(report: dict, catalog: dict[str, str]) -> str:
             f"({len(report['testes_marcados'])} teste(s) marcado(s)).",
         ])
 
-    proven_ids = sorted(set(report["simulador"]["ids"]) | set(report["aparelho_fisico"]["ids"]))
+    sim_set = set(report["simulador"]["ids"])
+    phys_full_set = set(phys["ids"])
+    portadas_set = set(report["portadas"]["ids"])
+    alts = report.get("alternativas") or {"total": 0, "ids": [], "itens": []}
+    alt_set = set(alts.get("ids") or [])
+
+    proven_ids = sorted(sim_set | phys_full_set | set(phys_parciais.keys()) | portadas_set)
     if proven_ids:
         lines.extend(["", "#### Funções com prova", ""])
         for func_id in proven_ids:
             cols = []
-            if func_id in report["simulador"]["ids"]:
-                cols.append("simulador")
-            if func_id in report["aparelho_fisico"]["ids"]:
-                cols.append("aparelho físico")
+            if func_id in sim_set:
+                cols.append("simulador (iPhone e iPad)")
+            elif func_id in portadas_set and func_id in phys_parciais:
+                other = "iPad" if phys_parciais[func_id] == "iPhone" else "iPhone"
+                cols.append(f"simulador ({other})")
+            if func_id in phys_full_set:
+                cols.append("aparelho físico (iPhone e iPad)")
+            elif func_id in phys_parciais:
+                cols.append(f"aparelho físico ({phys_parciais[func_id]})")
+            if func_id in alt_set:
+                cols.append("alternativa aceita")
             lines.append(f"- `{func_id}` — {catalog[func_id]} ({', '.join(cols)})")
+
+    alt_items = alts.get("itens") or []
+    if alt_items:
+        lines.extend([
+            "",
+            f"#### Alternativas aceitas ({len(alt_items)})",
+            "",
+            "Alternativa aceita não dispensa prova; o teste marcado ou registro em aparelho prova a alternativa.",
+            "",
+        ])
+        for item in alt_items:
+            func_id = item["id"]
+            lines.append(
+                f"- `{func_id}` — {catalog[func_id]} (`{item['data']}`): {item['alternativa']}"
+            )
 
     return "\n".join(lines) + "\n"
 
@@ -1180,6 +1465,10 @@ def run_plan(args: argparse.Namespace) -> int:
         Path(args.provas) if args.provas else None,
         catalog,
         repo_root=repo_root,
+    )
+    alternativas = load_alternativas(
+        Path(args.alternativas) if args.alternativas else None,
+        catalog,
     )
     project = load_project(project_path)
     proof_ok, proof_reason = check_proof_project(project, allowlist_path=allowlist_path)
@@ -1224,6 +1513,7 @@ def run_plan(args: argparse.Namespace) -> int:
             allowlist_path=allowlist_path,
             commit=commit,
             execucao=execucao,
+            alternativas=alternativas,
         )
         markdown = format_markdown(report, catalog)
         _write_outputs(
@@ -1259,6 +1549,10 @@ def run_score(args: argparse.Namespace) -> int:
         Path(args.provas) if args.provas else None,
         catalog,
         repo_root=repo_root,
+    )
+    alternativas = load_alternativas(
+        Path(args.alternativas) if args.alternativas else None,
+        catalog,
     )
     project = load_project(project_path)
 
@@ -1321,6 +1615,7 @@ def run_score(args: argparse.Namespace) -> int:
         allowlist_path=allowlist_path,
         commit=commit,
         execucao=execucao,
+        alternativas=alternativas,
     )
     markdown = format_markdown(report, catalog)
     _write_outputs(
@@ -1341,6 +1636,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_plan.add_argument("--project", required=True, help="Caminho para ios/project.yml")
     p_plan.add_argument("--allowlist", help="Caminho opcional para prova-settings.tsv")
     p_plan.add_argument("--provas", help="Caminho opcional para ios/provas-aparelho.json")
+    p_plan.add_argument("--alternativas", help="Caminho opcional para ios/alternativas.json")
     p_plan.add_argument("--repo-root", help="Raiz do repositório Git para validar commits")
     p_plan.add_argument("--commit", help="SHA do commit em execução")
     p_plan.add_argument("--execucao", help="Número da execução no CI")
@@ -1361,6 +1657,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_score.add_argument("--commit", help="SHA do commit em execução")
     p_score.add_argument("--execucao", help="Número da execução no CI")
     p_score.add_argument("--provas", help="Caminho opcional para ios/provas-aparelho.json")
+    p_score.add_argument("--alternativas", help="Caminho opcional para ios/alternativas.json")
     p_score.add_argument("--repo-root", help="Raiz do repositório Git para validar commits")
     p_score.add_argument(
         "--scan-project-tests",

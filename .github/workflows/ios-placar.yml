@@ -10,6 +10,7 @@ on:
     paths:
       - 'ios/paridade.json'
       - 'ios/provas-aparelho.json'
+      - 'ios/alternativas.json'
       - 'ios/Scripts/placar.py'
       - 'ios/Scripts/test_placar.py'
       - 'ios/Scripts/prova-settings.tsv'
@@ -55,6 +56,7 @@ jobs:
             --paridade ios/paridade.json \
             --project ios/project.yml \
             --provas ios/provas-aparelho.json \
+            --alternativas ios/alternativas.json \
             --commit "$GITHUB_SHA" \
             --execucao "$GITHUB_RUN_ID" \
             --json-out "$RUNNER_TEMP/placar.json" \
@@ -231,6 +233,7 @@ jobs:
             --ipad "$RUNNER_TEMP/results/iPad.json" \
             --ipad-meta "$RUNNER_TEMP/results/iPad.meta.json" \
             --provas ios/provas-aparelho.json \
+            --alternativas ios/alternativas.json \
             --json-out "$RUNNER_TEMP/placar.json"
 
       - name: Publicar JSON do placar
