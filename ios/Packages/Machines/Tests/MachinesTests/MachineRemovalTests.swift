@@ -94,7 +94,8 @@ private final class Names: RecoverableNames {
         get throws { try site.options.load()?[desk] == owner && names.load() == [desk.name] && erasures.withLock { $0 } == 0 }
     }
     func sheet(now: Date = Date(timeIntervalSince1970: 200), repeated: Bool = false) throws -> RemovalText.Sheet {
-        RemovalText.sheet(removal.step, try #require(removal.shown), changed: removal.changed, repeated: repeated, now: now)
+        RemovalText.sheet(removal.step, try #require(removal.shown), changed: removal.changed,
+                          failedAgain: removal.failedAgain, repeated: repeated, now: now)
     }
 }
 
@@ -390,9 +391,31 @@ private final class Names: RecoverableNames {
         try d.site.seeds.save([first.name, desk.name])
         await r.refresh()
         #expect(r.offer == .remove && !r.canRemove)
-        #expect(RemovalText.reinstalled(reported: false, canRemove: true) == "Se você a reinstalou, remova-a e adicione de novo.")
-        #expect(RemovalText.reinstalled(reported: true, canRemove: false)?.hasPrefix("Se você a reinstalou, atualize a lista.") == true)
-        #expect(RemovalText.reinstalled(reported: false, canRemove: false) == nil)
+        #expect(RemovalText.reinstalled(canRemove: true) == "Se você a reinstalou, remova-a e adicione de novo.")
+        #expect(RemovalText.reinstalled(canRemove: false) == nil)
+    }
+
+    /// Another window removes the Machine and adds it again while a sheet about the first one is open.
+    @Test func theKeysOfARowNeverComeFromTheNextRegistration() async throws {
+        let d = try await Desk(), machine = id(desk.name)
+        func row() async throws -> Machine { try #require(await d.list.state.machines.first { $0.id == machine }) }
+        func trust(_ key: HostKeyBlob) async throws {
+            let attempt = try await d.trust.begin(for: machine, scene: UUID())
+            try await d.trust.accept(key, for: attempt, unless: { false })
+        }
+        try await trust(a)
+        let touched = try await row()
+        #expect(await d.trust.savedKeys(of: machine, as: touched.mark) == [a])
+        #expect(await d.trust.savedKeys(of: machine, as: nil) == [])
+        #expect(await d.trust.savedKeysIfCurrent(of: machine, as: touched.mark) == [a])
+        #expect(await d.trust.savedKeysIfCurrent(of: machine, as: nil) == nil)
+        try await d.list.remove(d.list.removal(of: machine)) { _, _ in }
+        try await d.list.addManual(desk.name)
+        try await trust(b)
+        #expect(await d.trust.savedKeys(of: machine, as: touched.mark) == [])
+        #expect(await d.trust.savedKeysIfCurrent(of: machine, as: touched.mark) == nil)
+        #expect(await d.trust.savedKeys(of: machine, as: try await row().mark) == [b])
+        #expect(await d.trust.savedKeysIfCurrent(of: machine, as: try await row().mark) == [b])
     }
 
     /// The mark left without confirmation, and another window added the name again.
@@ -517,8 +540,14 @@ private final class Names: RecoverableNames {
         let sheet = try d.sheet()
         #expect(sheet.title == "A remoção de \(desk.name) não terminou" && sheet.actions == [.close, .finish])
         #expect(sheet.actions.map(RemovalText.label) == ["Fechar", "Terminar remoção"])
-        #expect(sheet.paragraphs == ["Parte do que havia dela pode já ter sido apagada deste aparelho. Ela continua na lista até terminar."])
+        #expect(sheet.paragraphs == ["Parte do que havia dela pode já ter sido apagada deste aparelho. Tente terminar a remoção."])
         #expect(await d.list.state.machines.contains { $0.id == desk })
+        let revision = r.revision
+        await r.remove()
+        #expect(r.step == .unfinished && r.revision > revision)
+        #expect(try d.sheet().notice == "Ainda não foi possível.")
+        #expect(try d.sheet().actions == [.close, .finish])
+
         // Failing before the first change of a new attempt does not bring back what is gone.
         d.readable = false
         await r.remove()
@@ -528,6 +557,99 @@ private final class Names: RecoverableNames {
         await r.remove()
         #expect(r.outcome == .removed)
         #expect(try d.names.load() == [] && d.site.options.load() == [:])
+    }
+
+    @Test func anotherWindowFinishesAnInterruptedRemoval() async throws {
+        let d = try await Desk(), r = d.removal!
+        try await d.opened()
+        d.names.fails.withLock { $0 = true }
+        await r.remove()
+        #expect(r.step == .unfinished && r.shown != nil)
+
+        d.names.fails.withLock { $0 = false }
+        try await d.list.remove(d.list.removal(of: desk)) { _, _ in }
+        await r.refresh()
+        #expect(r.outcome == .gone && r.shown == nil)
+        #expect(await !d.list.state.machines.contains { $0.id == desk })
+    }
+
+    @Test(arguments: [false, true])
+    func takingOutTheManualMarkDoesNotFinishAnInterruptedRemoval(_ optionsRemain: Bool) async throws {
+        let d = try await Desk(), r = d.removal!
+        if optionsRemain {
+            try await d.search(bare)
+            await r.open()
+        } else {
+            try await d.opened()
+        }
+        d.site.options.failWrites.withLock { $0 = optionsRemain }
+        d.site.memory.failWrites = !optionsRemain
+        await r.remove()
+        try #require(r.step == .unfinished)
+        try await d.list.removeManualMark(d.list.removal(of: desk))
+        await r.refresh()
+        #expect(r.outcome == nil && r.shown != nil && r.step == .unfinished)
+        #expect(await !d.list.state.machines.contains { $0.id == desk })
+        let sheet = try d.sheet()
+        #expect(sheet.actions == [.close, .finish])
+        #expect(sheet.paragraphs == ["Parte do que havia dela pode já ter sido apagada deste aparelho. Tente terminar a remoção."])
+        let remainder = try await d.list.removal(of: desk)
+        #expect(remainder.hasOptions == optionsRemain && remainder.hasIdentity == !optionsRemain && !remainder.isManual)
+
+        d.site.options.failWrites.withLock { $0 = false }
+        d.site.memory.failWrites = false
+        await r.remove()
+        #expect(r.outcome == .removed)
+        let finished = try await d.list.removal(of: desk)
+        #expect(!finished.hasIdentity && !finished.hasOptions)
+    }
+
+    @Test func removalWaitsWhenTheOldCacheCannotBeInvalidated() async throws {
+        let d = try await Desk(), r = d.removal!
+        try await d.search(named)
+        d.site.cache.failWrites.withLock { $0 = true }
+        d.site.cache.failInvalidation.withLock { $0 = true }
+        try await d.search(nobody)
+        await r.open()
+        await r.remove()
+        #expect(r.step == .cachePending && r.outcome == nil)
+        let notice = try d.sheet()
+        #expect(notice.title == "A remoção de \(desk.name) não terminou")
+        #expect(notice.paragraphs == ["Parte do que havia dela pode já ter sido apagada deste aparelho. "
+                                      + "Falta gravar a mudança na lista de máquinas. Se continuar, verifique o espaço livre."])
+        #expect(notice.actions.map(RemovalText.label) == ["Fechar", "Terminar remoção"])
+        #expect(try d.names.load() == [desk.name])
+
+        try await d.list.removeManualMark(d.list.removal(of: desk))
+        await r.refresh()
+        try #require(r.step == .cachePending && r.outcome == nil && r.shown != nil)
+        let revision = r.revision
+        await r.remove()
+        #expect(r.step == .cachePending && r.revision > revision)
+        #expect(try d.sheet().notice == "Ainda não foi possível.")
+        #expect(r.outcome == nil && r.shown != nil)
+
+        func reopened() -> MachineList {
+            let site = d.site
+            let trust = TrustStore(testing: site.memory, registrations: MachineRegistrations(store: site.ledger),
+                                   manual: d.names, cache: site.cache)
+            let stores = MachineStores(trust: trust, recent: site.recent, options: site.options, seeds: site.seeds)
+            return site.list(stores, reply: Memory())
+        }
+        // The archive still exists. The durable removal mark hides the stale row offline.
+        #expect(try d.site.cache.load()?.machines.contains { $0.id == desk } == true)
+        let offline = reopened()
+        #expect(await !offline.state.machines.contains { $0.id == desk })
+        await offline.refresh()
+        #expect(await !offline.state.machines.contains { $0.id == desk })
+
+        d.site.cache.failInvalidation.withLock { $0 = false }
+        await r.remove()
+        #expect(r.outcome == .removed)
+        #expect(try d.site.cache.load() == nil)
+        let finished = reopened()
+        await finished.refresh()
+        #expect(await !finished.state.machines.contains { $0.id == desk })
     }
 
     @Test func finishingNeverErasesWhatCameAfter() async throws {
@@ -653,7 +775,8 @@ private final class Names: RecoverableNames {
 
     /// There were no texts: the change is said without them.
     @Test func aChangeWithoutTextsSaysNothingAboutThem() async throws {
-        let d = try await Desk(), r = d.removal!, site = d.site
+        let d = try await Desk()
+        let r = d.removal!, site = d.site
         d.texts = 0
         try await d.opened()
         d.erasing.withLock { $0 = { try site.options.save([desk: MachineOptions(loginUser: "other")]) } }
@@ -663,7 +786,8 @@ private final class Names: RecoverableNames {
 
     /// It failed, and in the same moment another window saved something. "Terminar remoção" asks about it.
     @Test func finishingAsksAboutWhatCameWithTheFailure() async throws {
-        let d = try await Desk(), r = d.removal!, site = d.site
+        let d = try await Desk()
+        let r = d.removal!, site = d.site
         let other = MachineOptions(loginUser: "other")
         try await d.opened()
         d.erasing.withLock {
@@ -708,7 +832,8 @@ private final class Names: RecoverableNames {
 
     /// Closing the sheet neither forgets what is gone nor hides how to finish.
     @Test func closingDoesNotForgetWhatWasErased() async throws {
-        let d = try await Desk(), r = d.removal!
+        let d = try await Desk()
+        let r = d.removal!
         try await d.opened()
         d.names.fails.withLock { $0 = true }
         await r.remove()
@@ -733,7 +858,8 @@ private final class Names: RecoverableNames {
 
     /// A search arrives while the drafts are being erased.
     @Test func aSearchInTheMiddleStopsTheRest() async throws {
-        let d = try await Desk(), r = d.removal!
+        let d = try await Desk()
+        let r = d.removal!
         try await d.opened()
         try d.reply.save(named)
         let list = d.list
@@ -746,7 +872,8 @@ private final class Names: RecoverableNames {
 
     /// The drafts fail halfway, and by then a search had named it.
     @Test func aSearchAndAFailureTogetherSayWhatIsGone() async throws {
-        let d = try await Desk(), r = d.removal!, list = d.list
+        let d = try await Desk()
+        let r = d.removal!, list = d.list
         try await d.opened()
         try d.reply.save(named)
         d.erasing.withLock {
@@ -760,7 +887,8 @@ private final class Names: RecoverableNames {
     }
 
     @Test func theLastWriteWithoutConfirmationIsFinishedByTheSameButton() async throws {
-        let d = try await Desk(), r = d.removal!
+        let d = try await Desk()
+        let r = d.removal!
         try await d.opened()
         d.names.confirms.withLock { $0 = false }
         for _ in 0..<2 {
@@ -779,7 +907,8 @@ private final class Names: RecoverableNames {
 
     /// The name already left the file: no later failure may say that it is still in the list.
     @Test func aLaterFailureKeepsTheDoubt() async throws {
-        let d = try await Desk(), r = d.removal!, memory = d.site.memory
+        let d = try await Desk()
+        let r = d.removal!, memory = d.site.memory
         try await d.opened()
         d.names.confirms.withLock { $0 = false }
         // Not even what was left can be read right after.
@@ -798,7 +927,8 @@ private final class Names: RecoverableNames {
     }
 
     @Test func anotherWindowThatFinishedClosesTheQuestion() async throws {
-        let d = try await Desk(), r = d.removal!
+        let d = try await Desk()
+        let r = d.removal!
         try await d.opened()
         try await d.list.remove(d.list.removal(of: desk)) { _, _ in }
         await r.refresh()
@@ -808,7 +938,8 @@ private final class Names: RecoverableNames {
     // MARK: Another window took it out, with the sheet open
 
     @Test func anEditOfARemovedMachineCannotBeSaved() async throws {
-        let d = try await Desk(), r = d.removal!
+        let d = try await Desk()
+        let r = d.removal!
         try await d.opened()
         try await d.list.remove(d.list.removal(of: desk)) { _, _ in }
         await r.refresh()
@@ -819,7 +950,8 @@ private final class Names: RecoverableNames {
     }
 
     @Test func anEditOfAMachineOnlyTakenOutCanStillBeSaved() async throws {
-        let d = try await Desk(), r = d.removal!
+        let d = try await Desk()
+        let r = d.removal!
         try await d.opened()
         var draft = try await d.list.editOptions(for: desk)
         draft.loginUser = "piloto"
@@ -829,7 +961,8 @@ private final class Names: RecoverableNames {
         #expect(await r.afterGone(editing: true) == .ask)
         #expect(RemovalText.discarding(left: desk.name) == "\(desk.name) já saiu da lista. O que você mudou nas opções não foi salvo.")
         try await d.list.save(draft)
-        #expect(try d.site.options.load()?[desk]?.loginUserOverride == "piloto")
+        let saved = try d.site.options.load()?[desk]
+        #expect(saved?.loginUserOverride == "piloto")
         // It came back by hand, and the same happens again: the window hears about it again.
         try await d.list.addManual(desk.name)
         await r.open()
@@ -853,7 +986,8 @@ private final class Names: RecoverableNames {
     // MARK: HM32
 
     @Test func aSeedOnlyGivesDirections() async throws {
-        let d = try await Desk(), r = d.removal!
+        let d = try await Desk()
+        let r = d.removal!
         try await d.omit()
         try d.site.seeds.save([desk.name])
         await r.open()

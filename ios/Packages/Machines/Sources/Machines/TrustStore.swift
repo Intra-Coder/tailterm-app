@@ -39,7 +39,7 @@ public actor TrustStore {
     /// Changes with what the answers say about a Machine, so that coming and going is not the same.
     var sightings: [MachineID: UUID] = [:]
     var versions: [MachineID: UUID] = [:]
-    var closed: Set<UUID> = []
+    private nonisolated let closed = Mutex<Set<UUID>>([])
     struct PendingWrite {
         let expected: Data
         let changed: Set<MachineID>
@@ -132,13 +132,15 @@ public actor TrustStore {
     /// and reconciliation. The disk version cannot authorize an opening
     /// until a later operation has completed its directory barrier.
     func save(_ value: TrustSnapshot, changed: Set<MachineID>, release: Set<MachineID> = [],
-              clearAutomatic: Set<MachineID> = []) throws(TrustError) {
+              clearAutomatic: Set<MachineID> = [],
+              beforeWrite: () throws(TrustError) -> Void = {}) throws(TrustError) {
         var record = value
         record.needsRefresh = []
         // The reset already holds the registrations here, and `Settlement` asks for them after its own
         // lock. Its empty record never gets to ask.
         if !record.successions.isEmpty, !settlement.isOpen { record.successions = [:] }
         guard let bytes = try? record.encoded() else { throw .writeFailed }
+        try beforeWrite()
         do { try storage.replace(bytes) }
         catch DurableFile.Failure.published {
             invalidateOpenings()
@@ -183,6 +185,21 @@ public actor TrustStore {
         return try begin(for: machine, scene: scene)
     }
 
+    /// The keys saved for the Machine that a row showed. None when its name changed hands since, when
+    /// the row has no mark, or when the record cannot be read.
+    public func savedKeys(of machine: MachineID, as mark: IdentityMark?) -> [HostKeyBlob] {
+        savedKeysIfCurrent(of: machine, as: mark) ?? []
+    }
+
+    /// Also distinguishes a registration with no readable keys from a row whose mark can no longer be confirmed.
+    public func savedKeysIfCurrent(of machine: MachineID, as mark: IdentityMark?) -> [HostKeyBlob]? {
+        guard let mark, (try? settlement.finish()) != nil else { return nil }
+        let trust = state()
+        guard let now = try? registrations.mark(of: machine), mark.holds(now: now) else { return nil }
+        guard case .present(let record) = trust else { return [] }
+        return record.pins[machine].map { Array($0.keys) } ?? []
+    }
+
     /// For a name that no row showed, such as the one of a Seed.
     public func begin(for machine: MachineID, scene: UUID) throws(TrustError) -> TrustAttempt {
         try active(scene)
@@ -208,7 +225,7 @@ public actor TrustStore {
 
     func active(_ scene: UUID) throws(TrustError) {
         guard !Task.isCancelled else { throw .cancelled }
-        guard !closed.contains(scene) else { throw .stale }
+        guard !closed.withLock({ $0.contains(scene) }) else { throw .stale }
     }
 
     func validate(_ attempt: TrustAttempt) throws(TrustError) {
@@ -257,8 +274,17 @@ public actor TrustStore {
 
     public func invalidate(_ ticket: SeedTicket) { grants[ticket.id] = nil }
 
-    public func close(scene: UUID) {
-        closed.insert(scene)
+    public nonisolated func close(scene: UUID) async {
+        markClosed(scene)
+        await discardQuestions(in: scene)
+    }
+
+    // Closing a window can revoke a confirmation while the writer is reading.
+    nonisolated func markClosed(_ scene: UUID) {
+        closed.withLock { _ = $0.insert(scene) }
+    }
+
+    private func discardQuestions(in scene: UUID) {
         grants = grants.filter { $0.value.scene != scene }
         if firstQuestion?.scene == scene { firstQuestion = nil }
         cancelQuestions(scene: scene)

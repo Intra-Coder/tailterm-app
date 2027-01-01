@@ -18,7 +18,7 @@ public protocol Access: Sendable {
 /// When its task is cancelled a question is over: dismiss it, and any answer is ignored.
 /// `approval` and `progress` must not wait for anything. A slow one never delays the login. They are
 /// called in order, on a thread that is neither the main one nor one of the tasks.
-public protocol AccessUI: Sendable {
+public protocol AccessUI: SearchWindow {
     /// A new UUID for each time a window opens, never the scene's persistent identifier.
     var scene: UUID { get }
 
@@ -59,6 +59,8 @@ public enum AccessError: Error, Equatable {
     case trustWithdrawn
     /// These two end an open connection. Nothing else that happens to the trust does.
     case machineRemoved, identityReplaced
+    /// Only the app says this: its list has another Machine that may be the one asked for. Nothing was dialled.
+    case chooseMachine
     /// Remote screen only. The owner confirms the identity outside the visit.
     case identityRequired(IdentityGap)
     case loginRefused, policyDenied, unknownLoginUser
@@ -112,6 +114,7 @@ extension AccessError: CustomStringConvertible, CustomDebugStringConvertible, Cu
         case .trustWithdrawn: "trustWithdrawn"
         case .machineRemoved: "machineRemoved"
         case .identityReplaced: "identityReplaced"
+        case .chooseMachine: "chooseMachine"
         case .identityRequired(let gap): "identityRequired(\(gap))"
         case .loginRefused: "loginRefused"
         case .policyDenied: "policyDenied"

@@ -32,10 +32,19 @@ public enum EndReason: Sendable, Equatable {
 }
 
 public enum SessionEvent: Sendable, Equatable {
-    case output([UInt8]), copy(String), ended(EndReason)
+    case output([UInt8])
+    /// Shell gives every copy its origin. Without one it is never written by itself.
+    case copy(String, CopyOrigin? = nil)
+    case ended(EndReason)
 }
 
-public enum InputError: Error { case stale, closed, invalidGrid }
+public enum InputError: Error {
+    /// The Lease is no longer this one: another window has the Session.
+    case stale
+    /// The Lease is good. The question or the paste was already used, or is from another moment.
+    case spent
+    case closed, invalidGrid
+}
 
 public struct KeyStroke: Sendable {
     let bytes: [UInt8]
